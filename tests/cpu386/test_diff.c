@@ -94,7 +94,11 @@ static void print_state(const char *who, const state_t *s) {
    leaves EIP on it to run the rest later, in chunks that depend on cycle
    counts (TLB fills, misaligned accesses), which the two cores need not
    agree on. Such a pass is not an instruction boundary: it is not counted
-   and the state is not compared until the instruction finishes. */
+   and the state is not compared until the instruction finishes.
+   Known limit: a REP that writes over its own bytes (programs sometimes
+   overwrite their code through stray pointers, and may even turn it into
+   such a REP) changes what this sees, and the counts part; about 1 program
+   in 400 does it. */
 static int mid_rep(void) {
         uint32_t a = cs + cpu_state.pc;
         int c, rep = 0;

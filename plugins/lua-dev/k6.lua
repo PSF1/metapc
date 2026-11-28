@@ -431,11 +431,12 @@ end
 
 -- Names the generated code uses, set up from the environment table E.
 local PROLOGUE = [[
-local E = ...
+local E, DM = ...
 local band, bor, bxor, bnot, lshift, rshift, arshift, tobit = E.band, E.bor, E.bxor, E.bnot, E.lshift, E.rshift, E.arshift, E.tobit
 local RI, S, FL, PC, OLDPC, ABRT, CYC = E.RI, E.S, E.FL, E.PC, E.OLDPC, E.ABRT, E.CYC
 local RL, WL, NOPAGE, cast, i32p, u16p, u8p, ptr = E.RL, E.WL, E.NOPAGE, E.cast, E.i32p, E.u16p, E.u8p, E.ptr
 local ult, COND, CF, REBUILD, SEGP = E.ult, E.COND, E.CF, E.REBUILD, E.SEGP
+local CHAIN = E.CHAIN
 local readmembl, readmemwl, readmemll = E.readmembl, E.readmemwl, E.readmemll
 local writemembl, writememwl, writememll = E.writemembl, E.writememwl, E.writememll
 ]]
@@ -473,7 +474,9 @@ local function fop_of(base, size)
 end
 
 local function init(api)
+        if os.getenv("K6_JITOPT") then require("jit.opt").start(os.getenv("K6_JITOPT"):match("([^,]+)")) end
         if os.getenv("K6_JITV") then require("jit.v").start(os.getenv("K6_JITV")) end
+        if os.getenv("K6_PROF") then require("jit.p").start(os.getenv("K6_PROF"), os.getenv("K6_PROF_OUT")) end
         local M = pcem.bind(api.machine)
         local X86 = pcem.bind(api.x86)
         local S = X86.cpu
@@ -517,6 +520,7 @@ local function init(api)
         local mem_flush_write_page = M.mem_flush_write_page
 
         local NOPAGE = ffi.cast("uint8_t *", ffi.cast("intptr_t", -1))
+        local NO_DIRTY = ffi.new("uint32_t[2]") -- for code outside the RAM pages
         local u32p = ffi.typeof("uint32_t *")
         local PAGE_SIZE = ffi.sizeof("page_t")
         local DIRTY_OFF = ffi.offsetof("page_t", "dirty_mask")
@@ -547,11 +551,12 @@ local function init(api)
 
         local stats = { blocks = 0, native = 0, fallback = 0 }
 
-        local function translate(lin, eip, use32, stack32)
+        -- dm: the dirty_mask of the code's page, as two 32-bit words
+        local function translate(lin, eip, use32, stack32, dm)
                 local page_off = band(lin, 4095)
                 local function byte_at(off)
-                        -- off: from the block start; nil past the end of the page
-                        if page_off + off >= 4096 then return nil end
+                        -- off: from the block start; nil outside the page
+                        if page_off + off >= 4096 or page_off + off < 0 then return nil end
                         return band(fetchl((lin + off) % TWO32), 0xff)
                 end
 
@@ -559,11 +564,11 @@ local function init(api)
                 local segs = {}         -- segments the code uses: [i] = "base" or "check"
                 local fallbacks = {}    -- C instruction functions the block calls
                 local nfall = 0
-                local loop = false
-                local off = 0           -- of the current instruction, from the block start
-                local covered = 0       -- bytes from the block start the code was translated from
+                local region = {}       -- offsets of the instructions the function holds
+                local off = 0           -- of the instruction being translated, from the block start
+                local mlo, mhi = 0, 0   -- 64-byte regions of the page the code was translated from
                 local count = 0
-                local ended = false
+
 
                 local function emit(s) L[#L + 1] = s end
                 local function seg_use(i, check)
@@ -644,15 +649,17 @@ local function init(api)
                                 la, v, la, v, la, fault(pc))
                 end
 
+                local wrote = false -- the instruction being translated writes memory
                 local function mem_write(size, la, v, pc)
+                        wrote = true
                         if size == 4 then
-                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4092 then cast(i32p, ptr(p, %s))[0] = %s else writememll(%s, %s) if ABRT[0] ~= 0 then %s end end end",
+                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4092 then cast(i32p, ptr(p, %s))[0] = %s else writememll(%s, %s) if ABRT[0] ~= 0 then %s end if @SMC@ then smc = true end end end",
                                         la, la, la, v, la, v, fault(pc))
                         elseif size == 2 then
-                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4094 then cast(u16p, ptr(p, %s))[0] = %s else writememwl(%s, %s) if ABRT[0] ~= 0 then %s end end end",
+                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4094 then cast(u16p, ptr(p, %s))[0] = %s else writememwl(%s, %s) if ABRT[0] ~= 0 then %s end if @SMC@ then smc = true end end end",
                                         la, la, la, v, la, v, fault(pc))
                         end
-                        return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE then cast(u8p, ptr(p, %s))[0] = %s else writemembl(%s, %s) if ABRT[0] ~= 0 then %s end end end",
+                        return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE then cast(u8p, ptr(p, %s))[0] = %s else writemembl(%s, %s) if ABRT[0] ~= 0 then %s end if @SMC@ then smc = true end end end",
                                 la, la, v, la, v, fault(pc))
                 end
 
@@ -666,7 +673,7 @@ local function init(api)
                 end
 
                 local function exit_to(pc)
-                        return format("do @SYNC@ PC[0] = %d return ic, cc end", pc)
+                        return format("do @SYNC@ PC[0] = %d return CHAIN(%d, ic, cc) end", pc, pc)
                 end
 
                 -- Push and pop, as PUSH_W/PUSH_L/POP_W/POP_L do
@@ -1048,6 +1055,65 @@ local function init(api)
 
                 -- Control flow that ends the block (or loops it). Returns true if
                 -- it translated d.
+                local function label(o) return "L" .. (page_off + o) end
+                -- Jump to EIP t: a goto if t is in the function (with a check for
+                -- time left when it goes back, so loops end), else leave.
+                -- Loops of the function (see the emission below): loops[h] = last
+                -- offset of the loop with its head at offset h
+                local loops = {}
+                -- can control go from offset u to offset v with a goto? Not into a
+                -- loop from outside it, and backwards only to the head of a loop
+                -- holding u (as the jump back at the end of its body).
+                local function reachable(u, v)
+                        if not region[v] then return false end
+                        for h, e in pairs(loops) do
+                                local u_in, v_in = (u >= h and u <= e), (v > h and v <= e)
+                                if v_in and not u_in then return false end
+                        end
+                        if v <= u then return loops[v] ~= nil and u <= loops[v] end
+                        return true
+                end
+                local function go(t)
+                        local to = t - eip
+                        if reachable(off, to) then
+                                if to <= off then return "goto C" .. (page_off + to) end
+                                return "goto " .. label(to)
+                        end
+                        return exit_to(t)
+                end
+
+                -- Where control can go after d: EIPs it may jump to (that the
+                -- translation can follow), and whether it may go on to the next
+                -- instruction.
+                local function flow(d, nxt)
+                        local op, o32 = d.op, d.o32
+                        local function target(rel)
+                                local t = nxt + rel
+                                if o32 then return t % TWO32 end
+                                return band(t, 0xffff)
+                        end
+                        if d.lock or d.rep then return {}, true end
+                        if d.map == 2 then
+                                if op >= 0x80 and op <= 0x8f then
+                                        return { target(o32 and d.imm or sx16(band(d.imm, 0xffff))) }, true
+                                end
+                                return {}, true
+                        end
+                        if (op >= 0x70 and op <= 0x7f) or (op >= 0xe0 and op <= 0xe3) then
+                                return { target(sx8(band(d.imm, 0xff))) }, true
+                        end
+                        if op == 0xeb then return { target(sx8(band(d.imm, 0xff))) }, false end
+                        if op == 0xe9 then return { target(o32 and d.imm or sx16(band(d.imm, 0xffff))) }, false end
+                        -- calls, returns, far jumps, interrupts, HLT, indirect jumps: control
+                        -- goes elsewhere (a call comes back through a RET, to a new block)
+                        if op == 0xe8 or op == 0xc2 or op == 0xc3 or op == 0xca or op == 0xcb or op == 0xcc or op == 0xcd or
+                                op == 0xce or op == 0xcf or op == 0xea or op == 0x9a or op == 0xf4 or
+                                (op == 0xff and d.reg >= 2 and d.reg <= 5) then
+                                return {}, false
+                        end
+                        return {}, true
+                end
+
                 -- Returns translated, final (the block ends with it).
                 local COUNT = "ic = ic + 1 cc = cc + 1"
                 local function branch(d, pc, nxt)
@@ -1059,15 +1125,6 @@ local function init(api)
                                 if o32 then return t % TWO32 end
                                 return band(t, 0xffff)
                         end
-                        -- jump to t; to the block start, the block loops while
-                        -- there is time left
-                        local function go(t)
-                                if t == eip then
-                                        loop = true
-                                        return format("if CYC[0] - cc <= 0 then %s end", exit_to(t))
-                                end
-                                return exit_to(t)
-                        end
                         local cc_, rel
                         if d.map == 1 and op >= 0x70 and op <= 0x7f then
                                 cc_, rel = op - 0x70, sx8(band(d.imm, 0xff))
@@ -1075,13 +1132,7 @@ local function init(api)
                                 cc_, rel = op - 0x80, o32 and d.imm or sx16(band(d.imm, 0xffff))
                         end
                         if cc_ then
-                                local t = target(rel)
-                                if t == eip then
-                                        emit(format("%s if COND(%d, fop, fres, f1, f2, fl) then %s else %s end", COUNT, cc_, go(t),
-                                                exit_to(nxt)))
-                                        return true, true
-                                end
-                                emit(format("%s if COND(%d, fop, fres, f1, f2, fl) then %s end", COUNT, cc_, exit_to(t)))
+                                emit(format("%s if COND(%d, fop, fres, f1, f2, fl) then %s end", COUNT, cc_, go(target(rel))))
                                 return true, false
                         end
                         if d.map ~= 1 then return false end
@@ -1105,11 +1156,7 @@ local function init(api)
                                 else
                                         dec, test = "", "not (" .. cnt .. ")"
                                 end
-                                if t == eip then
-                                        emit(format("%s %s if %s then %s else %s end", COUNT, dec, test, go(t), exit_to(nxt)))
-                                        return true, true
-                                end
-                                emit(format("%s %s if %s then %s end", COUNT, dec, test, exit_to(t)))
+                                emit(format("%s %s if %s then %s end", COUNT, dec, test, go(t)))
                                 return true, false
                         end
                         if op == 0xeb or op == 0xe9 then
@@ -1125,7 +1172,7 @@ local function init(api)
                         end
                         if op == 0xc3 then
                                 local size = o32 and 4 or 2
-                                emit("local v " .. pop(size, pc) .. " " .. COUNT .. " do @SYNC@ PC[0] = v return ic, cc end")
+                                emit("local v " .. pop(size, pc) .. " " .. COUNT .. " do @SYNC@ PC[0] = v return CHAIN(PC[0], ic, cc) end")
                                 return true, true
                         end
                         return false
@@ -1141,32 +1188,97 @@ local function init(api)
                                 pc, use32, pc + 1, fname, fetchdat))
                         local checks = "ABRT[0] ~= 0 or E.CPU_BLOCK_END[0] ~= 0 or E.X86_WAS_RESET[0] ~= 0 or E.SMI[0] ~= 0 or E.END_AFTER[0] ~= 0 or band(fl, 256) ~= 0 or (E.NMI[0] ~= 0 and E.NMI_ENABLE[0] ~= 0 and E.NMI_MASK[0] ~= 0)"
                         if nxt then
-                                emit(format("if %s or PC[0] ~= %d then return ic, cc end", checks, nxt))
+                                emit(format("if %s or @SMC@ or PC[0] ~= %d then return ic, cc end", checks, nxt))
                                 return true
                         end
                         emit("do return ic, cc end")
                         return false
                 end
 
-                local start_cyc_line
-                while true do
-                        local pc = eip + off
-                        local first = byte_at(0 + off)
-                        -- stop before an instruction whose 4-byte fetch crosses the page
-                        if not first or band(lin + off, 4095) > 4092 then
-                                if count == 0 then return nil end
-                                emit(exit_to((eip + off) % TWO32))
-                                break
+                -- 1. Find the instructions: from the entry, following the jumps
+                -- that stay in the page and the code that runs on after each one.
+                local insts = {}
+                local work = { 0 }
+                while #work > 0 and count < MAX_INS do
+                        local o = table.remove(work)
+                        -- an instruction whose 4-byte fetch would cross the page stays out
+                        if not region[o] and page_off + o >= 0 and page_off + o <= 4092 then
+                                local pc = (eip + o) % TWO32
+                                local d = decode(function(i) return byte_at(o + i) end, use32)
+                                if d and page_off + o + d.len > 4096 then d = nil end
+                                local rec = { pc = pc, d = d, first = byte_at(o),
+                                        fetchdat = byte_at(o + 1) + lshift(byte_at(o + 2), 8) + lshift(byte_at(o + 3), 16),
+                                        nxt = d and ((pc + d.len) % TWO32) }
+                                region[o] = true
+                                insts[o] = rec
+                                count = count + 1
+                                -- the bytes the code depends on: the instruction, and the
+                                -- 4 bytes fetched for a fallback (15 if its length is unknown)
+                                local last = math.min(page_off + o + (d and math.max(d.len, 4) or 15) - 1, 4095)
+                                for r = rshift(page_off + o, 6), rshift(last, 6) do
+                                        if r < 32 then mlo = bor(mlo, lshift(1, r)) else mhi = bor(mhi, lshift(1, r - 32)) end
+                                end
+                                if d then
+                                        local targets, falls = flow(d, rec.nxt)
+                                        for _, t in ipairs(targets) do work[#work + 1] = t - eip end
+                                        if falls then work[#work + 1] = o + d.len end
+                                end
                         end
-                        local d = decode(function(i) return byte_at(off + i) end, use32)
-                        local fetchdat = byte_at(off + 1) + lshift(byte_at(off + 2), 8) + lshift(byte_at(off + 3), 16)
-                        if d and page_off + off + d.len > 4096 then d = nil end
-                        local nxt = d and ((pc + d.len) % TWO32)
-                        -- bytes this block depends on: the instruction, and the
-                        -- 4 bytes fetched for a fallback (15 if its length is unknown)
-                        covered = math.max(covered, off + (d and math.max(d.len, 4) or 15))
-                        pc = pc % TWO32
-                        count = count + 1
+                end
+                if count == 0 then return nil end
+
+                -- 2. Find the loops. A goto back is a plain jump to LuaJIT, which
+                -- then never sees a loop and unrolls it until it gives up, so a
+                -- loop becomes a Lua loop:
+                --     ::Lh:: while true do <body> ::Ch:: <time check> end
+                -- with the jumps back to h going forward to ::Ch::. Lua cannot
+                -- jump into a block, so a loop must only be entered at its head
+                -- (the entry too), and loops must nest; other jumps that would need
+                -- it leave the function instead.
+                local order = {}
+                for o in pairs(region) do order[#order + 1] = o end
+                table.sort(order)
+                local edges = {}
+                for _, o in ipairs(order) do
+                        local rec = insts[o]
+                        if rec.d then
+                                local targets, falls = flow(rec.d, rec.nxt)
+                                for _, t in ipairs(targets) do edges[#edges + 1] = { o, t - eip } end
+                                if falls then edges[#edges + 1] = { o, o + rec.d.len } end
+                        end
+                end
+                local cand = {}
+                for _, e in ipairs(edges) do
+                        local u, v = e[1], e[2]
+                        if v <= u and region[v] then cand[v] = math.max(cand[v] or v, u) end
+                end
+                local heads = {}
+                for h in pairs(cand) do heads[#heads + 1] = h end
+                table.sort(heads)
+                for _, h in ipairs(heads) do
+                        local last = cand[h]
+                        local ok = not (0 > h and 0 <= last)
+                        for _, e in ipairs(edges) do
+                                local u, v = e[1], e[2]
+                                if region[v] and v > h and v <= last and (u < h or u > last) then ok = false end
+                        end
+                        for h2, e2 in pairs(loops) do
+                                local disjoint = last < h2 or h > e2
+                                local nested = (h > h2 and last <= e2) or (h2 > h and e2 <= last)
+                                if not disjoint and not nested then ok = false end
+                        end
+                        if ok then loops[h] = last end
+                end
+
+                -- 3. Emit the instructions in address order, each after its label
+                if order[1] ~= 0 then emit("goto " .. label(0)) end
+                for k, o in ipairs(order) do
+                        local rec = insts[o]
+                        local d, pc, nxt = rec.d, rec.pc, rec.nxt
+                        off = o
+                        emit("::" .. label(o) .. "::")
+                        if loops[o] then emit("while true do") end
+                        wrote = false
                         -- each instruction in a scope of its own, for its locals
                         emit(format("do -- %08x", pc))
                         local done, final = false, false
@@ -1183,14 +1295,27 @@ local function init(api)
                         local go_on = true
                         if not done then
                                 stats.fallback = stats.fallback + 1
-                                go_on = fallback(d, pc, nxt, first, fetchdat)
+                                go_on = fallback(d, pc, nxt, rec.first, rec.fetchdat)
                         end
                         emit("end")
-                        if not go_on or final or not d then break end
-                        off = off + d.len
-                        if count >= MAX_INS then
-                                emit(exit_to((eip + off) % TWO32))
-                                break
+                        if wrote and nxt then
+                                -- it wrote to this code: leave, so it is translated again
+                                emit(format("if smc then do @SYNC@ PC[0] = %d return ic, cc end end", nxt))
+                        end
+                        -- loops whose body ends here, innermost first
+                        local ending = {}
+                        for h, e in pairs(loops) do
+                                if e == o then ending[#ending + 1] = h end
+                        end
+                        table.sort(ending, function(a, b) return a > b end)
+                        if go_on and not final and d then
+                                -- on to the next instruction: it follows here, or is
+                                -- elsewhere in the function, or is not translated
+                                local f = o + d.len
+                                if order[k + 1] ~= f or #ending > 0 then emit(go(nxt)) end
+                        end
+                        for _, h in ipairs(ending) do
+                                emit(format("::C%d:: if CYC[0] - cc <= 0 then %s end end", page_off + h, exit_to((eip + h) % TWO32)))
                         end
                 end
 
@@ -1201,7 +1326,8 @@ local function init(api)
                         "fop, fres, f1, f2, fl = S.flags_op, tobit(S.flags_res), tobit(S.flags_op1), tobit(S.flags_op2), FL[0] eaa = S.eaaddr" }
                 local decl = { "local r0, r1, r2, r3, r4, r5, r6, r7 = RI[0], RI[1], RI[2], RI[3], RI[4], RI[5], RI[6], RI[7]",
                         "local fop, fres, f1, f2, fl = S.flags_op, tobit(S.flags_res), tobit(S.flags_op1), tobit(S.flags_op2), FL[0]",
-                        "local eaa = S.eaaddr -- cpu_state.eaaddr, which C instructions may read even when they have no memory operand" }
+                        "local eaa = S.eaaddr -- cpu_state.eaaddr, which C instructions may read even when they have no memory operand",
+                        "local smc = false -- a write hit the code of this function" }
                 local segload = {}
                 for i = 0, 5 do
                         if segs[i] then
@@ -1225,19 +1351,19 @@ local function init(api)
                         SYNC, LOAD = concat(sync, " "), concat(loadc, " ")
                         body = body:gsub("%f[%w_]r(%d)%f[^%w_]", "RI[%1]")
                 end
+                -- a write that marked a region of this code dirty
+                local SMC = format("(band(DM[0], %d) ~= 0 or band(DM[1], %d) ~= 0)", mlo, mhi)
                 body = body:gsub("@SYNC@", function() return SYNC end):gsub("@LOAD@", function() return LOAD end)
+                body = body:gsub("@SMC@", function() return SMC end)
 
                 local src = { PROLOGUE }
                 local ft = {}
                 for i = 1, nfall do ft[i] = format("E.OPS[%d]", fallbacks[i]) end
                 src[#src + 1] = "local FT = { " .. concat(ft, ", ") .. " }"
-                src[#src + 1] = "return function()"
+                src[#src + 1] = "return function(ic, cc)"
                 src[#src + 1] = concat(decl, "\n")
                 src[#src + 1] = segcode
-                src[#src + 1] = "local ic, cc = 0, 0"
-                if loop then src[#src + 1] = "while true do" end
                 src[#src + 1] = body
-                if loop then src[#src + 1] = "end" end
                 src[#src + 1] = "end"
                 local text = concat(src, "\n")
                 if os.getenv("K6_DUMP") then print(text) end
@@ -1245,7 +1371,7 @@ local function init(api)
                 if not chunk then error("k6: bad block at " .. format("%08x", lin) .. ": " .. err .. "\n" .. text) end
                 E.OPS = X86.opcodes[0]
                 stats.blocks = stats.blocks + 1
-                return chunk(E), math.min(covered, 4096 - page_off)
+                return chunk(E, dm), mlo, mhi
         end
 
         -----------------------------------------------------------------
@@ -1294,15 +1420,10 @@ local function init(api)
                 local pp = rshift(phys, 12)
                 local tracked = pp < npages()
                 if tracked then check_dirty(pp) end
-                local fn, len = translate(lin, eip, use32, stack32)
+                local fn, mlo, mhi = translate(lin, eip, use32, stack32, tracked and page_dirty(pp) or NO_DIRTY)
                 if not fn then return nil end
-                local b = { fn = fn, lin = lin, eip = eip, cs = SCS.base, status = status, phys = phys, mlo = 0, mhi = 0 }
+                local b = { fn = fn, lin = lin, eip = eip, cs = SCS.base, status = status, phys = phys, mlo = mlo, mhi = mhi }
                 if tracked then
-                        local first, last = rshift(band(phys, 4095), 6), rshift(band(phys, 4095) + math.max(len, 1) - 1, 6)
-                        if last > 63 then last = 63 end
-                        for r = first, last do
-                                if r < 32 then b.mlo = bor(b.mlo, lshift(1, r)) else b.mhi = bor(b.mhi, lshift(1, r - 32)) end
-                        end
                         local cp = code_pages[pp]
                         if not cp then
                                 cp = { blocks = {} }
@@ -1365,9 +1486,10 @@ local function init(api)
                 return n
         end
 
-        local function run_block()
-                if band(FL[0], T_FLAG) ~= 0 or END_AFTER[0] ~= 0 then return interpret_block() end
-                local eip = PC[0]
+        -- The translated block for EIP eip, if there is a valid one. Also
+        -- returns whether the code fetch faulted (cpu_state.abrt set), and the
+        -- linear address, CPU status and physical address, to make one.
+        local function find_block(eip)
                 local lin = (SCS.base + eip) % TWO32
                 local status = band(CUR_STATUS[0], 0xff)
                 local phys
@@ -1375,7 +1497,7 @@ local function init(api)
                         phys = get_phys(lin)
                         if ABRT[0] ~= 0 then
                                 OLDPC[0] = PC[0]
-                                return 0
+                                return nil, true
                         end
                 else
                         phys = band(lin, RAMMASK[0]) % TWO32
@@ -1387,13 +1509,42 @@ local function init(api)
                         if dm[0] ~= 0 or dm[1] ~= 0 then check_dirty(b.pp) end
                         if b.dead then b = nil end
                 end
+                return b, false, lin, status, phys
+        end
+
+        -- A block that leaves for EIP eip goes straight on to the block
+        -- there, if it is translated and valid and nothing has to happen in
+        -- between (as the dispatcher would check: time left, no exception,
+        -- SMI, NMI, interrupt, trap or interrupt shadow). The hot path then
+        -- runs from block to block without coming back here, and LuaJIT
+        -- compiles it as one trace.
+        local function chain(eip, ic, cc)
+                if CYC[0] - cc <= 0 or ABRT[0] ~= 0 or SMI[0] ~= 0 or END_AFTER[0] ~= 0 then return ic, cc end
+                local f = FL[0]
+                if band(f, T_FLAG) ~= 0 or (band(f, I_FLAG) ~= 0 and PIC_INTPENDING[0] ~= 0) then return ic, cc end
+                if NMI[0] ~= 0 and NMI_ENABLE[0] ~= 0 and NMI_MASK[0] ~= 0 then return ic, cc end
+                local b = find_block(eip)
+                if not b then return ic, cc end
+                return b.fn(ic, cc)
+        end
+        if MAX_INS > 1 then
+                E.CHAIN = chain
+        else
+                E.CHAIN = function(eip, ic, cc) return ic, cc end -- one instruction per block, for the tests
+        end
+
+        local function run_block()
+                if band(FL[0], T_FLAG) ~= 0 or END_AFTER[0] ~= 0 then return interpret_block() end
+                local eip = PC[0]
+                local b, fault, lin, status, phys = find_block(eip)
+                if fault then return 0 end
                 if not b then
                         b = new_block(lin, eip, status, phys)
                         if not b then return interpret_block() end
                 end
                 CPU_BLOCK_END[0] = 0
                 X86_WAS_RESET[0] = 0
-                local ic, cc = b.fn()
+                local ic, cc = b.fn(0, 0)
                 CYC[0] = CYC[0] - cc
                 if END_AFTER[0] ~= 0 and ABRT[0] == 0 then
                         -- an instruction that holds off interrupts (MOV SS, POP SS,
@@ -1449,8 +1600,13 @@ local function init(api)
         local cycles_main = 0
 
         local STATS = os.getenv("K6_STATS")
+        local PROF, prof_calls = os.getenv("K6_PROF"), 0
         local exec_calls = 0
         local function exec(cycs)
+                if PROF then
+                        prof_calls = prof_calls + 1
+                        if prof_calls == 80 then require("jit.p").stop() end
+                end
                 if STATS then
                         exec_calls = exec_calls + 1
                         if exec_calls % 50 == 0 then
