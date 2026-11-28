@@ -79,7 +79,7 @@ static uint32_t entry_of(const char *workload) {
         exit(2);
 }
 
-static void machine_init(const char *cpu_name) {
+void test_machine_init(const char *cpu_name) {
         static int mem_ready;
 
         test_model.cpu[0].cpus = cpus_K6_SS7;
@@ -97,13 +97,15 @@ static void machine_init(const char *cpu_name) {
         codegen_init();
 }
 
-static void boot(const char *workload) {
+void test_boot(uint32_t entry) {
         uint32_t c, x = 12345;
 
+        mem_alloc(); /* fresh RAM: every run starts from the same state */
+        test_io_reset();
         resetx86();
         memcpy(&ram[BOOT_ADDR], boot_bin, sizeof(boot_bin));
         memcpy(&ram[WORK_ADDR], work_bin, sizeof(work_bin));
-        c = entry_of(workload);
+        c = entry;
         memcpy(&ram[BOOT_ADDR + BOOT_WORKLOAD_PTR], &c, 4);
         for (c = DATA_START; c < DATA_END; c++) {
                 x ^= x << 13;
@@ -168,8 +170,12 @@ static uint64_t state_hash(void) {
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core dynarec|interp|lua] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core dynarec|interp|lua] [--cpu NAME] [--slices N]\n"
+                        "       test-386 diff FIRST COUNT [--budget INSTRUCTIONS]\n"
+                        "       test-386 trace SEED [--budget INSTRUCTIONS]\n"
                         "--plugin FILE (or TEST_386_PLUGIN) gives the Lua core.\n"
-                        "WORKLOAD is int, branch or string.\n");
+                        "WORKLOAD is int, branch or string. diff runs random programs FIRST..FIRST+COUNT-1\n"
+                        "on the Lua core and on the C interpreter and compares them after every block the\n"
+                        "Lua core runs; trace prints the instructions of one program on both.\n");
         exit(2);
 }
 
@@ -188,7 +194,7 @@ int main(int argc, char **argv) {
         if (argc < 3)
                 usage();
         test_verbose = getenv("TEST_VERBOSE") != NULL;
-        machine_init(arg(argc, argv, "--cpu", "K6-2+/550"));
+        test_machine_init(arg(argc, argv, "--cpu", "K6-2+/550"));
 #ifdef TEST_WITH_LUA
         if (!strcmp(arg(argc, argv, "--core", "dynarec"), "lua")) {
                 const char *plugin = arg(argc, argv, "--plugin", getenv("TEST_386_PLUGIN"));
@@ -200,8 +206,30 @@ int main(int argc, char **argv) {
                 test_verbose = getenv("TEST_VERBOSE") != NULL;
         }
 #endif
+#ifdef TEST_WITH_LUA
+        if (!strcmp(argv[1], "diff") && argc >= 4) {
+                const char *plugin = arg(argc, argv, "--plugin", getenv("TEST_386_PLUGIN"));
+                test_verbose = 1;
+                if (!plugin || lua_cpu_load_file(plugin)) {
+                        fprintf(stderr, "cannot load the Lua core (give it with --plugin FILE)\n");
+                        return 2;
+                }
+                test_verbose = getenv("TEST_VERBOSE") != NULL;
+                return test_diff(atoi(argv[2]), atoi(argv[3]), atoi(arg(argc, argv, "--budget", "20000")));
+        }
+        if (!strcmp(argv[1], "trace") && argc >= 3) {
+                const char *plugin = arg(argc, argv, "--plugin", getenv("TEST_386_PLUGIN"));
+                test_verbose = 1;
+                if (!plugin || lua_cpu_load_file(plugin)) {
+                        fprintf(stderr, "cannot load the Lua core (give it with --plugin FILE)\n");
+                        return 2;
+                }
+                test_verbose = getenv("TEST_VERBOSE") != NULL;
+                return test_trace(atoi(argv[2]), atoi(arg(argc, argv, "--budget", "20000")));
+        }
+#endif
         exec = core_by_name(arg(argc, argv, "--core", "dynarec"));
-        boot(argv[2]);
+        test_boot(entry_of(argv[2]));
         /* As runpc() does: 1/100 of a second of emulated time per call. */
         slice = cpu_s->rspeed / 100;
 

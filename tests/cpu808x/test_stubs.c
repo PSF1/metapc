@@ -226,3 +226,10 @@ uint32_t abrt_error;
 void x86_doabrt(int x86_abrt) {}
 void pmodeint(int num, int soft) {}
 uint32_t mmutranslatereal(uint32_t addr, int rw) { return addr; }
+uint32_t get_phys_virt, get_phys_phys;
+uint32_t pccache;
+uint8_t *pccache2;
+void x86_smi_enter(void) {}
+uint8_t *getpccache(uint32_t a) { return ram; }
+int mem_addr_is_ram(uint32_t addr) { return 1; }
+void addreadlookup(uint32_t virt, uint32_t phys) {}

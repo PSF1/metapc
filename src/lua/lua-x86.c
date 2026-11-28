@@ -19,6 +19,9 @@
 #include "x86.h"
 #include "cpu808x.h"
 #include "x86_ops.h"
+#include "mem.h"
+#include "386_common.h"
+#include "x86_flags.h"
 #include "lua-bridge.h"
 #include "lua-x86.h"
 
@@ -58,7 +61,28 @@ typedef struct pcem_x86_t {
         void (*x86_doabrt)(int abrt);
         void (*pmodeint)(int num, int soft);
         uint32_t (*mmutranslate)(uint32_t addr, int rw);
+
+        /*Set by the tests only (see lua-x86.h): a core that sees it set
+          calls it after every block it runs.*/
+        void (**test_hook)(int ins);
+
+        /*Helpers that are inline functions in C: an instruction fetch
+          through the code cache (sets cpu_state.abrt on a page fault), the
+          rebuild of cpu_state.flags from the lazy flags, and the physical
+          address of a linear one.*/
+        uint32_t (*fetchl)(uint32_t addr);
+        void (*flags_rebuild)(void);
+        uint32_t (*get_phys)(uint32_t addr);
+        /*Machine-level events the core handles between blocks*/
+        void (*x86_smi_enter)(void);
+        void (*softresetx86)(void);
+        void (*cpu_set_edx)(void);
+        int *nmi_auto_clear;
 } pcem_x86_t;
+
+static uint32_t helper_fetchl(uint32_t addr) { return fastreadl(addr); }
+static void helper_flags_rebuild(void) { flags_rebuild(); }
+static uint32_t helper_get_phys(uint32_t addr) { return get_phys(addr); }
 
 #if defined i386 || defined __i386 || defined __i386__ || defined _X86_
 #define CDEF_FP_CONTROL2 "        uint16_t old_fp_control2, new_fp_control2;\n"
@@ -133,9 +157,19 @@ static const char x86_cdef[] =
         "        void (*x86_doabrt)(int abrt);\n"
         "        void (*pmodeint)(int num, int soft);\n"
         "        uint32_t (*mmutranslate)(uint32_t addr, int rw);\n"
+        "        void (**test_hook)(int ins);\n"
+        "        uint32_t (*fetchl)(uint32_t addr);\n"
+        "        void (*flags_rebuild)(void);\n"
+        "        uint32_t (*get_phys)(uint32_t addr);\n"
+        "        void (*x86_smi_enter)(void);\n"
+        "        void (*softresetx86)(void);\n"
+        "        void (*cpu_set_edx)(void);\n"
+        "        int *nmi_auto_clear;\n"
         "} pcem_x86_t;\n";
 
 static pcem_x86_t x86;
+
+void (*lua_x86_test_hook)(int ins);
 
 static void x86_init(void) {
         x86.cpu = &cpu_state;
@@ -170,6 +204,14 @@ static void x86_init(void) {
         x86.x86_doabrt = x86_doabrt;
         x86.pmodeint = pmodeint;
         x86.mmutranslate = mmutranslatereal;
+        x86.test_hook = &lua_x86_test_hook;
+        x86.fetchl = helper_fetchl;
+        x86.flags_rebuild = helper_flags_rebuild;
+        x86.get_phys = helper_get_phys;
+        x86.x86_smi_enter = x86_smi_enter;
+        x86.softresetx86 = softresetx86;
+        x86.cpu_set_edx = cpu_set_edx;
+        x86.nmi_auto_clear = &nmi_auto_clear;
 }
 
 static void push_layout(lua_State *L) {
@@ -218,6 +260,9 @@ static void push_layout(lua_State *L) {
         LUA_LAYOUT_FIELD(L, pcem_x86_t, gdt);
         LUA_LAYOUT_FIELD(L, pcem_x86_t, trap);
         LUA_LAYOUT_FIELD(L, pcem_x86_t, mmutranslate);
+        LUA_LAYOUT_FIELD(L, pcem_x86_t, test_hook);
+        LUA_LAYOUT_FIELD(L, pcem_x86_t, fetchl);
+        LUA_LAYOUT_FIELD(L, pcem_x86_t, nmi_auto_clear);
 }
 
 void lua_x86_push(lua_State *L) {

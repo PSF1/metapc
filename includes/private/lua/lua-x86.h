@@ -10,4 +10,11 @@ struct lua_State;
 /*Push the part's table (see lua-bridge.h).*/
 void lua_x86_push(struct lua_State *L);
 
+/*For the tests: when set, an x86 core calls it after every block it runs,
+  with the number of instructions the block ran (counted as the C
+  interpreter counts them: one per instruction started, including one that
+  faults, after any exception or interrupt it led to has been delivered).
+  NULL in the emulator.*/
+extern void (*lua_x86_test_hook)(int ins);
+
 #endif /* _LUA_X86_H_ */

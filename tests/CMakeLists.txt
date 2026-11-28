@@ -74,6 +74,7 @@ add_executable(test-386
         ${TEST386_CODEGEN}
         ${TEST386_BACKEND}
         cpu386/test_stubs.c
+        cpu386/test_gen.c
         cpu386/test_386.c
         )
 target_include_directories(test-386 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu386)
@@ -88,9 +89,17 @@ if(PCEM_LUA)
                 ${CMAKE_SOURCE_DIR}/src/lua/lua-cpu.c
                 ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c
                 )
+        target_sources(test-386 PRIVATE cpu386/test_diff.c)
         target_compile_definitions(test-386 PRIVATE TEST_WITH_LUA)
         target_link_libraries(test-386 PRIVATE PkgConfig::LUAJIT)
 endif()
 # The programs boot and run on both C cores.
 add_test(NAME cpu386-c-dynarec COMMAND test-386 hash int --core dynarec --slices 2)
 add_test(NAME cpu386-c-interpreter COMMAND test-386 hash int --core interp --slices 2)
+# The K6-2+ Lua core (plugins/lua-dev/k6.lua, not installed until it is
+# faster than the C dynarec) against the C interpreter, on
+# random programs, compared after every block it runs.
+if(PCEM_LUA)
+        add_test(NAME cpu386-lua-k6-vs-c
+                COMMAND test-386 diff 0 200 --plugin ${CMAKE_SOURCE_DIR}/plugins/lua-dev/k6.lua)
+endif()

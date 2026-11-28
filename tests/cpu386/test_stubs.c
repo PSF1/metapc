@@ -36,6 +36,8 @@ uint32_t timer_target;
 
 static uint32_t io_count;
 
+void test_io_reset(void) { io_count = 0; }
+
 uint8_t inb(uint16_t port) {
         uint8_t v = (uint8_t)((port * 0x9e3779b1u + io_count++ * 0x85ebca6bu) >> 13);
         test_hash_event('i', port, v);
