@@ -117,6 +117,23 @@ recorded samples:
 - The disk that holds the operating system and fixed internal disks are never offered, and are refused
   even if they are typed in by hand.
 
+### Lua Component Plugins
+Parts of the emulated machine can be written in Lua, as plain-text plugins run by
+[LuaJIT](https://luajit.org/). The first one is the **8088/8086 CPU**: `plugins/lua/808x.lua` is a
+port of PCem's C core and runs every XT-class machine (IBM PC/XT, Turbo XT clones, Amstrad, Tandy...).
+- The plugins ship as `.lua` files next to MetaPC (`bin\plugins\lua` on Windows,
+  `share/pcem/plugins/lua` on Linux, the app's `Resources/plugins/lua` on macOS), so anyone can read
+  them and start new ones from them.
+- A plugin in the `lua` folder of the plugin path (`~/.pcem/plugins/lua`) replaces the one that
+  ships with MetaPC, so a copy of `808x.lua` can be changed and tried without rebuilding anything.
+- The Lua core behaves exactly like the C core, cycle for cycle: the tests run both on about two
+  million random instructions and compare every register, flag, memory and port access and cycle.
+  It runs XT machines at full speed with plenty to spare.
+- The C core is still built in. It takes over if no plugin is found or a plugin fails, and
+  `cpu808x_lua = 0` in `pcem.cfg` selects it.
+
+See [docs/lua-plugins.md](docs/lua-plugins.md) for how a component plugin is made.
+
 ### Other Changes
 - **Random MAC address**: a dice button next to the MAC address field generates a new address.
 - **`--data-dir <folder>`** command-line option: uses the given data folder instead of the usual one.
@@ -166,6 +183,7 @@ You will need the following libraries and buildtools (and their dependencies):
 - GTK3 Dev Package (Linux only)
 - PCap
 - LibSlirp
+- LuaJIT 2.1 (for the Lua component plugins; build with `-DPCEM_LUA=OFF` to leave them out)
 - Ninja (Recommended, but you can use a Makefile generator if you prefer)
 
 Open a terminal window, navigate to the MetaPC directory, create a build directory, then enter in that build directory: 
@@ -175,6 +193,8 @@ ninja
 ```
 
 then `./src/pcem` to run on most platforms, and open `./src/MetaPC.app` on macOS
+
+`ctest` runs the unit tests (among them, the 8088/8086 CPU tests for both the C and the Lua core).
 
 BIOS ROM images, configuration files, and other data are stored in `~/.pcem` on non-macOS platforms. You can also create a `.pcem` folder with
 the Binary, and run it in a portable mode.
@@ -190,6 +210,8 @@ default value.
   -DUSE_PCAP_NETWORKING=ON   : Build with pcap networking support. (Needs USE_NETWORKING to compile) Requires libpcap.
   -DFORCE_X11=ON             : Enables a hack to force X11 on Wayland systems. See #128 for details. (Linux Only)
   -DPLUGIN_ENGINE=ON         : Build with plugin support. Builds libpcem-plugin-api and links MetaPC with it.
+  -DPCEM_LUA=ON              : Build with Lua component plugins. Requires LuaJIT.
+  -DPCEM_BUILD_TESTS=ON      : Build the unit tests, run with ctest.
   -DPCEM_MARCH=x86_64-v2     : Change the architecture used for generated instructions, by default we set it for
                                >= Nehalem for Intel, and >= Bulldozer for AMD. 
 ```
