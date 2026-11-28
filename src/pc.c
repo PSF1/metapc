@@ -12,7 +12,7 @@
 #include "device.h"
 #ifdef PCEM_LUA
 #include "lua-engine.h"
-#include "lua-cpu808x.h"
+#include "lua-cpu.h"
 #endif
 
 #include "ali1429.h"
@@ -503,6 +503,29 @@ static void _set_window_title(void *s) {
 }
 #endif
 
+/*Run the CPU for one slice, on its Lua core when it has one.*/
+static void cpu_exec_slice(int cycles_to_run) {
+#ifdef PCEM_LUA
+        if (lua_cpu_ready()) {
+                if (!lua_cpu_exec(cycles_to_run))
+                        return;
+                /*The Lua core failed and was dropped. It already added the
+                  slice's cycles to the shared state, so the built-in core
+                  carries on from there with no more.*/
+                cycles_to_run = 0;
+        }
+#endif
+        if (is386) {
+                if (cpu_use_dynarec)
+                        exec386_dynarec(cycles_to_run);
+                else
+                        exec386(cycles_to_run);
+        } else if (AT)
+                exec386(cycles_to_run);
+        else
+                execx86(cycles_to_run);
+}
+
 void runpc() {
         char s[200];
         int done = 0;
@@ -512,19 +535,7 @@ void runpc() {
 
         startblit();
 
-        if (is386) {
-                if (cpu_use_dynarec)
-                        exec386_dynarec(cycles_to_run);
-                else
-                        exec386(cycles_to_run);
-        } else if (AT)
-                exec386(cycles_to_run);
-#ifdef PCEM_LUA
-        else if (cpu808x_lua_ready())
-                cpu808x_lua_exec(cycles_to_run);
-#endif
-        else
-                execx86(cycles_to_run);
+        cpu_exec_slice(cycles_to_run);
 
         keyboard_poll_host();
         keyboard_process();
@@ -657,7 +668,7 @@ void loadconfig(char *fn) {
 
         vid_resize = config_get_int(CFG_GLOBAL, NULL, "vid_resize", 0);
 #ifdef PCEM_LUA
-        cpu808x_use_lua = config_get_int(CFG_GLOBAL, NULL, "cpu808x_lua", 1);
+        lua_cpu_enabled = config_get_int(CFG_GLOBAL, NULL, "lua_cpu", 1);
 #endif
         video_force_aspect_ration = config_get_int(CFG_GLOBAL, NULL, "vid_force_aspect_ratio", 0);
         vid_disc_indicator = config_get_int(CFG_GLOBAL, NULL, "vid_disc_indicator", 1);
@@ -912,7 +923,7 @@ void saveconfig(char *fn) {
 
         config_set_int(CFG_GLOBAL, NULL, "vid_resize", vid_resize);
 #ifdef PCEM_LUA
-        config_set_int(CFG_GLOBAL, NULL, "cpu808x_lua", cpu808x_use_lua);
+        config_set_int(CFG_GLOBAL, NULL, "lua_cpu", lua_cpu_enabled);
 #endif
         config_set_int(CFG_GLOBAL, NULL, "vid_force_aspect_ratio", video_force_aspect_ration);
         config_set_int(CFG_GLOBAL, NULL, "vid_disc_indicator", vid_disc_indicator);

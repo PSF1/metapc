@@ -38,7 +38,8 @@
 #include "test_808x.h"
 #include "cpu808x.h"
 #ifdef TEST_WITH_LUA
-#include "lua-cpu808x.h"
+#include "lua-cpu.h"
+int test_plugins(const char *dir);
 #endif
 
 #define STEPS 2500
@@ -322,11 +323,10 @@ static void exec_c(int cycs) { execx86(cycs); }
 
 #ifdef TEST_WITH_LUA
 static void exec_lua(int cycs) {
-        cpu808x_lua_exec(cycs);
-        /* On an error the bridge quietly hands over to the C core, which would
-           make the Lua core look right. */
-        if (!cpu808x_lua_ready()) {
-                fprintf(stderr, "the Lua core raised an error and was dropped\n");
+        /* MetaPC would quietly hand a failed core over to the C core, which
+           would make the Lua core look right. */
+        if (!lua_cpu_ready() || lua_cpu_exec(cycs)) {
+                fprintf(stderr, "no Lua core runs the 8088, or it raised an error and was dropped\n");
                 exit(1);
         }
 }
@@ -372,7 +372,8 @@ static void usage() {
         fprintf(stderr, "usage: test-808x golden FIRST COUNT\n"
                         "       test-808x check GOLDEN [--core c|lua]\n"
                         "       test-808x diff FIRST COUNT\n"
-                        "       test-808x trace INDEX [--core c|lua]\n");
+                        "       test-808x trace INDEX [--core c|lua]\n"
+                        "       test-808x plugins DIR\n");
         exit(2);
 }
 
@@ -399,7 +400,7 @@ int main(int argc, char **argv) {
                 if (!plugin || !*plugin)
                         plugin = TEST_LUA_PLUGIN;
                 test_env.verbose = 1; /* show why loading fails, if it does */
-                if (cpu808x_lua_load_file(plugin)) {
+                if (lua_cpu_load_file(plugin)) {
                         fprintf(stderr, "cannot load the Lua 808x core from %s\n", plugin);
                         return 2;
                 }
@@ -407,6 +408,10 @@ int main(int argc, char **argv) {
         }
 #endif
 
+#ifdef TEST_WITH_LUA
+        if (!strcmp(argv[1], "plugins"))
+                return test_plugins(argv[2]);
+#endif
         if (!strcmp(argv[1], "golden") && argc >= 4) {
                 int first = atoi(argv[2]), count = atoi(argv[3]), c;
                 for (c = first; c < first + count; c++)

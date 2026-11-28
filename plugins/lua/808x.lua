@@ -17,11 +17,13 @@
 
   How it works
 
-  This file is a component plugin: it returns a table whose init() gets a
-  pointer to the emulator's state (see src/lua/lua-cpu808x.c) and returns the
-  function MetaPC calls instead of execx86(cycles). The core reads and writes
-  the C state directly through the LuaJIT FFI, so it shares the registers, the
-  prefetch queue and the timing counters with the C core.
+  This file is a CPU plugin (kind "cpu", see src/lua/lua-cpu.c): it runs the
+  8088 and 8086 instead of the C core. Its init() gets the plugin API, binds
+  the machine part (memory, ports, interrupts, clock) and the x86 part (the
+  CPU state and the 808x C core's internals), and returns the function MetaPC
+  calls instead of execx86(cycles). The core reads and writes the C state
+  directly through the LuaJIT FFI, so it shares the registers, the prefetch
+  queue and the timing counters with the C core.
 
   The aim is to behave exactly like the C core, cycle for cycle, including its
   known oddities (they are marked "as in 808x.c"); tests/cpu808x checks this.
@@ -88,46 +90,41 @@ local ea_index = { [0] = 6, 7, 6, 7 }
 local ea_ss = { [2] = true, [3] = true, [6] = true }
 local slowrm = { [0] = 0, 1, 1, 0 }
 
-local function check_layout(layout)
-        for name, value in pairs(layout) do
-                local t, field = name:match("^([^.]+)%.(.+)$")
-                local got
-                if t then got = ffi.offsetof(t, field) else got = ffi.sizeof(name) end
-                if got ~= value then
-                        error(string.format("%s is %s in C but %s here: update the declarations", name,
-                                tostring(value), tostring(got)))
-                end
-        end
+-- Pointer to one field of a C structure, so hot code reads it as P[0]
+local function field(s, ctype, name, ftype)
+        return ffi.cast(ftype .. " *", ffi.cast("uint8_t *", s) + ffi.offsetof(ctype, name))
 end
 
-local function init(bridge, cdef, layout)
-        ffi.cdef(cdef)
-        check_layout(layout)
+local function init(api)
+        local M = pcem.bind(api.machine)   -- memory, ports, interrupts, clock
+        local X86 = pcem.bind(api.x86)     -- the CPU state shared with the C cores
+        local S = X86.cpu
+        local X = X86.x808x        -- internal state shared with 808x.c
+        local R = S.regs           -- AX CX DX BX SP BP SI DI
+        local PC = field(S, "cpu_state_t", "pc", "uint32_t")
+        local OLDPC = field(S, "cpu_state_t", "oldpc", "uint32_t")
+        local EA = field(S, "cpu_state_t", "eaaddr", "uint32_t")
+        local FL = field(S, "cpu_state_t", "flags", "uint16_t")
+        local SSEGS = field(S, "cpu_state_t", "ssegs", "int8_t")
+        local CYC = field(S, "cpu_state_t", "_cycles", "int")
+        local RMR = field(S, "cpu_state_t", "rm_data", "int8_t")   -- rm, mod, reg
+        local SCS = field(S, "cpu_state_t", "seg_cs", "x86seg")
+        local SDS = field(S, "cpu_state_t", "seg_ds", "x86seg")
+        local SES = field(S, "cpu_state_t", "seg_es", "x86seg")
+        local SSS = field(S, "cpu_state_t", "seg_ss", "x86seg")
+        local EASEG, RMDAT, OLDSS = X86.easeg, X86.rmdat, X86.oldss
+        local IS8086, HASFPU = X86.is8086, X86.hasfpu
+        local NMI, NMI_ENABLE, NMI_MASK = M.nmi, M.nmi_enable, M.nmi_mask
+        local INS, INSC = M.ins, M.insc
+        local PIC = M.pic
+        local TSC, XT_MULTI, TIMER_TARGET = M.tsc, M.xt_cpu_multi, M.timer_target
+        local RL, WL = M.readlookup2, M.writelookup2
 
-        local B = ffi.cast("cpu808x_bridge_t *", bridge)
-        local X = B.x              -- internal state shared with 808x.c
-        local R = B.regs           -- AX CX DX BX SP BP SI DI
-        local PC = B.pc
-        local OLDPC = B.oldpc
-        local EA = B.eaaddr
-        local FL = B.flags
-        local SSEGS = B.ssegs
-        local CYC = B.cyc
-        local RMR = B.rm_mod_reg   -- rm, mod, reg
-        local SCS, SDS, SES, SSS = B.seg_cs, B.seg_ds, B.seg_es, B.seg_ss
-        local EASEG, RMDAT, OLDSS = B.easeg, B.rmdat, B.oldss
-        local IS8086, HASFPU = B.is8086, B.hasfpu
-        local NMI, NMI_ENABLE, NMI_MASK = B.nmi, B.nmi_enable, B.nmi_mask
-        local INS, INSC = B.ins, B.insc
-        local PIC = B.pic
-        local TSC, XT_MULTI, TIMER_TARGET = B.tsc, B.xt_cpu_multi, B.timer_target
-        local RL, WL = B.readlookup2, B.writelookup2
-
-        local readmembl, writemembl = B.readmembl, B.writemembl
-        local readmemwl, writememwl = B.readmemwl, B.writememwl
-        local inb, outb = B.inb, B.outb
-        local loadseg, loadcs = B.loadseg, B.loadcs
-        local picinterrupt, timer_process, fpu_op = B.picinterrupt, B.timer_process, B.fpu_op
+        local readmembl, writemembl = M.readmembl, M.writemembl
+        local readmemwl, writememwl = M.readmemwl, M.writememwl
+        local inb, outb = M.inb, M.outb
+        local loadseg, loadcs = X86.loadseg, X86.loadcs
+        local picinterrupt, timer_process, fpu_op = M.picinterrupt, M.timer_process, X86.fpu_op_808x
 
         local u16p = ffi.typeof("uint16_t *")
         local int64 = ffi.typeof("int64_t")
@@ -1954,7 +1951,9 @@ end
 
 return {
         name = "808x",
-        kind = "cpu808x",
+        kind = "cpu",
+        api = 1,
         description = "Intel 8088/8086 CPU core (Lua port of PCem's 808x.c)",
+        implements = { "8088", "8086" },
         init = init,
 }

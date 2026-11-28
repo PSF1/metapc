@@ -24,16 +24,24 @@ add_test(NAME cpu808x-c-core
 if(PCEM_LUA)
         target_sources(test-808x PRIVATE
                 ${CMAKE_SOURCE_DIR}/src/lua/lua-state.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-cpu808x.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-machine.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-x86.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-cpu.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/cpu_tables.c
                 )
         target_compile_definitions(test-808x PRIVATE
                 TEST_WITH_LUA
                 TEST_LUA_PLUGIN="${CMAKE_SOURCE_DIR}/plugins/lua/808x.lua"
                 )
+        target_sources(test-808x PRIVATE cpu808x/test_plugins.c)
         target_link_libraries(test-808x PRIVATE PkgConfig::LUAJIT)
 
         add_test(NAME cpu808x-lua-core
                 COMMAND test-808x check ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x/golden-808x.txt --core lua)
         add_test(NAME cpu808x-lua-vs-c
                 COMMAND test-808x diff 0 100)
+        # The CPU plugin API: models added by plugins, refused plugins, failing cores.
+        add_test(NAME lua-cpu-plugin-api
+                COMMAND test-808x plugins ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x/plugins)
 endif()

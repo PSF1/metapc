@@ -1,0 +1,166 @@
+/*
+  Plugin API, x86 part: the state of the emulator's x86 CPU (cpu_state, the
+  structure every x86 core in MetaPC works on) and the internals of the
+  built-in C cores.
+
+  A CPU plugin needs this part only when it works on the same state as a
+  built-in C core, so that either one can take over from the other: that is
+  what lets a Lua core replace a C one without the rest of the emulator
+  noticing, and lets the C core finish a slice if the Lua core fails. A core
+  that keeps its own state (a new CPU, or one that is not x86) can ignore it.
+*/
+#include <stdint.h>
+
+#include <lua.h>
+#include <lauxlib.h>
+
+#include "ibm.h"
+#include "cpu.h"
+#include "x86.h"
+#include "cpu808x.h"
+#include "lua-bridge.h"
+#include "lua-x86.h"
+
+extern int tempc;
+extern uint32_t oldss, easeg, rmdat;
+extern int is8086;
+
+typedef struct pcem_x86_t {
+        cpu_state_t *cpu;
+        int *hasfpu;
+
+        /*The 8088/8086 C core (src/cpu/808x.c): its internal state, the
+          scratch values its helpers share with it, its segment loads and its
+          8087 entry point.*/
+        cpu808x_t *x808x;
+        uint32_t *easeg, *rmdat, *oldss;
+        int *tempc, *is8086;
+        int (*loadseg)(uint16_t seg, x86seg *s);
+        void (*loadcs)(uint16_t seg);
+        void (*fpu_op_808x)(uint8_t opcode);
+} pcem_x86_t;
+
+#if defined i386 || defined __i386 || defined __i386__ || defined _X86_
+#define CDEF_FP_CONTROL2 "        uint16_t old_fp_control2, new_fp_control2;\n"
+#else
+#define CDEF_FP_CONTROL2 ""
+#endif
+#if defined i386 || defined __i386 || defined __i386__ || defined _X86_ || defined __amd64__
+#define CDEF_TRUNC_FP_CONTROL "        uint32_t trunc_fp_control;\n"
+#else
+#define CDEF_TRUNC_FP_CONTROL ""
+#endif
+
+static const char x86_cdef[] =
+        "typedef union { uint32_t l; uint16_t w; struct { uint8_t l, h; } b; } x86reg;\n"
+        "typedef struct { uint32_t base; uint32_t limit, limit_raw; uint8_t access, access2; uint16_t seg;\n"
+        "                 uint32_t limit_low, limit_high; int checked; } x86seg;\n"
+        "typedef union { uint64_t q; int64_t sq; uint32_t l[2]; int32_t sl[2]; uint16_t w[4]; int16_t sw[4];\n"
+        "                uint8_t b[8]; int8_t sb[8]; float f[2]; } MMX_REG;\n"
+        "typedef struct cpu_state_t {\n"
+        "        x86reg regs[8];\n"
+        "        uint8_t tag[8];\n"
+        "        x86seg *ea_seg;\n"
+        "        uint32_t eaaddr;\n"
+        "        int flags_op;\n"
+        "        uint32_t flags_res;\n"
+        "        uint32_t flags_op1, flags_op2;\n"
+        "        uint32_t pc;\n"
+        "        uint32_t oldpc;\n"
+        "        uint32_t op32;\n"
+        "        int TOP;\n"
+        "        union { struct { int8_t rm, mod, reg; } rm_mod_reg; uint32_t rm_mod_reg_data; } rm_data;\n"
+        "        int8_t ssegs;\n"
+        "        int8_t ismmx;\n"
+        "        int8_t abrt;\n"
+        "        int8_t smi_pending;\n"
+        "        int _cycles;\n"
+        "        int cpu_recomp_ins;\n"
+        "        uint16_t npxs, npxc;\n"
+        "        double ST[8];\n"
+        "        uint16_t MM_w4[8];\n"
+        "        MMX_REG MM[8];\n"
+        "        uint32_t old_fp_control, new_fp_control;\n" CDEF_FP_CONTROL2 CDEF_TRUNC_FP_CONTROL
+        "        x86seg seg_cs, seg_ds, seg_es, seg_ss, seg_fs, seg_gs;\n"
+        "        union { uint32_t l; uint16_t w; } CR0;\n"
+        "        uint16_t flags, eflags;\n"
+        "        uint32_t smbase;\n"
+        "} cpu_state_t;\n"
+        "typedef struct { int nextcyc, memcycs, cycdiff, fetchcycles, fetchclocks, prefetchw;\n"
+        "                 uint16_t prefetchpc; uint8_t prefetchqueue[6];\n"
+        "                 int noint, takeint, inhlt, skipnextprint, firstrepcycle, current_diff;\n"
+        "                 uint32_t oldds; uint64_t tsc_frac; } cpu808x_t;\n"
+        "typedef struct pcem_x86_t {\n"
+        "        cpu_state_t *cpu;\n"
+        "        int *hasfpu;\n"
+        "        cpu808x_t *x808x;\n"
+        "        uint32_t *easeg, *rmdat, *oldss;\n"
+        "        int *tempc, *is8086;\n"
+        "        int (*loadseg)(uint16_t seg, x86seg *s);\n"
+        "        void (*loadcs)(uint16_t seg);\n"
+        "        void (*fpu_op_808x)(uint8_t opcode);\n"
+        "} pcem_x86_t;\n";
+
+static pcem_x86_t x86;
+
+static void x86_init(void) {
+        x86.cpu = &cpu_state;
+        x86.hasfpu = &hasfpu;
+        x86.x808x = &x808x;
+        x86.easeg = &easeg;
+        x86.rmdat = &rmdat;
+        x86.oldss = &oldss;
+        x86.tempc = &tempc;
+        x86.is8086 = &is8086;
+        x86.loadseg = loadseg;
+        x86.loadcs = loadcs;
+        x86.fpu_op_808x = cpu808x_fpu_op;
+}
+
+static void push_layout(lua_State *L) {
+        lua_newtable(L);
+        LUA_LAYOUT_SIZE(L, x86reg);
+        LUA_LAYOUT_SIZE(L, x86seg);
+        LUA_LAYOUT_FIELD(L, x86seg, base);
+        LUA_LAYOUT_FIELD(L, x86seg, seg);
+        LUA_LAYOUT_FIELD(L, x86seg, checked);
+        LUA_LAYOUT_SIZE(L, MMX_REG);
+        LUA_LAYOUT_SIZE(L, cpu_state_t);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, ea_seg);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, eaaddr);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, flags_op);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, pc);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, op32);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, TOP);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, rm_data);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, ssegs);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, smi_pending);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, _cycles);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, npxs);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, ST);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, MM_w4);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, MM);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, old_fp_control);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, seg_cs);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, seg_gs);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, CR0);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, flags);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, eflags);
+        LUA_LAYOUT_FIELD(L, cpu_state_t, smbase);
+        LUA_LAYOUT_SIZE(L, cpu808x_t);
+        LUA_LAYOUT_FIELD(L, cpu808x_t, nextcyc);
+        LUA_LAYOUT_FIELD(L, cpu808x_t, prefetchpc);
+        LUA_LAYOUT_FIELD(L, cpu808x_t, prefetchqueue);
+        LUA_LAYOUT_FIELD(L, cpu808x_t, noint);
+        LUA_LAYOUT_FIELD(L, cpu808x_t, current_diff);
+        LUA_LAYOUT_FIELD(L, cpu808x_t, oldds);
+        LUA_LAYOUT_FIELD(L, cpu808x_t, tsc_frac);
+        LUA_LAYOUT_SIZE(L, pcem_x86_t);
+        LUA_LAYOUT_FIELD(L, pcem_x86_t, x808x);
+        LUA_LAYOUT_FIELD(L, pcem_x86_t, fpu_op_808x);
+}
+
+void lua_x86_push(lua_State *L) {
+        x86_init();
+        lua_bridge_push_part(L, "pcem_x86_t *", &x86, x86_cdef, push_layout);
+}

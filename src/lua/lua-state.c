@@ -10,6 +10,7 @@
 #include <lualib.h>
 
 #include "lua-engine.h"
+#include "lua-bridge.h"
 
 #include <pcem/logging.h>
 
@@ -20,6 +21,36 @@
 static int lua_pcem_log(lua_State *L) {
         pclog("%s\n", luaL_checkstring(L, 1));
         return 0;
+}
+
+/*pcem.bind(part): declare a part's C types, check that the FFI lays them out
+  as the C compiler did, and return the part's structure as a cdata pointer.*/
+static const char bind_lua[] =
+        "local ffi = require('ffi')\n"
+        "function pcem.bind(part)\n"
+        "        ffi.cdef(part.cdef)\n"
+        "        for name, value in pairs(part.layout) do\n"
+        "                local t, field = name:match('^([^.]+)%.(.+)$')\n"
+        "                local got\n"
+        "                if t then got = ffi.offsetof(t, field) else got = ffi.sizeof(name) end\n"
+        "                if got ~= value then\n"
+        "                        error(string.format('%s is %s in C but %s in the declarations given to Lua (%s)',\n"
+        "                                name, tostring(value), tostring(got), part.type), 2)\n"
+        "                end\n"
+        "        end\n"
+        "        return ffi.cast(part.type, part.ptr)\n"
+        "end\n";
+
+void lua_bridge_push_part(lua_State *L, const char *type, void *ptr, const char *cdef, void (*push_layout)(lua_State *L)) {
+        lua_newtable(L);
+        lua_pushstring(L, type);
+        lua_setfield(L, -2, "type");
+        lua_pushlightuserdata(L, ptr);
+        lua_setfield(L, -2, "ptr");
+        lua_pushstring(L, cdef);
+        lua_setfield(L, -2, "cdef");
+        push_layout(L);
+        lua_setfield(L, -2, "layout");
 }
 
 /*A new state with the standard libraries and the small "pcem" table every
@@ -36,6 +67,11 @@ static lua_State *new_state(void) {
         lua_pushstring(L, PCEM_VERSION_STRING);
         lua_setfield(L, -2, "version");
         lua_setglobal(L, "pcem");
+        if (luaL_dostring(L, bind_lua)) {
+                pclog("Lua: cannot set up pcem.bind: %s\n", lua_tostring(L, -1));
+                lua_close(L);
+                return NULL;
+        }
         return L;
 }
 

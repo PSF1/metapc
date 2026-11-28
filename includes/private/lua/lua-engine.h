@@ -8,16 +8,17 @@
 
         return {
                 name = "808x",          -- shown in the log
-                kind = "cpu808x",       -- which part of the emulator it provides
+                kind = "cpu",           -- which part of the emulator it provides
+                api = 1,                -- version of the plugin API it needs
                 description = "...",
-                init = function(bridge, cdef, layout) ... end,
+                init = function(api) ... end,
         }
 
-  Each plugin gets a Lua state of its own. The engine calls init() with a
-  pointer to a bridge structure (the C state and functions the component may
-  use, to be cast with the LuaJIT FFI), the C declarations of that structure
-  (a string for ffi.cdef) and a table of sizes and offsets the plugin checks
-  its view of the structures against. What init() returns depends on the kind.
+  Each plugin gets a Lua state of its own. The engine calls init() with the
+  plugin API: a table with the parts of the emulator the component may use
+  (see lua-bridge.h; pcem.bind(part) gives a part's C structure as a LuaJIT
+  FFI pointer). What else the table has, and what init() returns, depends on
+  the kind (for "cpu", see lua-cpu.c).
 
   Plugins are plain files, never built into the executable, so they can be
   read and used as a starting point for new ones. They are looked for in:
@@ -27,8 +28,9 @@
        executable on Windows, share/pcem/plugins/lua on Linux, the app
        bundle's Resources on macOS).
 
-  For each kind only the first plugin found is used, so a user plugin
-  replaces the one that ships with MetaPC.*/
+  A plugin replaces any plugin with the same file name in a folder later in
+  the list, so a user's copy of a plugin replaces the one that ships with
+  MetaPC.*/
 
 /*Load the Lua plugins from the folders above.*/
 void lua_engine_load_plugins(void);

@@ -1,6 +1,7 @@
 set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/cpu.h
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/cpu808x.h
+        ${CMAKE_SOURCE_DIR}/includes/private/cpu/cpu_plugins.h
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/386_common.h
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/386_ops.h
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/8087.h
@@ -60,6 +61,7 @@ set(PCEM_SRC ${PCEM_SRC}
         cpu/808x.c
         cpu/cpu.c
         cpu/cpu_tables.c
+        cpu/cpu_plugins.c
         cpu/x86seg.c
         cpu/x87.c
         cpu/x87_timings.c

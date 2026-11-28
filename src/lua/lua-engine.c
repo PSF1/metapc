@@ -25,7 +25,7 @@
 #include "paths.h"
 #include "plugin.h"
 #include "lua-engine.h"
-#include "lua-cpu808x.h"
+#include "lua-cpu.h"
 
 #include <pcem/logging.h>
 
@@ -34,11 +34,12 @@ extern char plugin_path[512];
 typedef struct lua_component_kind_t {
         const char *kind;
         int (*attach)(lua_State *L, const char *name);
+        int multiple; /*several plugins of this kind can be loaded*/
         int loaded;
 } lua_component_kind_t;
 
 static lua_component_kind_t kinds[] = {
-        {"cpu808x", cpu808x_lua_attach, 0},
+        {"cpu", lua_cpu_attach, 1, 0},
 };
 
 static lua_component_kind_t *find_kind(const char *kind) {
@@ -66,7 +67,7 @@ static void load_plugin(const char *path) {
                 lua_close(L);
                 return;
         }
-        if (k->loaded) {
+        if (k->loaded && !k->multiple) {
                 pclog("Lua plugin %s: a %s component is already loaded, ignoring this one\n", path, k->kind);
                 lua_close(L);
                 return;
@@ -115,6 +116,26 @@ static int already_scanned(const char *dir) {
         return 0;
 }
 
+/*File names of the plugins already found: a plugin with the same file name
+  in a later folder is the one it replaces, so it is skipped.*/
+static char *seen[256];
+static int seen_count;
+
+static int already_seen(const char *name) {
+        int c;
+
+        for (c = 0; c < seen_count; c++)
+#if defined(_WIN32)
+                if (!_stricmp(seen[c], name))
+#else
+                if (!strcmp(seen[c], name))
+#endif
+                        return 1;
+        if (seen_count < 256)
+                seen[seen_count++] = strdup(name);
+        return 0;
+}
+
 /*Load every .lua file in dir, in name order so the result does not depend on
   the file system.*/
 static void load_dir_files(const char *dir) {
@@ -151,7 +172,10 @@ static void load_dir_files(const char *dir) {
         qsort(names, count, sizeof(names[0]), name_compare);
         for (c = 0; c < count; c++) {
                 snprintf(full, sizeof(full), "%s%s%s", dir, sep ? "/" : "", names[c]);
-                load_plugin(full);
+                if (already_seen(names[c]))
+                        pclog("Lua plugin %s: replaced by the %s found earlier\n", full, names[c]);
+                else
+                        load_plugin(full);
                 free(names[c]);
         }
 }
@@ -184,6 +208,5 @@ void lua_engine_load_plugins(void) {
         snprintf(dir, sizeof(dir), "%s/lua", PLUGIN_DIR); /*the install prefix the build was made for*/
         load_dir(dir);
 #endif
-        if (!cpu808x_lua_ready())
-                pclog("No Lua 808x core loaded, the 8088/8086 runs on the built-in C core\n");
+        lua_cpu_report();
 }

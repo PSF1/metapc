@@ -130,7 +130,10 @@ port of PCem's C core and runs every XT-class machine (IBM PC/XT, Turbo XT clone
   million random instructions and compare every register, flag, memory and port access and cycle.
   It runs XT machines at full speed with plenty to spare.
 - The C core is still built in. It takes over if no plugin is found or a plugin fails, and
-  `cpu808x_lua = 0` in `pcem.cfg` selects it.
+  `lua_cpu = 0` in `pcem.cfg` selects it.
+- Any CPU can be a plugin: a CPU plugin says which built-in CPU types it runs, and can add new CPU
+  models to the lists machines offer, all from its `.lua` file, without changing or rebuilding
+  MetaPC.
 
 See [docs/lua-plugins.md](docs/lua-plugins.md) for how a component plugin is made.
 

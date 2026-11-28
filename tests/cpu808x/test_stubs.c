@@ -21,6 +21,7 @@
 #include "timer.h"
 #include "codegen.h"
 #include "paths.h"
+#include "model.h"
 
 #include "test_808x.h"
 
@@ -53,6 +54,11 @@ int nmi_mask;
 int insc;
 x86seg gdt, ldt, idt, tr;
 PIC pic, pic2;
+int pic_intpending;
+/* The CPU the "machine" runs: the Lua core is picked by its type. */
+static CPU test_cpu = {"8088/4.77", CPU_8088, NULL, 0, 4772728, 1};
+CPU *cpu_s = &test_cpu;
+MODEL *models[ROM_MAX];
 uintptr_t *readlookup2;
 uintptr_t *writelookup2;
 
@@ -125,6 +131,24 @@ uint8_t inb(uint16_t port) {
         return v;
 }
 void outb(uint16_t port, uint8_t val) { test_hash_event('o', port, val); }
+
+/* The 808x core never makes 32-bit or word port accesses through these, but
+   the plugin API offers them, so they must exist. */
+uint32_t readmemll(uint32_t addr) { return readmemwl(addr) | ((uint32_t)readmemwl(addr + 2) << 16); }
+void writememll(uint32_t addr, uint32_t val) {
+        writememwl(addr, val & 0xffff);
+        writememwl(addr + 2, val >> 16);
+}
+uint16_t inw(uint16_t port) { return inb(port) | (inb(port + 1) << 8); }
+void outw(uint16_t port, uint16_t val) {
+        outb(port, val & 0xff);
+        outb(port + 1, val >> 8);
+}
+uint32_t inl(uint16_t port) { return inw(port) | ((uint32_t)inw(port + 2) << 16); }
+void outl(uint16_t port, uint32_t val) {
+        outw(port, val & 0xffff);
+        outw(port + 2, val >> 16);
+}
 
 int loadseg(uint16_t seg, x86seg *s) {
         s->seg = seg;
