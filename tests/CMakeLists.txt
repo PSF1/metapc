@@ -45,3 +45,52 @@ if(PCEM_LUA)
         add_test(NAME lua-cpu-plugin-api
                 COMMAND test-808x plugins ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x/plugins)
 endif()
+
+# The 386-and-later core (interpreter and dynarec), with the CPU models
+# set up as in the emulator.
+file(GLOB TEST386_CODEGEN ${CMAKE_SOURCE_DIR}/src/codegen/*.c)
+list(REMOVE_ITEM TEST386_CODEGEN ${CMAKE_SOURCE_DIR}/src/codegen/codegen_x86-64.c) # old, not built
+if(${PCEM_CPU_TYPE} STREQUAL "x86_64")
+        file(GLOB TEST386_BACKEND ${CMAKE_SOURCE_DIR}/src/codegen/x86-64/*.c)
+elseif(${PCEM_CPU_TYPE} STREQUAL "i386")
+        file(GLOB TEST386_BACKEND ${CMAKE_SOURCE_DIR}/src/codegen/x86/*.c)
+elseif(${PCEM_CPU_TYPE} STREQUAL "arm64")
+        file(GLOB TEST386_BACKEND ${CMAKE_SOURCE_DIR}/src/codegen/arm64/*.c)
+elseif(${PCEM_CPU_TYPE} STREQUAL "arm")
+        file(GLOB TEST386_BACKEND ${CMAKE_SOURCE_DIR}/src/codegen/arm32/*.c)
+endif()
+add_executable(test-386
+        ${CMAKE_SOURCE_DIR}/src/cpu/808x.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/386.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/386_common.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/386_dynarec.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/386_dynarec_ops.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/cpu.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/cpu_tables.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/x86seg.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/x87.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/x87_timings.c
+        ${CMAKE_SOURCE_DIR}/src/memory/mem.c
+        ${TEST386_CODEGEN}
+        ${TEST386_BACKEND}
+        cpu386/test_stubs.c
+        cpu386/test_386.c
+        )
+target_include_directories(test-386 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu386)
+if(NOT APPLE)
+        target_link_libraries(test-386 PRIVATE m)
+endif()
+if(PCEM_LUA)
+        target_sources(test-386 PRIVATE
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-state.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-machine.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-x86.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-cpu.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c
+                )
+        target_compile_definitions(test-386 PRIVATE TEST_WITH_LUA)
+        target_link_libraries(test-386 PRIVATE PkgConfig::LUAJIT)
+endif()
+# The programs boot and run on both C cores.
+add_test(NAME cpu386-c-dynarec COMMAND test-386 hash int --core dynarec --slices 2)
+add_test(NAME cpu386-c-interpreter COMMAND test-386 hash int --core interp --slices 2)

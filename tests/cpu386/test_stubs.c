@@ -1,0 +1,94 @@
+/*
+  Minimal stand-ins for the parts of MetaPC that the 386-and-later CPU core
+  (interpreter and dynarec) talks to, so it runs on its own inside the test
+  program. Memory is MetaPC's own (src/memory/mem.c), so the dynarec sees
+  the same page and dirty-mask bookkeeping as in the emulator.
+
+  Port reads return a deterministic value and every port access is fed to
+  the trace hash (see test_386.c). There are no devices, so no interrupts
+  unless a test raises them.
+*/
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "ibm.h"
+#include "io.h"
+#include "pci.h"
+#include "pic.h"
+#include "timer.h"
+#include "model.h"
+
+#include "test_386.h"
+
+int AT = 1;
+int insc;
+int nmi_mask;
+int pci_burst_time, pci_nonburst_time;
+char logs_path[512] = ".";
+int model;
+int romset = -1;
+int model_get_config_int(char *s) { return 0; }
+MODEL *models[ROM_MAX];
+PIC pic, pic2;
+int pic_intpending;
+uint32_t timer_target;
+
+static uint32_t io_count;
+
+uint8_t inb(uint16_t port) {
+        uint8_t v = (uint8_t)((port * 0x9e3779b1u + io_count++ * 0x85ebca6bu) >> 13);
+        test_hash_event('i', port, v);
+        return v;
+}
+uint16_t inw(uint16_t port) { return inb(port) | (inb(port + 1) << 8); }
+uint32_t inl(uint16_t port) { return inw(port) | ((uint32_t)inw(port + 2) << 16); }
+void outb(uint16_t port, uint8_t val) { test_hash_event('o', port, val); }
+void outw(uint16_t port, uint16_t val) {
+        outb(port, val & 0xff);
+        outb(port + 1, val >> 8);
+}
+void outl(uint16_t port, uint32_t val) {
+        outw(port, val & 0xffff);
+        outw(port + 2, val >> 16);
+}
+
+void io_sethandler(uint16_t base, int size, uint8_t (*inb)(uint16_t addr, void *priv), uint16_t (*inw)(uint16_t addr, void *priv),
+                   uint32_t (*inl)(uint16_t addr, void *priv), void (*outb)(uint16_t addr, uint8_t val, void *priv),
+                   void (*outw)(uint16_t addr, uint16_t val, void *priv), void (*outl)(uint16_t addr, uint32_t val, void *priv),
+                   void *priv) {}
+void io_removehandler(uint16_t base, int size, uint8_t (*inb)(uint16_t addr, void *priv),
+                      uint16_t (*inw)(uint16_t addr, void *priv), uint32_t (*inl)(uint16_t addr, void *priv),
+                      void (*outb)(uint16_t addr, uint8_t val, void *priv), void (*outw)(uint16_t addr, uint16_t val, void *priv),
+                      void (*outl)(uint16_t addr, uint32_t val, void *priv), void *priv) {}
+
+uint8_t picinterrupt() { return 0xff; }
+void picint(uint16_t num) {}
+
+/* Timers run when tsc passes timer_target; the tests have none. */
+void timer_process() { timer_target = (uint32_t)tsc + 0x40000000; }
+
+void pclog(const char *format, ...) {
+        if (test_verbose) {
+                va_list ap;
+                va_start(ap, format);
+                vprintf(format, ap);
+                va_end(ap);
+        }
+}
+void pclog_end() {}
+
+void error(const char *format, ...) {
+        va_list ap;
+        va_start(ap, format);
+        vfprintf(stderr, format, ap);
+        va_end(ap);
+}
+
+void fatal(const char *format, ...) {
+        va_list ap;
+        va_start(ap, format);
+        vfprintf(stderr, format, ap);
+        va_end(ap);
+        exit(2);
+}

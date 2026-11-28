@@ -215,3 +215,14 @@ void fatal(const char *format, ...) {
         va_end(ap);
         exit(2);
 }
+
+/* ---- The 386-and-later core's state, which the plugin API also offers ---- */
+
+#include "x86_ops.h"
+OpFn *x86_opcodes, *x86_opcodes_0f;
+int cpu_end_block_after_ins;
+int trap;
+uint32_t abrt_error;
+void x86_doabrt(int x86_abrt) {}
+void pmodeint(int num, int soft) {}
+uint32_t mmutranslatereal(uint32_t addr, int rw) { return addr; }

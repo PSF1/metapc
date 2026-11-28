@@ -18,12 +18,14 @@
 #include "cpu.h"
 #include "x86.h"
 #include "cpu808x.h"
+#include "x86_ops.h"
 #include "lua-bridge.h"
 #include "lua-x86.h"
 
 extern int tempc;
 extern uint32_t oldss, easeg, rmdat;
 extern int is8086;
+extern int cpu_block_end;
 
 typedef struct pcem_x86_t {
         cpu_state_t *cpu;
@@ -38,6 +40,24 @@ typedef struct pcem_x86_t {
         int (*loadseg)(uint16_t seg, x86seg *s);
         void (*loadcs)(uint16_t seg);
         void (*fpu_op_808x)(uint8_t opcode);
+
+        /*The 386-and-later C core: its instruction functions (indexed by
+          opcode | op32, as the core does; they change with the CPU model),
+          the mode state the instructions depend on, and exception and
+          interrupt delivery.*/
+        OpFn **opcodes, **opcodes_0f;
+        uint32_t *use32;
+        int *stack32;
+        uint16_t *cpu_cur_status;
+        uint32_t *cr2, *cr3, *cr4;
+        x86seg *gdt, *ldt, *idt, *tr;
+        int *cpu_block_end, *x86_was_reset, *cpu_end_block_after_ins;
+        int *trap;
+        uint32_t *abrt_error;
+        void (*x86_int)(int num);
+        void (*x86_doabrt)(int abrt);
+        void (*pmodeint)(int num, int soft);
+        uint32_t (*mmutranslate)(uint32_t addr, int rw);
 } pcem_x86_t;
 
 #if defined i386 || defined __i386 || defined __i386__ || defined _X86_
@@ -90,6 +110,7 @@ static const char x86_cdef[] =
         "                 uint16_t prefetchpc; uint8_t prefetchqueue[6];\n"
         "                 int noint, takeint, inhlt, skipnextprint, firstrepcycle, current_diff;\n"
         "                 uint32_t oldds; uint64_t tsc_frac; } cpu808x_t;\n"
+        "typedef int (*OpFn)(uint32_t fetchdat);\n"
         "typedef struct pcem_x86_t {\n"
         "        cpu_state_t *cpu;\n"
         "        int *hasfpu;\n"
@@ -99,6 +120,19 @@ static const char x86_cdef[] =
         "        int (*loadseg)(uint16_t seg, x86seg *s);\n"
         "        void (*loadcs)(uint16_t seg);\n"
         "        void (*fpu_op_808x)(uint8_t opcode);\n"
+        "        OpFn **opcodes, **opcodes_0f;\n"
+        "        uint32_t *use32;\n"
+        "        int *stack32;\n"
+        "        uint16_t *cpu_cur_status;\n"
+        "        uint32_t *cr2, *cr3, *cr4;\n"
+        "        x86seg *gdt, *ldt, *idt, *tr;\n"
+        "        int *cpu_block_end, *x86_was_reset, *cpu_end_block_after_ins;\n"
+        "        int *trap;\n"
+        "        uint32_t *abrt_error;\n"
+        "        void (*x86_int)(int num);\n"
+        "        void (*x86_doabrt)(int abrt);\n"
+        "        void (*pmodeint)(int num, int soft);\n"
+        "        uint32_t (*mmutranslate)(uint32_t addr, int rw);\n"
         "} pcem_x86_t;\n";
 
 static pcem_x86_t x86;
@@ -115,6 +149,27 @@ static void x86_init(void) {
         x86.loadseg = loadseg;
         x86.loadcs = loadcs;
         x86.fpu_op_808x = cpu808x_fpu_op;
+        x86.opcodes = &x86_opcodes;
+        x86.opcodes_0f = &x86_opcodes_0f;
+        x86.use32 = &use32;
+        x86.stack32 = &stack32;
+        x86.cpu_cur_status = &cpu_cur_status;
+        x86.cr2 = &cr2;
+        x86.cr3 = &cr3;
+        x86.cr4 = &cr4;
+        x86.gdt = &gdt;
+        x86.ldt = &ldt;
+        x86.idt = &idt;
+        x86.tr = &tr;
+        x86.cpu_block_end = &cpu_block_end;
+        x86.x86_was_reset = &x86_was_reset;
+        x86.cpu_end_block_after_ins = &cpu_end_block_after_ins;
+        x86.trap = &trap;
+        x86.abrt_error = &abrt_error;
+        x86.x86_int = x86_int;
+        x86.x86_doabrt = x86_doabrt;
+        x86.pmodeint = pmodeint;
+        x86.mmutranslate = mmutranslatereal;
 }
 
 static void push_layout(lua_State *L) {
@@ -158,6 +213,11 @@ static void push_layout(lua_State *L) {
         LUA_LAYOUT_SIZE(L, pcem_x86_t);
         LUA_LAYOUT_FIELD(L, pcem_x86_t, x808x);
         LUA_LAYOUT_FIELD(L, pcem_x86_t, fpu_op_808x);
+        LUA_LAYOUT_FIELD(L, pcem_x86_t, opcodes);
+        LUA_LAYOUT_FIELD(L, pcem_x86_t, cr2);
+        LUA_LAYOUT_FIELD(L, pcem_x86_t, gdt);
+        LUA_LAYOUT_FIELD(L, pcem_x86_t, trap);
+        LUA_LAYOUT_FIELD(L, pcem_x86_t, mmutranslate);
 }
 
 void lua_x86_push(lua_State *L) {
