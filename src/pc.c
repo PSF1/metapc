@@ -10,6 +10,10 @@
 #endif
 #include "ibm.h"
 #include "device.h"
+#ifdef PCEM_LUA
+#include "lua-engine.h"
+#include "lua-cpu808x.h"
+#endif
 
 #include "ali1429.h"
 #include "cdrom-ioctl.h"
@@ -266,6 +270,9 @@ void initpc(int argc, char *argv[]) {
               gfxcard, mem_size, hdd_controller_name);
 
         load_plugins();
+#ifdef PCEM_LUA
+        lua_engine_load_plugins();
+#endif
 
         //        if (config_file)
         //                saveconfig();
@@ -512,6 +519,10 @@ void runpc() {
                         exec386(cycles_to_run);
         } else if (AT)
                 exec386(cycles_to_run);
+#ifdef PCEM_LUA
+        else if (cpu808x_lua_ready())
+                cpu808x_lua_exec(cycles_to_run);
+#endif
         else
                 execx86(cycles_to_run);
 
@@ -645,6 +656,9 @@ void loadconfig(char *fn) {
                 config_load(CFG_MACHINE, fn);
 
         vid_resize = config_get_int(CFG_GLOBAL, NULL, "vid_resize", 0);
+#ifdef PCEM_LUA
+        cpu808x_use_lua = config_get_int(CFG_GLOBAL, NULL, "cpu808x_lua", 1);
+#endif
         video_force_aspect_ration = config_get_int(CFG_GLOBAL, NULL, "vid_force_aspect_ratio", 0);
         vid_disc_indicator = config_get_int(CFG_GLOBAL, NULL, "vid_disc_indicator", 1);
         vid_api = config_get_int(CFG_GLOBAL, NULL, "vid_api", 0);
@@ -897,6 +911,9 @@ void saveconfig(char *fn) {
         append_filename(global_config_file, pcem_path, "pcem.cfg", 511);
 
         config_set_int(CFG_GLOBAL, NULL, "vid_resize", vid_resize);
+#ifdef PCEM_LUA
+        config_set_int(CFG_GLOBAL, NULL, "cpu808x_lua", cpu808x_use_lua);
+#endif
         config_set_int(CFG_GLOBAL, NULL, "vid_force_aspect_ratio", video_force_aspect_ration);
         config_set_int(CFG_GLOBAL, NULL, "vid_disc_indicator", vid_disc_indicator);
         config_set_int(CFG_GLOBAL, NULL, "vid_api", vid_api);

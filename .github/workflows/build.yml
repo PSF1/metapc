@@ -65,7 +65,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential git curl ca-certificates pkg-config ninja-build file \
-            libgtk-3-dev libsdl2-dev libopenal-dev libpcap-dev libslirp-dev libcurl4-openssl-dev \
+            libgtk-3-dev libsdl2-dev libopenal-dev libpcap-dev libslirp-dev libcurl4-openssl-dev libluajit-5.1-dev \
             libasound2-dev libgl1-mesa-dev libglu1-mesa-dev \
             desktop-file-utils squashfs-tools
           curl -fsSL -o /tmp/cmake.tar.gz \
@@ -120,6 +120,9 @@ jobs:
 
       - name: Build
         run: ninja -C build -k 0
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
 
       - name: Package
         run: |
@@ -186,6 +189,7 @@ jobs:
             libslirp:p
             libpcap:p
             ninja:p
+            luajit:p
           install: >-
             zip
 
@@ -198,6 +202,9 @@ jobs:
 
       - name: Build
         run: ninja -C build -k 0
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
 
       - name: Package
         run: |
@@ -227,7 +234,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install packages
-        run: brew install cmake libslirp ninja pkgconf sdl2-compat wxwidgets
+        run: brew install cmake libslirp luajit ninja pkgconf sdl2-compat wxwidgets
 
       - name: Configure
         run: |
@@ -237,6 +244,9 @@ jobs:
 
       - name: Build
         run: ninja -C build -k 0
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
 
       - name: Package
         run: |

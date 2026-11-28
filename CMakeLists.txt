@@ -73,6 +73,9 @@ if(${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
         include_directories(${ALSA_INCLUDE_DIRS})
 endif()
 
+option(PCEM_LUA "Build MetaPC with Lua component plugins (needs LuaJIT)" ON)
+message("Lua Component Plugins: ${PCEM_LUA}")
+
 option(PCEM_BUILD_TESTS "Build the MetaPC unit tests (run them with ctest)" ON)
 message("Unit Tests: ${PCEM_BUILD_TESTS}")
 
@@ -188,6 +191,11 @@ if(USE_NETWORKING AND USE_PCAP_NETWORKING)
 endif()
 
 find_package(OpenGL REQUIRED)
+
+if(PCEM_LUA)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(LUAJIT REQUIRED IMPORTED_TARGET luajit)
+endif()
 
 add_subdirectory(src)
 

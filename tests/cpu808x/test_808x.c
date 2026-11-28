@@ -19,10 +19,12 @@
     test-808x diff FIRST COUNT            run each case on the C core and the
                                           Lua core and report where they part
     test-808x trace INDEX [--core NAME]   print the state after every step
+    test-808x bench INDEX [--core NAME]   measure the speed of a core
 */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "ibm.h"
 #include "cpu.h"
@@ -35,6 +37,9 @@
 
 #include "test_808x.h"
 #include "cpu808x.h"
+#ifdef TEST_WITH_LUA
+#include "lua-cpu808x.h"
+#endif
 
 #define STEPS 2500
 
@@ -316,7 +321,15 @@ typedef void (*exec_fn_t)(int cycs);
 static void exec_c(int cycs) { execx86(cycs); }
 
 #ifdef TEST_WITH_LUA
-static void exec_lua(int cycs) { cpu808x_lua_exec(cycs); }
+static void exec_lua(int cycs) {
+        cpu808x_lua_exec(cycs);
+        /* On an error the bridge quietly hands over to the C core, which would
+           make the Lua core look right. */
+        if (!cpu808x_lua_ready()) {
+                fprintf(stderr, "the Lua core raised an error and was dropped\n");
+                exit(1);
+        }
+}
 #endif
 
 static exec_fn_t core_by_name(const char *name) {
@@ -380,9 +393,17 @@ int main(int argc, char **argv) {
         makemod1table();
 
 #ifdef TEST_WITH_LUA
-        if (cpu808x_lua_init(TEST_LUA_PLUGIN)) {
-                fprintf(stderr, "cannot load the Lua 808x core from %s\n", TEST_LUA_PLUGIN);
-                return 2;
+        {
+                /* TEST_808X_PLUGIN points the tests at another copy of the plugin. */
+                const char *plugin = getenv("TEST_808X_PLUGIN");
+                if (!plugin || !*plugin)
+                        plugin = TEST_LUA_PLUGIN;
+                test_env.verbose = 1; /* show why loading fails, if it does */
+                if (cpu808x_lua_load_file(plugin)) {
+                        fprintf(stderr, "cannot load the Lua 808x core from %s\n", plugin);
+                        return 2;
+                }
+                test_env.verbose = 0;
         }
 #endif
 
@@ -413,6 +434,28 @@ int main(int argc, char **argv) {
                 fclose(f);
                 printf("%d of %d cases match\n", total - failed, total);
                 return (failed || !total) ? 1 : 0;
+        }
+        if (!strcmp(argv[1], "bench")) {
+                /* Emulated cycles per second of host time, in slices the size
+                   the emulator uses (1/100 s of a 4.77 MHz 8088). */
+                exec_fn_t exec = core_by_name(core_arg(argc, argv, 3));
+                int index = atoi(argv[2]), slice;
+                long long emulated = 0;
+                clock_t start;
+                double secs;
+
+                setup_case(index);
+                cpu808x_reset_internal();
+                hash = 0xcbf29ce484222325ull;
+                start = clock();
+                for (slice = 0; slice < 2000; slice++) {
+                        exec(47727);
+                        emulated += 47727;
+                }
+                secs = (double)(clock() - start) / CLOCKS_PER_SEC;
+                printf("%.1f emulated MHz (%.1fx a 4.77 MHz 8088), %d instructions\n", emulated / secs / 1e6,
+                       emulated / secs / 4772728.0, ins);
+                return 0;
         }
         if (!strcmp(argv[1], "trace")) {
                 exec_fn_t exec = core_by_name(core_arg(argc, argv, 3));

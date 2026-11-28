@@ -18,3 +18,22 @@ endif()
 
 add_test(NAME cpu808x-c-core
         COMMAND test-808x check ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x/golden-808x.txt --core c)
+
+# The Lua core (plugins/lua/808x.lua) against the same hashes, and step by
+# step against the C core, which points at the first step where they differ.
+if(PCEM_LUA)
+        target_sources(test-808x PRIVATE
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-state.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-cpu808x.c
+                )
+        target_compile_definitions(test-808x PRIVATE
+                TEST_WITH_LUA
+                TEST_LUA_PLUGIN="${CMAKE_SOURCE_DIR}/plugins/lua/808x.lua"
+                )
+        target_link_libraries(test-808x PRIVATE PkgConfig::LUAJIT)
+
+        add_test(NAME cpu808x-lua-core
+                COMMAND test-808x check ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x/golden-808x.txt --core lua)
+        add_test(NAME cpu808x-lua-vs-c
+                COMMAND test-808x diff 0 100)
+endif()

@@ -1,6 +1,10 @@
 install(TARGETS pcem RUNTIME DESTINATION ${PCEM_BIN_DIR} BUNDLE DESTINATION ${PCEM_BIN_DIR})
 
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/nvr/ DESTINATION ${PCEM_SHARE_DIR}/nvr/default)
+if(PCEM_LUA)
+        # Lua component plugins ship as plain files, so they can be read and copied.
+        install(DIRECTORY ${CMAKE_SOURCE_DIR}/plugins/lua/ DESTINATION ${PCEM_PLUGIN_DIR}/lua FILES_MATCHING PATTERN "*.lua")
+endif()
 install(FILES ${CMAKE_SOURCE_DIR}/docs/roms.txt DESTINATION ${PCEM_SHARE_DIR}/roms/430vx)
 install(FILES ${CMAKE_SOURCE_DIR}/docs/roms.txt DESTINATION ${PCEM_SHARE_DIR}/roms/acer386)
 install(FILES ${CMAKE_SOURCE_DIR}/docs/roms.txt DESTINATION ${PCEM_SHARE_DIR}/roms/ami286)
