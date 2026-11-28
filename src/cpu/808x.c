@@ -3279,6 +3279,20 @@ void execx86(int cycs) {
 
                 case 0xD4: /*AAM*/
                         tempws = FETCH();
+                        if (!tempws) {
+                                /*AAM 0 raises a divide error, the same way DIV by zero does*/
+                                writememw(ss, (SP - 2) & 0xFFFF, cpu_state.flags | 0xF000);
+                                writememw(ss, (SP - 4) & 0xFFFF, CS);
+                                writememw(ss, (SP - 6) & 0xFFFF, cpu_state.pc);
+                                SP -= 6;
+                                cpu_state.flags &= ~I_FLAG;
+                                cpu_state.flags &= ~T_FLAG;
+                                cpu_state.pc = readmemw(0, 0);
+                                loadcs(readmemw(0, 2));
+                                FETCHCLEAR();
+                                cycles -= 83;
+                                break;
+                        }
                         AH = AL / tempws;
                         AL %= tempws;
                         setznp16(AX);
@@ -3744,10 +3758,11 @@ void execx86(int cycs) {
                                 tempws = (int)((DX << 16) | AX);
                                 //                                printf("IDIV %i %i ",tempws,tempw);
                                 if (tempw) {
-                                        tempw2 = tempws % (int)((int16_t)tempw);
+                                        /*64-bit so that 0x80000000 / -1 does not trap on the host*/
+                                        tempw2 = (int64_t)tempws % (int)((int16_t)tempw);
                                         //                                        printf("%04X ",tempw2);
                                         DX = tempw2;
-                                        tempws /= (int)((int16_t)tempw);
+                                        tempws = (int64_t)tempws / (int)((int16_t)tempw);
                                         AX = tempws & 0xFFFF;
                                 } else {
                                         printf("IDIVw BY 0 %04X:%04X\n", cs >> 4, cpu_state.pc);
