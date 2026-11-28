@@ -94,17 +94,13 @@ static void print_state(const char *who, const state_t *s) {
    leaves EIP on it to run the rest later, in chunks that depend on cycle
    counts (TLB fills, misaligned accesses), which the two cores need not
    agree on. Such a pass is not an instruction boundary: it is not counted
-   and the state is not compared until the instruction finishes.
-   Known limit: a REP that writes over its own bytes (programs sometimes
-   overwrite their code through stray pointers, and may even turn it into
-   such a REP) changes what this sees, and the counts part; about 1 program
-   in 400 does it. */
-static int mid_rep(void) {
-        uint32_t a = cs + cpu_state.pc;
+   and the state is not compared until the instruction finishes. Both sides
+   tell it from what they ran: the Lua core says so through the hook, and
+   the oracle looks at the instruction's bytes before it runs it (a REP may
+   write over its own code). */
+static int rep_string_at(uint32_t a) {
         int c, rep = 0;
 
-        if (cpu_state.pc != cpu_state.oldpc)
-                return 0;
         for (c = 0; c < 15; c++) {
                 uint8_t b = ram[(a + c) & 0xffffff];
                 if (b == 0xf2 || b == 0xf3)
@@ -118,12 +114,10 @@ static int mid_rep(void) {
         return 0;
 }
 
-static void lua_hook(int ins) {
+static void lua_hook(int ins, int partial) {
         lua_ins += ins;
-        if (mid_rep()) {
-                /* a block ends with a partial REP pass, so it is the last
-                   instruction of the block */
-                lua_ins--;
+        if (partial) {
+                /* the block ended with a partial REP pass, which is not counted */
                 lua_last_recorded = 0;
                 return;
         }
@@ -137,9 +131,9 @@ static void lua_hook(int ins) {
 
 /* One instruction of the C interpreter, as exec386() runs it (there are no
    interrupts, NMIs or SMIs in these programs). Returns 0 for a partial pass
-   of a REP instruction (see mid_rep()), 1 otherwise. */
+   of a REP instruction (see rep_string_at()), 1 otherwise. */
 static int oracle_step(void) {
-        int tempi;
+        int tempi, rep = 0, partial = 0;
 
         x86_was_reset = 0; /* exec386() clears it before every run of instructions */
 
@@ -150,10 +144,12 @@ static int oracle_step(void) {
         fetchdat = fastreadl(cs + cpu_state.pc);
         if (!cpu_state.abrt) {
                 uint8_t opcode = fetchdat & 0xff;
+                rep = rep_string_at(cs + cpu_state.pc);
                 fetchdat >>= 8;
                 trap = cpu_state.flags & T_FLAG;
                 cpu_state.pc++;
                 x86_opcodes[(opcode | cpu_state.op32) & 0x3ff](fetchdat);
+                partial = rep && !cpu_state.abrt && cpu_state.pc == cpu_state.oldpc;
         }
         if (cpu_state.abrt) {
                 flags_rebuild();
@@ -177,23 +173,41 @@ static int oracle_step(void) {
                 cpu_state.oldpc = cpu_state.pc;
                 x86_int(1);
         }
-        return !mid_rep();
+        return !partial;
 }
 
 static uint8_t *lua_ram;
+static int lua_ram_valid; /* lua_ram holds the state at the last checkpoint */
+
+/* A clean machine with the program of seed in RAM, about to run it */
+static void boot_program(uint32_t seed) {
+        if (test_gen_real_mode(seed))
+                test_boot_real();
+        else
+                test_boot(TEST_PROGRAM_ENTRY);
+}
 
 /* Run the program on the Lua core until it has run at least budget
    instructions. Returns 0, or -1 if the core failed. */
 static int run_lua(uint32_t seed, int budget) {
         int slice = cpu_s->rspeed / 100000; /* small slices: stop close to the budget */
+        int slices = 0;
 
-        test_boot(TEST_PROGRAM_ENTRY);
+        boot_program(seed);
         test_gen_program(ram, seed, 200);
         checkpoint_count = 0;
         lua_ins = 0;
         lua_x86_test_hook = lua_hook;
         /* the RAM is taken at the end, so the run must end on a checkpoint */
+        lua_ram_valid = 1;
         while ((lua_ins < budget || !lua_last_recorded) && checkpoint_count < MAX_CHECKPOINTS) {
+                /* a REP with a huge count runs on and on in passes that are not
+                   checkpoints: stop after a while, and leave the RAM out of the
+                   comparison, as it is in the middle of the REP */
+                if (++slices > 5000) {
+                        lua_ram_valid = 0;
+                        break;
+                }
                 if (!lua_cpu_ready() || lua_cpu_exec(slice)) {
                         lua_x86_test_hook = NULL;
                         return -1;
@@ -210,7 +224,7 @@ static int run_lua(uint32_t seed, int budget) {
 static int run_oracle(uint32_t seed, state_t *got) {
         int ins = 0, cp;
 
-        test_boot(TEST_PROGRAM_ENTRY);
+        boot_program(seed);
         test_gen_program(ram, seed, 200);
         for (cp = 0; cp < checkpoint_count; cp++) {
                 while (ins < checkpoints[cp].ins) {
@@ -241,7 +255,7 @@ static int check_seed(uint32_t seed, int budget, int verbose) {
                 print_state("c", &got);
                 return 1;
         }
-        for (c = 0; c < mem_size * 1024; c++) {
+        for (c = 0; lua_ram_valid && c < mem_size * 1024; c++) {
                 if (ram[c] != lua_ram[c]) {
                         printf("seed %u: RAM differs at %06x (lua %02x, c %02x) after %d instructions\n", seed, c,
                                lua_ram[c], ram[c], checkpoints[checkpoint_count - 1].ins);
@@ -283,7 +297,7 @@ int test_trace(int seed, int budget) {
                 printf("the Lua core raised an error\n");
                 return 1;
         }
-        test_boot(TEST_PROGRAM_ENTRY);
+        boot_program(seed);
         test_gen_program(ram, seed, 200);
         while (cp < checkpoint_count) {
                 uint32_t pc = cs + cpu_state.pc;

@@ -1,6 +1,16 @@
 #ifndef _X86_OPS_REP_H_
 #define _X86_OPS_REP_H_
-#define REP_OPS(size, CNT_REG, SRC_REG, DEST_REG)                                                                                \
+
+/*A REP instruction runs in passes, so interrupts and timers are not held
+  off for the whole of a long one: after this many iterations it leaves EIP
+  on itself and the next pass carries on. Counting iterations rather than
+  the cycles used (which include incidental costs such as TLB fills) puts
+  the end of a pass in the same place every time, which matters when a REP
+  writes over its own code. 250 and 25 iterations are the 1000 and 100
+  cycles passes used to have, at 4 cycles an iteration.*/
+#define REP_ITERATIONS ((is386 && cpu_use_dynarec) ? 250 : 25)
+
+#define REP_OPS(size, CNT_REG, SRC_REG, DEST_REG)                                                                              \
         static int opREP_INSB_##size(uint32_t fetchdat) {                                                                        \
                 int reads = 0, writes = 0, total_cycles = 0;                                                                     \
                                                                                                                                  \
@@ -193,9 +203,9 @@
                                                                                                                                  \
         static int opREP_MOVSB_##size(uint32_t fetchdat) {                                                                       \
                 int reads = 0, writes = 0, total_cycles = 0;                                                                     \
-                int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                             \
+                int rep_left = REP_ITERATIONS;                                                                                               \
                 if (trap)                                                                                                        \
-                        cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/    \
+                        rep_left = 1; /*Force the instruction to end after only one iteration when trap flag set*/                \
                 if (CNT_REG > 0) {                                                                                               \
                         SEG_CHECK_READ(cpu_state.ea_seg);                                                                        \
                         SEG_CHECK_WRITE(&cpu_state.seg_es);                                                                      \
@@ -224,7 +234,7 @@
                         reads++;                                                                                                 \
                         writes++;                                                                                                \
                         total_cycles += is486 ? 3 : 4;                                                                           \
-                        if (cycles < cycles_end)                                                                                 \
+                        if (--rep_left <= 0)                                                                                     \
                                 break;                                                                                           \
                 }                                                                                                                \
                 ins--;                                                                                                           \
@@ -238,9 +248,9 @@
         }                                                                                                                        \
         static int opREP_MOVSW_##size(uint32_t fetchdat) {                                                                       \
                 int reads = 0, writes = 0, total_cycles = 0;                                                                     \
-                int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                             \
+                int rep_left = REP_ITERATIONS;                                                                                               \
                 if (trap)                                                                                                        \
-                        cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/    \
+                        rep_left = 1; /*Force the instruction to end after only one iteration when trap flag set*/                \
                 if (CNT_REG > 0) {                                                                                               \
                         SEG_CHECK_READ(cpu_state.ea_seg);                                                                        \
                         SEG_CHECK_WRITE(&cpu_state.seg_es);                                                                      \
@@ -269,7 +279,7 @@
                         reads++;                                                                                                 \
                         writes++;                                                                                                \
                         total_cycles += is486 ? 3 : 4;                                                                           \
-                        if (cycles < cycles_end)                                                                                 \
+                        if (--rep_left <= 0)                                                                                     \
                                 break;                                                                                           \
                 }                                                                                                                \
                 ins--;                                                                                                           \
@@ -283,9 +293,9 @@
         }                                                                                                                        \
         static int opREP_MOVSL_##size(uint32_t fetchdat) {                                                                       \
                 int reads = 0, writes = 0, total_cycles = 0;                                                                     \
-                int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                             \
+                int rep_left = REP_ITERATIONS;                                                                                               \
                 if (trap)                                                                                                        \
-                        cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/    \
+                        rep_left = 1; /*Force the instruction to end after only one iteration when trap flag set*/                \
                 if (CNT_REG > 0) {                                                                                               \
                         SEG_CHECK_READ(cpu_state.ea_seg);                                                                        \
                         SEG_CHECK_WRITE(&cpu_state.seg_es);                                                                      \
@@ -314,7 +324,7 @@
                         reads++;                                                                                                 \
                         writes++;                                                                                                \
                         total_cycles += is486 ? 3 : 4;                                                                           \
-                        if (cycles < cycles_end)                                                                                 \
+                        if (--rep_left <= 0)                                                                                     \
                                 break;                                                                                           \
                 }                                                                                                                \
                 ins--;                                                                                                           \
@@ -329,9 +339,9 @@
                                                                                                                                  \
         static int opREP_STOSB_##size(uint32_t fetchdat) {                                                                       \
                 int writes = 0, total_cycles = 0;                                                                                \
-                int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                             \
+                int rep_left = REP_ITERATIONS;                                                                                               \
                 if (trap)                                                                                                        \
-                        cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/    \
+                        rep_left = 1; /*Force the instruction to end after only one iteration when trap flag set*/                \
                 if (CNT_REG > 0)                                                                                                 \
                         SEG_CHECK_WRITE(&cpu_state.seg_es);                                                                      \
                 while (CNT_REG > 0) {                                                                                            \
@@ -348,7 +358,7 @@
                         writes++;                                                                                                \
                         total_cycles += is486 ? 4 : 5;                                                                           \
                         ins++;                                                                                                   \
-                        if (cycles < cycles_end)                                                                                 \
+                        if (--rep_left <= 0)                                                                                     \
                                 break;                                                                                           \
                 }                                                                                                                \
                 PREFETCH_RUN(total_cycles, 1, -1, 0, 0, writes, 0, 0);                                                           \
@@ -361,9 +371,9 @@
         }                                                                                                                        \
         static int opREP_STOSW_##size(uint32_t fetchdat) {                                                                       \
                 int writes = 0, total_cycles = 0;                                                                                \
-                int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                             \
+                int rep_left = REP_ITERATIONS;                                                                                               \
                 if (trap)                                                                                                        \
-                        cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/    \
+                        rep_left = 1; /*Force the instruction to end after only one iteration when trap flag set*/                \
                 if (CNT_REG > 0)                                                                                                 \
                         SEG_CHECK_WRITE(&cpu_state.seg_es);                                                                      \
                 while (CNT_REG > 0) {                                                                                            \
@@ -380,7 +390,7 @@
                         writes++;                                                                                                \
                         total_cycles += is486 ? 4 : 5;                                                                           \
                         ins++;                                                                                                   \
-                        if (cycles < cycles_end)                                                                                 \
+                        if (--rep_left <= 0)                                                                                     \
                                 break;                                                                                           \
                 }                                                                                                                \
                 PREFETCH_RUN(total_cycles, 1, -1, 0, 0, writes, 0, 0);                                                           \
@@ -393,9 +403,9 @@
         }                                                                                                                        \
         static int opREP_STOSL_##size(uint32_t fetchdat) {                                                                       \
                 int writes = 0, total_cycles = 0;                                                                                \
-                int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                             \
+                int rep_left = REP_ITERATIONS;                                                                                               \
                 if (trap)                                                                                                        \
-                        cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/    \
+                        rep_left = 1; /*Force the instruction to end after only one iteration when trap flag set*/                \
                 if (CNT_REG > 0)                                                                                                 \
                         SEG_CHECK_WRITE(&cpu_state.seg_es);                                                                      \
                 while (CNT_REG > 0) {                                                                                            \
@@ -412,7 +422,7 @@
                         writes++;                                                                                                \
                         total_cycles += is486 ? 4 : 5;                                                                           \
                         ins++;                                                                                                   \
-                        if (cycles < cycles_end)                                                                                 \
+                        if (--rep_left <= 0)                                                                                     \
                                 break;                                                                                           \
                 }                                                                                                                \
                 PREFETCH_RUN(total_cycles, 1, -1, 0, 0, 0, writes, 0);                                                           \
@@ -426,9 +436,9 @@
                                                                                                                                  \
         static int opREP_LODSB_##size(uint32_t fetchdat) {                                                                       \
                 int reads = 0, total_cycles = 0;                                                                                 \
-                int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                             \
+                int rep_left = REP_ITERATIONS;                                                                                               \
                 if (trap)                                                                                                        \
-                        cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/    \
+                        rep_left = 1; /*Force the instruction to end after only one iteration when trap flag set*/                \
                 if (CNT_REG > 0)                                                                                                 \
                         SEG_CHECK_READ(cpu_state.ea_seg);                                                                        \
                 while (CNT_REG > 0) {                                                                                            \
@@ -444,7 +454,7 @@
                         reads++;                                                                                                 \
                         total_cycles += is486 ? 4 : 5;                                                                           \
                         ins++;                                                                                                   \
-                        if (cycles < cycles_end)                                                                                 \
+                        if (--rep_left <= 0)                                                                                     \
                                 break;                                                                                           \
                 }                                                                                                                \
                 PREFETCH_RUN(total_cycles, 1, -1, reads, 0, 0, 0, 0);                                                            \
@@ -457,9 +467,9 @@
         }                                                                                                                        \
         static int opREP_LODSW_##size(uint32_t fetchdat) {                                                                       \
                 int reads = 0, total_cycles = 0;                                                                                 \
-                int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                             \
+                int rep_left = REP_ITERATIONS;                                                                                               \
                 if (trap)                                                                                                        \
-                        cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/    \
+                        rep_left = 1; /*Force the instruction to end after only one iteration when trap flag set*/                \
                 if (CNT_REG > 0)                                                                                                 \
                         SEG_CHECK_READ(cpu_state.ea_seg);                                                                        \
                 while (CNT_REG > 0) {                                                                                            \
@@ -475,7 +485,7 @@
                         reads++;                                                                                                 \
                         total_cycles += is486 ? 4 : 5;                                                                           \
                         ins++;                                                                                                   \
-                        if (cycles < cycles_end)                                                                                 \
+                        if (--rep_left <= 0)                                                                                     \
                                 break;                                                                                           \
                 }                                                                                                                \
                 PREFETCH_RUN(total_cycles, 1, -1, reads, 0, 0, 0, 0);                                                            \
@@ -488,9 +498,9 @@
         }                                                                                                                        \
         static int opREP_LODSL_##size(uint32_t fetchdat) {                                                                       \
                 int reads = 0, total_cycles = 0;                                                                                 \
-                int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                             \
+                int rep_left = REP_ITERATIONS;                                                                                               \
                 if (trap)                                                                                                        \
-                        cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/    \
+                        rep_left = 1; /*Force the instruction to end after only one iteration when trap flag set*/                \
                 if (CNT_REG > 0)                                                                                                 \
                         SEG_CHECK_READ(cpu_state.ea_seg);                                                                        \
                 while (CNT_REG > 0) {                                                                                            \
@@ -506,7 +516,7 @@
                         reads++;                                                                                                 \
                         total_cycles += is486 ? 4 : 5;                                                                           \
                         ins++;                                                                                                   \
-                        if (cycles < cycles_end)                                                                                 \
+                        if (--rep_left <= 0)                                                                                     \
                                 break;                                                                                           \
                 }                                                                                                                \
                 PREFETCH_RUN(total_cycles, 1, -1, 0, reads, 0, 0, 0);                                                            \
@@ -627,9 +637,9 @@
                                                                                                                                  \
         static int opREP_SCASB_##size(uint32_t fetchdat) {                                                                       \
                 int reads = 0, total_cycles = 0, tempz;                                                                          \
-                int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                             \
+                int rep_left = REP_ITERATIONS;                                                                                               \
                 if (trap)                                                                                                        \
-                        cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/    \
+                        rep_left = 1; /*Force the instruction to end after only one iteration when trap flag set*/                \
                 tempz = FV;                                                                                                      \
                 if ((CNT_REG > 0) && (FV == tempz))                                                                              \
                         SEG_CHECK_READ(&cpu_state.seg_es);                                                                       \
@@ -648,7 +658,7 @@
                         reads++;                                                                                                 \
                         total_cycles += is486 ? 5 : 8;                                                                           \
                         ins++;                                                                                                   \
-                        if (cycles < cycles_end)                                                                                 \
+                        if (--rep_left <= 0)                                                                                     \
                                 break;                                                                                           \
                 }                                                                                                                \
                 ins--;                                                                                                           \
@@ -662,9 +672,9 @@
         }                                                                                                                        \
         static int opREP_SCASW_##size(uint32_t fetchdat) {                                                                       \
                 int reads = 0, total_cycles = 0, tempz;                                                                          \
-                int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                             \
+                int rep_left = REP_ITERATIONS;                                                                                               \
                 if (trap)                                                                                                        \
-                        cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/    \
+                        rep_left = 1; /*Force the instruction to end after only one iteration when trap flag set*/                \
                 tempz = FV;                                                                                                      \
                 if ((CNT_REG > 0) && (FV == tempz))                                                                              \
                         SEG_CHECK_READ(&cpu_state.seg_es);                                                                       \
@@ -683,7 +693,7 @@
                         reads++;                                                                                                 \
                         total_cycles += is486 ? 5 : 8;                                                                           \
                         ins++;                                                                                                   \
-                        if (cycles < cycles_end)                                                                                 \
+                        if (--rep_left <= 0)                                                                                     \
                                 break;                                                                                           \
                 }                                                                                                                \
                 ins--;                                                                                                           \
@@ -697,9 +707,9 @@
         }                                                                                                                        \
         static int opREP_SCASL_##size(uint32_t fetchdat) {                                                                       \
                 int reads = 0, total_cycles = 0, tempz;                                                                          \
-                int cycles_end = cycles - ((is386 && cpu_use_dynarec) ? 1000 : 100);                                             \
+                int rep_left = REP_ITERATIONS;                                                                                               \
                 if (trap)                                                                                                        \
-                        cycles_end = cycles + 1; /*Force the instruction to end after only one iteration when trap flag set*/    \
+                        rep_left = 1; /*Force the instruction to end after only one iteration when trap flag set*/                \
                 tempz = FV;                                                                                                      \
                 if ((CNT_REG > 0) && (FV == tempz))                                                                              \
                         SEG_CHECK_READ(&cpu_state.seg_es);                                                                       \
@@ -718,7 +728,7 @@
                         reads++;                                                                                                 \
                         total_cycles += is486 ? 5 : 8;                                                                           \
                         ins++;                                                                                                   \
-                        if (cycles < cycles_end)                                                                                 \
+                        if (--rep_left <= 0)                                                                                     \
                                 break;                                                                                           \
                 }                                                                                                                \
                 ins--;                                                                                                           \

@@ -24,6 +24,11 @@ void test_io_reset(void);
 /* Random programs (test_gen.c): writes one into RAM, returns its entry
    (always TEST_PROGRAM_ENTRY). */
 #define TEST_PROGRAM_ENTRY 0x10000
+/* Real mode programs: their code segment, and which seeds make them */
+#define TEST_RM_CS 0x1000
+int test_gen_real_mode(uint32_t seed);
+/* Boot straight into real mode at TEST_RM_CS:0100, with fresh RAM and data */
+void test_boot_real(void);
 uint32_t test_gen_program(uint8_t *ram, uint32_t seed, int chunks);
 
 /* Lua core against the C interpreter (test_diff.c). */

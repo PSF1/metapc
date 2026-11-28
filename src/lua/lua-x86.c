@@ -64,7 +64,7 @@ typedef struct pcem_x86_t {
 
         /*Set by the tests only (see lua-x86.h): a core that sees it set
           calls it after every block it runs.*/
-        void (**test_hook)(int ins);
+        void (**test_hook)(int ins, int partial);
 
         /*Helpers that are inline functions in C: an instruction fetch
           through the code cache (sets cpu_state.abrt on a page fault), the
@@ -78,6 +78,9 @@ typedef struct pcem_x86_t {
         void (*softresetx86)(void);
         void (*cpu_set_edx)(void);
         int *nmi_auto_clear;
+        /*Whether the CPU runs on a dynarec, which decides how long a pass of
+          a REP instruction is (REP_ITERATIONS in x86_ops_rep.h)*/
+        int *cpu_use_dynarec;
 } pcem_x86_t;
 
 static uint32_t helper_fetchl(uint32_t addr) { return fastreadl(addr); }
@@ -157,7 +160,7 @@ static const char x86_cdef[] =
         "        void (*x86_doabrt)(int abrt);\n"
         "        void (*pmodeint)(int num, int soft);\n"
         "        uint32_t (*mmutranslate)(uint32_t addr, int rw);\n"
-        "        void (**test_hook)(int ins);\n"
+        "        void (**test_hook)(int ins, int partial);\n"
         "        uint32_t (*fetchl)(uint32_t addr);\n"
         "        void (*flags_rebuild)(void);\n"
         "        uint32_t (*get_phys)(uint32_t addr);\n"
@@ -165,11 +168,12 @@ static const char x86_cdef[] =
         "        void (*softresetx86)(void);\n"
         "        void (*cpu_set_edx)(void);\n"
         "        int *nmi_auto_clear;\n"
+        "        int *cpu_use_dynarec;\n"
         "} pcem_x86_t;\n";
 
 static pcem_x86_t x86;
 
-void (*lua_x86_test_hook)(int ins);
+void (*lua_x86_test_hook)(int ins, int partial);
 
 static void x86_init(void) {
         x86.cpu = &cpu_state;
@@ -212,6 +216,7 @@ static void x86_init(void) {
         x86.softresetx86 = softresetx86;
         x86.cpu_set_edx = cpu_set_edx;
         x86.nmi_auto_clear = &nmi_auto_clear;
+        x86.cpu_use_dynarec = &cpu_use_dynarec;
 }
 
 static void push_layout(lua_State *L) {
@@ -263,6 +268,7 @@ static void push_layout(lua_State *L) {
         LUA_LAYOUT_FIELD(L, pcem_x86_t, test_hook);
         LUA_LAYOUT_FIELD(L, pcem_x86_t, fetchl);
         LUA_LAYOUT_FIELD(L, pcem_x86_t, nmi_auto_clear);
+        LUA_LAYOUT_FIELD(L, pcem_x86_t, cpu_use_dynarec);
 }
 
 void lua_x86_push(lua_State *L) {

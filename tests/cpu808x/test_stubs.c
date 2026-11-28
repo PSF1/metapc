@@ -235,3 +235,4 @@ int mem_addr_is_ram(uint32_t addr) { return 1; }
 void addreadlookup(uint32_t virt, uint32_t phys) {}
 page_t *pages;
 void mem_flush_write_page(uint32_t addr, uint32_t virt) {}
+int cpu_use_dynarec;

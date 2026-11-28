@@ -313,6 +313,10 @@ local SEG_PREFIX = { [0x26] = SEG_ES, [0x2e] = SEG_CS, [0x36] = SEG_SS, [0x3e] =
         [0x65] = SEG_GS }
 local SEG_NAME = { [0] = "seg_es", "seg_cs", "seg_ss", "seg_ds", "seg_fs", "seg_gs" }
 
+local function is_string_op(op) return (op >= 0xa4 and op <= 0xa7) or (op >= 0xaa and op <= 0xaf) end
+-- A REP-prefixed string instruction (decoded)
+local function is_rep_string(d) return d.rep ~= nil and d.map == 1 and is_string_op(d.op) end
+
 -- byte(i) gives the i-th byte from the start of the instruction, or nil
 -- past the end of the page. use32 is the code segment's default (0x300 for
 -- 32-bit, 0 for 16-bit), as cpu_state.op32 holds it.
@@ -543,7 +547,7 @@ local function init(api)
                 -- used by fallbacks
                 OP32 = OP32, SSEGS = SSEGS, TRAP = TRAP, ABRT_ERROR = ABRT_ERROR, CPU_BLOCK_END = CPU_BLOCK_END,
                 X86_WAS_RESET = X86_WAS_RESET, END_AFTER = END_AFTER, SMI = SMI, NMI = NMI,
-                NMI_ENABLE = NMI_ENABLE, NMI_MASK = NMI_MASK, CR0 = CR0,
+                NMI_ENABLE = NMI_ENABLE, NMI_MASK = NMI_MASK, CR0 = CR0, DYNAREC = X86.cpu_use_dynarec,
         }
 
         -----------------------------------------------------------------
@@ -738,8 +742,97 @@ local function init(api)
 
                 -- Translate one instruction; returns false if it must run in C.
                 -- pc: its EIP; nxt: the EIP after it.
+                -- REP MOVS and REP STOS, as opREP_MOVS*/opREP_STOS* do (REPNE runs
+                -- them the same): with a count, the segments are checked once
+                -- (SEG_CHECK); then each iteration checks the destination limit
+                -- (CHECK_WRITE_REP: the first byte only for MOVS), reads, writes,
+                -- steps the pointers and the count. A fault leaves the work done
+                -- so far. After REP_ITERATIONS iterations a pass ends with EIP on
+                -- the instruction, to carry on later.
+                local function rep_string(d, pc)
+                        local op = d.op
+                        local sz = (band(op, 1) == 0) and 1 or (d.o32 and 4 or 2)
+                        local a32 = d.a32
+                        local function reg(r) return a32 and ("r" .. r) or format("band(r%d, 65535)", r) end
+                        local function step(r, delta)
+                                if a32 then return format("r%d = tobit(r%d + %s)", r, r, delta) end
+                                return format("r%d = bor(band(r%d, -65536), band(r%d + %s, 65535))", r, r, r, delta)
+                        end
+                        local movs = (op == 0xa4 or op == 0xa5)
+                        local src = d.seg or SEG_DS
+                        seg_use(SEG_ES, true)
+                        local s = { format("local cnt = %s if cnt ~= 0 then", reg(1)) }
+                        if movs then
+                                seg_use(src, false)
+                                s[#s + 1] = format("if b%d == -1 then %s end", src, gpf(pc))
+                        end
+                        s[#s + 1] = format("if b0 == -1 then %s end", gpf(pc))
+                        s[#s + 1] = format("local left = E.DYNAREC[0] ~= 0 and 250 or 25 local d = band(fl, 1024) ~= 0 and %d or %d",
+                                -sz, sz)
+                        if not movs then s[#s + 1] = "local v = " .. reg_get(sz, 0) end
+                        s[#s + 1] = "while true do"
+                        s[#s + 1] = format("local o = %s if ult(o, ll0) or ult(lh0, tobit(o + %d)) then %s end", reg(7),
+                                movs and 0 or (sz - 1), gpf(pc))
+                        s[#s + 1] = "local a = tobit(b0 + o)"
+                        if movs then
+                                s[#s + 1] = format("local sa = tobit(b%d + %s) local v %s", src, reg(6), mem_read(sz, "sa", "v", pc))
+                        end
+                        s[#s + 1] = mem_write(sz, "a", "v", pc)
+                        s[#s + 1] = step(7, "d")
+                        if movs then s[#s + 1] = step(6, "d") end
+                        s[#s + 1] = step(1, "-1")
+                        s[#s + 1] = format("if %s == 0 then break end", reg(1))
+                        s[#s + 1] = format("left = left - 1 if left == 0 then do @SYNC@ PC[0] = %d return ic, cc, true end end", pc)
+                        s[#s + 1] = "end end"
+                        emit(concat(s, " "))
+                        return true
+                end
+
+                -- MOVS, STOS, LODS without REP (opMOVS*/opSTOS*/opLODS*): the
+                -- segments checked (SEG_CHECK, no limits), the read, the write,
+                -- then the pointers stepped
+                local function string_op(d, pc)
+                        local op = d.op
+                        local sz = (band(op, 1) == 0) and 1 or (d.o32 and 4 or 2)
+                        local a32 = d.a32
+                        local function reg(r) return a32 and ("r" .. r) or format("band(r%d, 65535)", r) end
+                        local function step(r)
+                                local delta = format("(band(fl, 1024) ~= 0 and %d or %d)", -sz, sz)
+                                if a32 then return format("r%d = tobit(r%d + %s)", r, r, delta) end
+                                return format("r%d = bor(band(r%d, -65536), band(r%d + %s, 65535))", r, r, r, delta)
+                        end
+                        local src = d.seg or SEG_DS
+                        local s = {}
+                        if op == 0xa4 or op == 0xa5 then
+                                seg_use(src, false)
+                                seg_use(SEG_ES, false)
+                                s[#s + 1] = format("if b%d == -1 then %s end if b0 == -1 then %s end", src, gpf(pc), gpf(pc))
+                                s[#s + 1] = format("local sa = tobit(b%d + %s) local v %s", src, reg(6), mem_read(sz, "sa", "v", pc))
+                                s[#s + 1] = format("local a = tobit(b0 + %s) %s", reg(7), mem_write(sz, "a", "v", pc))
+                                s[#s + 1] = step(7) .. " " .. step(6)
+                        elseif op == 0xaa or op == 0xab then
+                                seg_use(SEG_ES, false)
+                                s[#s + 1] = format("if b0 == -1 then %s end", gpf(pc))
+                                s[#s + 1] = format("local a = tobit(b0 + %s) %s", reg(7), mem_write(sz, "a", reg_get(sz, 0), pc))
+                                s[#s + 1] = step(7)
+                        else
+                                seg_use(src, false)
+                                s[#s + 1] = format("if b%d == -1 then %s end", src, gpf(pc))
+                                s[#s + 1] = format("local sa = tobit(b%d + %s) local v %s", src, reg(6), mem_read(sz, "sa", "v", pc))
+                                s[#s + 1] = reg_set(sz, 0, "v") .. " " .. step(6)
+                        end
+                        emit(concat(s, " "))
+                        return true
+                end
+
                 local function native(d, pc, nxt)
                         local op, size = d.op, d.o32 and 4 or 2
+                        if d.map == 1 and d.rep and not d.lock and (op == 0xa4 or op == 0xa5 or op == 0xaa or op == 0xab) then
+                                return rep_string(d, pc)
+                        end
+                        if d.map == 1 and not d.rep and not d.lock and (op == 0xa4 or op == 0xa5 or (op >= 0xaa and op <= 0xad)) then
+                                return string_op(d, pc)
+                        end
                         if d.lock or d.rep then return false end
                         -- An instruction the C core does not have for this operand or
                         -- address size (it raises #UD there): leave it to the C core.
@@ -1188,6 +1281,11 @@ local function init(api)
                                 pc, use32, pc + 1, fname, fetchdat))
                         local checks = "ABRT[0] ~= 0 or E.CPU_BLOCK_END[0] ~= 0 or E.X86_WAS_RESET[0] ~= 0 or E.SMI[0] ~= 0 or E.END_AFTER[0] ~= 0 or band(fl, 256) ~= 0 or (E.NMI[0] ~= 0 and E.NMI_ENABLE[0] ~= 0 and E.NMI_MASK[0] ~= 0)"
                         if nxt then
+                                if d and is_rep_string(d) then
+                                        -- a partial pass: EIP stays on the instruction to run
+                                        -- the rest later; not counted as an instruction
+                                        emit(format("if ABRT[0] == 0 and PC[0] == %d then return ic - 1, cc, true end", pc))
+                                end
                                 emit(format("if %s or @SMC@ or PC[0] ~= %d then return ic, cc end", checks, nxt))
                                 return true
                         end
@@ -1442,12 +1540,34 @@ local function init(api)
         -----------------------------------------------------------------
         -- Running
 
+        -- Whether the instruction at linear address lin is a REP string
+        -- instruction, from its bytes before it runs. Reads stay in the page
+        -- (a 4-byte fetch that crosses it could fault).
+        local function code_byte(a)
+                local o = band(a, 4095)
+                if o <= 4092 then return band(fetchl(a % TWO32), 0xff) end
+                return band(rshift(fetchl((a - (o - 4092)) % TWO32), 8 * (o - 4092)), 0xff)
+        end
+        local function rep_string_at(lin)
+                local rep = false
+                for i = 0, 14 do
+                        if band(lin, 4095) + i > 4095 then return false end
+                        local b = code_byte(lin + i)
+                        if b == 0xf2 or b == 0xf3 then
+                                rep = true
+                        elseif not (b == 0x66 or b == 0x67 or b == 0xf0 or SEG_PREFIX[b]) then
+                                return rep and is_string_op(b)
+                        end
+                end
+                return false
+        end
+
         -- One block through the C instruction functions: exec_interpreter()
         -- in 386_dynarec.c. Used where the translated code cannot be: with
         -- the trap flag set, in an interrupt shadow, near the end of a page.
         local function interpret_block()
                 local opcodes = X86.opcodes[0]
-                local n = 0
+                local n, partial = 0, false
                 CPU_BLOCK_END[0] = 0
                 X86_WAS_RESET[0] = 0
                 local page = rshift((SCS.base + PC[0]) % TWO32, 12)
@@ -1457,13 +1577,22 @@ local function init(api)
                         S.ea_seg = SDS
                         SSEGS[0] = 0
 
-                        local fetchdat = fetchl((SCS.base + PC[0]) % TWO32)
+                        local lin = (SCS.base + PC[0]) % TWO32
+                        local fetchdat = fetchl(lin)
+                        local rep = false
                         if ABRT[0] == 0 then
+                                rep = rep_string_at(lin)
                                 TRAP[0] = band(FL[0], T_FLAG)
                                 PC[0] = PC[0] + 1
                                 opcodes[band(bor(band(fetchdat, 0xff), OP32[0]), 0x3ff)](rshift(fetchdat, 8))
                         end
-                        n = n + 1
+                        if rep and ABRT[0] == 0 and PC[0] == OLDPC[0] then
+                                -- a partial pass of a REP: not counted (see the test hook)
+                                partial = true
+                        else
+                                partial = false
+                                n = n + 1
+                        end
 
                         if CPU_BLOCK_END[0] ~= 0 then break end
                         if rshift((SCS.base + PC[0]) % TWO32, 12) ~= page then break end
@@ -1483,7 +1612,7 @@ local function init(api)
                         x86_int(1)
                 end
                 END_AFTER[0] = 0
-                return n
+                return n, partial
         end
 
         -- The translated block for EIP eip, if there is a valid one. Also
@@ -1544,15 +1673,16 @@ local function init(api)
                 end
                 CPU_BLOCK_END[0] = 0
                 X86_WAS_RESET[0] = 0
-                local ic, cc = b.fn(0, 0)
+                local ic, cc, partial = b.fn(0, 0)
                 CYC[0] = CYC[0] - cc
                 if END_AFTER[0] ~= 0 and ABRT[0] == 0 then
                         -- an instruction that holds off interrupts (MOV SS, POP SS,
                         -- STI): the next one runs before anything else, as the
                         -- interpreter would run it
-                        return ic + interpret_block()
+                        local n2, p2 = interpret_block()
+                        return ic + n2, p2
                 end
-                return ic
+                return ic, partial
         end
 
         -- Exceptions, SMI, NMI and interrupts after a block, as in
@@ -1626,13 +1756,13 @@ local function init(api)
                         while CYC[0] > 0 do
                                 local oldcyc = CYC[0]
                                 if X86_WAS_RESET[0] ~= 0 then flush_all() end
-                                local n = run_block()
+                                local n, partial = run_block()
                                 INS[0] = INS[0] + n
                                 INSC[0] = INSC[0] + n
                                 if X86_WAS_RESET[0] ~= 0 then flush_all() end
                                 after_block()
                                 TSC[0] = TSC[0] + (oldcyc - CYC[0])
-                                if hook then hook(n) end
+                                if hook then hook(n, partial and 1 or 0) end
                         end
 
                         -- TIMER_VAL_LESS_THAN_VAL(timer_target, (uint32_t)tsc)

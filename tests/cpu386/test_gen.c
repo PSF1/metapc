@@ -1,28 +1,37 @@
 /*
   Random programs for the 386-and-later core tests.
 
-  A program is a ring of chunks of random instructions, run in the 32-bit
-  flat protected mode that programs.S sets up. Every chunk starts by saying
-  where to resume if an exception happens, resets the stack pointer and
-  points EBX, ESI, EDI and EBP into the data area, so most memory operands
-  land there; the rest of the registers and the flags keep whatever the
-  program left in them. Every exception vector goes to a handler that
-  notes the vector and resumes at the next chunk, so faults (divide errors,
-  #UD, #GP from writing through CS, ...) are tested too.
+  A program is a ring of chunks of random instructions, run either in the
+  32-bit protected mode that programs.S sets up, with a GDT of its own, or
+  in real mode (16-bit code, operands and addresses; one seed in three).
+  Every chunk starts by saying where to resume if an exception happens,
+  resets the stack pointer and the data segment registers and points
+  EBX, ESI, EDI and EBP into the data, so most memory operands land there;
+  the rest of the registers and the flags keep whatever the program left in
+  them. Every exception vector goes to a handler that notes the vector and
+  resumes at the next chunk, so faults (divide errors, #UD, #GP from writing
+  through CS or a read-only segment, limit checks, offsets past 64 KB in
+  real mode, loads of bad selectors, ...) are tested too. Instructions use
+  the other operand size (0x66) and address size (0x67) now and then, and
+  load the data segment registers with selectors of limited, read-only,
+  expand-down and 16-bit segments.
 
   Nothing in a program depends on time (no RDTSC, no interrupts), so two
   cores that behave the same leave the same state after the same number of
   instructions, whatever cycle counts they use.
 
-  Layout in RAM:
+  Layout in RAM, protected mode:
     0x001000  IDT (256 interrupt gates)
-    0x001800  IDTR
+    0x001800  IDTR, then the GDTR and the GDT
     0x002000  handler stubs, 16 bytes per vector
     0x003000  common handler
     0x003100  RESUME (where the handler goes), LASTVEC (the last vector)
     0x010000  the program: entry code, then the chunks
     0x09e000  stack top
     0x100000  data (random, filled by the test)
+  Real mode: the IVT at 0, the program, its handlers and the resume address
+  in segment TEST_RM_CS (see gen_program_rm()), the data in segments 0x2000
+  to 0x3fff, the stack at 9000:E000 (the same linear stack area).
 */
 #include <stdint.h>
 #include <string.h>
@@ -31,6 +40,8 @@
 
 #define IDT_ADDR 0x1000
 #define IDTR_ADDR 0x1800
+#define GDTR_ADDR 0x18f0
+#define GDT_ADDR 0x1900
 #define STUBS_ADDR 0x2000
 #define COMMON_ADDR 0x3000
 #define RESUME_ADDR 0x3100
@@ -67,6 +78,30 @@ static void b16(buf_t *b, uint32_t v) {
 static void b32(buf_t *b, uint32_t v) {
         b16(b, v);
         b16(b, v >> 16);
+}
+
+/* ---- The mode of the program ---- */
+
+static int gen_rm;   /* real mode: 16-bit code, operands and addresses */
+static int cur_a32;  /* the instruction being generated uses 32-bit addresses */
+
+/* The default operand size of the code */
+static int def_size(void) { return gen_rm ? 2 : 4; }
+
+/* A value of the default operand size (immediates, jump offsets) */
+static void bdef(buf_t *b, uint32_t v) {
+        if (gen_rm)
+                b16(b, v);
+        else
+                b32(b, v);
+}
+
+/* An address in the data: an offset in the data segments in real mode, a
+   linear address in protected mode. */
+static uint32_t data_pointer(void) {
+        if (gen_rm)
+                return 0x1000 + rnd_below(0xe000);
+        return DATA_ADDR + 0x1000 + rnd_below(DATA_SIZE - 0x2000);
 }
 
 /* ---- Operands ---- */
@@ -110,6 +145,20 @@ static void modrm_mem(buf_t *b, int reg) {
         static const int bases[4] = {3, 5, 6, 7}; /* EBX EBP ESI EDI */
         int mod = rnd_below(3), base = bases[rnd_below(4)];
 
+        if (!cur_a32) {
+                /* 16-bit: [BX+SI], [BX+DI], [BP+SI], [BP+DI], [SI], [DI], [BP] or
+                   [disp16], [BX], with a displacement */
+                int rm = rnd_below(8);
+                b8(b, (mod << 6) | (reg << 3) | rm);
+                if (mod == 0 && rm == 6)
+                        b16(b, 0x1000 + rnd_below(0xe000));
+                else if (mod == 1)
+                        b8(b, rnd_below(256));
+                else if (mod == 2)
+                        b16(b, rnd_below(0x2000) - 0x1000);
+                return;
+        }
+
         if (chance(25)) {
                 /* SIB: base + index * scale, the index any register but ESP,
                    or none */
@@ -148,14 +197,14 @@ static void seg_prefix(buf_t *b) {
                 b8(b, prefixes[rnd_below(6)]); /* a write through CS raises #GP */
 }
 
-/* Operand size for an instruction with 16/32-bit forms: returns 2 or 4 and
-   emits the 0x66 prefix for 16 bits. */
+/* Operand size for an instruction with 16/32-bit forms: returns 2 or 4,
+   emitting the 0x66 prefix when it is not the code's default. */
 static int opsize(buf_t *b) {
         if (chance(25)) {
                 b8(b, 0x66);
-                return 2;
+                return 6 - def_size();
         }
-        return 4;
+        return def_size();
 }
 
 /* ---- Instructions ---- */
@@ -473,7 +522,7 @@ static void gen_misc(buf_t *b) {
                         b8(b, 0x9d);
                 } else {
                         b8(b, 0x68);
-                        b32(b, rnd() & 0x0cd5);
+                        bdef(b, rnd() & 0x0cd5);
                         b8(b, 0x9d);
                 }
                 break;
@@ -486,11 +535,11 @@ static void gen_misc(buf_t *b) {
                         /* a short count, and source and destination in the data,
                            so a REP never writes over the code it runs from */
                         b8(b, 0xb9);
-                        b32(b, rnd_below(24));
+                        bdef(b, rnd_below(24));
                         b8(b, 0xbe);
-                        b32(b, DATA_ADDR + 0x1000 + rnd_below(DATA_SIZE - 0x2000));
+                        bdef(b, data_pointer());
                         b8(b, 0xbf);
-                        b32(b, DATA_ADDR + 0x1000 + rnd_below(DATA_SIZE - 0x2000));
+                        bdef(b, data_pointer());
                 }
                 if (chance(20))
                         seg_prefix(b);
@@ -556,7 +605,7 @@ static void gen_misc(buf_t *b) {
                 } else if (kind == 1) { /* Jcc rel32 */
                         b8(b, 0x0f);
                         b8(b, 0x80 + rnd_below(16));
-                        b32(b, next.len);
+                        bdef(b, next.len);
                 } else if (kind == 2) { /* JMP rel8 */
                         b8(b, 0xeb);
                         b8(b, next.len);
@@ -565,7 +614,7 @@ static void gen_misc(buf_t *b) {
                         b8(b, next.len);
                 } else { /* CALL over a JMP to a function that is the next instruction, then RET */
                         b8(b, 0xe8);
-                        b32(b, 2);
+                        bdef(b, 2);
                         b8(b, 0xeb);
                         b8(b, next.len + 1);
                         memcpy(&b->p[b->len], tmp, next.len);
@@ -583,8 +632,34 @@ static void gen_misc(buf_t *b) {
 
 static int depth_guard_reached(void) { return gen_depth > 0; }
 
+/* A segment register load: MOV ES/DS/FS/GS, AX with a value from a set
+   (in protected mode some of the selectors fault on purpose: null, an
+   execute-only code segment, one past the end of the GDT). */
+static void gen_seg_load(buf_t *b) {
+        static const int sregs[4] = {0, 3, 4, 5};
+        static const uint16_t pm[9] = {0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0x40, 0x00, 0x48};
+        static const uint16_t rm[3] = {0x2000, 0x2800, 0x3000};
+        uint16_t v = gen_rm ? rm[rnd_below(3)] : pm[rnd_below(9)];
+
+        if (!gen_rm)
+                b8(b, 0x66);
+        b8(b, 0xb8); /* mov ax, v */
+        b16(b, v);
+        b8(b, 0x8e);
+        b8(b, 0xc0 | (sregs[rnd_below(4)] << 3));
+}
+
 static void gen_insn(buf_t *b, int depth) {
+        int a32 = cur_a32;
+
         gen_depth += depth;
+        cur_a32 = !gen_rm;
+        if (chance(5)) {
+                /* the other address size; in real mode an offset past 64 KB
+                   then faults */
+                b8(b, 0x67);
+                cur_a32 = !cur_a32;
+        }
         switch (rnd_below(10)) {
         case 0:
         case 1:
@@ -592,7 +667,10 @@ static void gen_insn(buf_t *b, int depth) {
                 gen_alu(b);
                 break;
         case 3:
-                gen_group1(b);
+                if (chance(10))
+                        gen_seg_load(b);
+                else
+                        gen_group1(b);
                 break;
         case 4:
         case 5:
@@ -603,56 +681,87 @@ static void gen_insn(buf_t *b, int depth) {
                 break;
         }
         gen_depth -= depth;
+        cur_a32 = a32;
 }
 
 /* ---- The program ---- */
 
-static void gen_chunk_start(buf_t *b, uint32_t next_chunk) {
+static void put16(uint8_t *p, uint32_t v) {
+        p[0] = v;
+        p[1] = v >> 8;
+}
+static void put32(uint8_t *p, uint32_t v) {
+        put16(p, v);
+        put16(p + 2, v >> 16);
+}
+
+/* Protected mode: the start of a chunk, with the resume address at offset 7 */
+static void gen_chunk_start_pm(buf_t *b) {
         static const int ptrs[4] = {3, 5, 6, 7};
+        static const uint8_t sregs[4] = {0xd8, 0xc0, 0xe0, 0xe8};
         int c;
 
-        b8(b, 0xc7); /* mov dword [RESUME], next_chunk */
+        b8(b, 0x36); /* mov dword [ss:RESUME], next chunk */
+        b8(b, 0xc7);
         b8(b, 0x05);
         b32(b, RESUME_ADDR);
-        b32(b, next_chunk);
+        b32(b, 0);
         b8(b, 0xbc); /* mov esp, STACK_TOP */
         b32(b, STACK_TOP);
+        b8(b, 0x66); /* mov ax, 0x10; mov ds/es/fs/gs, ax */
+        b8(b, 0xb8);
+        b16(b, 0x10);
+        for (c = 0; c < 4; c++) {
+                b8(b, 0x8e);
+                b8(b, sregs[c]);
+        }
         for (c = 0; c < 4; c++) {
                 b8(b, 0xb8 + ptrs[c]);
-                b32(b, DATA_ADDR + 0x1000 + rnd_below(DATA_SIZE - 0x2000));
+                b32(b, data_pointer());
         }
 }
 
-/* Write the IDT, the handlers and a program generated from seed into ram.
-   Returns the program's entry point. */
-uint32_t test_gen_program(uint8_t *ram, uint32_t seed, int chunks) {
+/* The GDT the protected mode programs load: the flat code and data
+   segments the boot code uses, and data segments that are limited,
+   read-only, expand-down and 16-bit, a readable code segment and an
+   execute-only one, for segment loads and the checks on accesses. */
+static const uint8_t gdt[9][8] = {
+        {0, 0, 0, 0, 0, 0, 0, 0},
+        {0xff, 0xff, 0, 0, 0, 0x9a, 0xcf, 0},    /* 0x08 code, flat, 32-bit */
+        {0xff, 0xff, 0, 0, 0, 0x92, 0xcf, 0},    /* 0x10 data, flat */
+        {0xff, 0xff, 0, 0, 0x10, 0x92, 0x40, 0}, /* 0x18 data at 1 MB, 64 KB */
+        {0xff, 0xff, 0, 0, 0, 0x90, 0xcf, 0},    /* 0x20 data, flat, read-only */
+        {0xff, 0x0f, 0, 0, 0x10, 0x96, 0x40, 0}, /* 0x28 data at 1 MB, expand-down above 4 KB */
+        {0xff, 0xff, 0, 0, 0x10, 0x92, 0x00, 0}, /* 0x30 data at 1 MB, 64 KB, 16-bit */
+        {0xff, 0xff, 0, 0, 0, 0x9a, 0xcf, 0},    /* 0x38 code, flat, readable */
+        {0xff, 0xff, 0, 0, 0, 0x98, 0xcf, 0},    /* 0x40 code, flat, execute-only */
+};
+
+static uint32_t gen_program_pm(uint8_t *ram, int chunks) {
         uint32_t chunk_addr[1024];
         buf_t b;
         int c, v, insns;
 
-        rng = seed * 2654435761u + 1;
-        if (!rng)
-                rng = 1;
-        if (chunks > 1024)
-                chunks = 1024;
+        memcpy(&ram[GDT_ADDR], gdt, sizeof(gdt));
+        put16(&ram[GDTR_ADDR], sizeof(gdt) - 1);
+        put32(&ram[GDTR_ADDR + 2], GDT_ADDR);
 
         /* IDT: 32-bit interrupt gates to the stubs */
         for (v = 0; v < 256; v++) {
                 uint32_t h = STUBS_ADDR + v * 16;
                 uint8_t *g = &ram[IDT_ADDR + v * 8];
-                g[0] = h;
-                g[1] = h >> 8;
-                g[2] = 0x08;
-                g[3] = 0;
+                put16(g, h);
+                put16(g + 2, 0x08);
                 g[4] = 0;
                 g[5] = 0x8e;
-                g[6] = h >> 16;
-                g[7] = h >> 24;
+                put16(g + 6, h >> 16);
 
-                /* stub: mov dword [LASTVEC], v; jmp common */
+                /* stub: mov dword [ss:LASTVEC], v; jmp common (through SS, which
+                   the programs never change: DS may hold a bad selector) */
                 b.p = &ram[h];
                 b.addr = h;
                 b.len = 0;
+                b8(&b, 0x36);
                 b8(&b, 0xc7);
                 b8(&b, 0x05);
                 b32(&b, LASTVEC_ADDR);
@@ -660,27 +769,28 @@ uint32_t test_gen_program(uint8_t *ram, uint32_t seed, int chunks) {
                 b8(&b, 0xe9);
                 b32(&b, COMMON_ADDR - (h + b.len + 4));
         }
-        ram[IDTR_ADDR] = 0xff;
-        ram[IDTR_ADDR + 1] = 0x07;
-        ram[IDTR_ADDR + 2] = IDT_ADDR & 0xff;
-        ram[IDTR_ADDR + 3] = IDT_ADDR >> 8;
-        ram[IDTR_ADDR + 4] = 0;
-        ram[IDTR_ADDR + 5] = 0;
+        put16(&ram[IDTR_ADDR], 0x7ff);
+        put32(&ram[IDTR_ADDR + 2], IDT_ADDR);
 
-        /* common handler: mov esp, STACK_TOP; jmp [RESUME] */
+        /* common handler: mov esp, STACK_TOP; jmp [ss:RESUME] */
         b.p = &ram[COMMON_ADDR];
         b.addr = COMMON_ADDR;
         b.len = 0;
         b8(&b, 0xbc);
         b32(&b, STACK_TOP);
+        b8(&b, 0x36);
         b8(&b, 0xff);
         b8(&b, 0x25);
         b32(&b, RESUME_ADDR);
 
-        /* entry: lidt, random registers and flags, then the first chunk */
+        /* entry: lgdt, lidt, random registers and flags, then the first chunk */
         b.p = &ram[PROGRAM_ADDR];
         b.addr = PROGRAM_ADDR;
         b.len = 0;
+        b8(&b, 0x0f); /* lgdt [GDTR] */
+        b8(&b, 0x01);
+        b8(&b, 0x15);
+        b32(&b, GDTR_ADDR);
         b8(&b, 0x0f); /* lidt [IDTR] */
         b8(&b, 0x01);
         b8(&b, 0x1d);
@@ -697,9 +807,8 @@ uint32_t test_gen_program(uint8_t *ram, uint32_t seed, int chunks) {
 
         /* The chunks, in two passes so each one knows where the next is. */
         for (c = 0; c < chunks; c++) {
-                uint32_t start = b.addr + b.len;
-                chunk_addr[c] = start;
-                gen_chunk_start(&b, 0); /* placeholder, patched below */
+                chunk_addr[c] = b.addr + b.len;
+                gen_chunk_start_pm(&b);
                 insns = 20 + rnd_below(21);
                 while (insns-- > 0 && b.addr + b.len < PROGRAM_END - 0x200)
                         gen_insn(&b, 0);
@@ -709,17 +818,139 @@ uint32_t test_gen_program(uint8_t *ram, uint32_t seed, int chunks) {
         for (c = 0; c < chunks; c++) {
                 uint32_t next = chunk_addr[(c + 1) % chunks];
                 uint32_t jmp_end = (c + 1 < chunks) ? chunk_addr[c + 1] : b.addr + b.len;
-                uint8_t *p = &ram[chunk_addr[c] + 6];
-                uint8_t *j = &ram[jmp_end - 4];
-                p[0] = next;
-                p[1] = next >> 8;
-                p[2] = next >> 16;
-                p[3] = next >> 24;
-                next -= jmp_end;
-                j[0] = next;
-                j[1] = next >> 8;
-                j[2] = next >> 16;
-                j[3] = next >> 24;
+                put32(&ram[chunk_addr[c] + 7], next);
+                put32(&ram[jmp_end - 4], next - jmp_end);
         }
         return PROGRAM_ADDR;
+}
+
+/* Real mode: the program in segment TEST_RM_CS, the data in segments
+   0x2000 to 0x3fff, the stack at 9000:E000. Offsets in TEST_RM_CS: */
+#define RM_ENTRY 0x0100
+#define RM_END 0xe000
+#define RM_COMMON 0xef00
+#define RM_RESUME 0xeff0
+#define RM_LASTVEC 0xeff4
+#define RM_STUBS 0xf000
+
+/* The start of a chunk, with the resume address at offset 5 */
+static void gen_chunk_start_rm(buf_t *b) {
+        static const int ptrs[4] = {3, 5, 6, 7};
+        int c;
+
+        b8(b, 0x2e); /* mov word [cs:RESUME], next chunk */
+        b8(b, 0xc7);
+        b8(b, 0x06);
+        b16(b, RM_RESUME);
+        b16(b, 0);
+        b8(b, 0xbc); /* mov sp, 0xe000 */
+        b16(b, 0xe000);
+        b8(b, 0xb8); /* mov ax, 0x2000; mov ds, ax; mov es, ax */
+        b16(b, 0x2000);
+        b8(b, 0x8e);
+        b8(b, 0xd8);
+        b8(b, 0x8e);
+        b8(b, 0xc0);
+        b8(b, 0xb8); /* mov ax, 0x3000; mov fs, ax; mov gs, ax */
+        b16(b, 0x3000);
+        b8(b, 0x8e);
+        b8(b, 0xe0);
+        b8(b, 0x8e);
+        b8(b, 0xe8);
+        for (c = 0; c < 4; c++) {
+                b8(b, 0x66); /* the whole register, so 32-bit addresses work too */
+                b8(b, 0xb8 + ptrs[c]);
+                b32(b, data_pointer());
+        }
+}
+
+static uint32_t gen_program_rm(uint8_t *ram, int chunks) {
+        uint32_t base = TEST_RM_CS << 4;
+        uint16_t chunk_off[1024];
+        buf_t b;
+        int c, v, insns;
+
+        /* IVT: every vector to its stub */
+        for (v = 0; v < 256; v++) {
+                uint16_t h = RM_STUBS + v * 16;
+                put16(&ram[v * 4], h);
+                put16(&ram[v * 4 + 2], TEST_RM_CS);
+
+                /* stub: mov word [cs:LASTVEC], v; jmp common */
+                b.p = &ram[base + h];
+                b.addr = h;
+                b.len = 0;
+                b8(&b, 0x2e);
+                b8(&b, 0xc7);
+                b8(&b, 0x06);
+                b16(&b, RM_LASTVEC);
+                b16(&b, v);
+                b8(&b, 0xe9);
+                b16(&b, RM_COMMON - (h + b.len + 2));
+        }
+
+        /* common handler: mov sp, 0xe000; jmp [cs:RESUME] */
+        b.p = &ram[base + RM_COMMON];
+        b.addr = RM_COMMON;
+        b.len = 0;
+        b8(&b, 0xbc);
+        b16(&b, 0xe000);
+        b8(&b, 0x2e);
+        b8(&b, 0xff);
+        b8(&b, 0x26);
+        b16(&b, RM_RESUME);
+
+        /* entry: random registers and flags, then the first chunk */
+        b.p = &ram[base + RM_ENTRY];
+        b.addr = RM_ENTRY;
+        b.len = 0;
+        for (c = 0; c < 8; c++) {
+                if (c == 4)
+                        continue;
+                b8(&b, 0x66);
+                b8(&b, 0xb8 + c);
+                b32(&b, rnd());
+        }
+        b8(&b, 0x68); /* push flags; popf */
+        b16(&b, rnd() & 0x0cd5);
+        b8(&b, 0x9d);
+
+        for (c = 0; c < chunks; c++) {
+                chunk_off[c] = b.addr + b.len;
+                gen_chunk_start_rm(&b);
+                insns = 20 + rnd_below(21);
+                while (insns-- > 0 && b.addr + b.len < RM_END - 0x200)
+                        gen_insn(&b, 0);
+                b8(&b, 0xe9); /* jmp next chunk, patched below */
+                b16(&b, 0);
+                if (b.addr + b.len >= RM_END - 0x200) {
+                        chunks = c + 1;
+                        break;
+                }
+        }
+        for (c = 0; c < chunks; c++) {
+                uint16_t next = chunk_off[(c + 1) % chunks];
+                uint16_t jmp_end = (c + 1 < chunks) ? chunk_off[c + 1] : b.addr + b.len;
+                put16(&ram[base + chunk_off[c] + 5], next);
+                put16(&ram[base + jmp_end - 2], next - jmp_end);
+        }
+        return base + RM_ENTRY;
+}
+
+int test_gen_real_mode(uint32_t seed) { return seed % 3 == 2; }
+
+/* Write a program generated from seed, with its exception handlers, into
+   ram: in real mode for one seed in three (test_gen_real_mode()), in 32-bit
+   protected mode for the rest. Returns the linear address of its entry. */
+uint32_t test_gen_program(uint8_t *ram, uint32_t seed, int chunks) {
+        rng = seed * 2654435761u + 1;
+        if (!rng)
+                rng = 1;
+        if (chunks > 1024)
+                chunks = 1024;
+        gen_rm = test_gen_real_mode(seed);
+        cur_a32 = !gen_rm;
+        if (gen_rm)
+                return gen_program_rm(ram, chunks);
+        return gen_program_pm(ram, chunks);
 }
