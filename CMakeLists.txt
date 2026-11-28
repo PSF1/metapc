@@ -73,6 +73,9 @@ if(${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
         include_directories(${ALSA_INCLUDE_DIRS})
 endif()
 
+option(PCEM_BUILD_TESTS "Build the MetaPC unit tests (run them with ctest)" ON)
+message("Unit Tests: ${PCEM_BUILD_TESTS}")
+
 option(USE_EXPERIMENTAL "Build MetaPC with experimental code" OFF)
 message("Experimental Modules: ${USE_EXPERIMENTAL}")
 
@@ -187,6 +190,11 @@ endif()
 find_package(OpenGL REQUIRED)
 
 add_subdirectory(src)
+
+if(PCEM_BUILD_TESTS)
+        enable_testing()
+        add_subdirectory(tests)
+endif()
 
 if(USE_EXPERIMENTAL)
         add_subdirectory(experimental)

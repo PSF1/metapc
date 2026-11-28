@@ -14,6 +14,7 @@
 #endif
 
 #include <stdio.h>
+#include <string.h>
 #include "ibm.h"
 
 #include "x86_ops.h"
@@ -27,6 +28,33 @@
 #include "x86.h"
 #include "x87.h"
 #include "paths.h"
+#include "cpu808x.h"
+
+cpu808x_t x808x = {.firstrepcycle = 1};
+
+void cpu808x_reset_internal(void) {
+        memset(&x808x, 0, sizeof(x808x));
+        x808x.firstrepcycle = 1;
+}
+
+/*The core's internal state is kept in x808x (see cpu808x.h); these names keep
+  the code below as it was.*/
+#define noint x808x.noint
+#define oldds x808x.oldds
+#define nextcyc x808x.nextcyc
+#define memcycs x808x.memcycs
+#define cycdiff x808x.cycdiff
+#define fetchcycles x808x.fetchcycles
+#define fetchclocks x808x.fetchclocks
+#define prefetchqueue x808x.prefetchqueue
+#define prefetchpc x808x.prefetchpc
+#define prefetchw x808x.prefetchw
+#define current_diff x808x.current_diff
+#define tsc_frac x808x.tsc_frac
+#define takeint x808x.takeint
+#define firstrepcycle x808x.firstrepcycle
+#define inhlt x808x.inhlt
+#define skipnextprint x808x.skipnextprint
 
 uint64_t xt_cpu_multi;
 int nmi = 0;
@@ -35,7 +63,6 @@ int nmi_auto_clear = 0;
 int oldcpl;
 
 int tempc;
-static int noint = 0;
 
 int output = 0;
 int timetolive = 0;
@@ -43,13 +70,9 @@ int ins = 0;
 
 int is8086 = 0;
 
-static uint32_t oldds;
 uint32_t oldss;
 
-static int nextcyc = 0;
-static int memcycs;
 
-static int cycdiff;
 static void FETCHCOMPLETE();
 
 #define IRQTEST ((cpu_state.flags & I_FLAG) && (pic.pend & ~pic.mask) && !noint)
@@ -112,11 +135,7 @@ static void writememw(uint32_t s, uint32_t a, uint16_t v) {
 
 //#define readmemb(a) (((a)<0xA0000)?ram[a]:readmembl(a))
 
-static int fetchcycles = 0, fetchclocks;
 
-static uint8_t prefetchqueue[6];
-static uint16_t prefetchpc;
-static int prefetchw = 0;
 
 static inline uint8_t FETCH() {
         uint8_t temp;
@@ -883,12 +902,10 @@ static void setsbc16(uint16_t a, uint16_t b) {
                 cpu_state.flags |= A_FLAG;
 }
 
-int current_diff = 0;
 
 /*XT systems use the XT master oscillator (14.318 MHz) rather than the CPU clock
   at the base timer frequency. Because there isn't an integer relationship
   between the two frequencies, use fixed point arithmetic when updating TSC.*/
-static uint64_t tsc_frac = 0;
 
 static void clockhardware() {
         int diff = cycdiff - cycles - current_diff;
@@ -903,9 +920,7 @@ static void clockhardware() {
                 timer_process();
 }
 
-static int takeint = 0;
 
-int firstrepcycle = 1;
 
 static void rep(int fv) {
         uint8_t temp;
@@ -914,7 +929,7 @@ static void rep(int fv) {
         uint16_t tempw, tempw2;
         uint16_t ipc = cpu_state.oldpc; // pc-1;
         int changeds = 0;
-        uint32_t oldds = ds;
+        uint32_t rep_oldds = ds;
 startrep:
         temp = FETCH();
 
@@ -927,21 +942,21 @@ startrep:
                 FETCHCLEAR();
                 break;
         case 0x26: /*ES:*/
-                oldds = ds;
+                rep_oldds = ds;
                 ds = es;
                 changeds = 1;
                 cycles -= 2;
                 goto startrep;
                 break;
         case 0x2E: /*CS:*/
-                oldds = ds;
+                rep_oldds = ds;
                 ds = cs;
                 changeds = 1;
                 cycles -= 2;
                 goto startrep;
                 break;
         case 0x36: /*SS:*/
-                oldds = ds;
+                rep_oldds = ds;
                 ds = ss;
                 changeds = 1;
                 cycles -= 2;
@@ -1208,14 +1223,12 @@ startrep:
         }
         CX = c;
         if (changeds)
-                ds = oldds;
+                ds = rep_oldds;
         if (IRQTEST)
                 takeint = 1;
         //        if (pc==ipc) FETCHCLEAR();
 }
 
-static int inhlt = 0;
-static int skipnextprint = 0;
 
 #include "8087.h"
 
@@ -4008,4 +4021,36 @@ void execx86(int cycs) {
                                         if (!timetolive) exit(-1); //output=0;
                                 }*/
         }
+}
+
+void cpu808x_fpu_op(uint8_t opcode) {
+        uint16_t save_pc = cpu_state.pc;
+
+        switch (opcode) {
+        case 0xd8:
+                ops_808x_fpu_d8_a16[rmdat >> 3](rmdat);
+                break;
+        case 0xd9:
+                ops_808x_fpu_d9_a16[rmdat](rmdat);
+                break;
+        case 0xda:
+                ops_808x_fpu_da_a16[rmdat](rmdat);
+                break;
+        case 0xdb:
+                ops_808x_fpu_db_a16[rmdat](rmdat);
+                break;
+        case 0xdc:
+                ops_808x_fpu_dc_a16[rmdat >> 3](rmdat);
+                break;
+        case 0xdd:
+                ops_808x_fpu_dd_a16[rmdat](rmdat);
+                break;
+        case 0xde:
+                ops_808x_fpu_de_a16[rmdat](rmdat);
+                break;
+        case 0xdf:
+                ops_808x_fpu_df_a16[rmdat](rmdat);
+                break;
+        }
+        cpu_state.pc = save_pc;
 }

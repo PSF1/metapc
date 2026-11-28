@@ -3,10 +3,8 @@
 #
 #   tests/cpu808x/make-golden.sh path/to/test-808x [COUNT]
 #
-# Each case runs in its own process, so it starts from the state a freshly
-# started emulator has, whatever build of the core the binary was made from.
-# Only regenerate the file when the C core's behaviour is meant to change;
-# the Lua core is checked against it.
+# Only do this when the C core's behaviour is meant to change: the file is
+# what both the C core and the Lua core are checked against.
 set -e
 bin="$1"
 count="${2:-400}"
@@ -15,10 +13,5 @@ if [ -z "$bin" ]; then
         exit 2
 fi
 out="$(dirname "$0")/golden-808x.txt"
-: > "$out"
-i=0
-while [ "$i" -lt "$count" ]; do
-        "$bin" golden "$i" 1 >> "$out"
-        i=$((i + 1))
-done
+"$bin" golden 0 "$count" > "$out"
 echo "wrote $count cases to $out"

@@ -34,13 +34,7 @@
 #include "nmi.h"
 
 #include "test_808x.h"
-#ifdef TEST_PRE_REFACTOR
-/* Built against the original 808x.c, whose internal state cannot be reset:
-   run one case per process. */
-static void cpu808x_reset_internal() {}
-#else
 #include "cpu808x.h"
-#endif
 
 #define STEPS 2500
 

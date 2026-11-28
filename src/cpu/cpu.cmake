@@ -1,5 +1,6 @@
 set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/cpu.h
+        ${CMAKE_SOURCE_DIR}/includes/private/cpu/cpu808x.h
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/386_common.h
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/386_ops.h
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/8087.h
