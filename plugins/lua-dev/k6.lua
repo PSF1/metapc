@@ -26,41 +26,461 @@
 
   exec(cycles) is exec386_dynarec(): it runs the CPU in blocks of
   instructions and, between blocks, delivers exceptions, SMIs, NMIs and
-  interrupts and runs the timers. A block is run instruction by instruction
-  through the C core's instruction functions. (The translation of blocks to
-  Lua, compiled to machine code by LuaJIT, comes on top of this.)
+  interrupts and runs the timers.
+
+  A block is translated to Lua source the first time it runs, and LuaJIT
+  compiles that to machine code once it is hot. In the translated code the
+  lazy flags (cpu_state.flags_op/res/op1/op2, kept in the same form as the C
+  core keeps them) live in Lua locals, which LuaJIT keeps in host
+  registers, and are written back to cpu_state whenever the block leaves or
+  calls C; the x86 registers are read and written in cpu_state itself,
+  which LuaJIT turns into register accesses within a trace (see MEMREGS).
+  Values are kept as 32-bit integers (bit.tobit and friends), which LuaJIT
+  compiles to plain integer instructions.
+
+  Instructions the translator does not know run through the C core's
+  instruction function for them, exactly as the C interpreter would run
+  them: everything works, and each instruction translated to Lua is a
+  speed-up. Each one does exactly what the C instruction function does,
+  including the segment checks the C function makes and the order in which
+  it reads, writes and sets flags (so a fault leaves the same state).
+
+  Code is watched for writes as the C dynarec does: a page with translated
+  code is kept off the direct write path, so writes to it mark the 64-byte
+  regions written in the page's dirty_mask, and a block that overlaps a
+  written region is translated again.
 
   The aim is the same behaviour as the C core: the same registers, flags,
   memory and port accesses and exceptions, which tests/cpu386 checks on
   random programs. Cycle counts are allowed to differ.
-
-  To try changes, copy this file to the "lua" folder of your plugin path
-  (~/.pcem/plugins/lua); a plugin there replaces the one that ships with
-  MetaPC.
 ]]
 
 local ffi = require("ffi")
 local bit = require("bit")
 
 local band, bor, bxor, bnot = bit.band, bit.bor, bit.bxor, bit.bnot
-local lshift, rshift = bit.lshift, bit.rshift
+local lshift, rshift, arshift, tobit = bit.lshift, bit.rshift, bit.arshift, bit.tobit
+local format, concat = string.format, table.concat
 
--- Flags and CR0 bits
-local T_FLAG, I_FLAG = 0x0100, 0x0200
-local CR0_CD = 0x40000000
+-- Flags
+local C_FLAG, P_FLAG, A_FLAG, Z_FLAG, N_FLAG = 0x0001, 0x0004, 0x0010, 0x0040, 0x0080
+local T_FLAG, I_FLAG, D_FLAG, V_FLAG = 0x0100, 0x0200, 0x0400, 0x0800
 -- cpu_state.abrt
-local ABRT_MASK, ABRT_EXPECTED = 0x7f, 0x80
+local ABRT_MASK, ABRT_GPF = 0x7f, 13
 
--- Pointer to one field of a C structure, so hot code reads it as P[0]
-local function field(s, ctype, name, ftype)
-        return ffi.cast(ftype .. " *", ffi.cast("uint8_t *", s) + ffi.offsetof(ctype, name))
+local MIN = -2147483648 -- 0x80000000 as an int32
+local TWO32 = 4294967296
+
+---------------------------------------------------------------------------
+-- Lazy flags, as in x86_flags.h. flags_op numbers the operations in groups
+-- of three widths (8, 16, 32 bits). Values are int32; 8- and 16-bit
+-- operations keep zero-extended values, as the C core does.
+
+local F_ZN, F_ADD, F_SUB, F_SHL, F_SHR, F_SAR = 1, 4, 7, 10, 13, 16
+local F_ROL, F_ROR, F_INC, F_DEC, F_ADC, F_SBC = 19, 22, 25, 28, 31, 34
+
+local FG, FSIGN, FMAX = {}, {}, {}
+for fop = 1, 36 do
+        local w = (fop - 1) % 3
+        FG[fop] = math.floor((fop - 1) / 3)
+        FSIGN[fop] = (w == 0) and 0x80 or ((w == 1) and 0x8000 or MIN)
+        FMAX[fop] = (w == 0) and 0xff or ((w == 1) and 0xffff or -1)
+end
+FG[0] = -1
+local G_ZN, G_ADD, G_SUB, G_SHL, G_SHR, G_SAR, G_ROL, G_ROR, G_INC, G_DEC, G_ADC, G_SBC = 0, 1, 2, 3, 4, 5, 6, 7,
+        8, 9, 10, 11
+
+local PARITY = {}
+for c = 0, 255 do
+        local n = 0
+        for i = 0, 7 do
+                if band(c, lshift(1, i)) ~= 0 then n = n + 1 end
+        end
+        PARITY[c] = (n % 2 == 0)
+end
+
+-- Unsigned 32-bit a < b
+local function ult(a, b) return bxor(a, MIN) < bxor(b, MIN) end
+
+local function sx8(v) return v >= 0x80 and v - 0x100 or v end
+local function sx16(v) return v >= 0x8000 and v - 0x10000 or v end
+
+local function CF(fop, res, o1, o2, fl)
+        local g = FG[fop]
+        if g == G_ADD then
+                if fop == F_ADD then return band(o1 + o2, 0x100) ~= 0 end
+                if fop == F_ADD + 1 then return band(o1 + o2, 0x10000) ~= 0 end
+                return ult(res, o1)
+        elseif g == G_ADC then
+                return ult(res, o1) or (res == o1 and o2 == FMAX[fop])
+        elseif g == G_SUB then
+                return ult(o1, o2)
+        elseif g == G_SBC then
+                return ult(o1, o2) or (o1 == o2 and res ~= 0)
+        elseif g == G_SHL then
+                return band(lshift(o1, o2 - 1), FSIGN[fop]) ~= 0
+        elseif g == G_SHR then
+                return band(rshift(o1, o2 - 1), 1) ~= 0
+        elseif g == G_SAR then
+                local v = o1
+                if fop == F_SAR then v = sx8(o1) elseif fop == F_SAR + 1 then v = sx16(o1) end
+                return band(arshift(v, o2 - 1), 1) ~= 0
+        elseif g == G_ZN then
+                return false
+        elseif g == G_ROL then
+                return band(res, 1) ~= 0
+        elseif g == G_ROR then
+                return band(res, FSIGN[fop]) ~= 0
+        end
+        return band(fl, C_FLAG) ~= 0 -- INC, DEC, unknown
+end
+
+local function ZF(fop, res, o1, o2, fl)
+        local g = FG[fop]
+        if g < 0 or g == G_ROL or g == G_ROR then return band(fl, Z_FLAG) ~= 0 end
+        return res == 0
+end
+
+local function SF(fop, res, o1, o2, fl)
+        local g = FG[fop]
+        if g < 0 or g == G_ROL or g == G_ROR then return band(fl, N_FLAG) ~= 0 end
+        return band(res, FSIGN[fop]) ~= 0
+end
+
+local function PF(fop, res, o1, o2, fl)
+        local g = FG[fop]
+        if g < 0 or g == G_ROL or g == G_ROR then return band(fl, P_FLAG) ~= 0 end
+        return PARITY[band(res, 0xff)]
+end
+
+local function AF(fop, res, o1, o2, fl)
+        local g = FG[fop]
+        if g == G_ZN or g == G_SHL or g == G_SHR or g == G_SAR then
+                return false
+        elseif g == G_ADD or g == G_INC then
+                return band(band(o1, 0xf) + band(o2, 0xf), 0x10) ~= 0
+        elseif g == G_ADC then
+                local r, a = band(res, 0xf), band(o1, 0xf)
+                return r < a or (r == a and o2 == FMAX[fop])
+        elseif g == G_SUB or g == G_DEC then
+                return band(band(o1, 0xf) - band(o2, 0xf), 0x10) ~= 0
+        elseif g == G_SBC then
+                local a, b = band(o1, 0xf), band(o2, 0xf)
+                return a < b or (a == b and band(res, 0xf) ~= 0)
+        end
+        return band(fl, A_FLAG) ~= 0
+end
+
+local function OF(fop, res, o1, o2, fl)
+        local g = FG[fop]
+        local s = FSIGN[fop]
+        if g == G_ZN or g == G_SAR then
+                return false
+        elseif g == G_ADD or g == G_ADC or g == G_INC then
+                return band(bxor(o1, o2), s) == 0 and band(bxor(o1, res), s) ~= 0
+        elseif g == G_SUB or g == G_SBC or g == G_DEC then
+                return band(band(bxor(o1, o2), bxor(o1, res)), s) ~= 0
+        elseif g == G_SHL then
+                return band(bxor(lshift(o1, o2), lshift(o1, o2 - 1)), s) ~= 0
+        elseif g == G_SHR then
+                return o2 == 1 and band(o1, s) ~= 0
+        elseif g == G_ROL then
+                local sh = (fop == F_ROL) and 7 or ((fop == F_ROL + 1) and 15 or 31)
+                return band(bxor(res, rshift(res, sh)), 1) ~= 0
+        elseif g == G_ROR then
+                local m = (fop == F_ROR) and 0x40 or ((fop == F_ROR + 1) and 0x4000 or 0x40000000)
+                return band(bxor(res, rshift(res, 1)), m) ~= 0
+        end
+        return band(fl, V_FLAG) ~= 0
+end
+
+-- flags_rebuild(): the flags word with the lazy flags written into it
+local function REBUILD(fop, res, o1, o2, fl)
+        if fop == 0 then return fl end
+        local f = 0
+        if CF(fop, res, o1, o2, fl) then f = f + C_FLAG end
+        if PF(fop, res, o1, o2, fl) then f = f + P_FLAG end
+        if AF(fop, res, o1, o2, fl) then f = f + A_FLAG end
+        if ZF(fop, res, o1, o2, fl) then f = f + Z_FLAG end
+        if SF(fop, res, o1, o2, fl) then f = f + N_FLAG end
+        if OF(fop, res, o1, o2, fl) then f = f + V_FLAG end
+        return bor(band(fl, 0xf72a), f)
+end
+
+-- The conditions of Jcc/SETcc/CMOVcc (cond_* in x86_ops_jump.h)
+local function COND(cc, fop, res, o1, o2, fl)
+        if cc == 0 then return OF(fop, res, o1, o2, fl)
+        elseif cc == 1 then return not OF(fop, res, o1, o2, fl)
+        elseif cc == 2 then return CF(fop, res, o1, o2, fl)
+        elseif cc == 3 then return not CF(fop, res, o1, o2, fl)
+        elseif cc == 4 then return ZF(fop, res, o1, o2, fl)
+        elseif cc == 5 then return not ZF(fop, res, o1, o2, fl)
+        elseif cc == 6 then return CF(fop, res, o1, o2, fl) or ZF(fop, res, o1, o2, fl)
+        elseif cc == 7 then return not CF(fop, res, o1, o2, fl) and not ZF(fop, res, o1, o2, fl)
+        elseif cc == 8 then return SF(fop, res, o1, o2, fl)
+        elseif cc == 9 then return not SF(fop, res, o1, o2, fl)
+        elseif cc == 10 then return PF(fop, res, o1, o2, fl)
+        elseif cc == 11 then return not PF(fop, res, o1, o2, fl)
+        elseif cc == 12 then return SF(fop, res, o1, o2, fl) ~= OF(fop, res, o1, o2, fl)
+        elseif cc == 13 then return SF(fop, res, o1, o2, fl) == OF(fop, res, o1, o2, fl)
+        elseif cc == 14 then return SF(fop, res, o1, o2, fl) ~= OF(fop, res, o1, o2, fl) or ZF(fop, res, o1, o2, fl)
+        end
+        return SF(fop, res, o1, o2, fl) == OF(fop, res, o1, o2, fl) and not ZF(fop, res, o1, o2, fl)
+end
+
+---------------------------------------------------------------------------
+-- Decoder: prefixes, opcode, ModR/M, SIB, displacement and immediates, for
+-- every instruction whose length can be told from its bytes. Returns nil
+-- for the rest (they still run, through the C core, but end the block).
+
+local M_ = true -- has a ModR/M byte
+-- One-byte opcodes: { modrm, immediate }. Immediates: "b" 1 byte, "w" 2,
+-- "z" 2 or 4 by operand size, "a" 2 or 4 by address size (moffs), "p" far
+-- pointer, "e" ENTER (3), "f6"/"f7" TEST's immediate when reg is 0 or 1.
+local OP1 = {}
+local function op1(lo, hi, modrm, imm)
+        for o = lo, hi do OP1[o] = { modrm, imm } end
+end
+for g = 0, 7 do
+        local b = g * 8
+        op1(b, b + 3, M_, nil)
+        op1(b + 4, b + 4, false, "b")
+        op1(b + 5, b + 5, false, "z")
+end
+op1(0x06, 0x07, false, nil) op1(0x0e, 0x0e, false, nil) op1(0x16, 0x17, false, nil) op1(0x1e, 0x1f, false, nil)
+op1(0x27, 0x27, false, nil) op1(0x2f, 0x2f, false, nil) op1(0x37, 0x37, false, nil) op1(0x3f, 0x3f, false, nil)
+op1(0x40, 0x61, false, nil)
+op1(0x62, 0x63, M_, nil)
+op1(0x68, 0x68, false, "z") op1(0x69, 0x69, M_, "z") op1(0x6a, 0x6a, false, "b") op1(0x6b, 0x6b, M_, "b")
+op1(0x6c, 0x6f, false, nil)
+op1(0x70, 0x7f, false, "b")
+op1(0x80, 0x80, M_, "b") op1(0x81, 0x81, M_, "z") op1(0x82, 0x83, M_, "b")
+op1(0x84, 0x8f, M_, nil)
+op1(0x90, 0x99, false, nil)
+op1(0x9a, 0x9a, false, "p")
+op1(0x9b, 0x9f, false, nil)
+op1(0xa0, 0xa3, false, "a")
+op1(0xa4, 0xa7, false, nil) op1(0xa8, 0xa8, false, "b") op1(0xa9, 0xa9, false, "z") op1(0xaa, 0xaf, false, nil)
+op1(0xb0, 0xb7, false, "b") op1(0xb8, 0xbf, false, "z")
+op1(0xc0, 0xc1, M_, "b") op1(0xc2, 0xc2, false, "w") op1(0xc3, 0xc3, false, nil)
+op1(0xc4, 0xc5, M_, nil) op1(0xc6, 0xc6, M_, "b") op1(0xc7, 0xc7, M_, "z")
+op1(0xc8, 0xc8, false, "e") op1(0xc9, 0xc9, false, nil) op1(0xca, 0xca, false, "w") op1(0xcb, 0xcc, false, nil)
+op1(0xcd, 0xcd, false, "b") op1(0xce, 0xcf, false, nil)
+op1(0xd0, 0xd3, M_, nil) op1(0xd4, 0xd5, false, "b") op1(0xd6, 0xd7, false, nil)
+op1(0xd8, 0xdf, M_, nil)
+op1(0xe0, 0xe7, false, "b") op1(0xe8, 0xe9, false, "z") op1(0xea, 0xea, false, "p") op1(0xeb, 0xeb, false, "b")
+op1(0xec, 0xef, false, nil)
+op1(0xf1, 0xf1, false, nil) op1(0xf4, 0xf5, false, nil)
+op1(0xf6, 0xf6, M_, "f6") op1(0xf7, 0xf7, M_, "f7")
+op1(0xf8, 0xfd, false, nil) op1(0xfe, 0xff, M_, nil)
+
+-- Two-byte (0F) opcodes
+local OP2 = {}
+local function op2(lo, hi, modrm, imm)
+        for o = lo, hi do OP2[o] = { modrm, imm } end
+end
+op2(0x00, 0x03, M_, nil) op2(0x06, 0x06, false, nil) op2(0x08, 0x09, false, nil) op2(0x0b, 0x0b, false, nil)
+op2(0x0d, 0x0d, M_, nil) op2(0x0e, 0x0e, false, nil)
+op2(0x20, 0x23, M_, nil) op2(0x30, 0x33, false, nil)
+op2(0x60, 0x6f, M_, nil) op2(0x71, 0x73, M_, "b") op2(0x74, 0x77, M_, nil) op2(0x7e, 0x7f, M_, nil)
+op2(0x80, 0x8f, false, "z")
+op2(0x90, 0x9f, M_, nil)
+op2(0xa0, 0xa2, false, nil) op2(0xa3, 0xa3, M_, nil) op2(0xa4, 0xa4, M_, "b") op2(0xa5, 0xa5, M_, nil)
+op2(0xa8, 0xaa, false, nil) op2(0xab, 0xab, M_, nil) op2(0xac, 0xac, M_, "b") op2(0xad, 0xad, M_, nil)
+op2(0xaf, 0xaf, M_, nil)
+op2(0xb0, 0xb7, M_, nil) op2(0xba, 0xba, M_, "b") op2(0xbb, 0xbf, M_, nil)
+op2(0xc0, 0xc1, M_, nil) op2(0xc7, 0xc7, M_, nil) op2(0xc8, 0xcf, false, nil)
+op2(0xd1, 0xd3, M_, nil) op2(0xd5, 0xd5, M_, nil) op2(0xd8, 0xd9, M_, nil) op2(0xdb, 0xdd, M_, nil)
+op2(0xdf, 0xdf, M_, nil) op2(0xe1, 0xe2, M_, nil) op2(0xe5, 0xe5, M_, nil) op2(0xe8, 0xe9, M_, nil)
+op2(0xeb, 0xed, M_, nil) op2(0xef, 0xef, M_, nil) op2(0xf1, 0xf3, M_, nil) op2(0xf5, 0xf5, M_, nil)
+op2(0xf8, 0xfa, M_, nil) op2(0xfc, 0xfe, M_, nil)
+
+-- Most instructions in a block; K6_MAXINS=1 makes every instruction a
+-- block of its own, which the tests use to find the one that goes wrong.
+local MAX_INS = tonumber(os.getenv("K6_MAXINS") or "") or 100
+-- K6_NOCACHE=1 translates every block each time it runs (to tell problems
+-- with the block cache from problems with the translation)
+local NOCACHE = os.getenv("K6_NOCACHE") ~= nil
+-- The x86 registers stay in cpu_state, read and written there by the
+-- translated code (LuaJIT forwards the loads and stores within a trace).
+-- Keeping them in Lua locals is as fast in loops, but leaves so many live
+-- values at every exit of a block that LuaJIT cannot link the traces
+-- ("register coalescing too complex"). K6_LOCALREGS=1 keeps them in locals.
+local MEMREGS = os.getenv("K6_LOCALREGS") == nil
+
+local SEG_ES, SEG_CS, SEG_SS, SEG_DS, SEG_FS, SEG_GS = 0, 1, 2, 3, 4, 5
+local SEG_PREFIX = { [0x26] = SEG_ES, [0x2e] = SEG_CS, [0x36] = SEG_SS, [0x3e] = SEG_DS, [0x64] = SEG_FS,
+        [0x65] = SEG_GS }
+local SEG_NAME = { [0] = "seg_es", "seg_cs", "seg_ss", "seg_ds", "seg_fs", "seg_gs" }
+
+-- byte(i) gives the i-th byte from the start of the instruction, or nil
+-- past the end of the page. use32 is the code segment's default (0x300 for
+-- 32-bit, 0 for 16-bit), as cpu_state.op32 holds it.
+local function decode(byte, use32)
+        local i = 0
+        local d = { o32 = band(use32, 0x100) ~= 0, a32 = band(use32, 0x200) ~= 0 }
+        while true do
+                local b = byte(i)
+                if not b then return nil end
+                if b == 0x66 then
+                        d.o32 = band(use32, 0x100) == 0
+                elseif b == 0x67 then
+                        d.a32 = band(use32, 0x200) == 0
+                elseif SEG_PREFIX[b] then
+                        d.seg = SEG_PREFIX[b]
+                elseif b == 0xf0 then
+                        d.lock = true
+                elseif b == 0xf2 or b == 0xf3 then
+                        d.rep = b
+                else
+                        break
+                end
+                i = i + 1
+                if i >= 14 then return nil end
+        end
+        d.prefixes = i
+        local op = byte(i)
+        i = i + 1
+        local info
+        if op == 0x0f then
+                op = byte(i)
+                if not op then return nil end
+                i = i + 1
+                d.map = 2
+                info = OP2[op]
+        else
+                d.map = 1
+                info = OP1[op]
+        end
+        d.op = op
+        if not info then return nil end
+
+        if info[1] then
+                local m = byte(i)
+                if not m then return nil end
+                i = i + 1
+                d.mod, d.reg, d.rm = rshift(m, 6), band(rshift(m, 3), 7), band(m, 7)
+                if d.mod ~= 3 then
+                        local disp = 0
+                        if d.a32 then
+                                local base = d.rm
+                                if d.rm == 4 then
+                                        local s = byte(i)
+                                        if not s then return nil end
+                                        i = i + 1
+                                        d.scale, d.index, base = rshift(s, 6), band(rshift(s, 3), 7), band(s, 7)
+                                        if d.index == 4 then d.index = nil end
+                                end
+                                d.base = base
+                                if d.mod == 1 then
+                                        disp = 1
+                                elseif d.mod == 2 or (d.mod == 0 and base == 5) then
+                                        disp = 4
+                                        if d.mod == 0 then d.base = nil end
+                                end
+                        else
+                                if d.mod == 1 then
+                                        disp = 1
+                                elseif d.mod == 2 or (d.mod == 0 and d.rm == 6) then
+                                        disp = 2
+                                end
+                        end
+                        local v = 0
+                        for k = 0, disp - 1 do
+                                local b = byte(i + k)
+                                if not b then return nil end
+                                v = v + lshift(b, 8 * k)
+                        end
+                        if disp == 1 then v = sx8(v) elseif disp == 2 then v = sx16(v) end
+                        d.disp = tobit(v)
+                        i = i + disp
+                end
+        end
+
+        local imm = info[2]
+        local n = 0
+        if imm == "b" then n = 1
+        elseif imm == "w" then n = 2
+        elseif imm == "z" then n = d.o32 and 4 or 2
+        elseif imm == "a" then n = d.a32 and 4 or 2
+        elseif imm == "p" then n = d.o32 and 6 or 4
+        elseif imm == "e" then n = 3
+        elseif imm == "f6" then n = (d.reg <= 1) and 1 or 0
+        elseif imm == "f7" then n = (d.reg <= 1) and (d.o32 and 4 or 2) or 0
+        end
+        local v = 0
+        for k = 0, math.min(n, 4) - 1 do
+                local b = byte(i + k)
+                if not b then return nil end
+                v = v + lshift(b, 8 * k)
+        end
+        for k = 4, n - 1 do
+                if not byte(i + k) then return nil end
+        end
+        d.imm = tobit(v)
+        d.immlen = n
+        i = i + n
+        d.len = i
+        return d
+end
+
+---------------------------------------------------------------------------
+-- Code generation. A block becomes the source of a Lua function; @SYNC@
+-- and @LOAD@ stand for the code that writes the cached state back to
+-- cpu_state and reads it again, filled in once the block is done.
+
+-- Names the generated code uses, set up from the environment table E.
+local PROLOGUE = [[
+local E = ...
+local band, bor, bxor, bnot, lshift, rshift, arshift, tobit = E.band, E.bor, E.bxor, E.bnot, E.lshift, E.rshift, E.arshift, E.tobit
+local RI, S, FL, PC, OLDPC, ABRT, CYC = E.RI, E.S, E.FL, E.PC, E.OLDPC, E.ABRT, E.CYC
+local RL, WL, NOPAGE, cast, i32p, u16p, u8p, ptr = E.RL, E.WL, E.NOPAGE, E.cast, E.i32p, E.u16p, E.u8p, E.ptr
+local ult, COND, CF, REBUILD, SEGP = E.ult, E.COND, E.CF, E.REBUILD, E.SEGP
+local readmembl, readmemwl, readmemll = E.readmembl, E.readmemwl, E.readmemll
+local writemembl, writememwl, writememll = E.writemembl, E.writememwl, E.writememll
+]]
+
+local function reg_get(size, r)
+        if size == 4 then return "r" .. r end
+        if size == 2 then return "band(r" .. r .. ", 65535)" end
+        if r < 4 then return "band(r" .. r .. ", 255)" end
+        return "band(rshift(r" .. (r - 4) .. ", 8), 255)"
+end
+
+local function reg_set(size, r, v)
+        if size == 4 then return format("r%d = %s", r, v) end
+        if size == 2 then return format("r%d = bor(band(r%d, -65536), band(%s, 65535))", r, r, v) end
+        if r < 4 then return format("r%d = bor(band(r%d, -256), band(%s, 255))", r, r, v) end
+        r = r - 4
+        return format("r%d = bor(band(r%d, -65281), lshift(band(%s, 255), 8))", r, r, v)
+end
+
+-- Mask a result to the operand size (int32 for 32 bits)
+local function wrap(size, e)
+        if size == 4 then return "tobit(" .. e .. ")" end
+        if size == 2 then return "band(" .. e .. ", 65535)" end
+        return "band(" .. e .. ", 255)"
+end
+
+local function imm_value(size, v)
+        if size == 4 then return tobit(v) end
+        if size == 2 then return band(v, 0xffff) end
+        return band(v, 0xff)
+end
+
+local function fop_of(base, size)
+        return base + ((size == 1) and 0 or ((size == 2) and 1 or 2))
 end
 
 local function init(api)
+        if os.getenv("K6_JITV") then require("jit.v").start(os.getenv("K6_JITV")) end
         local M = pcem.bind(api.machine)
         local X86 = pcem.bind(api.x86)
         local S = X86.cpu
 
+        local function field(s, ctype, name, ftype)
+                return ffi.cast(ftype .. " *", ffi.cast("uint8_t *", s) + ffi.offsetof(ctype, name))
+        end
         local PC = field(S, "cpu_state_t", "pc", "uint32_t")
         local OLDPC = field(S, "cpu_state_t", "oldpc", "uint32_t")
         local OP32 = field(S, "cpu_state_t", "op32", "uint32_t")
@@ -72,40 +492,844 @@ local function init(api)
         local CR0 = field(S, "cpu_state_t", "CR0", "uint32_t")
         local SCS = field(S, "cpu_state_t", "seg_cs", "x86seg")
         local SDS = field(S, "cpu_state_t", "seg_ds", "x86seg")
+        local RI = ffi.cast("int32_t *", S.regs)
+        local SEGP = {}
+        for i = 0, 5 do SEGP[i] = field(S, "cpu_state_t", SEG_NAME[i], "x86seg") end
 
         local NMI, NMI_ENABLE, NMI_MASK = M.nmi, M.nmi_enable, M.nmi_mask
         local NMI_AUTO_CLEAR = X86.nmi_auto_clear
         local PIC_INTPENDING = M.pic_intpending
         local INS, INSC = M.ins, M.insc
         local TSC, TIMER_TARGET = M.tsc, M.timer_target
-        local USE32 = X86.use32
+        local RAMMASK, MEM_SIZE = M.rammask, M.mem_size
+        local USE32, STACK32, CUR_STATUS = X86.use32, X86.stack32, X86.cpu_cur_status
         local TRAP = X86.trap
+        local ABRT_ERROR = X86.abrt_error
         local CPU_BLOCK_END = X86.cpu_block_end
         local X86_WAS_RESET = X86.x86_was_reset
         local END_AFTER = X86.cpu_end_block_after_ins
         local TEST_HOOK = X86.test_hook
 
-        local fetchl, flags_rebuild = X86.fetchl, X86.flags_rebuild
+        local fetchl, flags_rebuild, get_phys = X86.fetchl, X86.flags_rebuild, X86.get_phys
         local x86_doabrt, x86_int, pmodeint = X86.x86_doabrt, X86.x86_int, X86.pmodeint
         local x86_smi_enter, softresetx86, cpu_set_edx = X86.x86_smi_enter, X86.softresetx86, X86.cpu_set_edx
         local picinterrupt, timer_process = M.picinterrupt, M.timer_process
+        local mem_flush_write_page = M.mem_flush_write_page
 
-        local TWO32 = 4294967296
+        local NOPAGE = ffi.cast("uint8_t *", ffi.cast("intptr_t", -1))
+        local u32p = ffi.typeof("uint32_t *")
+        local PAGE_SIZE = ffi.sizeof("page_t")
+        local DIRTY_OFF = ffi.offsetof("page_t", "dirty_mask")
+        local EXT_OFF = ffi.offsetof("page_t", "ext_code")
 
-        -- Instructions run in the current block, for the test hook
-        local block_ins = 0
+        -- Host pointer for a lookup table entry and a linear address (int32)
+        local function ptr(p, a)
+                if a < 0 then return p + (a + TWO32) end
+                return p + a
+        end
+
+        local E = {
+                band = band, bor = bor, bxor = bxor, bnot = bnot, lshift = lshift, rshift = rshift, arshift = arshift,
+                tobit = tobit, RI = RI, S = S, FL = FL, PC = PC, OLDPC = OLDPC, ABRT = ABRT, CYC = CYC,
+                RL = M.readlookup2[0], WL = M.writelookup2[0], NOPAGE = NOPAGE, cast = ffi.cast,
+                i32p = ffi.typeof("int32_t *"), u16p = ffi.typeof("uint16_t *"), u8p = ffi.typeof("uint8_t *"),
+                ptr = ptr, ult = ult, COND = COND, CF = CF, REBUILD = REBUILD, SEGP = SEGP,
+                readmembl = M.readmembl, readmemwl = M.readmemwl, readmemll = M.readmemll,
+                writemembl = M.writemembl, writememwl = M.writememwl, writememll = M.writememll,
+                -- used by fallbacks
+                OP32 = OP32, SSEGS = SSEGS, TRAP = TRAP, ABRT_ERROR = ABRT_ERROR, CPU_BLOCK_END = CPU_BLOCK_END,
+                X86_WAS_RESET = X86_WAS_RESET, END_AFTER = END_AFTER, SMI = SMI, NMI = NMI,
+                NMI_ENABLE = NMI_ENABLE, NMI_MASK = NMI_MASK, CR0 = CR0,
+        }
+
+        -----------------------------------------------------------------
+        -- The translator
+
+        local stats = { blocks = 0, native = 0, fallback = 0 }
+
+        local function translate(lin, eip, use32, stack32)
+                local page_off = band(lin, 4095)
+                local function byte_at(off)
+                        -- off: from the block start; nil past the end of the page
+                        if page_off + off >= 4096 then return nil end
+                        return band(fetchl((lin + off) % TWO32), 0xff)
+                end
+
+                local L = {}            -- lines of the block body
+                local segs = {}         -- segments the code uses: [i] = "base" or "check"
+                local fallbacks = {}    -- C instruction functions the block calls
+                local nfall = 0
+                local loop = false
+                local off = 0           -- of the current instruction, from the block start
+                local covered = 0       -- bytes from the block start the code was translated from
+                local count = 0
+                local ended = false
+
+                local function emit(s) L[#L + 1] = s end
+                local function seg_use(i, check)
+                        if check or not segs[i] then segs[i] = check and "check" or (segs[i] or "base") end
+                end
+
+                -- the address, as an int32, of the memory operand of d
+                local function ea(d)
+                        local seg = d.seg
+                        local e
+                        if d.a32 then
+                                local parts = {}
+                                if d.base then
+                                        parts[#parts + 1] = "r" .. d.base
+                                        if not seg and (d.base == 4 or d.base == 5) then seg = SEG_SS end
+                                end
+                                if d.index then
+                                        if d.scale > 0 then
+                                                parts[#parts + 1] = format("lshift(r%d, %d)", d.index, d.scale)
+                                        else
+                                                parts[#parts + 1] = "r" .. d.index
+                                        end
+                                end
+                                parts[#parts + 1] = tostring(d.disp)
+                                e = "tobit(" .. concat(parts, " + ") .. ")"
+                        else
+                                local rm, mod = d.rm, d.mod
+                                local parts
+                                if mod == 0 and rm == 6 then
+                                        parts = {}
+                                else
+                                        local a16 = {
+                                                [0] = { 3, 6 }, { 3, 7 }, { 5, 6 }, { 5, 7 }, { 6 }, { 7 }, { 5 }, { 3 },
+                                        }
+                                        parts = {}
+                                        for _, r in ipairs(a16[rm]) do parts[#parts + 1] = format("band(r%d, 65535)", r) end
+                                        if not seg and (rm == 2 or rm == 3 or rm == 6) then seg = SEG_SS end
+                                end
+                                parts[#parts + 1] = tostring(d.disp)
+                                e = "band(" .. concat(parts, " + ") .. ", 65535)"
+                        end
+                        return e, seg or SEG_DS
+                end
+
+                local function fault(pc)
+                        return format("do @SYNC@ OLDPC[0] = %d PC[0] = %d return ic + 1, cc end", pc, pc)
+                end
+                local function gpf(pc)
+                        return "ABRT[0] = 13 E.ABRT_ERROR[0] = 0 " .. fault(pc)
+                end
+
+                -- Segment checks, as the C instruction does them:
+                -- "seg" SEG_CHECK_READ/WRITE, "read" CHECK_READ, "write" CHECK_WRITE
+                local function check(kind, size, seg, o, pc)
+                        local s = {}
+                        seg_use(seg, kind ~= "seg")
+                        s[#s + 1] = format("if b%d == -1 then %s end", seg, gpf(pc))
+                        if kind == "read" then
+                                s[#s + 1] = format("if ult(%s, ll%d) or ult(lh%d, tobit(%s + %d)) or xo%d then %s end", o, seg,
+                                        seg, o, size - 1, seg, gpf(pc))
+                        elseif kind == "write" then
+                                s[#s + 1] = format("if ult(%s, ll%d) or ult(lh%d, tobit(%s + %d)) or nw%d then %s end", o, seg,
+                                        seg, o, size - 1, seg, gpf(pc))
+                        end
+                        return concat(s, " ")
+                end
+
+                -- Read size bytes at linear address la (an int32 local) into v
+                local function mem_read(size, la, v, pc)
+                        if size == 4 then
+                                return format("do local p = RL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4092 then %s = cast(i32p, ptr(p, %s))[0] else %s = tobit(readmemll(%s)) if ABRT[0] ~= 0 then %s end end end",
+                                        la, la, v, la, v, la, fault(pc))
+                        elseif size == 2 then
+                                return format("do local p = RL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4094 then %s = cast(u16p, ptr(p, %s))[0] else %s = readmemwl(%s) if ABRT[0] ~= 0 then %s end end end",
+                                        la, la, v, la, v, la, fault(pc))
+                        end
+                        return format("do local p = RL[rshift(%s, 12)] if p ~= NOPAGE then %s = cast(u8p, ptr(p, %s))[0] else %s = readmembl(%s) if ABRT[0] ~= 0 then %s end end end",
+                                la, v, la, v, la, fault(pc))
+                end
+
+                local function mem_write(size, la, v, pc)
+                        if size == 4 then
+                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4092 then cast(i32p, ptr(p, %s))[0] = %s else writememll(%s, %s) if ABRT[0] ~= 0 then %s end end end",
+                                        la, la, la, v, la, v, fault(pc))
+                        elseif size == 2 then
+                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4094 then cast(u16p, ptr(p, %s))[0] = %s else writememwl(%s, %s) if ABRT[0] ~= 0 then %s end end end",
+                                        la, la, la, v, la, v, fault(pc))
+                        end
+                        return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE then cast(u8p, ptr(p, %s))[0] = %s else writemembl(%s, %s) if ABRT[0] ~= 0 then %s end end end",
+                                la, la, v, la, v, fault(pc))
+                end
+
+                -- The memory operand of d: code setting locals o (offset) and a
+                -- (linear address), after the checks.
+                local function mem_operand(d, kind, size, pc)
+                        local e, seg = ea(d)
+                        seg_use(seg, false)
+                        return format("local o = %s eaa = o local a = tobit(b%d + o) %s", e, seg, check(kind, size, seg, "o", pc)),
+                                seg
+                end
+
+                local function exit_to(pc)
+                        return format("do @SYNC@ PC[0] = %d return ic, cc end", pc)
+                end
+
+                -- Push and pop, as PUSH_W/PUSH_L/POP_W/POP_L do
+                local function push(size, v, pc)
+                        seg_use(SEG_SS, false)
+                        if stack32 then
+                                return format("do local o = tobit(r4 - %d) local a = tobit(b2 + o) %s r4 = o end", size,
+                                        mem_write(size, "a", v, pc))
+                        end
+                        return format("do local o = band(r4 - %d, 65535) local a = tobit(b2 + o) %s r4 = bor(band(r4, -65536), o) end",
+                                size, mem_write(size, "a", v, pc))
+                end
+                -- leaves the value in local v (declared by the caller)
+                local function pop(size, pc)
+                        seg_use(SEG_SS, false)
+                        if stack32 then
+                                return format("do local a = tobit(b2 + r4) %s r4 = tobit(r4 + %d) end", mem_read(size, "a", "v", pc), size)
+                        end
+                        return format("do local o = band(r4, 65535) local a = tobit(b2 + o) %s r4 = bor(band(r4, -65536), band(o + %d, 65535)) end",
+                                mem_read(size, "a", "v", pc), size)
+                end
+
+                -- An ALU operation: sets res from dst and src and the lazy flags,
+                -- as OP_ARITH and ARITH_MULTI do. Returns code to compute res (and
+                -- tempc first, for ADC/SBB) and code to set the flags.
+                local function alu(op, size, dst, src)
+                        local pre, res, flags = "", nil, nil
+                        if op == 0 then
+                                res = wrap(size, dst .. " + " .. src)
+                                flags = format("fop, f1, f2, fres = %d, %s, %s, res", fop_of(F_ADD, size), dst, src)
+                        elseif op == 1 then
+                                res = format("bor(%s, %s)", dst, src)
+                                flags = format("fop, fres = %d, res", fop_of(F_ZN, size))
+                        elseif op == 2 then
+                                pre = "local tc = CF(fop, fres, f1, f2, fl) and 1 or 0 "
+                                res = wrap(size, dst .. " + " .. src .. " + tc")
+                                flags = format("fop, f1, f2, fres = %d, %s, %s, res", fop_of(F_ADC, size), dst, src)
+                        elseif op == 3 then
+                                pre = "local tc = CF(fop, fres, f1, f2, fl) and 1 or 0 "
+                                res = wrap(size, dst .. " - (" .. src .. " + tc)")
+                                flags = format("fop, f1, f2, fres = %d, %s, %s, res", fop_of(F_SBC, size), dst, src)
+                        elseif op == 4 then
+                                res = format("band(%s, %s)", dst, src)
+                                flags = format("fop, fres = %d, res", fop_of(F_ZN, size))
+                        elseif op == 5 or op == 7 then
+                                res = wrap(size, dst .. " - " .. src)
+                                flags = format("fop, f1, f2, fres = %d, %s, %s, res", fop_of(F_SUB, size), dst, src)
+                        else
+                                res = format("bxor(%s, %s)", dst, src)
+                                flags = format("fop, fres = %d, res", fop_of(F_ZN, size))
+                        end
+                        return pre .. "local res = " .. res, flags
+                end
+
+                -- r/m operand of size: a register, or memory with the given check
+                -- kind. For memory, code that leaves o and a set is returned too.
+                local function rm_value(d, size, kind, pc)
+                        if d.mod == 3 then return nil, reg_get(size, d.rm) end
+                        local code = mem_operand(d, kind, size, pc)
+                        return code, nil
+                end
+
+                -- Translate one instruction; returns false if it must run in C.
+                -- pc: its EIP; nxt: the EIP after it.
+                local function native(d, pc, nxt)
+                        local op, size = d.op, d.o32 and 4 or 2
+                        if d.lock or d.rep then return false end
+                        -- An instruction the C core does not have for this operand or
+                        -- address size (it raises #UD there): leave it to the C core.
+                        if d.map == 2 then
+                                local t = X86.opcodes_0f[0]
+                                local idx = op + (d.o32 and 0x100 or 0) + (d.a32 and 0x200 or 0)
+                                if t[idx] == t[0xff] then return false end
+                        end
+
+                        if d.map == 1 then
+                                -- ALU r/m, r and r, r/m; AL/eAX, imm
+                                if op < 0x40 and band(op, 7) < 6 then
+                                        local alu_op, form = rshift(op, 3), band(op, 7)
+                                        local sz = (form == 0 or form == 2 or form == 4) and 1 or size
+                                        if form == 4 or form == 5 then
+                                                local src = tostring(imm_value(sz, d.imm))
+                                                local c, fl = alu(alu_op, sz, reg_get(sz, 0), src)
+                                                emit(c .. " " .. fl)
+                                                if alu_op ~= 7 then emit(reg_set(sz, 0, "res")) end
+                                                return true
+                                        end
+                                        if form <= 1 then -- r/m op= r
+                                                if d.mod == 3 then
+                                                        local c, fl = alu(alu_op, sz, reg_get(sz, d.rm), reg_get(sz, d.reg))
+                                                        emit(c .. " " .. fl)
+                                                        if alu_op ~= 7 then emit(reg_set(sz, d.rm, "res")) end
+                                                        return true
+                                                end
+                                                local kind = "seg"
+                                                local code = mem_operand(d, kind, sz, pc)
+                                                local c, fl = alu(alu_op, sz, "dst", reg_get(sz, d.reg))
+                                                local s = code .. " local dst " .. mem_read(sz, "a", "dst", pc) .. " " .. c
+                                                if alu_op ~= 7 then s = s .. " " .. mem_write(sz, "a", "res", pc) end
+                                                emit(s .. " " .. fl)
+                                                return true
+                                        end
+                                        -- r op= r/m
+                                        if d.mod == 3 then
+                                                local c, fl = alu(alu_op, sz, reg_get(sz, d.reg), reg_get(sz, d.rm))
+                                                emit(c .. " " .. fl)
+                                                if alu_op ~= 7 then emit(reg_set(sz, d.reg, "res")) end
+                                                return true
+                                        end
+                                        local code = mem_operand(d, "seg", sz, pc)
+                                        local c, fl = alu(alu_op, sz, reg_get(sz, d.reg), "src")
+                                        emit(code .. " local src " .. mem_read(sz, "a", "src", pc) .. " " .. c .. " " .. fl)
+                                        if alu_op ~= 7 then emit(reg_set(sz, d.reg, "res")) end
+                                        return true
+                                end
+
+                                -- group 1: ALU r/m, imm
+                                if op == 0x80 or op == 0x81 or op == 0x83 then
+                                        local sz = (op == 0x80) and 1 or size
+                                        local imm = d.imm
+                                        if op == 0x83 then imm = sx8(band(imm, 0xff)) end
+                                        local src = tostring(imm_value(sz, imm))
+                                        local alu_op = d.reg
+                                        if d.mod == 3 then
+                                                local c, fl = alu(alu_op, sz, reg_get(sz, d.rm), src)
+                                                emit(c .. " " .. fl)
+                                                if alu_op ~= 7 then emit(reg_set(sz, d.rm, "res")) end
+                                                return true
+                                        end
+                                        local code = mem_operand(d, "seg", sz, pc)
+                                        local c, fl = alu(alu_op, sz, "dst", src)
+                                        local s = code .. " local dst " .. mem_read(sz, "a", "dst", pc) .. " " .. c
+                                        if alu_op ~= 7 then s = s .. " " .. mem_write(sz, "a", "res", pc) end
+                                        emit(s .. " " .. fl)
+                                        return true
+                                end
+
+                                -- Shifts and rotates (OP_SHIFT_b/w/l): the operand is read
+                                -- first, then nothing happens for a count of 0; otherwise the
+                                -- flags are rebuilt, the result written, the flags set.
+                                -- RCL/RCR run in C.
+                                if op == 0xc0 or op == 0xc1 or (op >= 0xd0 and op <= 0xd3) then
+                                        local sub = d.reg
+                                        if sub == 2 or sub == 3 then return false end
+                                        local sz = (band(op, 1) == 0) and 1 or size
+                                        local bits = sz * 8
+                                        local mask = (sz == 4) and -1 or (lshift(1, bits) - 1)
+                                        local count
+                                        if op <= 0xc1 then
+                                                count = tostring(band(d.imm, 31))
+                                        elseif op <= 0xd1 then
+                                                count = "1"
+                                        else
+                                                count = "band(r1, 31)"
+                                        end
+                                        local res, flags
+                                        local function m(e)
+                                                if sz == 4 then return "tobit(" .. e .. ")" end
+                                                return format("band(%s, %d)", e, mask)
+                                        end
+                                        if sub == 0 or sub == 1 then
+                                                local n = (sz == 4) and "c" or format("band(c, %d)", bits - 1)
+                                                if sub == 0 then
+                                                        res = m(format("bor(lshift(t, %s), rshift(t, %d - %s))", n, bits, n))
+                                                else
+                                                        res = m(format("bor(rshift(t, %s), lshift(t, %d - %s))", n, bits, n))
+                                                end
+                                                flags = format("fop, fres = %d, res", fop_of(sub == 0 and F_ROL or F_ROR, sz))
+                                        else
+                                                if sub == 4 or sub == 6 then
+                                                        res = m("lshift(t, c)")
+                                                        flags = format("fop, f1, f2, fres = %d, t, c, res", fop_of(F_SHL, sz))
+                                                elseif sub == 5 then
+                                                        res = "rshift(t, c)"
+                                                        flags = format("fop, f1, f2, fres = %d, t, c, res", fop_of(F_SHR, sz))
+                                                else
+                                                        local sx = (sz == 1) and "((t >= 128) and (t - 256) or t)" or
+                                                                ((sz == 2) and "((t >= 32768) and (t - 65536) or t)" or "t")
+                                                        res = m("arshift(" .. sx .. ", c)")
+                                                        flags = format("fop, f1, f2, fres = %d, t, c, res", fop_of(F_SAR, sz))
+                                                end
+                                        end
+                                        local rebuild = "if fop ~= 0 then fl = REBUILD(fop, fres, f1, f2, fl) fop = 0 end"
+                                        if d.mod == 3 then
+                                                emit(format("local c = %s if c ~= 0 then local t = %s %s local res = %s %s %s end", count,
+                                                        reg_get(sz, d.rm), rebuild, res, reg_set(sz, d.rm, "res"), flags))
+                                                return true
+                                        end
+                                        local code = mem_operand(d, "seg", sz, pc)
+                                        emit(format("%s local c = %s local t %s if c ~= 0 then %s local res = %s %s %s end", code, count,
+                                                mem_read(sz, "a", "t", pc), rebuild, res, mem_write(sz, "a", "res", pc), flags))
+                                        return true
+                                end
+
+                                -- TEST r/m, r
+                                if op == 0x84 or op == 0x85 then
+                                        local sz = (op == 0x84) and 1 or size
+                                        if d.mod == 3 then
+                                                emit(format("fop, fres = %d, band(%s, %s)", fop_of(F_ZN, sz), reg_get(sz, d.rm),
+                                                        reg_get(sz, d.reg)))
+                                                return true
+                                        end
+                                        local code = mem_operand(d, "seg", sz, pc)
+                                        emit(code .. " local dst " .. mem_read(sz, "a", "dst", pc) ..
+                                                format(" fop, fres = %d, band(dst, %s)", fop_of(F_ZN, sz), reg_get(sz, d.reg)))
+                                        return true
+                                end
+                                if op == 0xa8 or op == 0xa9 then
+                                        local sz = (op == 0xa8) and 1 or size
+                                        emit(format("fop, fres = %d, band(%s, %d)", fop_of(F_ZN, sz), reg_get(sz, 0),
+                                                imm_value(sz, d.imm)))
+                                        return true
+                                end
+
+                                -- MOV
+                                if op >= 0x88 and op <= 0x8b then
+                                        local sz = (op == 0x88 or op == 0x8a) and 1 or size
+                                        if op <= 0x89 then -- r/m <- r
+                                                if d.mod == 3 then
+                                                        emit(reg_set(sz, d.rm, reg_get(sz, d.reg)))
+                                                        return true
+                                                end
+                                                local code = mem_operand(d, "write", sz, pc)
+                                                emit(code .. " " .. mem_write(sz, "a", reg_get(sz, d.reg), pc))
+                                                return true
+                                        end
+                                        if d.mod == 3 then
+                                                emit(reg_set(sz, d.reg, reg_get(sz, d.rm)))
+                                                return true
+                                        end
+                                        local code = mem_operand(d, "read", sz, pc)
+                                        emit(code .. " local v " .. mem_read(sz, "a", "v", pc) .. " " .. reg_set(sz, d.reg, "v"))
+                                        return true
+                                end
+                                if op >= 0xb0 and op <= 0xb7 then
+                                        emit(reg_set(1, op - 0xb0, tostring(band(d.imm, 0xff))))
+                                        return true
+                                end
+                                if op >= 0xb8 and op <= 0xbf then
+                                        emit(reg_set(size, op - 0xb8, tostring(imm_value(size, d.imm))))
+                                        return true
+                                end
+                                if op == 0xc6 or op == 0xc7 then
+                                        if d.reg ~= 0 then return false end
+                                        local sz = (op == 0xc6) and 1 or size
+                                        local v = tostring(imm_value(sz, d.imm))
+                                        if d.mod == 3 then
+                                                -- the C core checks the segment even for a
+                                                -- register; the a16 byte form also checks the
+                                                -- limit of an address it has not worked out
+                                                if op == 0xc6 and not d.a32 then return false end
+                                                local seg = d.seg or SEG_DS
+                                                emit(check("seg", sz, seg, "0", pc) .. " " .. reg_set(sz, d.rm, v))
+                                                return true
+                                        end
+                                        -- the a16 byte form also checks the limit, the others do not
+                                        local kind = (op == 0xc6 and not d.a32) and "write" or "seg"
+                                        local code = mem_operand(d, kind, sz, pc)
+                                        emit(code .. " " .. mem_write(sz, "a", v, pc))
+                                        return true
+                                end
+
+                                -- LEA
+                                if op == 0x8d then
+                                        if d.mod == 3 then return false end
+                                        -- the address only (masked to 16 bits for a 16-bit
+                                        -- register), which C also leaves in eaaddr
+                                        emit("local o = " .. ea(d) .. " eaa = o " .. reg_set(size, d.reg, "o"))
+                                        return true
+                                end
+
+                                -- INC/DEC r
+                                if op >= 0x40 and op <= 0x4f then
+                                        local r, dec = band(op, 7), op >= 0x48
+                                        local v = reg_get(size, r)
+                                        -- flags_rebuild_c(), then setadd/setsub..nc
+                                        emit(format("if fop ~= 0 then if CF(fop, fres, f1, f2, fl) then fl = bor(fl, 1) else fl = band(fl, -2) end end local res = %s fop, f1, f2, fres = %d, %s, 1, res %s",
+                                                wrap(size, v .. (dec and " - 1" or " + 1")), fop_of(dec and F_DEC or F_INC, size), v,
+                                                reg_set(size, r, "res")))
+                                        return true
+                                end
+
+                                -- PUSH/POP r, PUSH imm
+                                if op >= 0x50 and op <= 0x57 then
+                                        emit(format("do local v = %s %s end", reg_get(size, op - 0x50), push(size, "v", pc)))
+                                        return true
+                                end
+                                if op >= 0x58 and op <= 0x5f then
+                                        local r = op - 0x58
+                                        if r == 4 then return false end
+                                        emit("local v " .. pop(size, pc) .. " " .. reg_set(size, r, "v"))
+                                        return true
+                                end
+                                if op == 0x68 or op == 0x6a then
+                                        local imm = d.imm
+                                        if op == 0x6a then imm = sx8(band(imm, 0xff)) end
+                                        emit(push(size, tostring(imm_value(size, imm)), pc))
+                                        return true
+                                end
+
+                                -- XCHG r, eAX; NOP
+                                if op >= 0x90 and op <= 0x97 then
+                                        if op == 0x90 then return true end
+                                        local r = op - 0x90
+                                        emit(format("local t = %s %s %s", reg_get(size, 0), reg_set(size, 0, reg_get(size, r)),
+                                                reg_set(size, r, "t")))
+                                        return true
+                                end
+
+                                -- CBW/CWDE, CWD/CDQ
+                                if op == 0x98 then
+                                        if size == 4 then
+                                                emit("r0 = bor(band(r0, 65535), 0) if band(r0, 32768) ~= 0 then r0 = bor(r0, -65536) end")
+                                        else
+                                                emit("if band(r0, 128) ~= 0 then r0 = bor(r0, 65280) else r0 = band(r0, -65281) end")
+                                        end
+                                        return true
+                                end
+                                if op == 0x99 then
+                                        if size == 4 then
+                                                emit("r2 = (r0 < 0) and -1 or 0")
+                                        else
+                                                emit("if band(r0, 32768) ~= 0 then r2 = bor(r2, 65535) else r2 = band(r2, -65536) end")
+                                        end
+                                        return true
+                                end
+
+                                -- flag instructions
+                                if op == 0xf8 then
+                                        emit("if fop ~= 0 then fl = REBUILD(fop, fres, f1, f2, fl) fop = 0 end fl = band(fl, -2)")
+                                        return true
+                                elseif op == 0xf9 then
+                                        emit("if fop ~= 0 then fl = REBUILD(fop, fres, f1, f2, fl) fop = 0 end fl = bor(fl, 1)")
+                                        return true
+                                elseif op == 0xf5 then
+                                        emit("if fop ~= 0 then fl = REBUILD(fop, fres, f1, f2, fl) fop = 0 end fl = bxor(fl, 1)")
+                                        return true
+                                elseif op == 0xfc then
+                                        emit("fl = band(fl, -1025)")
+                                        return true
+                                elseif op == 0xfd then
+                                        emit("fl = bor(fl, 1024)")
+                                        return true
+                                end
+                        else
+                                -- MOVZX/MOVSX
+                                if op == 0xb6 or op == 0xb7 or op == 0xbe or op == 0xbf then
+                                        local from = band(op, 1) == 0 and 1 or 2
+                                        local signed = op >= 0xbe
+                                        local function ext(v)
+                                                if not signed then return v end
+                                                if from == 1 then
+                                                        return format("((%s >= 128) and (%s - 256) or %s)", v, v, v)
+                                                end
+                                                return format("((%s >= 32768) and (%s - 65536) or %s)", v, v, v)
+                                        end
+                                        if d.mod == 3 then
+                                                emit(reg_set(size, d.reg, ext(reg_get(from, d.rm))))
+                                                return true
+                                        end
+                                        local code = mem_operand(d, "seg", from, pc)
+                                        emit(code .. " local v " .. mem_read(from, "a", "v", pc) .. " " .. reg_set(size, d.reg, ext("v")))
+                                        return true
+                                end
+                                -- SETcc
+                                if op >= 0x90 and op <= 0x9f then
+                                        local v = format("(COND(%d, fop, fres, f1, f2, fl) and 1 or 0)", op - 0x90)
+                                        if d.mod == 3 then
+                                                emit(reg_set(1, d.rm, v))
+                                                return true
+                                        end
+                                        local code = mem_operand(d, "seg", 1, pc)
+                                        emit(code .. " local v = " .. v .. " " .. mem_write(1, "a", "v", pc))
+                                        return true
+                                end
+                        end
+                        return false
+                end
+
+                -- Control flow that ends the block (or loops it). Returns true if
+                -- it translated d.
+                -- Returns translated, final (the block ends with it).
+                local COUNT = "ic = ic + 1 cc = cc + 1"
+                local function branch(d, pc, nxt)
+                        local op = d.op
+                        if d.lock or d.rep then return false end
+                        local o32 = d.o32
+                        local function target(rel)
+                                local t = nxt + rel
+                                if o32 then return t % TWO32 end
+                                return band(t, 0xffff)
+                        end
+                        -- jump to t; to the block start, the block loops while
+                        -- there is time left
+                        local function go(t)
+                                if t == eip then
+                                        loop = true
+                                        return format("if CYC[0] - cc <= 0 then %s end", exit_to(t))
+                                end
+                                return exit_to(t)
+                        end
+                        local cc_, rel
+                        if d.map == 1 and op >= 0x70 and op <= 0x7f then
+                                cc_, rel = op - 0x70, sx8(band(d.imm, 0xff))
+                        elseif d.map == 2 and op >= 0x80 and op <= 0x8f then
+                                cc_, rel = op - 0x80, o32 and d.imm or sx16(band(d.imm, 0xffff))
+                        end
+                        if cc_ then
+                                local t = target(rel)
+                                if t == eip then
+                                        emit(format("%s if COND(%d, fop, fres, f1, f2, fl) then %s else %s end", COUNT, cc_, go(t),
+                                                exit_to(nxt)))
+                                        return true, true
+                                end
+                                emit(format("%s if COND(%d, fop, fres, f1, f2, fl) then %s end", COUNT, cc_, exit_to(t)))
+                                return true, false
+                        end
+                        if d.map ~= 1 then return false end
+                        -- LOOPNE, LOOPE, LOOP, JCXZ/JECXZ: CX or ECX by the address size,
+                        -- the new EIP masked by the operand size
+                        if op >= 0xe0 and op <= 0xe3 then
+                                local t = target(sx8(band(d.imm, 0xff)))
+                                local dec, cnt
+                                if d.a32 then
+                                        dec, cnt = "r1 = tobit(r1 - 1)", "r1 ~= 0"
+                                else
+                                        dec, cnt = "r1 = bor(band(r1, -65536), band(r1 - 1, 65535))", "band(r1, 65535) ~= 0"
+                                end
+                                local test
+                                if op == 0xe0 then
+                                        test = cnt .. " and not COND(4, fop, fres, f1, f2, fl)"
+                                elseif op == 0xe1 then
+                                        test = cnt .. " and COND(4, fop, fres, f1, f2, fl)"
+                                elseif op == 0xe2 then
+                                        test = cnt
+                                else
+                                        dec, test = "", "not (" .. cnt .. ")"
+                                end
+                                if t == eip then
+                                        emit(format("%s %s if %s then %s else %s end", COUNT, dec, test, go(t), exit_to(nxt)))
+                                        return true, true
+                                end
+                                emit(format("%s %s if %s then %s end", COUNT, dec, test, exit_to(t)))
+                                return true, false
+                        end
+                        if op == 0xeb or op == 0xe9 then
+                                rel = (op == 0xeb) and sx8(band(d.imm, 0xff)) or (o32 and d.imm or sx16(band(d.imm, 0xffff)))
+                                emit(COUNT .. " " .. go(target(rel)))
+                                return true, true
+                        end
+                        if op == 0xe8 then
+                                local size = o32 and 4 or 2
+                                rel = o32 and d.imm or sx16(band(d.imm, 0xffff))
+                                emit(push(size, tostring(imm_value(size, nxt)), pc) .. " " .. COUNT .. " " .. exit_to(target(rel)))
+                                return true, true
+                        end
+                        if op == 0xc3 then
+                                local size = o32 and 4 or 2
+                                emit("local v " .. pop(size, pc) .. " " .. COUNT .. " do @SYNC@ PC[0] = v return ic, cc end")
+                                return true, true
+                        end
+                        return false
+                end
+
+                -- Run d through its C instruction function, as the interpreter
+                -- would. Returns true if the block can go on after it.
+                local function fallback(d, pc, nxt, first, fetchdat)
+                        nfall = nfall + 1
+                        local fname = "FT[" .. nfall .. "]"
+                        fallbacks[nfall] = band(bor(first, use32), 0x3ff)
+                        emit(format("@SYNC@ OLDPC[0] = %d E.OP32[0] = %d S.ea_seg = SEGP[3] E.SSEGS[0] = 0 PC[0] = %d E.TRAP[0] = 0 CYC[0] = CYC[0] - cc cc = 0 %s(%d) ic = ic + 1 @LOAD@",
+                                pc, use32, pc + 1, fname, fetchdat))
+                        local checks = "ABRT[0] ~= 0 or E.CPU_BLOCK_END[0] ~= 0 or E.X86_WAS_RESET[0] ~= 0 or E.SMI[0] ~= 0 or E.END_AFTER[0] ~= 0 or band(fl, 256) ~= 0 or (E.NMI[0] ~= 0 and E.NMI_ENABLE[0] ~= 0 and E.NMI_MASK[0] ~= 0)"
+                        if nxt then
+                                emit(format("if %s or PC[0] ~= %d then return ic, cc end", checks, nxt))
+                                return true
+                        end
+                        emit("do return ic, cc end")
+                        return false
+                end
+
+                local start_cyc_line
+                while true do
+                        local pc = eip + off
+                        local first = byte_at(0 + off)
+                        -- stop before an instruction whose 4-byte fetch crosses the page
+                        if not first or band(lin + off, 4095) > 4092 then
+                                if count == 0 then return nil end
+                                emit(exit_to((eip + off) % TWO32))
+                                break
+                        end
+                        local d = decode(function(i) return byte_at(off + i) end, use32)
+                        local fetchdat = byte_at(off + 1) + lshift(byte_at(off + 2), 8) + lshift(byte_at(off + 3), 16)
+                        if d and page_off + off + d.len > 4096 then d = nil end
+                        local nxt = d and ((pc + d.len) % TWO32)
+                        -- bytes this block depends on: the instruction, and the
+                        -- 4 bytes fetched for a fallback (15 if its length is unknown)
+                        covered = math.max(covered, off + (d and math.max(d.len, 4) or 15))
+                        pc = pc % TWO32
+                        count = count + 1
+                        -- each instruction in a scope of its own, for its locals
+                        emit(format("do -- %08x", pc))
+                        local done, final = false, false
+                        if d then
+                                done, final = branch(d, pc, nxt)
+                                if done then
+                                        stats.native = stats.native + 1
+                                elseif native(d, pc, nxt) then
+                                        emit(COUNT)
+                                        stats.native = stats.native + 1
+                                        done = true
+                                end
+                        end
+                        local go_on = true
+                        if not done then
+                                stats.fallback = stats.fallback + 1
+                                go_on = fallback(d, pc, nxt, first, fetchdat)
+                        end
+                        emit("end")
+                        if not go_on or final or not d then break end
+                        off = off + d.len
+                        if count >= MAX_INS then
+                                emit(exit_to((eip + off) % TWO32))
+                                break
+                        end
+                end
+
+                -- The cached state, and how it is written back and read again
+                local sync = { "RI[0] = r0 RI[1] = r1 RI[2] = r2 RI[3] = r3 RI[4] = r4 RI[5] = r5 RI[6] = r6 RI[7] = r7",
+                        "S.flags_op = fop S.flags_res = fres S.flags_op1 = f1 S.flags_op2 = f2 FL[0] = fl S.eaaddr = eaa" }
+                local loadc = { "r0, r1, r2, r3, r4, r5, r6, r7 = RI[0], RI[1], RI[2], RI[3], RI[4], RI[5], RI[6], RI[7]",
+                        "fop, fres, f1, f2, fl = S.flags_op, tobit(S.flags_res), tobit(S.flags_op1), tobit(S.flags_op2), FL[0] eaa = S.eaaddr" }
+                local decl = { "local r0, r1, r2, r3, r4, r5, r6, r7 = RI[0], RI[1], RI[2], RI[3], RI[4], RI[5], RI[6], RI[7]",
+                        "local fop, fres, f1, f2, fl = S.flags_op, tobit(S.flags_res), tobit(S.flags_op1), tobit(S.flags_op2), FL[0]",
+                        "local eaa = S.eaaddr -- cpu_state.eaaddr, which C instructions may read even when they have no memory operand" }
+                local segload = {}
+                for i = 0, 5 do
+                        if segs[i] then
+                                decl[#decl + 1] = format("local b%d, ll%d, lh%d, xo%d, nw%d", i, i, i, i, i)
+                                local s = format("b%d = tobit(SEGP[%d].base)", i, i)
+                                if segs[i] == "check" then
+                                        s = s .. format(" ll%d, lh%d = tobit(SEGP[%d].limit_low), tobit(SEGP[%d].limit_high) do local acc = SEGP[%d].access local pm = band(E.CR0[0], 1) ~= 0 and band(S.eflags, 2) == 0 xo%d = pm and band(acc, 10) == 8 nw%d = band(acc, 2) == 0 or (pm and band(acc, 8) ~= 0) end",
+                                                i, i, i, i, i, i, i)
+                                end
+                                segload[#segload + 1] = s
+                        end
+                end
+                local segcode = concat(segload, " ")
+                loadc[#loadc + 1] = segcode
+
+                local body = concat(L, "\n")
+                local SYNC, LOAD = concat(sync, " "), concat(loadc, " ")
+                if MEMREGS then
+                        -- experiment: the x86 registers stay in cpu_state
+                        sync[1], loadc[1], decl[1] = "", "", ""
+                        SYNC, LOAD = concat(sync, " "), concat(loadc, " ")
+                        body = body:gsub("%f[%w_]r(%d)%f[^%w_]", "RI[%1]")
+                end
+                body = body:gsub("@SYNC@", function() return SYNC end):gsub("@LOAD@", function() return LOAD end)
+
+                local src = { PROLOGUE }
+                local ft = {}
+                for i = 1, nfall do ft[i] = format("E.OPS[%d]", fallbacks[i]) end
+                src[#src + 1] = "local FT = { " .. concat(ft, ", ") .. " }"
+                src[#src + 1] = "return function()"
+                src[#src + 1] = concat(decl, "\n")
+                src[#src + 1] = segcode
+                src[#src + 1] = "local ic, cc = 0, 0"
+                if loop then src[#src + 1] = "while true do" end
+                src[#src + 1] = body
+                if loop then src[#src + 1] = "end" end
+                src[#src + 1] = "end"
+                local text = concat(src, "\n")
+                if os.getenv("K6_DUMP") then print(text) end
+                local chunk, err = load(text, format("=block@%08x", lin), "t")
+                if not chunk then error("k6: bad block at " .. format("%08x", lin) .. ": " .. err .. "\n" .. text) end
+                E.OPS = X86.opcodes[0]
+                stats.blocks = stats.blocks + 1
+                return chunk(E), math.min(covered, 4096 - page_off)
+        end
+
+        -----------------------------------------------------------------
+        -- Blocks: by linear address, checked against CS, the CPU mode and
+        -- the physical address, and against writes to their code.
+
+        local blocks = {}
+        local code_pages = {} -- by physical page: { lo, hi = regions with code, list of blocks }
+
+        local function page_dirty(pp)
+                return ffi.cast(u32p, ffi.cast("uint8_t *", M.pages[0]) + pp * PAGE_SIZE + DIRTY_OFF)
+        end
+
+        local function flush_all()
+                for _, cp in pairs(code_pages) do cp.blocks = {} end
+                blocks = {}
+                code_pages = {}
+        end
+
+        -- Drop the blocks of physical page pp that overlap the written regions
+        local function check_dirty(pp)
+                local dm = page_dirty(pp)
+                local dlo, dhi = dm[0], dm[1]
+                if dlo == 0 and dhi == 0 then return end
+                local cp = code_pages[pp]
+                if cp then
+                        local keep = {}
+                        for _, b in ipairs(cp.blocks) do
+                                if band(b.mlo, dlo) ~= 0 or band(b.mhi, dhi) ~= 0 then
+                                        if blocks[b.lin] == b then blocks[b.lin] = nil end
+                                        b.dead = true
+                                else
+                                        keep[#keep + 1] = b
+                                end
+                        end
+                        cp.blocks = keep
+                end
+                dm[0], dm[1] = 0, 0
+        end
+
+        local function npages() return rshift((MEM_SIZE[0] + 384) * 1024, 12) end
+
+        local function new_block(lin, eip, status, phys)
+                local use32 = USE32[0]
+                local stack32 = STACK32[0] ~= 0
+                local pp = rshift(phys, 12)
+                local tracked = pp < npages()
+                if tracked then check_dirty(pp) end
+                local fn, len = translate(lin, eip, use32, stack32)
+                if not fn then return nil end
+                local b = { fn = fn, lin = lin, eip = eip, cs = SCS.base, status = status, phys = phys, mlo = 0, mhi = 0 }
+                if tracked then
+                        local first, last = rshift(band(phys, 4095), 6), rshift(band(phys, 4095) + math.max(len, 1) - 1, 6)
+                        if last > 63 then last = 63 end
+                        for r = first, last do
+                                if r < 32 then b.mlo = bor(b.mlo, lshift(1, r)) else b.mhi = bor(b.mhi, lshift(1, r - 32)) end
+                        end
+                        local cp = code_pages[pp]
+                        if not cp then
+                                cp = { blocks = {} }
+                                code_pages[pp] = cp
+                                ffi.cast("uint16_t *", ffi.cast("uint8_t *", M.pages[0]) + pp * PAGE_SIZE + EXT_OFF)[0] = 1
+                                mem_flush_write_page(phys, lin)
+                        end
+                        cp.blocks[#cp.blocks + 1] = b
+                end
+                b.pp = tracked and pp or nil
+                b.dm = tracked and page_dirty(pp) or nil -- the page's dirty_mask, as two 32-bit words
+                blocks[lin] = b
+                return b
+        end
+
+        -----------------------------------------------------------------
+        -- Running
 
         -- One block through the C instruction functions: exec_interpreter()
-        -- in 386_dynarec.c. Ends at a jump (the instruction function says so
-        -- through cpu_block_end), when the code crosses into another page, on
-        -- an exception, and whenever something must be looked at between
-        -- instructions.
-        local function run_block()
+        -- in 386_dynarec.c. Used where the translated code cannot be: with
+        -- the trap flag set, in an interrupt shadow, near the end of a page.
+        local function interpret_block()
                 local opcodes = X86.opcodes[0]
-
+                local n = 0
                 CPU_BLOCK_END[0] = 0
                 X86_WAS_RESET[0] = 0
-                local page = rshift(SCS.base + PC[0], 12)
+                local page = rshift((SCS.base + PC[0]) % TWO32, 12)
                 while true do
                         OLDPC[0] = PC[0]
                         OP32[0] = USE32[0]
@@ -114,16 +1338,11 @@ local function init(api)
 
                         local fetchdat = fetchl((SCS.base + PC[0]) % TWO32)
                         if ABRT[0] == 0 then
-                                local opcode = band(fetchdat, 0xff)
-
                                 TRAP[0] = band(FL[0], T_FLAG)
                                 PC[0] = PC[0] + 1
-                                opcodes[band(bor(opcode, OP32[0]), 0x3ff)](rshift(fetchdat, 8))
+                                opcodes[band(bor(band(fetchdat, 0xff), OP32[0]), 0x3ff)](rshift(fetchdat, 8))
                         end
-
-                        INS[0] = INS[0] + 1
-                        INSC[0] = INSC[0] + 1
-                        block_ins = block_ins + 1
+                        n = n + 1
 
                         if CPU_BLOCK_END[0] ~= 0 then break end
                         if rshift((SCS.base + PC[0]) % TWO32, 12) ~= page then break end
@@ -143,6 +1362,46 @@ local function init(api)
                         x86_int(1)
                 end
                 END_AFTER[0] = 0
+                return n
+        end
+
+        local function run_block()
+                if band(FL[0], T_FLAG) ~= 0 or END_AFTER[0] ~= 0 then return interpret_block() end
+                local eip = PC[0]
+                local lin = (SCS.base + eip) % TWO32
+                local status = band(CUR_STATUS[0], 0xff)
+                local phys
+                if CR0[0] >= 0x80000000 then
+                        phys = get_phys(lin)
+                        if ABRT[0] ~= 0 then
+                                OLDPC[0] = PC[0]
+                                return 0
+                        end
+                else
+                        phys = band(lin, RAMMASK[0]) % TWO32
+                end
+                local b = (not NOCACHE) and blocks[lin] or nil
+                if b and (b.cs ~= SCS.base or b.status ~= status or b.phys ~= phys or b.eip ~= eip) then b = nil end
+                if b and b.pp then
+                        local dm = b.dm
+                        if dm[0] ~= 0 or dm[1] ~= 0 then check_dirty(b.pp) end
+                        if b.dead then b = nil end
+                end
+                if not b then
+                        b = new_block(lin, eip, status, phys)
+                        if not b then return interpret_block() end
+                end
+                CPU_BLOCK_END[0] = 0
+                X86_WAS_RESET[0] = 0
+                local ic, cc = b.fn()
+                CYC[0] = CYC[0] - cc
+                if END_AFTER[0] ~= 0 and ABRT[0] == 0 then
+                        -- an instruction that holds off interrupts (MOV SS, POP SS,
+                        -- STI): the next one runs before anything else, as the
+                        -- interpreter would run it
+                        return ic + interpret_block()
+                end
+                return ic
         end
 
         -- Exceptions, SMI, NMI and interrupts after a block, as in
@@ -189,7 +1448,16 @@ local function init(api)
 
         local cycles_main = 0
 
+        local STATS = os.getenv("K6_STATS")
+        local exec_calls = 0
         local function exec(cycs)
+                if STATS then
+                        exec_calls = exec_calls + 1
+                        if exec_calls % 50 == 0 then
+                                print(format("k6: %d blocks translated, %d native, %d fallback instructions", stats.blocks,
+                                        stats.native, stats.fallback))
+                        end
+                end
                 local cyc_period = math.floor(cycs / 2000) -- 5 us
                 local hook = TEST_HOOK[0]
                 if hook == nil then hook = false end
@@ -201,20 +1469,23 @@ local function init(api)
 
                         while CYC[0] > 0 do
                                 local oldcyc = CYC[0]
-                                block_ins = 0
-                                run_block()
+                                if X86_WAS_RESET[0] ~= 0 then flush_all() end
+                                local n = run_block()
+                                INS[0] = INS[0] + n
+                                INSC[0] = INSC[0] + n
+                                if X86_WAS_RESET[0] ~= 0 then flush_all() end
                                 after_block()
                                 TSC[0] = TSC[0] + (oldcyc - CYC[0])
-                                if hook then hook(block_ins) end
+                                if hook then hook(n) end
                         end
 
                         -- TIMER_VAL_LESS_THAN_VAL(timer_target, (uint32_t)tsc)
-                        if bit.tobit(TIMER_TARGET[0] - tonumber(TSC[0] % TWO32)) <= 0 then timer_process() end
+                        if tobit(TIMER_TARGET[0] - tonumber(TSC[0] % TWO32)) <= 0 then timer_process() end
                         cycles_main = cycles_main - (cycles_start - CYC[0])
                 end
         end
 
-        return { exec = exec }
+        return { exec = exec, stats = stats }
 end
 
 return {

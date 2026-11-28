@@ -403,7 +403,7 @@ void addwritelookup(uint32_t virt, uint32_t phys) {
         //        if (page_lookup[virt >> 12] && (writelookup2[virt>>12] != 0xffffffff))
         //                fatal("Bad write mapping\n");
 
-        if (pages[phys >> 12].block || (phys & ~0xfff) == recomp_page)
+        if (pages[phys >> 12].block || pages[phys >> 12].ext_code || (phys & ~0xfff) == recomp_page)
                 page_lookup[virt >> 12] =
                         &pages[phys >> 12]; //(uintptr_t)&ram[(uintptr_t)(phys & ~0xFFF) - (uintptr_t)(virt & ~0xfff)];
         else

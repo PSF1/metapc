@@ -65,11 +65,25 @@ typedef struct pcem_machine_t {
 
         /*Instruction counters shown in the status bar*/
         int *ins, *insc;
+
+        /*RAM pages (by physical address >> 12), for a core that translates
+          code: setting ext_code on a page sends writes to it through the
+          page's write functions, which mark the 64-byte regions written in
+          dirty_mask. mem_flush_write_page() drops the direct write mapping
+          a page may already have.*/
+        page_t **pages;
+        void (*mem_flush_write_page)(uint32_t phys, uint32_t virt);
+        /*RAM size in KB; pages has (mem_size + 384) * 1024 / 4096 entries*/
+        int *mem_size;
 } pcem_machine_t;
 
 static const char machine_cdef[] =
         "typedef struct { uint8_t icw1, icw4, mask, ins, pend, mask2; int icw; uint8_t vector; int read;\n"
         "                 uint8_t level_sensitive; } PIC;\n"
+        "typedef struct page_t { void *write_b, *write_l, *write_w; uint8_t *mem; uint16_t block, block_2;\n"
+        "                        uint16_t ext_code; uint16_t head; uint64_t code_present_mask, dirty_mask;\n"
+        "                        uint32_t evict_prev, evict_next; uint64_t *byte_dirty_mask;\n"
+        "                        uint64_t *byte_code_present_mask; } page_t;\n"
         "typedef struct pcem_machine_t {\n"
         "        uint8_t **ram;\n"
         "        uint32_t *rammask;\n"
@@ -95,6 +109,9 @@ static const char machine_cdef[] =
         "        void (*timer_process)(void);\n"
         "        uint64_t *xt_cpu_multi;\n"
         "        int *ins, *insc;\n"
+        "        page_t **pages;\n"
+        "        void (*mem_flush_write_page)(uint32_t phys, uint32_t virt);\n"
+        "        int *mem_size;\n"
         "} pcem_machine_t;\n";
 
 static pcem_machine_t machine;
@@ -129,6 +146,9 @@ static void machine_init(void) {
         machine.xt_cpu_multi = &xt_cpu_multi;
         machine.ins = &ins;
         machine.insc = &insc;
+        machine.pages = &pages;
+        machine.mem_flush_write_page = mem_flush_write_page;
+        machine.mem_size = &mem_size;
 }
 
 static void push_layout(lua_State *L) {
@@ -146,6 +166,14 @@ static void push_layout(lua_State *L) {
         LUA_LAYOUT_FIELD(L, pcem_machine_t, tsc);
         LUA_LAYOUT_FIELD(L, pcem_machine_t, xt_cpu_multi);
         LUA_LAYOUT_FIELD(L, pcem_machine_t, insc);
+        LUA_LAYOUT_FIELD(L, pcem_machine_t, pages);
+        LUA_LAYOUT_FIELD(L, pcem_machine_t, mem_flush_write_page);
+        LUA_LAYOUT_SIZE(L, page_t);
+        LUA_LAYOUT_FIELD(L, page_t, mem);
+        LUA_LAYOUT_FIELD(L, page_t, ext_code);
+        LUA_LAYOUT_FIELD(L, page_t, code_present_mask);
+        LUA_LAYOUT_FIELD(L, page_t, dirty_mask);
+        LUA_LAYOUT_FIELD(L, page_t, byte_code_present_mask);
 }
 
 void lua_machine_push(lua_State *L) {

@@ -162,6 +162,7 @@ static int opsize(buf_t *b) {
 
 static void gen_insn(buf_t *b, int depth);
 static int depth_guard_reached(void);
+static int gen_depth; /* > 0 while generating the instruction a jump goes over */
 
 static void gen_alu(buf_t *b) {
         int op = rnd_below(8), form = rnd_below(6), size;
@@ -482,8 +483,14 @@ static void gen_misc(buf_t *b) {
                 if (o == 0xa8 || o == 0xa9) /* TEST imm */
                         o = 0xaa;
                 if (rep) {
+                        /* a short count, and source and destination in the data,
+                           so a REP never writes over the code it runs from */
                         b8(b, 0xb9);
                         b32(b, rnd_below(24));
+                        b8(b, 0xbe);
+                        b32(b, DATA_ADDR + 0x1000 + rnd_below(DATA_SIZE - 0x2000));
+                        b8(b, 0xbf);
+                        b32(b, DATA_ADDR + 0x1000 + rnd_below(DATA_SIZE - 0x2000));
                 }
                 if (chance(20))
                         seg_prefix(b);
@@ -532,7 +539,17 @@ static void gen_misc(buf_t *b) {
 
                 if (depth_guard_reached())
                         break;
-                gen_insn(&next, 1);
+                if (kind == 4) {
+                        /* the function must leave the stack alone, or RET goes
+                           somewhere random: ALU and moves only */
+                        gen_depth++;
+                        if (chance(50))
+                                gen_alu(&next);
+                        else
+                                gen_mov(&next);
+                        gen_depth--;
+                } else
+                        gen_insn(&next, 1);
                 if (kind == 0) { /* Jcc rel8 */
                         b8(b, 0x70 + rnd_below(16));
                         b8(b, next.len);
@@ -563,7 +580,7 @@ static void gen_misc(buf_t *b) {
         }
 }
 
-static int gen_depth;
+
 static int depth_guard_reached(void) { return gen_depth > 0; }
 
 static void gen_insn(buf_t *b, int depth) {

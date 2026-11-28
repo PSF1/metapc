@@ -101,5 +101,10 @@ add_test(NAME cpu386-c-interpreter COMMAND test-386 hash int --core interp --sli
 # random programs, compared after every block it runs.
 if(PCEM_LUA)
         add_test(NAME cpu386-lua-k6-vs-c
-                COMMAND test-386 diff 0 200 --plugin ${CMAKE_SOURCE_DIR}/plugins/lua-dev/k6.lua)
+                COMMAND test-386 diff 0 100 --plugin ${CMAKE_SOURCE_DIR}/plugins/lua-dev/k6.lua)
+        # The same with every instruction a block of its own, so each one is
+        # compared on its own.
+        add_test(NAME cpu386-lua-k6-vs-c-single
+                COMMAND test-386 diff 100 100 --plugin ${CMAKE_SOURCE_DIR}/plugins/lua-dev/k6.lua)
+        set_tests_properties(cpu386-lua-k6-vs-c-single PROPERTIES ENVIRONMENT K6_MAXINS=1)
 endif()

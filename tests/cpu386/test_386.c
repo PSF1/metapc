@@ -103,6 +103,9 @@ void test_boot(uint32_t entry) {
         mem_alloc(); /* fresh RAM: every run starts from the same state */
         test_io_reset();
         resetx86();
+        /* resetx86() leaves the lazy flags as they were: start every run alike */
+        cpu_state.flags_op = 0;
+        cpu_state.flags_res = cpu_state.flags_op1 = cpu_state.flags_op2 = 0;
         memcpy(&ram[BOOT_ADDR], boot_bin, sizeof(boot_bin));
         memcpy(&ram[WORK_ADDR], work_bin, sizeof(work_bin));
         c = entry;

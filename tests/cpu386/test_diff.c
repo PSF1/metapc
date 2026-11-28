@@ -30,6 +30,7 @@
 
 void softresetx86();
 void cpu_set_edx();
+extern int cpu_use_dynarec;
 
 #define MAX_CHECKPOINTS 400000
 
@@ -40,6 +41,7 @@ typedef struct state_t {
         uint16_t seg[6];
         uint32_t base[6];
         uint32_t control0;
+        uint32_t stack_hash; /* of the 4 KB below the stack top, where most writes outside the data go */
 } state_t;
 
 typedef struct checkpoint_t {
@@ -50,6 +52,7 @@ typedef struct checkpoint_t {
 static checkpoint_t *checkpoints;
 static int checkpoint_count;
 static int lua_ins;
+static int lua_last_recorded; /* the last block the Lua core ran left a checkpoint */
 
 static void get_state(state_t *s) {
         x86seg *segs[6] = {&cpu_state.seg_es, &cpu_state.seg_cs, &cpu_state.seg_ss,
@@ -68,6 +71,12 @@ static void get_state(state_t *s) {
                 s->base[c] = segs[c]->base;
         }
         s->control0 = cr0;
+        {
+                uint32_t h = 2166136261u;
+                for (c = 0x9e000 - 0x1000; c < 0x9e000; c++)
+                        h = (h ^ ram[c]) * 16777619u;
+                s->stack_hash = h;
+        }
 }
 
 static void print_state(const char *who, const state_t *s) {
@@ -75,20 +84,57 @@ static void print_state(const char *who, const state_t *s) {
                "       FLAGS=%04x EFLAGS=%04x CS=%04x DS=%04x ES=%04x SS=%04x FS=%04x GS=%04x CR0=%08x\n",
                who, s->pc, s->regs[0], s->regs[1], s->regs[2], s->regs[3], s->regs[4], s->regs[5], s->regs[6],
                s->regs[7], s->flags, s->eflags, s->seg[1], s->seg[3], s->seg[0], s->seg[2], s->seg[4], s->seg[5], s->control0);
+        printf("       stack hash %08x, [ESP] = %02x %02x %02x %02x %02x %02x %02x %02x\n", s->stack_hash,
+               ram[s->regs[4] & 0xffffff], ram[(s->regs[4] + 1) & 0xffffff], ram[(s->regs[4] + 2) & 0xffffff],
+               ram[(s->regs[4] + 3) & 0xffffff], ram[(s->regs[4] + 4) & 0xffffff], ram[(s->regs[4] + 5) & 0xffffff],
+               ram[(s->regs[4] + 6) & 0xffffff], ram[(s->regs[4] + 7) & 0xffffff]);
+}
+
+/* A REP string instruction that has run part of its iterations: the C core
+   leaves EIP on it to run the rest later, in chunks that depend on cycle
+   counts (TLB fills, misaligned accesses), which the two cores need not
+   agree on. Such a pass is not an instruction boundary: it is not counted
+   and the state is not compared until the instruction finishes. */
+static int mid_rep(void) {
+        uint32_t a = cs + cpu_state.pc;
+        int c, rep = 0;
+
+        if (cpu_state.pc != cpu_state.oldpc)
+                return 0;
+        for (c = 0; c < 15; c++) {
+                uint8_t b = ram[(a + c) & 0xffffff];
+                if (b == 0xf2 || b == 0xf3)
+                        rep = 1;
+                else if (b == 0x66 || b == 0x67 || b == 0xf0 || b == 0x26 || b == 0x2e || b == 0x36 || b == 0x3e ||
+                         b == 0x64 || b == 0x65)
+                        continue;
+                else
+                        return rep && ((b >= 0xa4 && b <= 0xa7) || (b >= 0xaa && b <= 0xaf));
+        }
+        return 0;
 }
 
 static void lua_hook(int ins) {
         lua_ins += ins;
+        if (mid_rep()) {
+                /* a block ends with a partial REP pass, so it is the last
+                   instruction of the block */
+                lua_ins--;
+                lua_last_recorded = 0;
+                return;
+        }
         if (checkpoint_count < MAX_CHECKPOINTS) {
                 checkpoints[checkpoint_count].ins = lua_ins;
                 get_state(&checkpoints[checkpoint_count].state);
                 checkpoint_count++;
+                lua_last_recorded = 1;
         }
 }
 
 /* One instruction of the C interpreter, as exec386() runs it (there are no
-   interrupts, NMIs or SMIs in these programs). */
-static void oracle_step(void) {
+   interrupts, NMIs or SMIs in these programs). Returns 0 for a partial pass
+   of a REP instruction (see mid_rep()), 1 otherwise. */
+static int oracle_step(void) {
         int tempi;
 
         x86_was_reset = 0; /* exec386() clears it before every run of instructions */
@@ -121,11 +167,13 @@ static void oracle_step(void) {
                         }
                 }
         }
-        if (trap) {
-                flags_rebuild();
-                if (msw & 1)
-                        pmodeint(1, 0);
+        if (trap && !cpu_state.abrt) {
+                /* as exec_interpreter() in 386_dynarec.c, the path the K6 runs */
+                trap = 0;
+                cpu_state.oldpc = cpu_state.pc;
+                x86_int(1);
         }
+        return !mid_rep();
 }
 
 static uint8_t *lua_ram;
@@ -140,7 +188,8 @@ static int run_lua(uint32_t seed, int budget) {
         checkpoint_count = 0;
         lua_ins = 0;
         lua_x86_test_hook = lua_hook;
-        while (lua_ins < budget && checkpoint_count < MAX_CHECKPOINTS) {
+        /* the RAM is taken at the end, so the run must end on a checkpoint */
+        while ((lua_ins < budget || !lua_last_recorded) && checkpoint_count < MAX_CHECKPOINTS) {
                 if (!lua_cpu_ready() || lua_cpu_exec(slice)) {
                         lua_x86_test_hook = NULL;
                         return -1;
@@ -161,8 +210,7 @@ static int run_oracle(uint32_t seed, state_t *got) {
         test_gen_program(ram, seed, 200);
         for (cp = 0; cp < checkpoint_count; cp++) {
                 while (ins < checkpoints[cp].ins) {
-                        oracle_step();
-                        ins++;
+                        ins += oracle_step();
                 }
                 get_state(got);
                 if (memcmp(got, &checkpoints[cp].state, sizeof(state_t)))
@@ -205,6 +253,10 @@ static int check_seed(uint32_t seed, int budget, int verbose) {
 int test_diff(int first, int count, int budget) {
         int c, failed = 0;
 
+        /* As in the emulator for a CPU with a dynarec: REP instructions then run
+           in chunks of 1000 cycles, so the short ones in these programs always
+           finish in one go on both cores, whatever the cycle counts. */
+        cpu_use_dynarec = 1;
         checkpoints = malloc(MAX_CHECKPOINTS * sizeof(checkpoint_t));
         lua_ram = malloc(mem_size * 1024);
         for (c = first; c < first + count; c++)
@@ -219,6 +271,8 @@ int test_trace(int seed, int budget) {
         state_t s;
         int ins = 0, cp = 0;
 
+        cpu_use_dynarec = 1; /* see test_diff() */
+
         checkpoints = malloc(MAX_CHECKPOINTS * sizeof(checkpoint_t));
         lua_ram = malloc(mem_size * 1024);
         if (run_lua(seed, budget)) {
@@ -229,9 +283,10 @@ int test_trace(int seed, int budget) {
         test_gen_program(ram, seed, 200);
         while (cp < checkpoint_count) {
                 uint32_t pc = cs + cpu_state.pc;
-                printf("%6d %08x: %02x %02x %02x %02x %02x %02x\n", ins, pc, ram[pc], ram[pc + 1], ram[pc + 2],
-                       ram[pc + 3], ram[pc + 4], ram[pc + 5]);
-                oracle_step();
+                printf("%6d %08x: %02x %02x %02x %02x %02x %02x\n", ins, pc, ram[pc & 0xffffff], ram[(pc + 1) & 0xffffff], ram[(pc + 2) & 0xffffff],
+                       ram[(pc + 3) & 0xffffff], ram[(pc + 4) & 0xffffff], ram[(pc + 5) & 0xffffff]);
+                if (!oracle_step())
+                        continue;
                 ins++;
                 get_state(&s);
                 print_state("c", &s);
