@@ -225,6 +225,8 @@ int main(int argc, char **argv) {
         if (argc < 3)
                 usage();
         test_verbose = getenv("TEST_VERBOSE") != NULL;
+        /*Unbuffered: what was printed before a crash is not lost*/
+        setvbuf(stdout, NULL, _IONBF, 0);
         test_machine_init(arg(argc, argv, "--cpu", "K6-2+/550"));
 #ifdef TEST_WITH_LUA
         if (!strcmp(arg(argc, argv, "--core", "dynarec"), "lua")) {

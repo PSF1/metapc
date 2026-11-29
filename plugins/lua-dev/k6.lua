@@ -1227,6 +1227,9 @@ local function init(api)
                                 if op >= 0x80 and op <= 0x8f then
                                         return { target(o32 and d.imm or sx16(band(d.imm, 0xffff))) }, true
                                 end
+                                -- MOV CRn and group 7 (INVLPG, LMSW...) can change how code
+                                -- addresses translate: the next instruction is fetched anew
+                                if op == 0x22 or op == 0x01 then return {}, false end
                                 return {}, true
                         end
                         if (op >= 0x70 and op <= 0x7f) or (op >= 0xe0 and op <= 0xe3) then

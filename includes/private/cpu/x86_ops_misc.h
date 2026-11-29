@@ -361,10 +361,10 @@ static int opF7_w_a16(uint32_t fetchdat) {
         case 0x38: /*IDIV AX,w*/
                 tempws = (int)((DX << 16) | AX);
                 if (dst)
-                        tempws2 = tempws / (int)((int16_t)dst);
+                        tempws2 = (int64_t)tempws / (int)((int16_t)dst); /*64-bit: 0x80000000 / -1 traps on the host*/
                 temps16 = tempws2 & 0xffff;
                 if ((dst != 0) && ((int)temps16 == tempws2)) {
-                        DX = tempws % (int)((int16_t)dst);
+                        DX = (int64_t)tempws % (int)((int16_t)dst);
                         AX = tempws2 & 0xffff;
                         if (!cpu_iscyrix)
                                 setznp16(AX); /*Not a Cyrix*/
@@ -473,10 +473,10 @@ static int opF7_w_a32(uint32_t fetchdat) {
         case 0x38: /*IDIV AX,w*/
                 tempws = (int)((DX << 16) | AX);
                 if (dst)
-                        tempws2 = tempws / (int)((int16_t)dst);
+                        tempws2 = (int64_t)tempws / (int)((int16_t)dst); /*64-bit: 0x80000000 / -1 traps on the host*/
                 temps16 = tempws2 & 0xffff;
                 if ((dst != 0) && ((int)temps16 == tempws2)) {
-                        DX = tempws % (int)((int16_t)dst);
+                        DX = (int64_t)tempws % (int)((int16_t)dst);
                         AX = tempws2 & 0xffff;
                         if (!cpu_iscyrix)
                                 setznp16(AX); /*Not a Cyrix*/

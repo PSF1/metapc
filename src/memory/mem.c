@@ -213,9 +213,22 @@ void mem_flush_write_page(uint32_t addr, uint32_t virt) {
 #define mmutranslate_read(addr) mmutranslatereal(addr, 0)
 #define mmutranslate_write(addr) mmutranslatereal(addr, 1)
 
-static inline uint32_t mmu_readl(uint32_t addr) { return *(uint32_t *)&_mem_exec[addr >> 14][addr & 0x3fff]; }
+/*Page directory and page table accesses. An entry that points outside RAM
+  (a guest that wrote garbage into its page tables) goes to the bus, as on
+  real hardware, instead of through a NULL _mem_exec[] entry.*/
+static inline uint32_t mmu_readl(uint32_t addr) {
+        if (!_mem_exec[addr >> 14])
+                return mem_readl_phys(addr);
+        return *(uint32_t *)&_mem_exec[addr >> 14][addr & 0x3fff];
+}
 
-static inline void mmu_writel(uint32_t addr, uint32_t val) { *(uint32_t *)&_mem_exec[addr >> 14][addr & 0x3fff] = val; }
+static inline void mmu_writel(uint32_t addr, uint32_t val) {
+        if (!_mem_exec[addr >> 14]) {
+                mem_writel_phys(addr, val);
+                return;
+        }
+        *(uint32_t *)&_mem_exec[addr >> 14][addr & 0x3fff] = val;
+}
 
 uint32_t mmutranslatereal(uint32_t addr, int rw) {
         uint32_t addr2;

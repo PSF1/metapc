@@ -213,6 +213,11 @@ int idivl(int32_t val) {
                 return 1;
         }
         int64_t num = (((uint64_t)EDX) << 32) | EAX;
+        if (num == INT64_MIN && val == -1) {
+                /*the quotient does not fit (and the division traps on the host)*/
+                divexcp();
+                return 1;
+        }
         int64_t quo = num / val;
         int32_t rem = num % val;
         int32_t quo32 = (int32_t)(quo & 0xFFFFFFFF);
