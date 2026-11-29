@@ -100,6 +100,21 @@ for c = 0, 255 do
 end
 
 -- Unsigned 32-bit a < b
+-- The flag helpers, as source: the main code loads them once, and every
+-- translated region loads its own copy. LuaJIT blacklists a function
+-- whose traces keep aborting, and then aborts every trace that calls it;
+-- with one shared copy, one block it cannot compile would leave all
+-- blocks interpreted.
+local HELPERS_SRC = [==[
+local T = ...
+local band, bor, bxor, lshift, rshift, arshift = T.band, T.bor, T.bxor, T.lshift, T.rshift, T.arshift
+local FG, FSIGN, FMAX, PARITY = T.FG, T.FSIGN, T.FMAX, T.PARITY
+local C_FLAG, P_FLAG, A_FLAG, Z_FLAG, N_FLAG, V_FLAG = 0x0001, 0x0004, 0x0010, 0x0040, 0x0080, 0x0800
+local MIN = -2147483648
+local F_ZN, F_ADD, F_SUB, F_SHL, F_SHR, F_SAR = 1, 4, 7, 10, 13, 16
+local F_ROL, F_ROR, F_INC, F_DEC, F_ADC, F_SBC = 19, 22, 25, 28, 31, 34
+local G_ZN, G_ADD, G_SUB, G_SHL, G_SHR, G_SAR, G_ROL, G_ROR, G_INC, G_DEC, G_ADC, G_SBC = 0, 1, 2, 3, 4, 5, 6, 7,
+        8, 9, 10, 11
 local function ult(a, b) return bxor(a, MIN) < bxor(b, MIN) end
 
 local function sx8(v) return v >= 0x80 and v - 0x100 or v end
@@ -227,6 +242,15 @@ local function COND(cc, fop, res, o1, o2, fl)
         end
         return SF(fop, res, o1, o2, fl) == OF(fop, res, o1, o2, fl) and not ZF(fop, res, o1, o2, fl)
 end
+return { ult = ult, sx8 = sx8, sx16 = sx16, CF = CF, ZF = ZF, SF = SF, PF = PF, AF = AF, OF = OF,
+        REBUILD = REBUILD, COND = COND }
+]==]
+local HELPER_TABLES = { band = band, bor = bor, bxor = bxor, lshift = lshift, rshift = rshift, arshift = arshift,
+        FG = FG, FSIGN = FSIGN, FMAX = FMAX, PARITY = PARITY }
+local function load_helpers() return assert(load(HELPERS_SRC, "=k6 flags", "t"))(HELPER_TABLES) end
+local H = load_helpers()
+local ult, sx8, sx16, CF, ZF, SF, PF, AF, OF, REBUILD, COND = H.ult, H.sx8, H.sx16, H.CF, H.ZF, H.SF, H.PF, H.AF,
+        H.OF, H.REBUILD, H.COND
 
 ---------------------------------------------------------------------------
 -- Decoder: prefixes, opcode, ModR/M, SIB, displacement and immediates, for
@@ -440,7 +464,9 @@ local E, DM = ...
 local band, bor, bxor, bnot, lshift, rshift, arshift, tobit = E.band, E.bor, E.bxor, E.bnot, E.lshift, E.rshift, E.arshift, E.tobit
 local RI, S, FL, PC, OLDPC, ABRT, CYC = E.RI, E.S, E.FL, E.PC, E.OLDPC, E.ABRT, E.CYC
 local RL, WL, NOPAGE, cast, i32p, u16p, u8p, ptr = E.RL, E.WL, E.NOPAGE, E.cast, E.i32p, E.u16p, E.u8p, E.ptr
-local ult, COND, CF, REBUILD, SEGP = E.ult, E.COND, E.CF, E.REBUILD, E.SEGP
+local SEGP = E.SEGP
+local H = E.load_helpers()
+local ult, COND, CF, REBUILD = H.ult, H.COND, H.CF, H.REBUILD
 local CHAIN = E.CHAIN
 local readmembl, readmemwl, readmemll = E.readmembl, E.readmemwl, E.readmemll
 local writemembl, writememwl, writememll = E.writemembl, E.writememwl, E.writememll
@@ -479,9 +505,9 @@ local function fop_of(base, size)
 end
 
 local function init(api)
+        if os.getenv("K6_NOJIT") then jit.off() end -- debugging: no JIT compilation
         if os.getenv("K6_JITOPT") then require("jit.opt").start(os.getenv("K6_JITOPT"):match("([^,]+)")) end
         if os.getenv("K6_JITV") then require("jit.v").start(os.getenv("K6_JITV")) end
-        if os.getenv("K6_PROF") then require("jit.p").start(os.getenv("K6_PROF"), os.getenv("K6_PROF_OUT")) end
         local M = pcem.bind(api.machine)
         local X86 = pcem.bind(api.x86)
         local S = X86.cpu
@@ -509,6 +535,9 @@ local function init(api)
         local PIC_INTPENDING = M.pic_intpending
         local INS, INSC = M.ins, M.insc
         local TSC, TIMER_TARGET = M.tsc, M.timer_target
+        -- the 64-bit TSC as two 32-bit halves (little-endian): arithmetic on the
+        -- uint64_t itself boxes a new cdata each time outside compiled code
+        local TSCW = ffi.cast("uint32_t *", M.tsc)
         local RAMMASK, MEM_SIZE = M.rammask, M.mem_size
         local USE32, STACK32, CUR_STATUS = X86.use32, X86.stack32, X86.cpu_cur_status
         local TRAP = X86.trap
@@ -542,19 +571,20 @@ local function init(api)
                 tobit = tobit, RI = RI, S = S, FL = FL, PC = PC, OLDPC = OLDPC, ABRT = ABRT, CYC = CYC,
                 NOPAGE = NOPAGE, cast = ffi.cast,
                 i32p = ffi.typeof("int32_t *"), u16p = ffi.typeof("uint16_t *"), u8p = ffi.typeof("uint8_t *"),
-                ptr = ptr, ult = ult, COND = COND, CF = CF, REBUILD = REBUILD, SEGP = SEGP,
+                ptr = ptr, load_helpers = load_helpers, SEGP = SEGP,
                 readmembl = M.readmembl, readmemwl = M.readmemwl, readmemll = M.readmemll,
                 writemembl = M.writemembl, writememwl = M.writememwl, writememll = M.writememll,
                 -- used by fallbacks
                 OP32 = OP32, SSEGS = SSEGS, TRAP = TRAP, ABRT_ERROR = ABRT_ERROR, CPU_BLOCK_END = CPU_BLOCK_END,
                 X86_WAS_RESET = X86_WAS_RESET, END_AFTER = END_AFTER, SMI = SMI, NMI = NMI,
-                NMI_ENABLE = NMI_ENABLE, NMI_MASK = NMI_MASK, CR0 = CR0, DYNAREC = X86.cpu_use_dynarec,
+                NMI_ENABLE = NMI_ENABLE, NMI_MASK = NMI_MASK, CR0 = CR0, DYNAREC = X86.cpu_use_dynarec, EASEG = X86.easeg,
         }
 
         -----------------------------------------------------------------
         -- The translator
 
-        local stats = { blocks = 0, native = 0, fallback = 0 }
+        local DUMP = os.getenv("K6_DUMP")
+        local stats = { blocks = 0, native = 0, fallback = 0, dispatch = 0, interp = 0 }
 
         -- dm: the dirty_mask of the code's page, as two 32-bit words
         local function translate(lin, eip, use32, stack32, dm)
@@ -562,7 +592,11 @@ local function init(api)
                 local function byte_at(off)
                         -- off: from the block start; nil outside the page
                         if page_off + off >= 4096 or page_off + off < 0 then return nil end
-                        return band(fetchl((lin + off) % TWO32), 0xff)
+                        -- a 4-byte fetch from the last 3 bytes would touch the next page
+                        -- (and set its accessed bit): read those from the dword before
+                        local o = page_off + off
+                        if o <= 4092 then return band(fetchl((lin + off) % TWO32), 0xff) end
+                        return band(rshift(fetchl((lin + off - (o - 4092)) % TWO32), 8 * (o - 4092)), 0xff)
                 end
 
                 local L = {}            -- lines of the block body
@@ -673,7 +707,7 @@ local function init(api)
                 local function mem_operand(d, kind, size, pc)
                         local e, seg = ea(d)
                         seg_use(seg, false)
-                        return format("local o = %s eaa = o local a = tobit(b%d + o) %s", e, seg, check(kind, size, seg, "o", pc)),
+                        return format("local o = %s eaa, eas = o, b%d local a = tobit(b%d + o) %s", e, seg, seg, check(kind, size, seg, "o", pc)),
                                 seg
                 end
 
@@ -1035,7 +1069,9 @@ local function init(api)
                                         if d.mod == 3 then return false end
                                         -- the address only (masked to 16 bits for a 16-bit
                                         -- register), which C also leaves in eaaddr
-                                        emit("local o = " .. ea(d) .. " eaa = o " .. reg_set(size, d.reg, "o"))
+                                        local e, seg = ea(d)
+                                        seg_use(seg, false)
+                                        emit(format("local o = %s eaa, eas = o, b%d %s", e, seg, reg_set(size, d.reg, "o")))
                                         return true
                                 end
 
@@ -1287,10 +1323,12 @@ local function init(api)
                                         -- the rest later; not counted as an instruction
                                         emit(format("if ABRT[0] == 0 and PC[0] == %d then return ic - 1, cc, true end", pc))
                                 end
-                                emit(format("if %s or @SMC@ or PC[0] ~= %d then return ic, cc end", checks, nxt))
+                                -- an instruction that jumped (INT, IRET, far CALL and RET...)
+                                -- goes on in the block at its target, as a jump does
+                                emit(format("if %s or @SMC@ then return ic, cc end if PC[0] ~= %d then return CHAIN(PC[0], ic, cc) end", checks, nxt))
                                 return true
                         end
-                        emit("do return ic, cc end")
+                        emit(format("if %s or @SMC@ then return ic, cc end do return CHAIN(PC[0], ic, cc) end", checks))
                         return false
                 end
 
@@ -1420,12 +1458,12 @@ local function init(api)
 
                 -- The cached state, and how it is written back and read again
                 local sync = { "RI[0] = r0 RI[1] = r1 RI[2] = r2 RI[3] = r3 RI[4] = r4 RI[5] = r5 RI[6] = r6 RI[7] = r7",
-                        "S.flags_op = fop S.flags_res = fres S.flags_op1 = f1 S.flags_op2 = f2 FL[0] = fl S.eaaddr = eaa" }
+                        "S.flags_op = fop S.flags_res = fres S.flags_op1 = f1 S.flags_op2 = f2 FL[0] = fl S.eaaddr = eaa E.EASEG[0] = eas" }
                 local loadc = { "r0, r1, r2, r3, r4, r5, r6, r7 = RI[0], RI[1], RI[2], RI[3], RI[4], RI[5], RI[6], RI[7]",
-                        "fop, fres, f1, f2, fl = S.flags_op, tobit(S.flags_res), tobit(S.flags_op1), tobit(S.flags_op2), FL[0] eaa = S.eaaddr" }
+                        "fop, fres, f1, f2, fl = S.flags_op, tobit(S.flags_res), tobit(S.flags_op1), tobit(S.flags_op2), FL[0] eaa, eas = S.eaaddr, tobit(E.EASEG[0])" }
                 local decl = { "local r0, r1, r2, r3, r4, r5, r6, r7 = RI[0], RI[1], RI[2], RI[3], RI[4], RI[5], RI[6], RI[7]",
                         "local fop, fres, f1, f2, fl = S.flags_op, tobit(S.flags_res), tobit(S.flags_op1), tobit(S.flags_op2), FL[0]",
-                        "local eaa = S.eaaddr -- cpu_state.eaaddr, which C instructions may read even when they have no memory operand",
+                        "local eaa, eas = S.eaaddr, tobit(E.EASEG[0]) -- cpu_state.eaaddr and easeg, which C instructions may read even when they have no memory operand",
                         "local smc = false -- a write hit the code of this function" }
                 local segload = {}
                 for i = 0, 5 do
@@ -1465,7 +1503,17 @@ local function init(api)
                 src[#src + 1] = body
                 src[#src + 1] = "end"
                 local text = concat(src, "\n")
-                if os.getenv("K6_DUMP") then print(text) end
+                if DUMP then
+                        -- K6_DUMP=1 prints every block; K6_DUMP=<hex linear address> writes
+                        -- the blocks starting up to 512 bytes before it to K6_DUMP_OUT
+                        local at = tonumber(DUMP, 16)
+                        if DUMP == "1" then print(text)
+                        elseif at and at - lin >= 0 and at - lin < 512 then
+                                local f = io.open(os.getenv("K6_DUMP_OUT") or "k6dump.txt", "a")
+                                f:write(format("---- block at %08x\n", lin), text, "\n")
+                                f:close()
+                        end
+                end
                 local chunk, err = load(text, format("=block@%08x", lin), "t")
                 if not chunk then error("k6: bad block at " .. format("%08x", lin) .. ": " .. err .. "\n" .. text) end
                 E.OPS = X86.opcodes[0]
@@ -1671,14 +1719,21 @@ local function init(api)
         end
 
         local function run_block()
-                if band(FL[0], T_FLAG) ~= 0 or END_AFTER[0] ~= 0 then return interpret_block() end
+                stats.dispatch = stats.dispatch + 1
+                if band(FL[0], T_FLAG) ~= 0 or END_AFTER[0] ~= 0 then
+                        stats.interp = stats.interp + 1
+                        return interpret_block()
+                end
                 local eip = PC[0]
                 local b, fault, lin, status, phys = find_block(eip)
                 -- the fetch faulted: an instruction started, as the interpreter counts it
                 if fault then return 1 end
                 if not b then
                         b = new_block(lin, eip, status, phys)
-                        if not b then return interpret_block() end
+                        if not b then
+                                stats.interp = stats.interp + 1
+                                return interpret_block()
+                        end
                 end
                 CPU_BLOCK_END[0] = 0
                 X86_WAS_RESET[0] = 0
@@ -1743,15 +1798,19 @@ local function init(api)
         local exec_calls = 0
         local function exec(cycs)
                 if PROF then
+                        -- K6_PROF=<jit.p mode>: profiles exec calls K6_PROF_FROM (0) to +K6_PROF_N (80)
                         prof_calls = prof_calls + 1
-                        if prof_calls == 80 then require("jit.p").stop() end
+                        local from = tonumber(os.getenv("K6_PROF_FROM") or "0")
+                        if prof_calls == from + 1 then require("jit.p").start(PROF, os.getenv("K6_PROF_OUT")) end
+                        if prof_calls == from + 1 + tonumber(os.getenv("K6_PROF_N") or "80") then require("jit.p").stop() end
                 end
                 if STATS then
                         exec_calls = exec_calls + 1
                         if exec_calls % 50 == 0 then
-                                pcem.log(format("k6: %d blocks translated, %d native, %d fallback; at %04x:%08x (lin %08x) CR0=%08x flags=%04x",
-                                        stats.blocks, stats.native, stats.fallback, SCS.seg, PC[0], (SCS.base + PC[0]) % TWO32,
+                                pcem.log(format("k6: %d blocks translated, %d native, %d fallback; %d dispatches, %d interpreted, %d ins; at %04x:%08x CR0=%08x flags=%04x",
+                                        stats.blocks, stats.native, stats.fallback, stats.dispatch, stats.interp, INS[0], SCS.seg, PC[0],
                                         CR0[0], FL[0]))
+                                stats.dispatch, stats.interp = 0, 0
                         end
                 end
                 local cyc_period = math.floor(cycs / 2000) -- 5 us
@@ -1771,12 +1830,20 @@ local function init(api)
                                 INSC[0] = INSC[0] + n
                                 if X86_WAS_RESET[0] ~= 0 then flush_all() end
                                 after_block()
-                                TSC[0] = TSC[0] + (oldcyc - CYC[0])
+                                local lo = TSCW[0] + (oldcyc - CYC[0])
+                                if lo >= TWO32 then
+                                        TSCW[1] = TSCW[1] + 1
+                                        lo = lo - TWO32
+                                elseif lo < 0 then
+                                        TSCW[1] = TSCW[1] - 1
+                                        lo = lo + TWO32
+                                end
+                                TSCW[0] = lo
                                 if hook then hook(n, partial and 1 or 0) end
                         end
 
                         -- TIMER_VAL_LESS_THAN_VAL(timer_target, (uint32_t)tsc)
-                        if tobit(TIMER_TARGET[0] - tonumber(TSC[0] % TWO32)) <= 0 then timer_process() end
+                        if tobit(TIMER_TARGET[0] - TSCW[0]) <= 0 then timer_process() end
                         cycles_main = cycles_main - (cycles_start - CYC[0])
                 end
         end

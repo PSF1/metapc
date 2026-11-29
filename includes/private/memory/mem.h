@@ -150,6 +150,8 @@ int mem_addr_is_ram(uint32_t addr);
 uint32_t mmutranslate_noabrt(uint32_t addr, int rw);
 extern uint32_t get_phys_virt, get_phys_phys;
 static inline uint32_t get_phys(uint32_t addr) {
+        uint32_t old_virt = get_phys_virt, old_phys = get_phys_phys;
+
         if (!((addr ^ get_phys_virt) & ~0xfff))
                 return get_phys_phys | (addr & 0xfff);
 
@@ -164,7 +166,15 @@ static inline uint32_t get_phys(uint32_t addr) {
                 get_phys_phys = ((uintptr_t)readlookup2[addr >> 12] + (addr & ~0xfff)) - (uintptr_t)ram;
         else {
                 get_phys_phys = (mmutranslatereal(addr, 0) & rammask) & ~0xfff;
-                if (!cpu_state.abrt && mem_addr_is_ram(get_phys_phys))
+                if (cpu_state.abrt) {
+                        /*The page is not mapped: keep the last good translation
+                          cached, or the next look-up of this page would return
+                          garbage instead of faulting again*/
+                        get_phys_virt = old_virt;
+                        get_phys_phys = old_phys;
+                        return 0xffffffff;
+                }
+                if (mem_addr_is_ram(get_phys_phys))
                         addreadlookup(get_phys_virt, get_phys_phys);
         }
 
