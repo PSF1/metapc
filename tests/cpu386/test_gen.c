@@ -92,6 +92,11 @@ static int gen_paging; /* protected mode with paging on */
    the real mode segment values (see gen_program_pm16()); seg_bits are the
    table indicator and RPL bits of the data selectors */
 static int gen_pm16, seg_bits;
+/* 32-bit protected mode at CPL 3 (gen_program_pm()); any program running
+   outside CPL 0 (V86, CPL 3); the table indicator of the 16-bit protected
+   mode selectors; the code and stack selectors the program runs with */
+static int gen_cpl3, gen_ring3, gen_tab_bits;
+static uint16_t gen_code_sel, gen_ss_sel;
 
 /* The default operand size of the code */
 static int def_size(void) { return gen_rm ? 2 : 4; }
@@ -218,6 +223,49 @@ static int opsize(buf_t *b) {
 }
 
 /* ---- Instructions ---- */
+
+/* A selector or segment value for the instructions that load or check one:
+   mostly ones that are valid in the program's mode, and some that fault. */
+static uint16_t rnd_selector(void) {
+        static const uint16_t pm0[10] = {0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0x40, 0x00, 0x48, 0x08};
+        static const uint16_t pm3[12] = {0x5b, 0x1b, 0x23, 0x2b, 0x33, 0x3b, 0x43, 0x00, 0x4b, 0x13, 0x53, 0x0b};
+        static const uint16_t rm[5] = {0x2000, 0x2800, 0x3000, TEST_RM_CS, 0x9000};
+
+        if (!gen_rm)
+                return gen_cpl3 ? pm3[rnd_below(12)] : pm0[rnd_below(10)];
+        if (!gen_pm16)
+                return chance(10) ? rnd() : rm[rnd_below(5)];
+        switch (rnd_below(10)) {
+        case 0:
+                return 0x2000 | seg_bits;
+        case 1:
+                return 0x2800 | seg_bits;
+        case 2:
+                return 0x3000 | seg_bits;
+        case 3:
+                return gen_code_sel;
+        case 4:
+                return gen_ss_sel;
+        case 5:
+                return chance(50) ? 0x48 : 0x50; /* the TSS, the LDT */
+        case 6:
+                return 0x1800 | gen_tab_bits | 3; /* the call gate */
+        case 7:
+                return 0x1810 | gen_tab_bits; /* the CPL 0 code segment */
+        case 8:
+                return 0;
+        default:
+                return rnd();
+        }
+}
+
+/* mov ax, v */
+static void mov_ax(buf_t *b, uint16_t v) {
+        if (!gen_rm)
+                b8(b, 0x66);
+        b8(b, 0xb8);
+        b16(b, v);
+}
 
 static void gen_insn(buf_t *b, int depth);
 static int depth_guard_reached(void);
@@ -419,10 +467,240 @@ static void gen_fpu(buf_t *b) {
 static void gen_misc(buf_t *b) {
         int size;
 
-        switch (rnd_below(23)) {
+        switch (rnd_below(27)) {
         case 21:
                 gen_fpu(b);
                 break;
+        case 23: /* segment registers and descriptors */
+                switch (rnd_below(8)) {
+                case 0: /* PUSH ES/CS/SS/DS/FS/GS */
+                {
+                        static const uint8_t ops[6] = {0x06, 0x0e, 0x16, 0x1e, 0xa0, 0xa8};
+                        int o = ops[rnd_below(6)];
+                        opsize(b);
+                        if (o >= 0xa0)
+                                b8(b, 0x0f);
+                        b8(b, o);
+                        break;
+                }
+                case 1: /* POP ES/DS/FS/GS, mostly of a selector just pushed */
+                {
+                        static const uint8_t ops[4] = {0x07, 0x1f, 0xa1, 0xa9};
+                        int o = ops[rnd_below(4)];
+                        if (chance(70)) {
+                                b8(b, 0x68);
+                                bdef(b, rnd_selector());
+                        }
+                        if (o >= 0xa1)
+                                b8(b, 0x0f);
+                        b8(b, o);
+                        break;
+                }
+                case 2: /* PUSH SS; POP SS: the next instruction runs in its shadow */
+                        b8(b, 0x16);
+                        b8(b, 0x17);
+                        break;
+                case 3: /* LES/LDS/LFS/LGS from [eBX], after writing a selector there */
+                {
+                        static const int ops[4] = {0xc4, 0xc5, 0xb4, 0xb5};
+                        int o = ops[rnd_below(4)], a32 = cur_a32;
+                        if (!gen_rm)
+                                b8(b, 0x66);
+                        b8(b, 0xc7); /* mov word [eBX + operand size], selector */
+                        b8(b, a32 ? 0x43 : 0x47);
+                        b8(b, def_size());
+                        b16(b, rnd_selector());
+                        if (a32 != !gen_rm)
+                                b8(b, 0x67);
+                        if (o >= 0xb4)
+                                b8(b, 0x0f);
+                        b8(b, o);
+                        b8(b, (a32 ? 0x03 : 0x07) | (dst_reg() << 3));
+                        break;
+                }
+                case 4: /* LAR, LSL of a selector in AX (#UD outside protected mode) */
+                        mov_ax(b, rnd_selector());
+                        opsize(b);
+                        b8(b, 0x0f);
+                        b8(b, 0x02 + rnd_below(2));
+                        b8(b, 0xc0 | (dst_reg() << 3));
+                        break;
+                case 5: /* VERR, VERW */
+                        mov_ax(b, rnd_selector());
+                        b8(b, 0x0f);
+                        b8(b, 0x00);
+                        b8(b, chance(50) ? 0xe0 : 0xe8);
+                        break;
+                case 6: /* SLDT, STR, SMSW */
+                {
+                        static const uint8_t ops[3][2] = {{0x00, 0xc0}, {0x00, 0xc8}, {0x01, 0xe0}};
+                        int o = rnd_below(3);
+                        opsize(b);
+                        b8(b, 0x0f);
+                        b8(b, ops[o][0]);
+                        b8(b, ops[o][1] | dst_reg());
+                        break;
+                }
+                default: /* ARPL */
+                        b8(b, 0x63);
+                        b8(b, 0xc0 | (rnd_below(8) << 3) | dst_reg());
+                        break;
+                }
+                break;
+        case 24: /* the stack: PUSHA, POPA, ENTER, LEAVE, BOUND */
+                switch (rnd_below(5)) {
+                case 0:
+                        opsize(b);
+                        b8(b, 0x60);
+                        break;
+                case 1:
+                        opsize(b);
+                        b8(b, 0x61);
+                        break;
+                case 2:
+                        opsize(b);
+                        b8(b, 0xc8);
+                        b16(b, chance(90) ? rnd_below(64) : rnd());
+                        b8(b, chance(50) ? 0 : (chance(90) ? rnd_below(4) : rnd_below(256)));
+                        break;
+                case 3:
+                        opsize(b);
+                        b8(b, 0xc9);
+                        break;
+                default:
+                        seg_prefix(b);
+                        opsize(b);
+                        b8(b, 0x62);
+                        modrm_mem(b, dst_reg());
+                        break;
+                }
+                break;
+        case 25: /* rarer instructions */
+                switch (rnd_below(10)) {
+                case 0: /* XLAT */
+                        seg_prefix(b);
+                        b8(b, 0xd7);
+                        break;
+                case 1: /* DAA DAS AAA AAS */
+                {
+                        static const uint8_t ops[4] = {0x27, 0x2f, 0x37, 0x3f};
+                        b8(b, ops[rnd_below(4)]);
+                        break;
+                }
+                case 2: /* AAM, AAD (AAM 0 is a divide error) */
+                        b8(b, chance(50) ? 0xd4 : 0xd5);
+                        b8(b, chance(80) ? 10 : rnd_below(256));
+                        break;
+                case 3: /* CMPXCHG */
+                        seg_prefix(b);
+                        if (chance(40)) {
+                                b8(b, 0x0f);
+                                b8(b, 0xb0);
+                                modrm_rm(b, rnd_below(8), 1, 1);
+                        } else {
+                                opsize(b);
+                                b8(b, 0x0f);
+                                b8(b, 0xb1);
+                                modrm_rm(b, rnd_below(8), 1, 0);
+                        }
+                        break;
+                case 4: /* XADD */
+                        seg_prefix(b);
+                        if (chance(40)) {
+                                b8(b, 0x0f);
+                                b8(b, 0xc0);
+                                modrm_rm(b, rnd_below(8), 1, 1);
+                        } else {
+                                opsize(b);
+                                b8(b, 0x0f);
+                                b8(b, 0xc1);
+                                modrm_rm(b, dst_reg(), 1, 0);
+                        }
+                        break;
+                case 5: /* BSWAP */
+                        b8(b, 0x0f);
+                        b8(b, 0xc8 + dst_reg());
+                        break;
+                case 6: /* CMPXCHG8B (a register operand is #UD) */
+                        seg_prefix(b);
+                        b8(b, 0x0f);
+                        b8(b, 0xc7);
+                        if (chance(10))
+                                b8(b, 0xc8 | rnd_below(8));
+                        else
+                                modrm_mem(b, 1);
+                        break;
+                case 7: /* CLI, STI: they fault where IOPL is below CPL */
+                        b8(b, chance(50) ? 0xfa : 0xfb);
+                        break;
+                case 8: /* HLT: only outside CPL 0, where it faults (at CPL 0 it
+                           would wait for an interrupt) */
+                        b8(b, gen_ring3 ? 0xf4 : 0x90);
+                        break;
+                default: /* POPF of a value with IF set */
+                        b8(b, 0x68);
+                        bdef(b, (rnd() & 0x0cd5) | 0x200);
+                        b8(b, 0x9d);
+                        break;
+                }
+                break;
+        case 26: /* far control flow, in the code segment the program runs in */
+        {
+                int osz = def_size();
+                uint32_t cur = b->addr + b->len; /* the offset of the next byte */
+
+                if (depth_guard_reached())
+                        break;
+                switch (rnd_below(4)) {
+                case 0: /* CALL FAR over a JMP to a function, which ends with RETF */
+                {
+                        uint8_t tmp[64];
+                        buf_t fn = {tmp, 0, 0};
+                        int ret_imm = chance(30);
+                        gen_depth++;
+                        if (chance(50))
+                                gen_alu(&fn);
+                        else
+                                gen_mov(&fn);
+                        gen_depth--;
+                        b8(b, 0x9a);
+                        bdef(b, cur + 1 + osz + 2 + 2);
+                        b16(b, gen_code_sel);
+                        b8(b, 0xeb);
+                        b8(b, fn.len + (ret_imm ? 3 : 1));
+                        memcpy(&b->p[b->len], tmp, fn.len);
+                        b->len += fn.len;
+                        if (ret_imm) {
+                                b8(b, 0xca); /* RETF n */
+                                b16(b, rnd_below(3) * osz);
+                        } else
+                                b8(b, 0xcb);
+                        break;
+                }
+                case 1: /* JMP FAR to the next instruction */
+                        b8(b, 0xea);
+                        bdef(b, cur + 1 + osz + 2);
+                        b16(b, gen_code_sel);
+                        break;
+                case 2: /* PUSHF; PUSH CS; PUSH next; IRET */
+                        b8(b, 0x9c);
+                        b8(b, 0x0e);
+                        b8(b, 0x68);
+                        bdef(b, cur + 3 + osz + 1);
+                        b8(b, 0xcf);
+                        break;
+                default: /* 16-bit protected mode: CALL FAR through the call gate,
+                            to CPL 0 code that returns with RETF */
+                        if (!gen_pm16)
+                                break;
+                        b8(b, 0x9a);
+                        bdef(b, 0);
+                        b16(b, 0x1800 | gen_tab_bits | 3);
+                        break;
+                }
+                break;
+        }
+
         case 0: /* INC/DEC r */
                 opsize(b);
                 b8(b, (chance(50) ? 0x40 : 0x48) + dst_reg());
@@ -748,6 +1026,9 @@ static void gen_seg_load(buf_t *b) {
         static const uint16_t rm[3] = {0x2000, 0x2800, 0x3000};
         uint16_t v = gen_rm ? (rm[rnd_below(3)] | seg_bits) : pm[rnd_below(9)];
 
+        if (gen_cpl3 && v)
+                v |= 3; /* the same descriptors, DPL 3 at CPL 3 (0x10 is DPL 0: #GP) */
+
         if (!gen_rm)
                 b8(b, 0x66);
         b8(b, 0xb8); /* mov ax, v */
@@ -815,9 +1096,9 @@ static void gen_chunk_start_pm(buf_t *b) {
         b32(b, 0);
         b8(b, 0xbc); /* mov esp, STACK_TOP */
         b32(b, STACK_TOP);
-        b8(b, 0x66); /* mov ax, 0x10; mov ds/es/fs/gs, ax */
+        b8(b, 0x66); /* mov ax, 0x10 (0x5b at CPL 3); mov ds/es/fs/gs, ax */
         b8(b, 0xb8);
-        b16(b, 0x10);
+        b16(b, gen_cpl3 ? 0x5b : 0x10);
         for (c = 0; c < 4; c++) {
                 b8(b, 0x8e);
                 b8(b, sregs[c]);
@@ -826,6 +1107,8 @@ static void gen_chunk_start_pm(buf_t *b) {
                 b8(b, 0xb8 + ptrs[c]);
                 b32(b, data_pointer());
         }
+        if (!gen_ring3 && chance(50))
+                b8(b, 0xfb); /* sti: interrupts on (the handlers turn them off) */
 }
 
 /* The GDT the protected mode programs load: the flat code and data
@@ -852,21 +1135,61 @@ static const uint8_t gdt[9][8] = {
 #define PT_ADDR 0x701000 /* 4 page tables */
 #define DATA_ALIAS (DATA_ADDR + DATA_SIZE + 0x10000)
 
+/* The TSS (its I/O permission bitmap after it) and the CPL 0 stack of the
+   programs that run outside CPL 0, and the helpers that set them up (with
+   the V86 mode programs, below) */
+#define V86_TSS 0x4000
+#define V86_STACK0 0x6f000
+#define PM3_STACK0 0xf000 /* 32-bit protected mode at CPL 3: below the program */
+static void put_desc(uint8_t *d, uint32_t base, uint32_t limit, int access, int flags);
+static void gen_monitor(uint8_t *ram, uint32_t esp0);
+
+static void gen_page_tables(uint8_t *ram);
+
+/* The page tables, and code that turns paging on (clobbers EAX) */
+static void gen_paging_on(uint8_t *ram, buf_t *b) {
+        gen_page_tables(ram);
+        b8(b, 0xb8); /* mov eax, PD; mov cr3, eax */
+        b32(b, PD_ADDR);
+        b8(b, 0x0f);
+        b8(b, 0x22);
+        b8(b, 0xd8);
+        b8(b, 0x0f); /* mov eax, cr0; or eax, PG | WP; mov cr0, eax */
+        b8(b, 0x20);
+        b8(b, 0xc0);
+        b8(b, 0x0d);
+        b32(b, 0x80010000);
+        b8(b, 0x0f);
+        b8(b, 0x22);
+        b8(b, 0xc0);
+        b8(b, 0xeb); /* jmp $+2 */
+        b8(b, 0x00);
+}
+
 static void gen_page_tables(uint8_t *ram) {
-        uint32_t c, page;
+        /* user pages for programs outside CPL 0; the pages made not present,
+           read-only or supervisor-only are in the data the program uses (in
+           V86 and 16-bit protected mode, the real mode data segments) */
+        uint32_t c, page, user = gen_ring3 ? 4 : 0;
+        uint32_t data = gen_rm ? 0x20000 : DATA_ADDR, size = gen_rm ? 0x30000 : DATA_SIZE;
+        uint32_t bad = gen_rm ? 1 : 4; /* of each kind: the real mode data is smaller */
 
         for (c = 0; c < 1024; c++)
-                put32(&ram[PD_ADDR + c * 4], (c < 4) ? (PT_ADDR + c * 0x1000) | 3 : 0);
+                put32(&ram[PD_ADDR + c * 4], (c < 4) ? (PT_ADDR + c * 0x1000) | 3 | user : 0);
         for (page = 0; page < 4096; page++)
-                put32(&ram[PT_ADDR + page * 4], (page << 12) | 3);
-        for (c = 0; c < 4; c++) {
-                page = (DATA_ADDR >> 12) + 1 + rnd_below((DATA_SIZE >> 12) - 2);
+                put32(&ram[PT_ADDR + page * 4], (page << 12) | 3 | user);
+        for (c = 0; user && c < bad; c++) {
+                page = (data >> 12) + 1 + rnd_below((size >> 12) - 2);
+                put32(&ram[PT_ADDR + page * 4], (page << 12) | 3); /* supervisor only */
+        }
+        for (c = 0; c < bad; c++) {
+                page = (data >> 12) + 1 + rnd_below((size >> 12) - 2);
                 put32(&ram[PT_ADDR + page * 4], 0); /* not present */
-                page = (DATA_ADDR >> 12) + 1 + rnd_below((DATA_SIZE >> 12) - 2);
-                put32(&ram[PT_ADDR + page * 4], (page << 12) | 1); /* read-only */
+                page = (data >> 12) + 1 + rnd_below((size >> 12) - 2);
+                put32(&ram[PT_ADDR + page * 4], (page << 12) | 1 | user); /* read-only */
         }
         page = DATA_ADDR >> 12;
-        put32(&ram[PT_ADDR + (DATA_ALIAS >> 12) * 4], (page << 12) | 3);
+        put32(&ram[PT_ADDR + (DATA_ALIAS >> 12) * 4], (page << 12) | 3 | user);
 }
 
 
@@ -880,6 +1203,16 @@ static uint32_t gen_program_pm(uint8_t *ram, int chunks) {
         memcpy(&ram[GDT_ADDR], gdt, sizeof(gdt));
         put16(&ram[GDTR_ADDR], sizeof(gdt) - 1);
         put32(&ram[GDTR_ADDR + 2], GDT_ADDR);
+        if (gen_cpl3) {
+                /* the data and the second code segment DPL 3, a TSS, a code
+                   and a flat data segment for CPL 3 */
+                for (c = 3; c < 9; c++)
+                        ram[GDT_ADDR + c * 8 + 5] |= 0x60;
+                put_desc(&ram[GDT_ADDR + 0x48], V86_TSS, 0x68 + 8192, 0x89, 0);
+                put_desc(&ram[GDT_ADDR + 0x50], 0, 0xfffff, 0xfa, 0xc);
+                put_desc(&ram[GDT_ADDR + 0x58], 0, 0xfffff, 0xf2, 0xc);
+                put16(&ram[GDTR_ADDR], 0x5f);
+        }
 
         /* IDT: 32-bit interrupt gates to the stubs */
         for (v = 0; v < 256; v++) {
@@ -917,6 +1250,31 @@ static uint32_t gen_program_pm(uint8_t *ram, int chunks) {
         b8(&b, 0xff);
         b8(&b, 0x25);
         b32(&b, RESUME_ADDR);
+        if (gen_cpl3) {
+                /* at CPL 3: the TSS, IDT gates of DPL 3 or 0, and a handler that
+                   goes back to CPL 3 with IRETD and the flags the program left */
+                gen_monitor(ram, PM3_STACK0);
+                b.p = &ram[COMMON_ADDR];
+                b.len = 0;
+                b8(&b, 0xbc); /* mov esp, PM3_STACK0 */
+                b32(&b, PM3_STACK0);
+                b8(&b, 0x68); /* push 0x5b; push STACK_TOP; pushfd; push 0x53 */
+                b32(&b, 0x5b);
+                b8(&b, 0x68);
+                b32(&b, STACK_TOP);
+                b8(&b, 0x9c);
+                b8(&b, 0x81); /* or dword [esp], IF: the program goes on with interrupts on */
+                b8(&b, 0x0c);
+                b8(&b, 0x24);
+                b32(&b, 0x200);
+                b8(&b, 0x68);
+                b32(&b, 0x53);
+                b8(&b, 0x36); /* push dword [ss:RESUME]; iretd */
+                b8(&b, 0xff);
+                b8(&b, 0x35);
+                b32(&b, RESUME_ADDR);
+                b8(&b, 0xcf);
+        }
 
         /* entry: lgdt, lidt, random registers and flags, then the first chunk */
         b.p = &ram[PROGRAM_ADDR];
@@ -930,33 +1288,39 @@ static uint32_t gen_program_pm(uint8_t *ram, int chunks) {
         b8(&b, 0x01);
         b8(&b, 0x1d);
         b32(&b, IDTR_ADDR);
-        if (paging) {
-                gen_page_tables(ram);
-                b8(&b, 0xb8); /* mov eax, PD; mov cr3, eax */
-                b32(&b, PD_ADDR);
-                b8(&b, 0x0f);
-                b8(&b, 0x22);
-                b8(&b, 0xd8);
-                b8(&b, 0x0f); /* mov eax, cr0; or eax, PG | WP; mov cr0, eax */
-                b8(&b, 0x20);
-                b8(&b, 0xc0);
-                b8(&b, 0x0d);
-                b32(&b, 0x80010000);
-                b8(&b, 0x0f);
-                b8(&b, 0x22);
-                b8(&b, 0xc0);
-                b8(&b, 0xeb); /* jmp $+2 */
-                b8(&b, 0x00);
-        }
+        if (paging)
+                gen_paging_on(ram, &b);
         for (c = 0; c < 8; c++) {
                 if (c == 4)
                         continue;
                 b8(&b, 0xb8 + c);
                 b32(&b, rnd());
         }
-        b8(&b, 0x68); /* push flags; popf */
-        b32(&b, rnd() & 0x0cd5);
-        b8(&b, 0x9d);
+        if (gen_cpl3) {
+                /* ltr; IRETD to CPL 3 with a random IOPL, at the first chunk */
+                b8(&b, 0x66);
+                b8(&b, 0xc7);
+                b8(&b, 0xc0); /* mov ax, 0x48: through C7, so EAX keeps its upper half random */
+                b16(&b, 0x48);
+                b8(&b, 0x0f);
+                b8(&b, 0x00);
+                b8(&b, 0xd8);
+                b8(&b, 0x68);
+                b32(&b, 0x5b);
+                b8(&b, 0x68);
+                b32(&b, STACK_TOP);
+                b8(&b, 0x68);
+                b32(&b, (rnd() & 0x0cd5) | 2 | (rnd_below(4) << 12));
+                b8(&b, 0x68);
+                b32(&b, 0x53);
+                b8(&b, 0x68);
+                b32(&b, b.addr + b.len + 5); /* the address after IRETD */
+                b8(&b, 0xcf);
+        } else {
+                b8(&b, 0x68); /* push flags; popf */
+                b32(&b, rnd() & 0x0cd5);
+                b8(&b, 0x9d);
+        }
 
         /* The chunks, in two passes so each one knows where the next is. */
         for (c = 0; c < chunks; c++) {
@@ -1017,6 +1381,8 @@ static void gen_chunk_start_rm(buf_t *b) {
                 b8(b, 0xb8 + ptrs[c]);
                 b32(b, data_pointer());
         }
+        if (!gen_ring3 && chance(50))
+                b8(b, 0xfb); /* sti: interrupts on (the handlers turn them off) */
 }
 
 static uint32_t gen_program_rm(uint8_t *ram, int chunks) {
@@ -1107,8 +1473,6 @@ static uint32_t gen_program_rm(uint8_t *ram, int chunks) {
      0x002000  handler stubs, 0x3000 the common handler, as in protected mode
      0x004000  TSS, then the I/O permission bitmap
      0x060000  the entry (TEST_V86_ENTRY), CPL 0 stack top at 0x6f000 */
-#define V86_TSS 0x4000
-#define V86_STACK0 0x6f000
 
 /* Push the V86 frame of a chunk start, all but EFLAGS, CS and EIP */
 static void v86_push_segs(buf_t *b) {
@@ -1135,12 +1499,12 @@ static void put_desc(uint8_t *d, uint32_t base, uint32_t limit, int access, int 
 /* The TSS with its I/O permission bitmap, the IDT and the handler stubs of
    the V86 and 16-bit protected mode programs, at the protected mode
    addresses. The common handler is the caller's. */
-static void gen_monitor(uint8_t *ram) {
+static void gen_monitor(uint8_t *ram, uint32_t esp0) {
         buf_t b;
         int c, v;
 
         memset(&ram[V86_TSS], 0, 0x68);
-        put32(&ram[V86_TSS + 4], V86_STACK0);
+        put32(&ram[V86_TSS + 4], esp0);
         put32(&ram[V86_TSS + 8], 0x10);
         /* the bitmap: a quarter of the ports denied; or no bitmap at all */
         put16(&ram[V86_TSS + 0x66], chance(15) ? 0x3000 : 0x68);
@@ -1183,7 +1547,7 @@ static uint32_t gen_program_v86(uint8_t *ram, int chunks) {
         put_desc(&ram[GDT_ADDR + sizeof(gdt)], V86_TSS, 0x68 + 8192, 0x89, 0); /* 0x48: 32-bit TSS */
         put16(&ram[GDTR_ADDR], sizeof(gdt) + 8 - 1);
         put32(&ram[GDTR_ADDR + 2], GDT_ADDR);
-        gen_monitor(ram);
+        gen_monitor(ram, V86_STACK0);
 
         /* common handler: a fresh frame with the flags the program left
            (an interrupt gate keeps them, but clears VM), then IRETD */
@@ -1191,11 +1555,11 @@ static uint32_t gen_program_v86(uint8_t *ram, int chunks) {
         b.addr = COMMON_ADDR;
         b.len = 0;
         v86_push_segs(&b);
-        b8(&b, 0x9c); /* pushfd; or dword [esp], VM */
+        b8(&b, 0x9c); /* pushfd; or dword [esp], VM | IF (interrupts on) */
         b8(&b, 0x81);
         b8(&b, 0x0c);
         b8(&b, 0x24);
-        b32(&b, 0x20000);
+        b32(&b, 0x20200);
         b8(&b, 0x68); /* push TEST_RM_CS */
         b32(&b, TEST_RM_CS);
         b8(&b, 0x66); /* push word 0; push word [ss:RESUME] */
@@ -1226,6 +1590,8 @@ static uint32_t gen_program_v86(uint8_t *ram, int chunks) {
         b8(&b, 0x0f);
         b8(&b, 0x00);
         b8(&b, 0xd8);
+        if (gen_paging)
+                gen_paging_on(ram, &b);
         v86_push_segs(&b);
         b8(&b, 0x68); /* push flags */
         b32(&b, (rnd() & 0x0cd5) | 0x20002 | (iopl << 12));
@@ -1264,6 +1630,7 @@ int test_gen_v86(uint32_t seed) { return seed % 6 == 5; }
 #define PM16_FLATSTK 0x3200
 #define PM16_PROGSTK 0x3208
 #define PM16_PROGCS 0x3210
+#define PM16_GATE_FN 0xe800 /* in the code segment */
 
 int test_gen_pm16(uint32_t seed) { return seed % 12 == 9; }
 
@@ -1279,7 +1646,15 @@ static uint32_t gen_program_pm16(uint8_t *ram, int chunks) {
         buf_t b;
 
         seg_bits = (ldt ? 4 : 0) | (cpl && chance(50) ? 3 : 0);
+        gen_tab_bits = ldt ? 4 : 0;
+        gen_code_sel = csel;
+        gen_ss_sel = ssel;
+        gen_ring3 = cpl == 3;
         gen_program_rm(ram, chunks);
+        /* what the call gate goes to: mov ax, ss; retf */
+        ram[base + PM16_GATE_FN] = 0x8c;
+        ram[base + PM16_GATE_FN + 1] = 0xd0;
+        ram[base + PM16_GATE_FN + 2] = 0xcb;
 
         memset(&ram[PM16_GDT], 0, 0x9008);
         memcpy(&ram[PM16_GDT], gdt, sizeof(gdt));
@@ -1291,6 +1666,15 @@ static uint32_t gen_program_pm16(uint8_t *ram, int chunks) {
         put_desc(&ram[tab + 0x2000], 0x20000, 0xffff, 0xf2, 0);
         put_desc(&ram[tab + 0x3000], 0x30000, 0xffff, 0xf2, 0);
         put_desc(&ram[tab + 0x9000], 0x90000, 0xffff, 0x92 | dpl, 0);
+        put_desc(&ram[tab + 0x1810], 0x10000, 0xffff, 0x9a, 0); /* CPL 0 code */
+        {
+                uint8_t *g = &ram[tab + 0x1800]; /* 16-bit call gate, DPL 3 */
+                put16(g, PM16_GATE_FN);
+                put16(g + 2, 0x1810 | (ldt ? 4 : 0));
+                g[4] = 0;
+                g[5] = 0xe4;
+                put16(g + 6, 0);
+        }
         switch (rnd_below(5)) {
         case 0:
                 put_desc(&ram[tab + 0x2800], 0x28000, 0x0fff, 0xf2, 0); /* 4 KB */
@@ -1307,7 +1691,7 @@ static uint32_t gen_program_pm16(uint8_t *ram, int chunks) {
         }
         put16(&ram[GDTR_ADDR], 0x9007);
         put32(&ram[GDTR_ADDR + 2], PM16_GDT);
-        gen_monitor(ram);
+        gen_monitor(ram, V86_STACK0);
 
         put32(&ram[PM16_FLATSTK], V86_STACK0);
         put16(&ram[PM16_FLATSTK + 4], 0x10);
@@ -1334,6 +1718,10 @@ static uint32_t gen_program_pm16(uint8_t *ram, int chunks) {
                 b32(&b, 0xe000);
         }
         b8(&b, 0x9c); /* pushfd */
+        b8(&b, 0x81); /* or dword [esp], IF: the program goes on with interrupts on */
+        b8(&b, 0x0c);
+        b8(&b, 0x24);
+        b32(&b, 0x200);
         b8(&b, 0x68);
         b32(&b, csel);
         b8(&b, 0x66); /* push word 0; push word [cs:RESUME] */
@@ -1370,6 +1758,8 @@ static uint32_t gen_program_pm16(uint8_t *ram, int chunks) {
         b8(&b, 0x0f);
         b8(&b, 0x00);
         b8(&b, 0xd0);
+        if (gen_paging)
+                gen_paging_on(ram, &b);
         b8(&b, 0x2e); /* lss esp, [cs:FLATSTK or PROGSTK] */
         b8(&b, 0x0f);
         b8(&b, 0xb2);
@@ -1401,10 +1791,21 @@ uint32_t test_gen_program(uint8_t *ram, uint32_t seed, int chunks) {
         if (chunks > 1024)
                 chunks = 1024;
         gen_pm16 = test_gen_pm16(seed);
+        gen_cpl3 = !gen_pm16 && (seed % 12 == 3 || seed % 6 == 4);
+        gen_ring3 = gen_cpl3 || test_gen_v86(seed);
+        gen_code_sel = gen_cpl3 ? 0x53 : 0x08;
+        gen_ss_sel = gen_cpl3 ? 0x5b : 0x10;
+        gen_tab_bits = 0;
         seg_bits = 0;
         gen_rm = test_gen_real_mode(seed) || test_gen_v86(seed) || gen_pm16;
-        gen_paging = (seed % 3 == 1);
+        /* paging: one in three of the 32-bit protected mode seeds, half the
+           V86 and 16-bit protected mode ones */
+        gen_paging = (seed % 3 == 1) || (test_gen_v86(seed) && (seed / 6) % 2) || (gen_pm16 && (seed / 12) % 2);
         cur_a32 = !gen_rm;
+        if (gen_rm) {
+                gen_code_sel = TEST_RM_CS;
+                gen_ss_sel = 0x9000;
+        }
         if (gen_pm16)
                 return gen_program_pm16(ram, chunks);
         if (test_gen_v86(seed))

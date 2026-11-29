@@ -38,6 +38,10 @@ int test_gen_pm16(uint32_t seed);
 void test_boot_v86(void);
 uint32_t test_gen_program(uint8_t *ram, uint32_t seed, int chunks);
 
+/* Interrupts a test raises (test_stubs.c) */
+extern int test_irq_vector, test_irq_taken;
+extern int (*test_irq_refuse)(void);
+
 /* Lua core against the C interpreter (test_diff.c). */
 int test_diff(int first, int count, int budget);
 int test_trace(int seed, int budget);

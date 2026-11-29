@@ -85,24 +85,10 @@ typedef struct pcem_x86_t {
 
 static uint32_t helper_fetchl(uint32_t addr) { return fastreadl(addr); }
 static void helper_flags_rebuild(void) { flags_rebuild(); }
-/*get_phys() without its one-entry cache, which nothing clears when the page
-  tables change: through the read lookup table (cleared when CR3 is written)
-  or a translation, which sets cpu_state.abrt for a page that is not mapped.*/
-static uint32_t helper_get_phys(uint32_t addr) {
-        uint32_t phys;
-
-        if (!(cr0 >> 31))
-                return addr & rammask;
-        if (readlookup2[addr >> 12] != -1)
-                return ((uintptr_t)readlookup2[addr >> 12] + addr) - (uintptr_t)ram;
-        phys = mmutranslatereal(addr, 0);
-        if (cpu_state.abrt)
-                return 0xffffffff;
-        phys &= rammask;
-        if (mem_addr_is_ram(phys & ~0xfff))
-                addreadlookup(addr, phys & ~0xfff);
-        return phys;
-}
+/*The physical address of code at a linear address, as the C dynarec finds
+  it (exec_recompiler()): get_phys(), which sets cpu_state.abrt for a page
+  that is not mapped.*/
+static uint32_t helper_get_phys(uint32_t addr) { return get_phys(addr); }
 
 #if defined i386 || defined __i386 || defined __i386__ || defined _X86_
 #define CDEF_FP_CONTROL2 "        uint16_t old_fp_control2, new_fp_control2;\n"

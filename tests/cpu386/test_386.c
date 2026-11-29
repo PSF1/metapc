@@ -103,6 +103,12 @@ void test_boot(uint32_t entry) {
         mem_alloc(); /* fresh RAM: every run starts from the same state */
         test_io_reset();
         resetx86();
+        /* resetx86() leaves the GDTR, LDTR and TR as the last run left them
+           (LTR, LLDT): set them as a reset does, base 0 and limit 0xffff */
+        memset(&gdt, 0, sizeof(gdt));
+        memset(&ldt, 0, sizeof(ldt));
+        memset(&tr, 0, sizeof(tr));
+        gdt.limit = ldt.limit = tr.limit = 0xffff;
         /* resetx86() leaves the lazy flags as they were: start every run alike */
         cpu_state.flags_op = 0;
         cpu_state.abrt = 0; /* a run cut short may leave an exception pending */

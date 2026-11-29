@@ -2511,11 +2511,11 @@ OpFn OP_TABLE(winchip_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a16,
         opPSUBUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a16,
         opPADDUSB_a16,
         opPADDUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a16,
         /*e0*/ ILLEGAL,
         opPSRAW_a16,
@@ -2527,11 +2527,11 @@ OpFn OP_TABLE(winchip_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a16,
         opPSUBSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a16,
         opPADDSB_a16,
         opPADDSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a16,
         /*f0*/ ILLEGAL,
         opPSLLW_a16,
@@ -2774,11 +2774,11 @@ OpFn OP_TABLE(winchip_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a16,
         opPSUBUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a16,
         opPADDUSB_a16,
         opPADDUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a16,
         /*e0*/ ILLEGAL,
         opPSRAW_a16,
@@ -2790,11 +2790,11 @@ OpFn OP_TABLE(winchip_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a16,
         opPSUBSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a16,
         opPADDSB_a16,
         opPADDSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a16,
         /*f0*/ ILLEGAL,
         opPSLLW_a16,
@@ -3037,11 +3037,11 @@ OpFn OP_TABLE(winchip_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a32,
         opPSUBUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a32,
         opPADDUSB_a32,
         opPADDUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a32,
         /*e0*/ ILLEGAL,
         opPSRAW_a32,
@@ -3053,11 +3053,11 @@ OpFn OP_TABLE(winchip_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a32,
         opPSUBSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a32,
         opPADDSB_a32,
         opPADDSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a32,
         /*f0*/ ILLEGAL,
         opPSLLW_a32,
@@ -3300,11 +3300,11 @@ OpFn OP_TABLE(winchip_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a32,
         opPSUBUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a32,
         opPADDUSB_a32,
         opPADDUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a32,
         /*e0*/ ILLEGAL,
         opPSRAW_a32,
@@ -3316,11 +3316,11 @@ OpFn OP_TABLE(winchip_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a32,
         opPSUBSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a32,
         opPADDSB_a32,
         opPADDSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a32,
         /*f0*/ ILLEGAL,
         opPSLLW_a32,
@@ -3565,11 +3565,11 @@ OpFn OP_TABLE(winchip2_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a16,
         opPSUBUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a16,
         opPADDUSB_a16,
         opPADDUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a16,
         /*e0*/ ILLEGAL,
         opPSRAW_a16,
@@ -3581,11 +3581,11 @@ OpFn OP_TABLE(winchip2_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a16,
         opPSUBSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a16,
         opPADDSB_a16,
         opPADDSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a16,
         /*f0*/ ILLEGAL,
         opPSLLW_a16,
@@ -3828,11 +3828,11 @@ OpFn OP_TABLE(winchip2_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a16,
         opPSUBUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a16,
         opPADDUSB_a16,
         opPADDUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a16,
         /*e0*/ ILLEGAL,
         opPSRAW_a16,
@@ -3844,11 +3844,11 @@ OpFn OP_TABLE(winchip2_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a16,
         opPSUBSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a16,
         opPADDSB_a16,
         opPADDSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a16,
         /*f0*/ ILLEGAL,
         opPSLLW_a16,
@@ -4091,11 +4091,11 @@ OpFn OP_TABLE(winchip2_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a32,
         opPSUBUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a32,
         opPADDUSB_a32,
         opPADDUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a32,
         /*e0*/ ILLEGAL,
         opPSRAW_a32,
@@ -4107,11 +4107,11 @@ OpFn OP_TABLE(winchip2_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a32,
         opPSUBSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a32,
         opPADDSB_a32,
         opPADDSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a32,
         /*f0*/ ILLEGAL,
         opPSLLW_a32,
@@ -4354,11 +4354,11 @@ OpFn OP_TABLE(winchip2_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a32,
         opPSUBUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a32,
         opPADDUSB_a32,
         opPADDUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a32,
         /*e0*/ ILLEGAL,
         opPSRAW_a32,
@@ -4370,11 +4370,11 @@ OpFn OP_TABLE(winchip2_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a32,
         opPSUBSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a32,
         opPADDSB_a32,
         opPADDSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a32,
         /*f0*/ ILLEGAL,
         opPSLLW_a32,
@@ -6727,11 +6727,11 @@ OpFn OP_TABLE(pentiummmx_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a16,
         opPSUBUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a16,
         opPADDUSB_a16,
         opPADDUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a16,
         /*e0*/ ILLEGAL,
         opPSRAW_a16,
@@ -6743,11 +6743,11 @@ OpFn OP_TABLE(pentiummmx_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a16,
         opPSUBSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a16,
         opPADDSB_a16,
         opPADDSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a16,
         /*f0*/ ILLEGAL,
         opPSLLW_a16,
@@ -6990,11 +6990,11 @@ OpFn OP_TABLE(pentiummmx_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a16,
         opPSUBUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a16,
         opPADDUSB_a16,
         opPADDUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a16,
         /*e0*/ ILLEGAL,
         opPSRAW_a16,
@@ -7006,11 +7006,11 @@ OpFn OP_TABLE(pentiummmx_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a16,
         opPSUBSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a16,
         opPADDSB_a16,
         opPADDSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a16,
         /*f0*/ ILLEGAL,
         opPSLLW_a16,
@@ -7253,11 +7253,11 @@ OpFn OP_TABLE(pentiummmx_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a32,
         opPSUBUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a32,
         opPADDUSB_a32,
         opPADDUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a32,
         /*e0*/ ILLEGAL,
         opPSRAW_a32,
@@ -7269,11 +7269,11 @@ OpFn OP_TABLE(pentiummmx_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a32,
         opPSUBSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a32,
         opPADDSB_a32,
         opPADDSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a32,
         /*f0*/ ILLEGAL,
         opPSLLW_a32,
@@ -7516,11 +7516,11 @@ OpFn OP_TABLE(pentiummmx_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a32,
         opPSUBUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a32,
         opPADDUSB_a32,
         opPADDUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a32,
         /*e0*/ ILLEGAL,
         opPSRAW_a32,
@@ -7532,11 +7532,11 @@ OpFn OP_TABLE(pentiummmx_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a32,
         opPSUBSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a32,
         opPADDSB_a32,
         opPADDSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a32,
         /*f0*/ ILLEGAL,
         opPSLLW_a32,
@@ -7781,11 +7781,11 @@ OpFn OP_TABLE(c6x86mx_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a16,
         opPSUBUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a16,
         opPADDUSB_a16,
         opPADDUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a16,
         /*e0*/ ILLEGAL,
         opPSRAW_a16,
@@ -7797,11 +7797,11 @@ OpFn OP_TABLE(c6x86mx_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a16,
         opPSUBSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a16,
         opPADDSB_a16,
         opPADDSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a16,
         /*f0*/ ILLEGAL,
         opPSLLW_a16,
@@ -8044,11 +8044,11 @@ OpFn OP_TABLE(c6x86mx_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a16,
         opPSUBUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a16,
         opPADDUSB_a16,
         opPADDUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a16,
         /*e0*/ ILLEGAL,
         opPSRAW_a16,
@@ -8060,11 +8060,11 @@ OpFn OP_TABLE(c6x86mx_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a16,
         opPSUBSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a16,
         opPADDSB_a16,
         opPADDSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a16,
         /*f0*/ ILLEGAL,
         opPSLLW_a16,
@@ -8307,11 +8307,11 @@ OpFn OP_TABLE(c6x86mx_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a32,
         opPSUBUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a32,
         opPADDUSB_a32,
         opPADDUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a32,
         /*e0*/ ILLEGAL,
         opPSRAW_a32,
@@ -8323,11 +8323,11 @@ OpFn OP_TABLE(c6x86mx_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a32,
         opPSUBSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a32,
         opPADDSB_a32,
         opPADDSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a32,
         /*f0*/ ILLEGAL,
         opPSLLW_a32,
@@ -8570,11 +8570,11 @@ OpFn OP_TABLE(c6x86mx_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a32,
         opPSUBUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a32,
         opPADDUSB_a32,
         opPADDUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a32,
         /*e0*/ ILLEGAL,
         opPSRAW_a32,
@@ -8586,11 +8586,11 @@ OpFn OP_TABLE(c6x86mx_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a32,
         opPSUBSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a32,
         opPADDSB_a32,
         opPADDSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a32,
         /*f0*/ ILLEGAL,
         opPSLLW_a32,
@@ -9889,11 +9889,11 @@ OpFn OP_TABLE(pentium2_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a16,
         opPSUBUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a16,
         opPADDUSB_a16,
         opPADDUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a16,
         /*e0*/ ILLEGAL,
         opPSRAW_a16,
@@ -9905,11 +9905,11 @@ OpFn OP_TABLE(pentium2_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a16,
         opPSUBSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a16,
         opPADDSB_a16,
         opPADDSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a16,
         /*f0*/ ILLEGAL,
         opPSLLW_a16,
@@ -10152,11 +10152,11 @@ OpFn OP_TABLE(pentium2_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a16,
         opPSUBUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a16,
         opPADDUSB_a16,
         opPADDUSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a16,
         /*e0*/ ILLEGAL,
         opPSRAW_a16,
@@ -10168,11 +10168,11 @@ OpFn OP_TABLE(pentium2_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a16,
         opPSUBSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a16,
         opPADDSB_a16,
         opPADDSW_a16,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a16,
         /*f0*/ ILLEGAL,
         opPSLLW_a16,
@@ -10415,11 +10415,11 @@ OpFn OP_TABLE(pentium2_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a32,
         opPSUBUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a32,
         opPADDUSB_a32,
         opPADDUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a32,
         /*e0*/ ILLEGAL,
         opPSRAW_a32,
@@ -10431,11 +10431,11 @@ OpFn OP_TABLE(pentium2_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a32,
         opPSUBSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a32,
         opPADDSB_a32,
         opPADDSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a32,
         /*f0*/ ILLEGAL,
         opPSLLW_a32,
@@ -10678,11 +10678,11 @@ OpFn OP_TABLE(pentium2_0f)[1024] = {
         ILLEGAL,
         opPSUBUSB_a32,
         opPSUBUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPAND_a32,
         opPADDUSB_a32,
         opPADDUSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPANDN_a32,
         /*e0*/ ILLEGAL,
         opPSRAW_a32,
@@ -10694,11 +10694,11 @@ OpFn OP_TABLE(pentium2_0f)[1024] = {
         ILLEGAL,
         opPSUBSB_a32,
         opPSUBSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPOR_a32,
         opPADDSB_a32,
         opPADDSW_a32,
-        ILLEGAL, /*SSE MMX extension, not on this CPU*/
+        NULL,
         opPXOR_a32,
         /*f0*/ ILLEGAL,
         opPSLLW_a32,

@@ -676,16 +676,18 @@ local function init(api)
                 end
 
                 -- Read size bytes at linear address la (an int32 local) into v
-                local function mem_read(size, la, v, pc)
+                -- onfault: code that runs first when the read faults (or none)
+                local function mem_read(size, la, v, pc, onfault)
+                        local flt = (onfault and onfault .. " " or "") .. fault(pc)
                         if size == 4 then
                                 return format("do local p = RL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4092 then %s = cast(i32p, ptr(p, %s))[0] else %s = tobit(readmemll(%s)) if ABRT[0] ~= 0 then %s end end end",
-                                        la, la, v, la, v, la, fault(pc))
+                                        la, la, v, la, v, la, flt)
                         elseif size == 2 then
                                 return format("do local p = RL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4094 then %s = cast(u16p, ptr(p, %s))[0] else %s = readmemwl(%s) if ABRT[0] ~= 0 then %s end end end",
-                                        la, la, v, la, v, la, fault(pc))
+                                        la, la, v, la, v, la, flt)
                         end
                         return format("do local p = RL[rshift(%s, 12)] if p ~= NOPAGE then %s = cast(u8p, ptr(p, %s))[0] else %s = readmembl(%s) if ABRT[0] ~= 0 then %s end end end",
-                                la, v, la, v, la, fault(pc))
+                                la, v, la, v, la, flt)
                 end
 
                 local wrote = false -- the instruction being translated writes memory
@@ -725,14 +727,15 @@ local function init(api)
                         return format("do local o = band(r4 - %d, 65535) local a = tobit(b2 + o) %s r4 = bor(band(r4, -65536), o) end",
                                 size, mem_write(size, "a", v, pc))
                 end
-                -- leaves the value in local v (declared by the caller)
-                local function pop(size, pc)
+                -- leaves the value in local v (declared by the caller); onfault as
+                -- for mem_read()
+                local function pop(size, pc, onfault)
                         seg_use(SEG_SS, false)
                         if stack32 then
-                                return format("do local a = tobit(b2 + r4) %s r4 = tobit(r4 + %d) end", mem_read(size, "a", "v", pc), size)
+                                return format("do local a = tobit(b2 + r4) %s r4 = tobit(r4 + %d) end", mem_read(size, "a", "v", pc, onfault), size)
                         end
                         return format("do local o = band(r4, 65535) local a = tobit(b2 + o) %s r4 = bor(band(r4, -65536), band(o + %d, 65535)) end",
-                                mem_read(size, "a", "v", pc), size)
+                                mem_read(size, "a", "v", pc, onfault), size)
                 end
 
                 -- An ALU operation: sets res from dst and src and the lazy flags,
@@ -782,8 +785,12 @@ local function init(api)
                 -- (SEG_CHECK); then each iteration checks the destination limit
                 -- (CHECK_WRITE_REP: the first byte only for MOVS), reads, writes,
                 -- steps the pointers and the count. A fault leaves the work done
-                -- so far. After REP_ITERATIONS iterations a pass ends with EIP on
-                -- the instruction, to carry on later.
+                -- so far. Each iteration costs cycles as in C (is486 ? 3 : 4 for
+                -- MOVS, is486 ? 4 : 5 for STOS; the K6-2 is a 486 or later), taken
+                -- from the cycles counter C uses (cpu_state._cycles, less what the
+                -- block has run so far), so the memory functions' own costs count
+                -- too; once 1000 cycles (100 without a dynarec) have gone the pass
+                -- ends with EIP on the instruction, to carry on later.
                 local function rep_string(d, pc)
                         local op = d.op
                         local sz = (band(op, 1) == 0) and 1 or (d.o32 and 4 or 2)
@@ -802,7 +809,7 @@ local function init(api)
                                 s[#s + 1] = format("if b%d == -1 then %s end", src, gpf(pc))
                         end
                         s[#s + 1] = format("if b0 == -1 then %s end", gpf(pc))
-                        s[#s + 1] = format("local left = E.DYNAREC[0] ~= 0 and 250 or 25 local d = band(fl, 1024) ~= 0 and %d or %d",
+                        s[#s + 1] = format("local cend = CYC[0] - cc - (E.DYNAREC[0] ~= 0 and 1000 or 100) local d = band(fl, 1024) ~= 0 and %d or %d",
                                 -sz, sz)
                         if not movs then s[#s + 1] = "local v = " .. reg_get(sz, 0) end
                         s[#s + 1] = "while true do"
@@ -816,8 +823,8 @@ local function init(api)
                         s[#s + 1] = step(7, "d")
                         if movs then s[#s + 1] = step(6, "d") end
                         s[#s + 1] = step(1, "-1")
-                        s[#s + 1] = format("if %s == 0 then break end", reg(1))
-                        s[#s + 1] = format("left = left - 1 if left == 0 then do @SYNC@ PC[0] = %d return ic, cc, true end end", pc)
+                        s[#s + 1] = format("cc = cc + %d if %s == 0 then break end", movs and 3 or 4, reg(1))
+                        s[#s + 1] = format("if CYC[0] - cc < cend then do @SYNC@ PC[0] = %d return ic, cc, true end end", pc)
                         s[#s + 1] = "end end"
                         emit(concat(s, " "))
                         return true
@@ -1094,7 +1101,9 @@ local function init(api)
                                 if op >= 0x58 and op <= 0x5f then
                                         local r = op - 0x58
                                         if r == 4 then return false end
-                                        emit("local v " .. pop(size, pc) .. " " .. reg_set(size, r, "v"))
+                                        -- a POP that faults leaves 0 in the register, as POP_W_OP and
+                                        -- POP_L_OP do (reg = POP_W() before the abort is checked)
+                                        emit("local v " .. pop(size, pc, reg_set(size, r, "0")) .. " " .. reg_set(size, r, "v"))
                                         return true
                                 end
                                 if op == 0x68 or op == 0x6a then
@@ -1653,7 +1662,10 @@ local function init(api)
                         end
 
                         if CPU_BLOCK_END[0] ~= 0 then break end
-                        if rshift((SCS.base + PC[0]) % TWO32, 12) ~= page then break end
+                        -- a new page ends the block, but not in the shadow of STI: the
+                        -- next instruction runs first, as in a translated block (which
+                        -- the C core does not end at a page)
+                        if rshift((SCS.base + PC[0]) % TWO32, 12) ~= page and END_AFTER[0] == 0 then break end
                         if ABRT[0] ~= 0 then break end
                         if SMI[0] ~= 0 then break end
                         if TRAP[0] ~= 0 then break end
@@ -1726,6 +1738,13 @@ local function init(api)
                 if band(FL[0], T_FLAG) ~= 0 or END_AFTER[0] ~= 0 then
                         stats.interp = stats.interp + 1
                         return interpret_block()
+                end
+                -- an exception is already pending (delivering an interrupt after
+                -- the last block faulted): nothing runs, the dispatcher delivers it,
+                -- as exec_recompiler() does (counted as the interpreter counts it)
+                if ABRT[0] ~= 0 then
+                        OLDPC[0] = PC[0]
+                        return 1
                 end
                 local eip = PC[0]
                 local b, fault, lin, status, phys = find_block(eip)

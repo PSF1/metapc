@@ -64,7 +64,24 @@ void io_removehandler(uint16_t base, int size, uint8_t (*inb)(uint16_t addr, voi
                       void (*outb)(uint16_t addr, uint8_t val, void *priv), void (*outw)(uint16_t addr, uint16_t val, void *priv),
                       void (*outl)(uint16_t addr, uint32_t val, void *priv), void *priv) {}
 
-uint8_t picinterrupt() { return 0xff; }
+/* The interrupt a test raised (test_irq_vector, with pic_intpending set),
+   which the core takes by calling picinterrupt(): unless test_irq_refuse()
+   says not now. test_irq_taken notes the vector taken, for the test. */
+int test_irq_vector = -1;
+int test_irq_taken = -1;
+int (*test_irq_refuse)(void);
+
+uint8_t picinterrupt() {
+        uint8_t v;
+
+        if (test_irq_vector < 0 || (test_irq_refuse && test_irq_refuse()))
+                return 0xff;
+        v = test_irq_vector;
+        test_irq_vector = -1;
+        pic_intpending = 0;
+        test_irq_taken = v;
+        return v;
+}
 void picint(uint16_t num) {}
 
 /* Timers run when tsc passes timer_target; the tests have none. */

@@ -11,10 +11,31 @@
 
   Only the architecture is compared, not cycle counts: the Lua core may
   count time differently, and the programs never look at the time.
+
+  Interrupts: now and then, after a block, the test raises an interrupt
+  request with a random vector, and the Lua core takes it as it would one
+  from the PIC, when and where it decides to. The oracle then checks that
+  the core took it at an instruction boundary where it could (IF set, not
+  in the shadow of STI, not part way through a REP string instruction,
+  which the test never lets it interrupt as the passes differ between the
+  cores) and at the first such boundary that ended a block, and delivers it
+  there the same way. So the programs, the handlers they go to and the
+  checks all stay deterministic.
+
+  DMA: now and then, after a block, the test also writes a random byte at
+  most 256 bytes past EIP through the physical memory path that DMA takes
+  (mem_writeb_phys()), on both cores at the same point, so translated code
+  the write makes stale shows up as a difference.
 */
+#define NO_DMA 0xffffffffu
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
+#include <unistd.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "ibm.h"
 #include "cpu.h"
@@ -47,6 +68,10 @@ typedef struct state_t {
 
 typedef struct checkpoint_t {
         int ins;
+        int irq_taken;  /* the vector the Lua core took after the block, or -1 */
+        int irq_raised; /* the vector the test raised after the block, or -1 */
+        uint32_t dma_addr; /* a byte the test wrote after the block, as DMA would, or NO_DMA */
+        uint8_t dma_val;
         state_t state;
 } checkpoint_t;
 
@@ -54,6 +79,7 @@ static checkpoint_t *checkpoints;
 static int checkpoint_count;
 static int lua_ins;
 static int lua_last_recorded; /* the last block the Lua core ran left a checkpoint */
+static int lua_irq_in_rep;    /* an interrupt came part way through a REP (see lua_hook()) */
 
 static void get_state(state_t *s) {
         x86seg *segs[6] = {&cpu_state.seg_es, &cpu_state.seg_cs, &cpu_state.seg_ss,
@@ -126,16 +152,70 @@ static int rep_string_at(uint32_t a) {
         return 0;
 }
 
+static uint32_t irq_rng;
+
+static uint32_t irq_next(void) {
+        irq_rng ^= irq_rng << 13;
+        irq_rng ^= irq_rng >> 17;
+        irq_rng ^= irq_rng << 5;
+        return irq_rng;
+}
+
+/* No interrupt part way through a REP string instruction (see above) */
+static int irq_refuse(void) { return rep_string_at(cs + cpu_state.pc); }
+
+/* Debugging: TEST_DUMP_CP=n writes the 4 KB under the stack top as each core
+   has it at checkpoint n to stack.lua.bin and stack.c.bin */
+static void dump_stack(int cp, const char *who) {
+        const char *want = getenv("TEST_DUMP_CP");
+        char name[32];
+        FILE *f;
+
+        if (!want || atoi(want) != cp)
+                return;
+        snprintf(name, sizeof(name), "stack.%s.bin", who);
+        f = fopen(name, "wb");
+        if (f) {
+                fwrite(&ram[0x9e000 - 0x1000], 1, 0x1000, f);
+                fclose(f);
+        }
+}
+
 static void lua_hook(int ins, int partial) {
         lua_ins += ins;
+        if (lua_irq_in_rep)
+                return;
         if (partial) {
-                /* the block ended with a partial REP pass, which is not counted */
+                /* the block ended with a partial REP pass, which is not counted
+                   (and is not interrupted: irq_refuse()) */
                 lua_last_recorded = 0;
+                if (test_irq_taken >= 0) {
+                        /* ... unless the REP wrote over its own bytes, so they no
+                           longer read as one: the oracle cannot follow an
+                           interrupted pass, so the comparison ends here */
+                        lua_irq_in_rep = 1;
+                }
                 return;
         }
         if (checkpoint_count < MAX_CHECKPOINTS) {
-                checkpoints[checkpoint_count].ins = lua_ins;
-                get_state(&checkpoints[checkpoint_count].state);
+                checkpoint_t *c = &checkpoints[checkpoint_count];
+                c->ins = lua_ins;
+                get_state(&c->state);
+                c->irq_taken = test_irq_taken;
+                test_irq_taken = -1;
+                c->irq_raised = -1;
+                if (test_irq_vector < 0 && irq_next() % 12 == 0) {
+                        c->irq_raised = irq_next() % 0xff; /* 0xff from picinterrupt() means none */
+                        test_irq_vector = c->irq_raised;
+                        pic_intpending = 1;
+                }
+                c->dma_addr = NO_DMA;
+                if (irq_next() % 40 == 0) {
+                        c->dma_addr = (cs + cpu_state.pc + irq_next() % 256) & 0xffffff;
+                        c->dma_val = irq_next();
+                        mem_writeb_phys(c->dma_addr, c->dma_val);
+                }
+                dump_stack(checkpoint_count, "lua");
                 checkpoint_count++;
                 lua_last_recorded = 1;
         }
@@ -144,6 +224,11 @@ static void lua_hook(int ins, int partial) {
 /* One instruction of the C interpreter, as exec386() runs it (there are no
    interrupts, NMIs or SMIs in these programs). Returns 0 for a partial pass
    of a REP instruction (see rep_string_at()), 1 otherwise. */
+/* Set when the program does something whose outcome the C core itself
+   leaves undefined (see where it is set): the comparison ends there, as a
+   match up to that point. */
+static const char *oracle_stop;
+
 static int oracle_step(void) {
         int tempi, rep = 0, partial = 0;
 
@@ -156,13 +241,33 @@ static int oracle_step(void) {
         fetchdat = fastreadl(cs + cpu_state.pc);
         if (!cpu_state.abrt) {
                 uint8_t opcode = fetchdat & 0xff;
-                rep = rep_string_at(cs + cpu_state.pc);
+                uint32_t at = cs + cpu_state.pc;
+                uint8_t before[15];
+                int c;
+
+                rep = rep_string_at(at);
+                for (c = 0; rep && c < 15; c++)
+                        before[c] = ram[(at + c) & 0xffffff];
                 fetchdat >>= 8;
                 trap = cpu_state.flags & T_FLAG;
                 cpu_state.pc++;
                 x86_opcodes[(opcode | cpu_state.op32) & 0x3ff](fetchdat);
                 partial = rep && !cpu_state.abrt && cpu_state.pc == cpu_state.oldpc;
+                for (c = 0; rep && c < 15; c++) {
+                        if (ram[(at + c) & 0xffffff] != before[c]) {
+                                oracle_stop = "a REP string instruction wrote over its own bytes: what runs next depends "
+                                              "on where its passes end, which the C dynarec and interpreter do not agree on";
+                                break;
+                        }
+                }
         }
+        /* the STI shadow: set to 2 by STI, the boundary after the next
+           instruction is the first that can take an interrupt (an exception
+           ends the block, and the shadow with it) */
+        if (cpu_end_block_after_ins)
+                cpu_end_block_after_ins--;
+        if (cpu_state.abrt)
+                cpu_end_block_after_ins = 0;
         if (trap && !cpu_state.abrt) {
                 /* as exec_interpreter() in 386_dynarec.c, the path the K6 runs:
                    the trap first, then (in exec386_dynarec()) any exception,
@@ -193,14 +298,69 @@ static int oracle_step(void) {
 static uint8_t *lua_ram;
 static int lua_ram_valid; /* lua_ram holds the state at the last checkpoint */
 
+static int irq_pending; /* oracle: the vector raised and not taken yet, or -1 */
+
+/* Oracle, at checkpoint cp: the interrupt the Lua core took there, if it
+   could take it there and had to; then the one the test raised after it.
+   Returns NULL, or what went wrong. */
+static const char *oracle_irq(int cp) {
+        const checkpoint_t *c = &checkpoints[cp];
+        int can = irq_pending >= 0 && (cpu_state.flags & I_FLAG) && !cpu_end_block_after_ins &&
+                  !rep_string_at(cs + cpu_state.pc);
+
+        if (c->irq_taken >= 0) {
+                if (!can || c->irq_taken != irq_pending)
+                        return "the Lua core took an interrupt where it could not";
+                cpu_state.oldpc = cpu_state.pc;
+                pic_intpending = 0;
+                x86_int(c->irq_taken);
+                irq_pending = -1;
+        } else if (can)
+                return "the Lua core did not take an interrupt it could take";
+        if (c->irq_raised >= 0) {
+                /* pending as for the Lua core (HLT goes on when one is) */
+                irq_pending = c->irq_raised;
+                pic_intpending = 1;
+        }
+        return NULL;
+}
+
+/* RDTSC reads the time, which the cores may count differently. Random bytes
+   (DMA writes, code overwritten by a program) can make one, so in the tests
+   it returns a value from how many have run, the same on both cores. */
+static int rdtsc_count;
+static OpFn test_ops_0f[1024];
+
+static int opRDTSC_test(uint32_t fetchdat) {
+        EAX = 0x10000 * rdtsc_count + 0x1234;
+        EDX = rdtsc_count;
+        rdtsc_count++;
+        return 0;
+}
+
 /* A clean machine with the program of seed in RAM, about to run it */
 static void boot_program(uint32_t seed) {
+        cpu_end_block_after_ins = 0;
+        test_irq_vector = test_irq_taken = irq_pending = -1;
+        pic_intpending = 0;
+        test_irq_refuse = irq_refuse;
+        irq_rng = seed * 2654435761u + 12345;
+        if (!irq_rng)
+                irq_rng = 1;
+        rdtsc_count = 0;
         if (test_gen_real_mode(seed))
                 test_boot_real();
         else if (test_gen_v86(seed) || test_gen_pm16(seed))
                 test_boot_v86();
         else
                 test_boot(TEST_PROGRAM_ENTRY);
+        if (x86_opcodes_0f != test_ops_0f) {
+                int c;
+                memcpy(test_ops_0f, x86_opcodes_0f, sizeof(test_ops_0f));
+                for (c = 0; c < 4; c++)
+                        test_ops_0f[0x31 | (c << 8)] = opRDTSC_test;
+                x86_opcodes_0f = test_ops_0f;
+        }
 }
 
 /* Run the program on the Lua core until it has run at least budget
@@ -216,7 +376,12 @@ static int run_lua(uint32_t seed, int budget) {
         lua_x86_test_hook = lua_hook;
         /* the RAM is taken at the end, so the run must end on a checkpoint */
         lua_ram_valid = 1;
+        lua_irq_in_rep = 0;
         while ((lua_ins < budget || !lua_last_recorded) && checkpoint_count < MAX_CHECKPOINTS) {
+                if (lua_irq_in_rep) {
+                        lua_ram_valid = 0;
+                        break;
+                }
                 /* a REP with a huge count runs on and on in passes that are not
                    checkpoints: stop after a while, and leave the RAM out of the
                    comparison, as it is in the middle of the REP */
@@ -234,37 +399,154 @@ static int run_lua(uint32_t seed, int budget) {
         return 0;
 }
 
+/* The page tables of the programs that turn paging on (test_gen.c: PD_ADDR,
+   then 4 page tables) */
+#define PT_AREA 0x700000
+#define PT_AREA_SIZE 0x5000
+static uint8_t pt_copy[PT_AREA_SIZE];
+
 /* Run the program on the C interpreter up to the Lua core's last
    checkpoint, comparing at each one. Returns the index of the first
-   checkpoint that differs, or -1 if all match. */
+   checkpoint that differs, -1 if all match, or -2 if the comparison ended
+   early as a match (oracle_stop says why). */
 static int run_oracle(uint32_t seed, state_t *got) {
         int ins = 0, cp;
 
         boot_program(seed);
         test_gen_program(ram, seed, 200);
+        oracle_stop = NULL;
+        memcpy(pt_copy, &ram[PT_AREA], PT_AREA_SIZE);
         for (cp = 0; cp < checkpoint_count; cp++) {
-                while (ins < checkpoints[cp].ins) {
+                const char *irq;
+                while (ins < checkpoints[cp].ins && !oracle_stop) {
                         ins += oracle_step();
                 }
+                /* Page tables written by the program (stray addresses) with no TLB
+                   flush after: a real CPU may go on with the old translations or
+                   not, and so do the C dynarec (get_phys() keeps the last code
+                   page) and the C interpreter in different ways */
+                if (!oracle_stop && memcmp(pt_copy, &ram[PT_AREA], PT_AREA_SIZE))
+                        oracle_stop = "the program wrote to its page tables, and what the TLB holds then is undefined";
+                if (oracle_stop)
+                        return -2;
+                irq = oracle_irq(cp);
+                if (irq) {
+                        printf("%s\n", irq);
+                        get_state(got);
+                        return cp;
+                }
                 get_state(got);
+                dump_stack(cp, "c");
                 if (memcmp(got, &checkpoints[cp].state, sizeof(state_t)))
                         return cp;
+                if (checkpoints[cp].dma_addr != NO_DMA)
+                        mem_writeb_phys(checkpoints[cp].dma_addr, checkpoints[cp].dma_val);
         }
         return -1;
 }
+
+/* Crashes. Random code can reach cases where the C core itself crashes the
+   process (an opcode table slot left NULL, page tables that point outside
+   RAM, an IDIV whose quotient overflows the host's division). The Lua core
+   runs the same C functions there and crashes the same way, which is the
+   same behaviour. So when the Lua core crashes, the handler runs the C core
+   over the same checkpoints up to there and a bit past: if it crashes too,
+   the program ends as a match, with exit code 3, so a test driver can go on
+   with the next seed in a new process; if it does not, that is a
+   difference. A crash of the C core alone is a difference too. */
+static volatile int crash_phase; /* 1: the Lua core runs; 2: the C core runs after the Lua core crashed */
+static int diff_done, diff_failed; /* seeds checked so far by test_diff(), and the ones that differed */
+
+/* A crash that is the same behaviour ends the process: the summary first */
+static void exit_same_crash(void) {
+        printf("%d of %d programs match\n", diff_done + 1 - diff_failed, diff_done + 1);
+        fflush(stdout);
+        _exit(3);
+}
+static uint32_t crash_seed;
+
+static void crash_handler(int sig) {
+        signal(SIGSEGV, crash_handler);
+        signal(SIGFPE, crash_handler);
+        signal(SIGILL, crash_handler);
+        if (crash_phase == 1) {
+                state_t got;
+                int cp, c;
+
+                crash_phase = 2;
+                lua_x86_test_hook = NULL;
+                printf("seed %u: the Lua core crashed (signal %d) after instruction %d; running the C core to there\n",
+                       crash_seed, sig, lua_ins);
+                fflush(stdout);
+                cp = run_oracle(crash_seed, &got);
+                if (cp == -2) {
+                        printf("seed %u: matches until %s\n", crash_seed, oracle_stop);
+                        exit_same_crash();
+                }
+                if (cp >= 0) {
+                        printf("seed %u: differs before the crash, after instruction %d\n", crash_seed, checkpoints[cp].ins);
+                        print_state("lua", &checkpoints[cp].state);
+                        print_state("c", &got);
+                        fflush(stdout);
+                        _exit(1);
+                }
+                for (c = 0; c < 1000000 && !oracle_stop; c++)
+                        oracle_step();
+                printf("seed %u: the C core does not crash there\n", crash_seed);
+                fflush(stdout);
+                _exit(1);
+        }
+        if (crash_phase == 2) {
+                printf("seed %u: the C core crashes there too (signal %d): the same behaviour\n", crash_seed, sig);
+                exit_same_crash();
+        }
+        printf("seed %u: the C core crashed (signal %d), the Lua core did not\n", crash_seed, sig);
+        fflush(stdout);
+        _exit(1);
+}
+
+#ifdef _WIN32
+/* On Windows a fault in code LuaJIT has compiled meets LuaJIT's own
+   structured exception handlers before the C runtime turns it into a
+   signal, and the process just ends. A vectored handler sees it first. */
+static LONG WINAPI crash_veh(EXCEPTION_POINTERS *e) {
+        switch (e->ExceptionRecord->ExceptionCode) {
+        case EXCEPTION_ACCESS_VIOLATION:
+                crash_handler(SIGSEGV);
+                break;
+        case EXCEPTION_INT_DIVIDE_BY_ZERO:
+        case EXCEPTION_INT_OVERFLOW:
+                crash_handler(SIGFPE);
+                break;
+        case EXCEPTION_ILLEGAL_INSTRUCTION:
+                crash_handler(SIGILL);
+                break;
+        }
+        return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
 
 static int check_seed(uint32_t seed, int budget, int verbose) {
         state_t got;
         int cp, c;
 
+        crash_seed = seed;
+        crash_phase = 1;
         if (run_lua(seed, budget)) {
+                crash_phase = 0;
                 printf("seed %u: the Lua core raised an error\n", seed);
                 return 1;
         }
+        crash_phase = 0;
         cp = run_oracle(seed, &got);
+        if (cp == -2) {
+                if (verbose)
+                        printf("seed %u: matches until %s\n", seed, oracle_stop);
+                return 0;
+        }
         if (cp >= 0) {
-                printf("seed %u: differs after instruction %d (block %d of %d)\n", seed, checkpoints[cp].ins, cp,
-                       checkpoint_count);
+                printf("seed %u: differs after instruction %d (block %d of %d, interrupt taken %d, raised %d)\n", seed,
+                       checkpoints[cp].ins, cp, checkpoint_count, checkpoints[cp].irq_taken, checkpoints[cp].irq_raised);
                 if (cp > 0)
                         print_state("was", &checkpoints[cp - 1].state);
                 print_state("lua", &checkpoints[cp].state);
@@ -293,8 +575,17 @@ int test_diff(int first, int count, int budget) {
         cpu_use_dynarec = 1;
         checkpoints = malloc(MAX_CHECKPOINTS * sizeof(checkpoint_t));
         lua_ram = malloc(mem_size * 1024);
-        for (c = first; c < first + count; c++)
+        signal(SIGSEGV, crash_handler);
+        signal(SIGFPE, crash_handler);
+        signal(SIGILL, crash_handler);
+#ifdef _WIN32
+        AddVectoredExceptionHandler(1, crash_veh);
+#endif
+        for (c = first; c < first + count; c++) {
                 failed += check_seed(c, budget, test_verbose);
+                diff_done++;
+                diff_failed = failed;
+        }
         printf("%d of %d programs match\n", count - failed, count);
         return failed ? 1 : 0;
 }
@@ -325,10 +616,24 @@ int test_trace(int seed, int budget) {
                 get_state(&s);
                 print_state("c", &s);
                 if (ins == checkpoints[cp].ins) {
+                        const char *irq = oracle_irq(cp);
+                        if (irq) {
+                                printf("%s\n", irq);
+                                return 1;
+                        }
+                        if (checkpoints[cp].irq_taken >= 0) {
+                                printf("       interrupt %02x\n", checkpoints[cp].irq_taken);
+                                get_state(&s);
+                                print_state("c", &s);
+                        }
                         print_state("lua", &checkpoints[cp].state);
                         if (memcmp(&s, &checkpoints[cp].state, sizeof(state_t))) {
                                 printf("differs here\n");
                                 return 1;
+                        }
+                        if (checkpoints[cp].dma_addr != NO_DMA) {
+                                printf("       DMA write of %02x at %06x\n", checkpoints[cp].dma_val, checkpoints[cp].dma_addr);
+                                mem_writeb_phys(checkpoints[cp].dma_addr, checkpoints[cp].dma_val);
                         }
                         cp++;
                 }
