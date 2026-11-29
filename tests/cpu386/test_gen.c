@@ -3,7 +3,10 @@
 
   A program is a ring of chunks of random instructions, run either in the
   32-bit protected mode that programs.S sets up, with a GDT of its own, or
-  in real mode (16-bit code, operands and addresses; one seed in three).
+  in real mode (16-bit code, operands and addresses; one seed in six), or
+  in virtual 8086 mode (the same code; one seed in six, see
+  gen_program_v86()), or in 16-bit protected mode at CPL 0 or 3 (the same
+  code again; one seed in twelve, see gen_program_pm16()).
   Every chunk starts by saying where to resume if an exception happens,
   resets the stack pointer and the data segment registers and points
   EBX, ESI, EDI and EBP into the data, so most memory operands land there;
@@ -85,6 +88,10 @@ static void b32(buf_t *b, uint32_t v) {
 static int gen_rm;   /* real mode: 16-bit code, operands and addresses */
 static int cur_a32;  /* the instruction being generated uses 32-bit addresses */
 static int gen_paging; /* protected mode with paging on */
+/* 16-bit protected mode: the real mode code, with selectors that stand for
+   the real mode segment values (see gen_program_pm16()); seg_bits are the
+   table indicator and RPL bits of the data selectors */
+static int gen_pm16, seg_bits;
 
 /* The default operand size of the code */
 static int def_size(void) { return gen_rm ? 2 : 4; }
@@ -654,8 +661,8 @@ static void gen_misc(buf_t *b) {
                         b8(b, rnd_below(256));
                 break;
         }
-        case 20: /* things that fault or are rare: UD2, CPUID, NOP, LOCK */
-                switch (rnd_below(4)) {
+        case 20: /* things that fault or are rare: UD2, CPUID, NOP, INT, LOCK */
+                switch (rnd_below(6)) {
                 case 0:
                         b8(b, 0x0f);
                         b8(b, 0x0b);
@@ -666,6 +673,13 @@ static void gen_misc(buf_t *b) {
                         break;
                 case 2:
                         b8(b, 0x90);
+                        break;
+                case 3: /* INT n: in V86 mode it faults unless IOPL is 3 */
+                        b8(b, 0xcd);
+                        b8(b, rnd_below(256));
+                        break;
+                case 4: /* INT3, INTO */
+                        b8(b, chance(50) ? 0xcc : 0xce);
                         break;
                 default:
                         b8(b, 0xf0);
@@ -732,7 +746,7 @@ static void gen_seg_load(buf_t *b) {
         static const int sregs[4] = {0, 3, 4, 5};
         static const uint16_t pm[9] = {0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0x40, 0x00, 0x48};
         static const uint16_t rm[3] = {0x2000, 0x2800, 0x3000};
-        uint16_t v = gen_rm ? rm[rnd_below(3)] : pm[rnd_below(9)];
+        uint16_t v = gen_rm ? (rm[rnd_below(3)] | seg_bits) : pm[rnd_below(9)];
 
         if (!gen_rm)
                 b8(b, 0x66);
@@ -977,7 +991,9 @@ static void gen_chunk_start_rm(buf_t *b) {
         static const int ptrs[4] = {3, 5, 6, 7};
         int c;
 
-        b8(b, 0x2e); /* mov word [cs:RESUME], next chunk */
+        /* mov word [cs:RESUME], next chunk; in protected mode CS cannot be
+           written, and the resume address is in the stack segment instead */
+        b8(b, gen_pm16 ? 0x36 : 0x2e);
         b8(b, 0xc7);
         b8(b, 0x06);
         b16(b, RM_RESUME);
@@ -985,13 +1001,13 @@ static void gen_chunk_start_rm(buf_t *b) {
         b8(b, 0xbc); /* mov sp, 0xe000 */
         b16(b, 0xe000);
         b8(b, 0xb8); /* mov ax, 0x2000; mov ds, ax; mov es, ax */
-        b16(b, 0x2000);
+        b16(b, 0x2000 | seg_bits);
         b8(b, 0x8e);
         b8(b, 0xd8);
         b8(b, 0x8e);
         b8(b, 0xc0);
         b8(b, 0xb8); /* mov ax, 0x3000; mov fs, ax; mov gs, ax */
-        b16(b, 0x3000);
+        b16(b, 0x3000 | seg_bits);
         b8(b, 0x8e);
         b8(b, 0xe0);
         b8(b, 0x8e);
@@ -1073,10 +1089,307 @@ static uint32_t gen_program_rm(uint8_t *ram, int chunks) {
                 put16(&ram[base + chunk_off[c] + 5], next);
                 put16(&ram[base + jmp_end - 2], next - jmp_end);
         }
+        /* where a fault before the first chunk resumes (POPF in V86 mode) */
+        put16(&ram[(gen_pm16 ? 0x90000 : base) + RM_RESUME], chunk_off[0]);
         return base + RM_ENTRY;
 }
 
-int test_gen_real_mode(uint32_t seed) { return seed % 3 == 2; }
+/* Virtual 8086 mode: the real mode program, run at CPL 3 with VM set, and
+   a 32-bit monitor at CPL 0 that every exception and INT n goes to. The
+   monitor notes the vector and goes back to the program at its resume
+   address with a fresh V86 frame (the stack and the segment registers as a
+   chunk sets them, the flags as the program left them). IOPL is 3 or less
+   (then PUSHF, POPF, INT n and the like fault), the TSS has an I/O
+   permission bitmap with random bits, or none, and some IDT gates have
+   DPL 0, so INT n through them faults too.
+     0x001000  IDT, GDTR, GDT (with a TSS at selector 0x48), as in
+               protected mode
+     0x002000  handler stubs, 0x3000 the common handler, as in protected mode
+     0x004000  TSS, then the I/O permission bitmap
+     0x060000  the entry (TEST_V86_ENTRY), CPL 0 stack top at 0x6f000 */
+#define V86_TSS 0x4000
+#define V86_STACK0 0x6f000
+
+/* Push the V86 frame of a chunk start, all but EFLAGS, CS and EIP */
+static void v86_push_segs(buf_t *b) {
+        static const uint32_t v[6] = {0x3000, 0x3000, 0x2000, 0x2000, 0x9000, 0xe000}; /* GS FS DS ES SS ESP */
+        int c;
+
+        b8(b, 0xbc); /* mov esp, V86_STACK0 */
+        b32(b, V86_STACK0);
+        for (c = 0; c < 6; c++) {
+                b8(b, 0x68);
+                b32(b, v[c]);
+        }
+}
+
+static void put_desc(uint8_t *d, uint32_t base, uint32_t limit, int access, int flags) {
+        put16(d, limit);
+        put16(d + 2, base);
+        d[4] = base >> 16;
+        d[5] = access;
+        d[6] = (flags << 4) | ((limit >> 16) & 0x0f);
+        d[7] = base >> 24;
+}
+
+/* The TSS with its I/O permission bitmap, the IDT and the handler stubs of
+   the V86 and 16-bit protected mode programs, at the protected mode
+   addresses. The common handler is the caller's. */
+static void gen_monitor(uint8_t *ram) {
+        buf_t b;
+        int c, v;
+
+        memset(&ram[V86_TSS], 0, 0x68);
+        put32(&ram[V86_TSS + 4], V86_STACK0);
+        put32(&ram[V86_TSS + 8], 0x10);
+        /* the bitmap: a quarter of the ports denied; or no bitmap at all */
+        put16(&ram[V86_TSS + 0x66], chance(15) ? 0x3000 : 0x68);
+        for (c = 0; c < 8192; c++)
+                ram[V86_TSS + 0x68 + c] = rnd() & rnd();
+        ram[V86_TSS + 0x68 + 8192] = 0xff;
+
+        for (v = 0; v < 256; v++) {
+                uint32_t h = STUBS_ADDR + v * 16;
+                uint8_t *g = &ram[IDT_ADDR + v * 8];
+                put16(g, h);
+                put16(g + 2, 0x08);
+                g[4] = 0;
+                g[5] = chance(20) ? 0x8e : 0xee;
+                put16(g + 6, h >> 16);
+
+                b.p = &ram[h];
+                b.addr = h;
+                b.len = 0;
+                b8(&b, 0x36); /* mov dword [ss:LASTVEC], v; jmp common */
+                b8(&b, 0xc7);
+                b8(&b, 0x05);
+                b32(&b, LASTVEC_ADDR);
+                b32(&b, v);
+                b8(&b, 0xe9);
+                b32(&b, COMMON_ADDR - (h + b.len + 4));
+        }
+        put16(&ram[IDTR_ADDR], 0x7ff);
+        put32(&ram[IDTR_ADDR + 2], IDT_ADDR);
+}
+
+static uint32_t gen_program_v86(uint8_t *ram, int chunks) {
+        uint32_t base = TEST_RM_CS << 4;
+        int iopl = chance(50) ? 3 : rnd_below(3);
+        buf_t b;
+
+        gen_program_rm(ram, chunks);
+
+        memcpy(&ram[GDT_ADDR], gdt, sizeof(gdt));
+        put_desc(&ram[GDT_ADDR + sizeof(gdt)], V86_TSS, 0x68 + 8192, 0x89, 0); /* 0x48: 32-bit TSS */
+        put16(&ram[GDTR_ADDR], sizeof(gdt) + 8 - 1);
+        put32(&ram[GDTR_ADDR + 2], GDT_ADDR);
+        gen_monitor(ram);
+
+        /* common handler: a fresh frame with the flags the program left
+           (an interrupt gate keeps them, but clears VM), then IRETD */
+        b.p = &ram[COMMON_ADDR];
+        b.addr = COMMON_ADDR;
+        b.len = 0;
+        v86_push_segs(&b);
+        b8(&b, 0x9c); /* pushfd; or dword [esp], VM */
+        b8(&b, 0x81);
+        b8(&b, 0x0c);
+        b8(&b, 0x24);
+        b32(&b, 0x20000);
+        b8(&b, 0x68); /* push TEST_RM_CS */
+        b32(&b, TEST_RM_CS);
+        b8(&b, 0x66); /* push word 0; push word [ss:RESUME] */
+        b8(&b, 0x6a);
+        b8(&b, 0x00);
+        b8(&b, 0x66);
+        b8(&b, 0x36);
+        b8(&b, 0xff);
+        b8(&b, 0x35);
+        b32(&b, base + RM_RESUME);
+        b8(&b, 0xcf); /* iretd */
+
+        /* entry: lgdt, lidt, ltr, then IRETD to the program */
+        b.p = &ram[TEST_V86_ENTRY];
+        b.addr = TEST_V86_ENTRY;
+        b.len = 0;
+        b8(&b, 0x0f); /* lgdt [GDTR] */
+        b8(&b, 0x01);
+        b8(&b, 0x15);
+        b32(&b, GDTR_ADDR);
+        b8(&b, 0x0f); /* lidt [IDTR] */
+        b8(&b, 0x01);
+        b8(&b, 0x1d);
+        b32(&b, IDTR_ADDR);
+        b8(&b, 0x66); /* mov ax, 0x48; ltr ax */
+        b8(&b, 0xb8);
+        b16(&b, 0x48);
+        b8(&b, 0x0f);
+        b8(&b, 0x00);
+        b8(&b, 0xd8);
+        v86_push_segs(&b);
+        b8(&b, 0x68); /* push flags */
+        b32(&b, (rnd() & 0x0cd5) | 0x20002 | (iopl << 12));
+        b8(&b, 0x68);
+        b32(&b, TEST_RM_CS);
+        b8(&b, 0x68);
+        b32(&b, RM_ENTRY);
+        b8(&b, 0xcf);
+        return TEST_V86_ENTRY;
+}
+
+int test_gen_real_mode(uint32_t seed) { return seed % 6 == 2; }
+int test_gen_v86(uint32_t seed) { return seed % 6 == 5; }
+
+/* 16-bit protected mode: the real mode program again, at CPL 0 or 3, in a
+   16-bit code segment, with selectors in place of the real mode segment
+   values: 0x1000 (code), 0x2000, 0x2800, 0x3000 (data) and 0x9000 (stack)
+   select descriptors with base 0x10000, 0x20000... as in real mode, in the
+   GDT, or in the LDT when seg_bits has the table indicator; at CPL 3 the
+   selectors have RPL 3, or (data only) 0. The 0x2800 segment is limited,
+   read-only or expand-down now and then. Exceptions and INT n go to a
+   32-bit handler at CPL 0, as in V86 mode, which goes back to the program
+   at the resume address in its stack segment (SS:RM_RESUME). IOPL is
+   random at CPL 3: CLI and STI fault below 3, IN and OUT check the bitmap.
+     0x001000  IDT, IDTR, GDTR, as in protected mode
+     0x002000  handler stubs, 0x3000 the common handler
+     0x003200  far pointers the handler loads: the CPL 0 stack, the
+               program's stack, its code
+     0x004000  TSS, then the I/O permission bitmap
+     0x050000  GDT (0x08 flat code, 0x10 flat data, 0x48 TSS, 0x50 LDT, and
+               the selectors above when they are in the GDT)
+     0x060000  the entry (TEST_V86_ENTRY), CPL 0 stack top at 0x6f000
+     0x070000  LDT */
+#define PM16_GDT 0x50000
+#define PM16_LDT 0x70000
+#define PM16_FLATSTK 0x3200
+#define PM16_PROGSTK 0x3208
+#define PM16_PROGCS 0x3210
+
+int test_gen_pm16(uint32_t seed) { return seed % 12 == 9; }
+
+static uint32_t gen_program_pm16(uint8_t *ram, int chunks) {
+        uint32_t base = TEST_RM_CS << 4;
+        int cpl = chance(50) ? 3 : 0;
+        int ldt = chance(50);
+        int iopl = cpl ? (chance(50) ? 3 : rnd_below(3)) : 0;
+        int dpl = cpl << 5;
+        int csel = 0x1000 | (ldt ? 4 : 0) | cpl, ssel = 0x9000 | (ldt ? 4 : 0) | cpl;
+        uint32_t tab = ldt ? PM16_LDT : PM16_GDT;
+        uint32_t resume = 0x90000 + RM_RESUME;
+        buf_t b;
+
+        seg_bits = (ldt ? 4 : 0) | (cpl && chance(50) ? 3 : 0);
+        gen_program_rm(ram, chunks);
+
+        memset(&ram[PM16_GDT], 0, 0x9008);
+        memcpy(&ram[PM16_GDT], gdt, sizeof(gdt));
+        put_desc(&ram[PM16_GDT + 0x48], V86_TSS, 0x68 + 8192, 0x89, 0);
+        put_desc(&ram[PM16_GDT + 0x50], PM16_LDT, 0x9007, 0x82, 0);
+        if (ldt)
+                memset(&ram[PM16_LDT], 0, 0x9008);
+        put_desc(&ram[tab + 0x1000], 0x10000, 0xffff, 0x9a | dpl, 0);
+        put_desc(&ram[tab + 0x2000], 0x20000, 0xffff, 0xf2, 0);
+        put_desc(&ram[tab + 0x3000], 0x30000, 0xffff, 0xf2, 0);
+        put_desc(&ram[tab + 0x9000], 0x90000, 0xffff, 0x92 | dpl, 0);
+        switch (rnd_below(5)) {
+        case 0:
+                put_desc(&ram[tab + 0x2800], 0x28000, 0x0fff, 0xf2, 0); /* 4 KB */
+                break;
+        case 1:
+                put_desc(&ram[tab + 0x2800], 0x28000, 0xffff, 0xf0, 0); /* read-only */
+                break;
+        case 2:
+                put_desc(&ram[tab + 0x2800], 0x28000, 0x0fff, 0xf6, 0); /* expand-down above 4 KB */
+                break;
+        default:
+                put_desc(&ram[tab + 0x2800], 0x28000, 0xffff, 0xf2, 0);
+                break;
+        }
+        put16(&ram[GDTR_ADDR], 0x9007);
+        put32(&ram[GDTR_ADDR + 2], PM16_GDT);
+        gen_monitor(ram);
+
+        put32(&ram[PM16_FLATSTK], V86_STACK0);
+        put16(&ram[PM16_FLATSTK + 4], 0x10);
+        put32(&ram[PM16_PROGSTK], 0xe000);
+        put16(&ram[PM16_PROGSTK + 4], ssel);
+        put16(&ram[PM16_PROGCS + 4], csel);
+
+        /* common handler. At CPL 3, a stack switch put the frame on the CPL 0
+           stack: lss esp, [cs:FLATSTK]; a frame for the program's stack and
+           code. At CPL 0: lss esp, [cs:PROGSTK]; a frame for its code. Then
+           IRETD, with the flags the program left. */
+        b.p = &ram[COMMON_ADDR];
+        b.addr = COMMON_ADDR;
+        b.len = 0;
+        b8(&b, 0x2e);
+        b8(&b, 0x0f);
+        b8(&b, 0xb2);
+        b8(&b, 0x25);
+        b32(&b, cpl ? PM16_FLATSTK : PM16_PROGSTK);
+        if (cpl) {
+                b8(&b, 0x68);
+                b32(&b, ssel);
+                b8(&b, 0x68);
+                b32(&b, 0xe000);
+        }
+        b8(&b, 0x9c); /* pushfd */
+        b8(&b, 0x68);
+        b32(&b, csel);
+        b8(&b, 0x66); /* push word 0; push word [cs:RESUME] */
+        b8(&b, 0x6a);
+        b8(&b, 0x00);
+        b8(&b, 0x66);
+        b8(&b, 0x2e);
+        b8(&b, 0xff);
+        b8(&b, 0x35);
+        b32(&b, resume);
+        b8(&b, 0xcf); /* iretd */
+
+        /* entry: lgdt, lidt, ltr, lldt, then IRETD to the program */
+        b.p = &ram[TEST_V86_ENTRY];
+        b.addr = TEST_V86_ENTRY;
+        b.len = 0;
+        b8(&b, 0x0f); /* lgdt [GDTR] */
+        b8(&b, 0x01);
+        b8(&b, 0x15);
+        b32(&b, GDTR_ADDR);
+        b8(&b, 0x0f); /* lidt [IDTR] */
+        b8(&b, 0x01);
+        b8(&b, 0x1d);
+        b32(&b, IDTR_ADDR);
+        b8(&b, 0x66); /* mov ax, 0x48; ltr ax */
+        b8(&b, 0xb8);
+        b16(&b, 0x48);
+        b8(&b, 0x0f);
+        b8(&b, 0x00);
+        b8(&b, 0xd8);
+        b8(&b, 0x66); /* mov ax, 0x50; lldt ax */
+        b8(&b, 0xb8);
+        b16(&b, 0x50);
+        b8(&b, 0x0f);
+        b8(&b, 0x00);
+        b8(&b, 0xd0);
+        b8(&b, 0x2e); /* lss esp, [cs:FLATSTK or PROGSTK] */
+        b8(&b, 0x0f);
+        b8(&b, 0xb2);
+        b8(&b, 0x25);
+        b32(&b, cpl ? PM16_FLATSTK : PM16_PROGSTK);
+        if (cpl) {
+                b8(&b, 0x68);
+                b32(&b, ssel);
+                b8(&b, 0x68);
+                b32(&b, 0xe000);
+        }
+        b8(&b, 0x68); /* push flags */
+        b32(&b, (rnd() & 0x0cd5) | 2 | (iopl << 12));
+        b8(&b, 0x68);
+        b32(&b, csel);
+        b8(&b, 0x68);
+        b32(&b, RM_ENTRY);
+        b8(&b, 0xcf);
+        return TEST_V86_ENTRY;
+}
 
 /* Write a program generated from seed, with its exception handlers, into
    ram: in real mode for one seed in three (test_gen_real_mode()), in 32-bit
@@ -1087,9 +1400,15 @@ uint32_t test_gen_program(uint8_t *ram, uint32_t seed, int chunks) {
                 rng = 1;
         if (chunks > 1024)
                 chunks = 1024;
-        gen_rm = test_gen_real_mode(seed);
+        gen_pm16 = test_gen_pm16(seed);
+        seg_bits = 0;
+        gen_rm = test_gen_real_mode(seed) || test_gen_v86(seed) || gen_pm16;
         gen_paging = (seed % 3 == 1);
         cur_a32 = !gen_rm;
+        if (gen_pm16)
+                return gen_program_pm16(ram, chunks);
+        if (test_gen_v86(seed))
+                return gen_program_v86(ram, chunks);
         if (gen_rm)
                 return gen_program_rm(ram, chunks);
         return gen_program_pm(ram, chunks);

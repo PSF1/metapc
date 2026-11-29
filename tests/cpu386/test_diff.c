@@ -197,6 +197,8 @@ static int lua_ram_valid; /* lua_ram holds the state at the last checkpoint */
 static void boot_program(uint32_t seed) {
         if (test_gen_real_mode(seed))
                 test_boot_real();
+        else if (test_gen_v86(seed) || test_gen_pm16(seed))
+                test_boot_v86();
         else
                 test_boot(TEST_PROGRAM_ENTRY);
 }

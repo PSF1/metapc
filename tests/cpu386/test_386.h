@@ -29,6 +29,13 @@ void test_io_reset(void);
 int test_gen_real_mode(uint32_t seed);
 /* Boot straight into real mode at TEST_RM_CS:0100, with fresh RAM and data */
 void test_boot_real(void);
+/* V86 mode programs: which seeds make them, and the protected mode entry
+   that test_boot() goes to, with the real mode data as for test_boot_real() */
+#define TEST_V86_ENTRY 0x60000
+int test_gen_v86(uint32_t seed);
+/* 16-bit protected mode programs: booted as V86 mode ones */
+int test_gen_pm16(uint32_t seed);
+void test_boot_v86(void);
 uint32_t test_gen_program(uint8_t *ram, uint32_t seed, int chunks);
 
 /* Lua core against the C interpreter (test_diff.c). */

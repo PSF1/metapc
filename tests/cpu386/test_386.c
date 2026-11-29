@@ -131,17 +131,26 @@ void test_boot(uint32_t entry) {
         flushmmucache();
 }
 
-void test_boot_real(void) {
+/* the real mode data segments, 0x2000 to 0x3fff */
+static void fill_rm_data(void) {
         uint32_t c, x = 54321;
 
-        test_boot(0);
-        /* the real mode data segments, 0x2000 to 0x3fff */
         for (c = 0x20000; c < 0x40000; c++) {
                 x ^= x << 13;
                 x ^= x >> 17;
                 x ^= x << 5;
                 ram[c] = x;
         }
+}
+
+void test_boot_v86(void) {
+        test_boot(TEST_V86_ENTRY);
+        fill_rm_data();
+}
+
+void test_boot_real(void) {
+        test_boot(0);
+        fill_rm_data();
         loadcs(TEST_RM_CS);
         cpu_state.pc = 0x0100;
         loadseg(0x9000, &cpu_state.seg_ss);
