@@ -93,6 +93,12 @@ typedef struct pcem_x86_t {
         void (*timing_block_end)(void);
         int (*timing_jump_cycles)(void);
         int *timing_block_cycles;
+
+        /*The physical address of a linear one, or 0xffffffff if no page is
+          mapped there, without a page fault or any other side effect: for
+          code that runs on into the next page, as the C dynarec looks at it
+          (get_phys_noabrt())*/
+        uint32_t (*get_phys_noabrt)(uint32_t addr);
 } pcem_x86_t;
 
 static uint32_t helper_fetchl(uint32_t addr) { return fastreadl(addr); }
@@ -101,6 +107,11 @@ static void helper_flags_rebuild(void) { flags_rebuild(); }
   it (exec_recompiler()): get_phys(), which sets cpu_state.abrt for a page
   that is not mapped.*/
 static uint32_t helper_get_phys(uint32_t addr) { return get_phys(addr); }
+static uint32_t helper_get_phys_noabrt(uint32_t addr) {
+        if ((cr0 >> 31) && readlookup2[addr >> 12] == -1 && mmutranslate_noabrt(addr, 0) == 0xffffffff)
+                return 0xffffffff;
+        return get_phys_noabrt(addr);
+}
 
 /*The timing model of the CPU, through the pointers cpu_set() sets*/
 static void helper_timing_start(void) { codegen_timing_start(); }
@@ -201,6 +212,7 @@ static const char x86_cdef[] =
         "        void (*timing_block_end)(void);\n"
         "        int (*timing_jump_cycles)(void);\n"
         "        int *timing_block_cycles;\n"
+        "        uint32_t (*get_phys_noabrt)(uint32_t addr);\n"
         "} pcem_x86_t;\n";
 
 static pcem_x86_t x86;
@@ -256,6 +268,7 @@ static void x86_init(void) {
         x86.timing_block_end = helper_timing_block_end;
         x86.timing_jump_cycles = helper_timing_jump_cycles;
         x86.timing_block_cycles = &codegen_block_cycles;
+        x86.get_phys_noabrt = helper_get_phys_noabrt;
 }
 
 static void push_layout(lua_State *L) {
@@ -308,6 +321,7 @@ static void push_layout(lua_State *L) {
         LUA_LAYOUT_FIELD(L, pcem_x86_t, fetchl);
         LUA_LAYOUT_FIELD(L, pcem_x86_t, nmi_auto_clear);
         LUA_LAYOUT_FIELD(L, pcem_x86_t, cpu_use_dynarec);
+        LUA_LAYOUT_FIELD(L, pcem_x86_t, get_phys_noabrt);
 }
 
 void lua_x86_push(lua_State *L) {

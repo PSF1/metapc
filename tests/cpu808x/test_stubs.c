@@ -226,6 +226,7 @@ uint32_t abrt_error;
 void x86_doabrt(int x86_abrt) {}
 void pmodeint(int num, int soft) {}
 uint32_t mmutranslatereal(uint32_t addr, int rw) { return addr; }
+uint32_t mmutranslate_noabrt(uint32_t addr, int rw) { return addr; }
 uint32_t get_phys_virt, get_phys_phys;
 uint32_t pccache;
 uint8_t *pccache2;

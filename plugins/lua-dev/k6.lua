@@ -486,7 +486,7 @@ end
 
 -- Names the generated code uses, set up from the environment table E.
 local PROLOGUE = [[
-local E, DM, MLO, MHI = ... -- MLO, MHI: the 64-byte regions of the page this code is in
+local E, DM, MLO, MHI, DM2 = ... -- MLO, MHI: the 64-byte regions of the page this code is in; DM2: the next page's dirty_mask, for code that runs on into its first region
 local band, bor, bxor, bnot, lshift, rshift, arshift, tobit = E.band, E.bor, E.bxor, E.bnot, E.lshift, E.rshift, E.arshift, E.tobit
 local RI, S, FL, PC, OLDPC, ABRT, CYC = E.RI, E.S, E.FL, E.PC, E.OLDPC, E.ABRT, E.CYC
 local RL, WL, NOPAGE, cast, i32p, u16p, u8p, ptr = E.RL, E.WL, E.NOPAGE, E.cast, E.i32p, E.u16p, E.u8p, E.ptr
@@ -596,7 +596,7 @@ local function init(api)
         local END_AFTER = X86.cpu_end_block_after_ins
         local TEST_HOOK = X86.test_hook
 
-        local fetchl, flags_rebuild, get_phys = X86.fetchl, X86.flags_rebuild, X86.get_phys
+        local fetchl, flags_rebuild, get_phys, get_phys_noabrt = X86.fetchl, X86.flags_rebuild, X86.get_phys, X86.get_phys_noabrt
         local x86_doabrt, x86_int, pmodeint = X86.x86_doabrt, X86.x86_int, X86.pmodeint
         local x86_smi_enter, softresetx86, cpu_set_edx = X86.x86_smi_enter, X86.softresetx86, X86.cpu_set_edx
         local picinterrupt, timer_process = M.picinterrupt, M.timer_process
@@ -656,12 +656,34 @@ local function init(api)
                 -- protected and V86 mode, SMM): the key of the block, as for the
                 -- C dynarec
                 local status = band(CUR_STATUS[0], 0xff)
+                -- The next page, for an instruction that runs on into it (as the C
+                -- dynarec's blocks do): its physical address, if a page of the RAM
+                -- the core tracks is mapped there (false if not), looked up without
+                -- a page fault; never by byte (the code keeps to one region then).
+                -- The function then also depends on that page's first region.
+                local lin2 = (lin - page_off + 4096) % TWO32
+                local phys2, uses2 = nil, false
+                local function next_page()
+                        if phys2 == nil then
+                                phys2 = false
+                                if not bytes and dm ~= NO_DIRTY then
+                                        local p = get_phys_noabrt(lin2)
+                                        if p ~= 0xffffffff and rshift(p, 12) < rshift((MEM_SIZE[0] + 384) * 1024, 12) then phys2 = p end
+                                end
+                        end
+                        return phys2
+                end
                 local function byte_at(off)
-                        -- off: from the block start; nil outside the page
-                        if page_off + off >= 4096 or page_off + off < 0 then return nil end
+                        -- off: from the block start; nil outside the page (and the next
+                        -- one, when code may run on into it)
+                        local o = page_off + off
+                        if o < 0 then return nil end
+                        if o >= 4096 then
+                                if o >= 4096 + 15 or not next_page() then return nil end
+                                return band(fetchl((lin + off) % TWO32), 0xff)
+                        end
                         -- a 4-byte fetch from the last 3 bytes would touch the next page
                         -- (and set its accessed bit): read those from the dword before
-                        local o = page_off + off
                         if o <= 4092 then return band(fetchl((lin + off) % TWO32), 0xff) end
                         return band(rshift(fetchl((lin + off - (o - 4092)) % TWO32), 8 * (o - 4092)), 0xff)
                 end
@@ -771,7 +793,8 @@ local function init(api)
                 local function mem_write(size, la, v, pc)
                         wrote = true
                         -- WRn: 0 written, 1 written over this code, 2 faulted
-                        local SM = "if band(DM[0], MLO) ~= 0 or band(DM[1], MHI) ~= 0 then smc = true end"
+                        local SM = uses2 and "if band(DM[0], MLO) ~= 0 or band(DM[1], MHI) ~= 0 or band(DM2[0], 1) ~= 0 then smc = true end"
+                                or "if band(DM[0], MLO) ~= 0 or band(DM[1], MHI) ~= 0 then smc = true end"
                         if size == 4 then
                                 return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4092 then local q, w = cast(u8p, ptr(p, %s)), %s q[0] = band(w, 255) q[1] = band(rshift(w, 8), 255) q[2] = band(rshift(w, 16), 255) q[3] = rshift(w, 24) else writememll(%s, %s) if ABRT[0] ~= 0 then %s end %s end end",
                                         la, la, la, v, la, v, fault(pc), SM)
@@ -1468,16 +1491,20 @@ local function init(api)
                 local work = { 0 }
                 while #work > 0 and count < MAX_INS do
                         local o = table.remove(work)
-                        -- an instruction whose 4-byte fetch would cross the page stays out
-                        if not region[o] and page_off + o >= 0 and page_off + o <= 4092
+                        if not region[o] and page_off + o >= 0 and page_off + o <= 4095
                                 and (not bytes or rshift(page_off + o, 6) == bytes) then
                                 local pc = (eip + o) % TWO32
                                 local d = decode(function(i) return byte_at(o + i) end, use32)
-                                if d and page_off + o + d.len > 4096 then d = nil end
-                                -- the bytes the code depends on: the instruction, and the
-                                -- 4 bytes fetched for a fallback (15 if its length is unknown)
+                                -- one that runs on into the next page (or may: its length
+                                -- unknown, a C instruction may read 15 bytes) only if that
+                                -- page is mapped and tracked
+                                local cross = page_off + o + (d and d.len or 15) > 4096
+                                if cross and not next_page() then d = false end
+                                -- the bytes of this page the code depends on: the
+                                -- instruction, and the 4 bytes fetched for a fallback (15 if
+                                -- its length is unknown)
                                 local last = math.min(page_off + o + (d and math.max(d.len, 4) or 15) - 1, 4095)
-                                if bytes then
+                                if bytes and d ~= false then
                                         -- by byte, the instruction's own bytes (a C instruction
                                         -- reads nothing past its end from fetchdat), and only
                                         -- what is all in the region
@@ -1485,9 +1512,16 @@ local function init(api)
                                         if rshift(last, 6) ~= bytes then d = false end
                                 end
                                 if d ~= false then
+                                        -- fetchdat: past the instruction's end and the page, the
+                                        -- next page is not read (nothing there is used)
+                                        local function fb(i)
+                                                if d and i >= d.len and page_off + o + i >= 4096 then return 0 end
+                                                return byte_at(o + i) or 0
+                                        end
                                         local rec = { pc = pc, d = d, first = byte_at(o),
-                                                fetchdat = byte_at(o + 1) + lshift(byte_at(o + 2), 8) + lshift(byte_at(o + 3), 16),
+                                                fetchdat = fb(1) + lshift(fb(2), 8) + lshift(fb(3), 16),
                                                 nxt = d and ((pc + d.len) % TWO32) }
+                                        if cross then uses2 = true end
                                         region[o] = true
                                         insts[o] = rec
                                         count = count + 1
@@ -1751,7 +1785,7 @@ local function init(api)
                         body = body:gsub("RI%[(%d)%]", "r%1")
                         body = body:gsub("@(%u+)@", { SYNC = SYNC, LOAD = LOAD })
                 end
-                local SMC = format("(band(DM[0], %d) ~= 0 or band(DM[1], %d) ~= 0)", mlo, mhi)
+                local SMC = format("(band(DM[0], %d) ~= 0 or band(DM[1], %d) ~= 0%s)", mlo, mhi, uses2 and " or band(DM2[0], 1) ~= 0" or "")
 
                 local src = { PROLOGUE }
                 local ft = {}
@@ -1809,7 +1843,9 @@ end]], SMC, status)
                 -- emulator makes them (mem_init()) after loading the plugins
                 E.RL, E.WL = M.readlookup2[0], M.writelookup2[0]
                 stats.blocks = stats.blocks + 1
-                return chunk(E, dm, mlo, mhi), mlo, mhi
+                -- the next page's dirty_mask, for code that runs on into it
+                local dm2 = uses2 and ffi.cast(u32p, ffi.cast("uint8_t *", M.pages[0]) + rshift(phys2, 12) * PAGE_SIZE + DIRTY_OFF) or NO_DIRTY
+                return chunk(E, dm, mlo, mhi, dm2), mlo, mhi, uses2 and phys2 or nil, lin2
         end
 
         -----------------------------------------------------------------
@@ -1883,15 +1919,20 @@ end]], SMC, status)
                 local cp = code_pages[pp]
                 if cp then
                         local keep = {}
-                        for _, b in ipairs(cp.blocks) do
-                                local d = b.dm
-                                if band(b.mlo, d[0]) ~= 0 or band(b.mhi, d[1]) ~= 0 then
+                        -- an entry is a block, or stands for one that runs on into this
+                        -- page from the one before (e.block; e.dm, e.mlo: this page's)
+                        for _, e in ipairs(cp.blocks) do
+                                local b = e.block or e
+                                local d = e.dm
+                                if b.dead then
+                                        -- dropped through its other page
+                                elseif band(e.mlo, d[0]) ~= 0 or band(e.mhi, d[1]) ~= 0 then
                                         cache_del(b)
                                         b.dead = true
                                         dirtied[b.phys] = true
                                         stats.killed = (stats.killed or 0) + 1
                                 else
-                                        keep[#keep + 1] = b
+                                        keep[#keep + 1] = e
                                 end
                         end
                         cp.blocks = keep
@@ -1923,13 +1964,13 @@ end]], SMC, status)
                         stats.bytes = (stats.bytes or 0) + 1
                 end
                 local t0 = STATS and os.clock()
-                local fn, mlo, mhi = translate(lin, eip, use32, stack32, dm, bytes)
+                local fn, mlo, mhi, phys2, lin2 = translate(lin, eip, use32, stack32, dm, bytes)
                 if not fn and bytes then
                         -- its first instruction runs past the region: by regions then,
                         -- rather than interpreted from now on
                         bytes, dm = nil, page_dirty(pp)
                         stats.bytes = stats.bytes - 1
-                        fn, mlo, mhi = translate(lin, eip, use32, stack32, dm, nil)
+                        fn, mlo, mhi, phys2, lin2 = translate(lin, eip, use32, stack32, dm, nil)
                 end
                 if STATS then
                         stats.ttime = stats.ttime + (os.clock() - t0)
@@ -1964,6 +2005,24 @@ end]], SMC, status)
                 -- the page's dirty_mask, or the region's byte_dirty_mask, as two
                 -- 32-bit words
                 b.dm = tracked and dm or nil
+                if phys2 then
+                        -- code that runs on into the next page: its first region there
+                        -- too, which writes before now do not concern (the code was
+                        -- read after them)
+                        local pp2 = rshift(phys2, 12)
+                        check_dirty(pp2)
+                        local cp2 = code_pages[pp2]
+                        if not cp2 then
+                                cp2 = { blocks = {}, bregions = {} }
+                                code_pages[pp2] = cp2
+                                stats.code_pages = (stats.code_pages or 0) + 1
+                                ffi.cast("uint16_t *", ffi.cast("uint8_t *", M.pages[0]) + pp2 * PAGE_SIZE + EXT_OFF)[0] = 1
+                        end
+                        mem_flush_write_page(phys2, lin2)
+                        b.pp2, b.dm2, b.phys2, b.lin2 = pp2, page_dirty(pp2), phys2, lin2
+                        cp2.blocks[#cp2.blocks + 1] = { block = b, dm = b.dm2, mlo = 1, mhi = 0 }
+                        stats.cross = (stats.cross or 0) + 1
+                end
                 cache_put(b)
                 return b
         end
@@ -2083,6 +2142,19 @@ end]], SMC, status)
                                 check_dirty(b.pp)
                         end
                         if b.dead then b = nil end
+                end
+                if b and b.pp2 then
+                        -- code that runs on into the next page: written there, or that
+                        -- page mapped elsewhere now (as phys_2 in exec_recompiler())
+                        if band(b.dm2[0], 1) ~= 0 then
+                                if from_chain then return nil, false, true end
+                                check_dirty(b.pp2)
+                                if b.dead then b = nil end
+                        end
+                        if b and get_phys_noabrt(b.lin2) ~= b.phys2 then
+                                if from_chain then return nil, false end
+                                b = nil
+                        end
                 end
                 return b, false, lin, status, phys
         end
