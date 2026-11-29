@@ -33,6 +33,7 @@
 #include <string.h>
 #include <signal.h>
 #include <unistd.h>
+#include <time.h>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -188,7 +189,15 @@ static void dump_stack(int cp, const char *who) {
         }
 }
 
+static double time_hook;
+static double now_seconds(void);
+static void lua_hook_body(int ins, int partial);
 static void lua_hook(int ins, int partial) {
+        double t0 = now_seconds();
+        lua_hook_body(ins, partial);
+        time_hook += now_seconds() - t0;
+}
+static void lua_hook_body(int ins, int partial) {
         lua_ins += ins;
         if (lua_irq_in_rep)
                 return;
@@ -533,19 +542,36 @@ static LONG WINAPI crash_veh(EXCEPTION_POINTERS *e) {
 }
 #endif
 
+/* host time spent on each core, for the summary */
+static double time_lua, time_oracle;
+static int tot_cp;
+
+static double now_seconds(void) {
+        struct timespec ts;
+        timespec_get(&ts, TIME_UTC);
+        return ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
 static int check_seed(uint32_t seed, int budget, int verbose) {
         state_t got;
-        int cp, c;
+        int cp, c, err;
+        double t0;
 
         crash_seed = seed;
         crash_phase = 1;
-        if (run_lua(seed, budget)) {
+        t0 = now_seconds();
+        err = run_lua(seed, budget);
+        time_lua += now_seconds() - t0;
+        if (err) {
                 crash_phase = 0;
                 printf("seed %u: the Lua core raised an error\n", seed);
                 return 1;
         }
         crash_phase = 0;
+        tot_cp += checkpoint_count;
+        t0 = now_seconds();
         cp = run_oracle(seed, &got);
+        time_oracle += now_seconds() - t0;
         if (cp == -2) {
                 if (verbose)
                         printf("seed %u: matches until %s\n", seed, oracle_stop);
@@ -594,6 +620,7 @@ int test_diff(int first, int count, int budget) {
                 diff_failed = failed;
         }
         printf("%d of %d programs match\n", count - failed, count);
+        printf("time: %.2f s on the Lua core, %.2f s on the C interpreter; hook %.2f s, %d blocks\n", time_lua, time_oracle, time_hook, tot_cp);
         return failed ? 1 : 0;
 }
 
