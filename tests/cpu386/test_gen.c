@@ -84,6 +84,7 @@ static void b32(buf_t *b, uint32_t v) {
 
 static int gen_rm;   /* real mode: 16-bit code, operands and addresses */
 static int cur_a32;  /* the instruction being generated uses 32-bit addresses */
+static int gen_paging; /* protected mode with paging on */
 
 /* The default operand size of the code */
 static int def_size(void) { return gen_rm ? 2 : 4; }
@@ -101,6 +102,8 @@ static void bdef(buf_t *b, uint32_t v) {
 static uint32_t data_pointer(void) {
         if (gen_rm)
                 return 0x1000 + rnd_below(0xe000);
+        if (gen_paging && chance(10))
+                return DATA_ADDR + DATA_SIZE + 0x10000 + rnd_below(0x1000); /* DATA_ALIAS */
         return DATA_ADDR + 0x1000 + rnd_below(DATA_SIZE - 0x2000);
 }
 
@@ -319,10 +322,100 @@ static void gen_mov(buf_t *b) {
         }
 }
 
+/* x87, MMX and 3DNow! (the K6-2+ has all three) */
+static void gen_fpu(buf_t *b) {
+        switch (rnd_below(4)) {
+        case 0: /* x87 with a memory operand */
+        {
+                static const uint8_t forms[][2] = {
+                        {0xd9, 0}, {0xd9, 2}, {0xd9, 3}, {0xd9, 7}, {0xdd, 0}, {0xdd, 2}, {0xdd, 3},
+                        {0xdb, 0}, {0xdb, 2}, {0xdb, 3}, {0xdf, 0}, {0xd8, 0}, {0xd8, 1}, {0xd8, 2},
+                        {0xd8, 3}, {0xd8, 4}, {0xd8, 5}, {0xd8, 6}, {0xd8, 7}, {0xdc, 0}, {0xdc, 1},
+                        {0xdc, 4}, {0xdc, 6}, {0xda, 0}, {0xde, 1},
+                };
+                int f = rnd_below(sizeof(forms) / sizeof(forms[0]));
+                seg_prefix(b);
+                b8(b, forms[f][0]);
+                modrm_mem(b, forms[f][1]);
+                break;
+        }
+        case 1: /* x87 on registers */
+        {
+                static const uint8_t ops[][2] = {
+                        {0xd8, 0xc0}, {0xd8, 0xc8}, {0xd8, 0xe0}, {0xd8, 0xf0}, {0xd9, 0xc0}, {0xd9, 0xc8},
+                        {0xdd, 0xd8}, {0xde, 0xc0}, {0xdc, 0xc8},
+                };
+                static const uint8_t one[][2] = {
+                        {0xd9, 0xe0}, {0xd9, 0xe1}, {0xd9, 0xe8}, {0xd9, 0xee}, {0xd9, 0xfa}, {0xdf, 0xe0},
+                        {0xdb, 0xe3}, {0xd9, 0xf7}, {0xd9, 0xe4}, {0xd9, 0xeb},
+                };
+                if (chance(60)) {
+                        int f = rnd_below(sizeof(ops) / sizeof(ops[0]));
+                        b8(b, ops[f][0]);
+                        b8(b, ops[f][1] + rnd_below(8));
+                } else {
+                        int f = rnd_below(sizeof(one) / sizeof(one[0]));
+                        b8(b, one[f][0]);
+                        b8(b, one[f][1]);
+                }
+                break;
+        }
+        case 2: /* MMX */
+        {
+                static const uint8_t ops[] = {0x6f, 0x7f, 0xfc, 0xfd, 0xfe, 0xf8, 0xf9, 0xfa, 0xdb, 0xeb,
+                                              0xef, 0xd5, 0xe5, 0x74, 0x60, 0x6b, 0x6e, 0x7e};
+                int o = ops[rnd_below(sizeof(ops))];
+                if (chance(10)) {
+                        b8(b, 0x0f); /* EMMS */
+                        b8(b, 0x77);
+                        break;
+                }
+                if (chance(10)) {
+                        /* shift an MMX register by an immediate */
+                        static const int subs[3] = {2, 4, 6};
+                        b8(b, 0x0f);
+                        b8(b, 0x71 + rnd_below(3));
+                        b8(b, 0xc0 | (subs[rnd_below(3)] << 3) | rnd_below(8));
+                        b8(b, rnd_below(40));
+                        break;
+                }
+                seg_prefix(b);
+                b8(b, 0x0f);
+                b8(b, o);
+                if (chance(50))
+                        b8(b, 0xc0 | (rnd_below(8) << 3) | (o == 0x7e ? dst_reg() : (int)rnd_below(8)));
+                else
+                        modrm_mem(b, rnd_below(8));
+                break;
+        }
+        default: /* 3DNow!: 0F 0F ModR/M, then the operation */
+        {
+                static const uint8_t ops[] = {0x9e, 0x9a, 0xb4, 0x0d, 0x1d, 0x96, 0x97, 0xa6, 0xb6, 0xbf, 0x90, 0xa0, 0xb0};
+                if (chance(10)) {
+                        b8(b, 0x0f); /* FEMMS */
+                        b8(b, 0x0e);
+                        break;
+                }
+                seg_prefix(b);
+                b8(b, 0x0f);
+                b8(b, 0x0f);
+                if (chance(50))
+                        b8(b, 0xc0 | (rnd_below(8) << 3) | rnd_below(8));
+                else
+                        modrm_mem(b, rnd_below(8));
+                b8(b, ops[rnd_below(sizeof(ops))]);
+                break;
+        }
+        }
+}
+
 static void gen_misc(buf_t *b) {
         int size;
 
-        switch (rnd_below(22)) {
+        switch (rnd_below(23)) {
+        case 21:
+                gen_fpu(b);
+                break;
         case 0: /* INC/DEC r */
                 opsize(b);
                 b8(b, (chance(50) ? 0x40 : 0x48) + dst_reg());
@@ -737,7 +830,35 @@ static const uint8_t gdt[9][8] = {
         {0xff, 0xff, 0, 0, 0, 0x98, 0xcf, 0},    /* 0x40 code, flat, execute-only */
 };
 
+/* Paging: 4 KB pages mapping the first 16 MB onto themselves, except for a
+   few data pages that are not present or read-only (with CR0.WP set, a
+   write to them faults even at CPL 0), and one data page mapped at a second
+   address too (DATA_ALIAS), so code and data can be reached through either. */
+#define PD_ADDR 0x700000
+#define PT_ADDR 0x701000 /* 4 page tables */
+#define DATA_ALIAS (DATA_ADDR + DATA_SIZE + 0x10000)
+
+static void gen_page_tables(uint8_t *ram) {
+        uint32_t c, page;
+
+        for (c = 0; c < 1024; c++)
+                put32(&ram[PD_ADDR + c * 4], (c < 4) ? (PT_ADDR + c * 0x1000) | 3 : 0);
+        for (page = 0; page < 4096; page++)
+                put32(&ram[PT_ADDR + page * 4], (page << 12) | 3);
+        for (c = 0; c < 4; c++) {
+                page = (DATA_ADDR >> 12) + 1 + rnd_below((DATA_SIZE >> 12) - 2);
+                put32(&ram[PT_ADDR + page * 4], 0); /* not present */
+                page = (DATA_ADDR >> 12) + 1 + rnd_below((DATA_SIZE >> 12) - 2);
+                put32(&ram[PT_ADDR + page * 4], (page << 12) | 1); /* read-only */
+        }
+        page = DATA_ADDR >> 12;
+        put32(&ram[PT_ADDR + (DATA_ALIAS >> 12) * 4], (page << 12) | 3);
+}
+
+
+
 static uint32_t gen_program_pm(uint8_t *ram, int chunks) {
+        int paging = gen_paging;
         uint32_t chunk_addr[1024];
         buf_t b;
         int c, v, insns;
@@ -795,6 +916,24 @@ static uint32_t gen_program_pm(uint8_t *ram, int chunks) {
         b8(&b, 0x01);
         b8(&b, 0x1d);
         b32(&b, IDTR_ADDR);
+        if (paging) {
+                gen_page_tables(ram);
+                b8(&b, 0xb8); /* mov eax, PD; mov cr3, eax */
+                b32(&b, PD_ADDR);
+                b8(&b, 0x0f);
+                b8(&b, 0x22);
+                b8(&b, 0xd8);
+                b8(&b, 0x0f); /* mov eax, cr0; or eax, PG | WP; mov cr0, eax */
+                b8(&b, 0x20);
+                b8(&b, 0xc0);
+                b8(&b, 0x0d);
+                b32(&b, 0x80010000);
+                b8(&b, 0x0f);
+                b8(&b, 0x22);
+                b8(&b, 0xc0);
+                b8(&b, 0xeb); /* jmp $+2 */
+                b8(&b, 0x00);
+        }
         for (c = 0; c < 8; c++) {
                 if (c == 4)
                         continue;
@@ -949,6 +1088,7 @@ uint32_t test_gen_program(uint8_t *ram, uint32_t seed, int chunks) {
         if (chunks > 1024)
                 chunks = 1024;
         gen_rm = test_gen_real_mode(seed);
+        gen_paging = (seed % 3 == 1);
         cur_a32 = !gen_rm;
         if (gen_rm)
                 return gen_program_rm(ram, chunks);

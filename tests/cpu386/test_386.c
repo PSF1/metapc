@@ -105,7 +105,17 @@ void test_boot(uint32_t entry) {
         resetx86();
         /* resetx86() leaves the lazy flags as they were: start every run alike */
         cpu_state.flags_op = 0;
+        cpu_state.abrt = 0; /* a run cut short may leave an exception pending */
         cpu_state.flags_res = cpu_state.flags_op1 = cpu_state.flags_op2 = 0;
+        /* and the FPU registers too */
+        memset(cpu_state.ST, 0, sizeof(cpu_state.ST));
+        memset(cpu_state.MM, 0, sizeof(cpu_state.MM));
+        memset(cpu_state.MM_w4, 0, sizeof(cpu_state.MM_w4));
+        memset(cpu_state.tag, 0, sizeof(cpu_state.tag));
+        cpu_state.TOP = 0;
+        cpu_state.npxs = 0;
+        cpu_state.npxc = 0x37f;
+        cpu_state.ismmx = 0;
         memcpy(&ram[BOOT_ADDR], boot_bin, sizeof(boot_bin));
         memcpy(&ram[WORK_ADDR], work_bin, sizeof(work_bin));
         c = entry;

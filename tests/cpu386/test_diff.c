@@ -42,6 +42,7 @@ typedef struct state_t {
         uint32_t base[6];
         uint32_t control0;
         uint32_t stack_hash; /* of the 4 KB below the stack top, where most writes outside the data go */
+        uint32_t fpu_hash;   /* of the FPU and MMX state: TOP, status, control, tags, registers */
 } state_t;
 
 typedef struct checkpoint_t {
@@ -76,6 +77,16 @@ static void get_state(state_t *s) {
                 for (c = 0x9e000 - 0x1000; c < 0x9e000; c++)
                         h = (h ^ ram[c]) * 16777619u;
                 s->stack_hash = h;
+                h = 2166136261u;
+#define HASH_BYTES(p, n) for (c = 0; c < (int)(n); c++) h = (h ^ ((const uint8_t *)(p))[c]) * 16777619u
+                HASH_BYTES(&cpu_state.TOP, sizeof(cpu_state.TOP));
+                HASH_BYTES(&cpu_state.npxs, sizeof(cpu_state.npxs));
+                HASH_BYTES(&cpu_state.npxc, sizeof(cpu_state.npxc));
+                HASH_BYTES(cpu_state.tag, sizeof(cpu_state.tag));
+                HASH_BYTES(cpu_state.ST, sizeof(cpu_state.ST));
+                HASH_BYTES(cpu_state.MM, sizeof(cpu_state.MM));
+#undef HASH_BYTES
+                s->fpu_hash = h;
         }
 }
 
@@ -84,7 +95,8 @@ static void print_state(const char *who, const state_t *s) {
                "       FLAGS=%04x EFLAGS=%04x CS=%04x DS=%04x ES=%04x SS=%04x FS=%04x GS=%04x CR0=%08x\n",
                who, s->pc, s->regs[0], s->regs[1], s->regs[2], s->regs[3], s->regs[4], s->regs[5], s->regs[6],
                s->regs[7], s->flags, s->eflags, s->seg[1], s->seg[3], s->seg[0], s->seg[2], s->seg[4], s->seg[5], s->control0);
-        printf("       stack hash %08x, [ESP] = %02x %02x %02x %02x %02x %02x %02x %02x\n", s->stack_hash,
+        printf("       fpu hash %08x (now TOP=%d SW=%04x), stack hash %08x, [ESP] = %02x %02x %02x %02x %02x %02x %02x %02x\n",
+               s->fpu_hash, cpu_state.TOP & 7, cpu_state.npxs, s->stack_hash,
                ram[s->regs[4] & 0xffffff], ram[(s->regs[4] + 1) & 0xffffff], ram[(s->regs[4] + 2) & 0xffffff],
                ram[(s->regs[4] + 3) & 0xffffff], ram[(s->regs[4] + 4) & 0xffffff], ram[(s->regs[4] + 5) & 0xffffff],
                ram[(s->regs[4] + 6) & 0xffffff], ram[(s->regs[4] + 7) & 0xffffff]);
@@ -151,6 +163,14 @@ static int oracle_step(void) {
                 x86_opcodes[(opcode | cpu_state.op32) & 0x3ff](fetchdat);
                 partial = rep && !cpu_state.abrt && cpu_state.pc == cpu_state.oldpc;
         }
+        if (trap && !cpu_state.abrt) {
+                /* as exec_interpreter() in 386_dynarec.c, the path the K6 runs:
+                   the trap first, then (in exec386_dynarec()) any exception,
+                   including one the trap itself raised */
+                trap = 0;
+                cpu_state.oldpc = cpu_state.pc;
+                x86_int(1);
+        }
         if (cpu_state.abrt) {
                 flags_rebuild();
                 tempi = cpu_state.abrt & ABRT_MASK;
@@ -166,12 +186,6 @@ static int oracle_step(void) {
                                 cpu_set_edx();
                         }
                 }
-        }
-        if (trap && !cpu_state.abrt) {
-                /* as exec_interpreter() in 386_dynarec.c, the path the K6 runs */
-                trap = 0;
-                cpu_state.oldpc = cpu_state.pc;
-                x86_int(1);
         }
         return !partial;
 }

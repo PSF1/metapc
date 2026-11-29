@@ -116,6 +116,12 @@ int mainthread(void *param) {
 
         int frames = 0;
         uint32_t old_time, new_time;
+        /*For testing: PCEM_AUTO_SCREENSHOT=N takes a screenshot every N
+          seconds of emulated time, so a run can be followed without
+          watching the screen.*/
+        const char *auto_shot = getenv("PCEM_AUTO_SCREENSHOT");
+        int auto_shot_period = auto_shot ? atoi(auto_shot) * 100 : 0; /*in runpc() calls, 10 ms each*/
+        int auto_shot_count = 0;
 
         drawits = 0;
         old_time = SDL_GetTicks();
@@ -140,6 +146,10 @@ int mainthread(void *param) {
                         if (drawits > 50 * (speed > 1 ? speed : 1))
                                 drawits = 0;
                         runpc();
+                        if (auto_shot_period > 0 && ++auto_shot_count >= auto_shot_period) {
+                                auto_shot_count = 0;
+                                take_screenshot = 1;
+                        }
                         frames++;
                         if (frames >= 200 && nvr_dosave) {
                                 frames = 0;

@@ -282,7 +282,8 @@ end
 op2(0x00, 0x03, M_, nil) op2(0x06, 0x06, false, nil) op2(0x08, 0x09, false, nil) op2(0x0b, 0x0b, false, nil)
 op2(0x0d, 0x0d, M_, nil) op2(0x0e, 0x0e, false, nil)
 op2(0x20, 0x23, M_, nil) op2(0x30, 0x33, false, nil)
-op2(0x60, 0x6f, M_, nil) op2(0x71, 0x73, M_, "b") op2(0x74, 0x77, M_, nil) op2(0x7e, 0x7f, M_, nil)
+op2(0x60, 0x6f, M_, nil) op2(0x71, 0x73, M_, "b") op2(0x74, 0x76, M_, nil) op2(0x77, 0x77, false, nil)
+op2(0x7e, 0x7f, M_, nil)
 op2(0x80, 0x8f, false, "z")
 op2(0x90, 0x9f, M_, nil)
 op2(0xa0, 0xa2, false, nil) op2(0xa3, 0xa3, M_, nil) op2(0xa4, 0xa4, M_, "b") op2(0xa5, 0xa5, M_, nil)
@@ -539,7 +540,7 @@ local function init(api)
         local E = {
                 band = band, bor = bor, bxor = bxor, bnot = bnot, lshift = lshift, rshift = rshift, arshift = arshift,
                 tobit = tobit, RI = RI, S = S, FL = FL, PC = PC, OLDPC = OLDPC, ABRT = ABRT, CYC = CYC,
-                RL = M.readlookup2[0], WL = M.writelookup2[0], NOPAGE = NOPAGE, cast = ffi.cast,
+                NOPAGE = NOPAGE, cast = ffi.cast,
                 i32p = ffi.typeof("int32_t *"), u16p = ffi.typeof("uint16_t *"), u8p = ffi.typeof("uint8_t *"),
                 ptr = ptr, ult = ult, COND = COND, CF = CF, REBUILD = REBUILD, SEGP = SEGP,
                 readmembl = M.readmembl, readmemwl = M.readmemwl, readmemll = M.readmemll,
@@ -1468,6 +1469,9 @@ local function init(api)
                 local chunk, err = load(text, format("=block@%08x", lin), "t")
                 if not chunk then error("k6: bad block at " .. format("%08x", lin) .. ": " .. err .. "\n" .. text) end
                 E.OPS = X86.opcodes[0]
+                -- the lookup tables, read here and not when the plugin starts: the
+                -- emulator makes them (mem_init()) after loading the plugins
+                E.RL, E.WL = M.readlookup2[0], M.writelookup2[0]
                 stats.blocks = stats.blocks + 1
                 return chunk(E, dm), mlo, mhi
         end
@@ -1551,7 +1555,10 @@ local function init(api)
         local function rep_string_at(lin)
                 local rep = false
                 for i = 0, 14 do
-                        if band(lin, 4095) + i > 4095 then return false end
+                        -- the rest is on the next page, which is not read before the
+                        -- instruction runs: a REP prefix so far decides (whether it
+                        -- stopped part way is then told by EIP staying on it)
+                        if band(lin, 4095) + i > 4095 then return rep end
                         local b = code_byte(lin + i)
                         if b == 0xf2 or b == 0xf3 then
                                 rep = true
@@ -1652,7 +1659,8 @@ local function init(api)
                 local f = FL[0]
                 if band(f, T_FLAG) ~= 0 or (band(f, I_FLAG) ~= 0 and PIC_INTPENDING[0] ~= 0) then return ic, cc end
                 if NMI[0] ~= 0 and NMI_ENABLE[0] ~= 0 and NMI_MASK[0] ~= 0 then return ic, cc end
-                local b = find_block(eip)
+                local b, fault = find_block(eip)
+                if fault then return ic + 1, cc end -- the fetch faulted: an instruction started
                 if not b then return ic, cc end
                 return b.fn(ic, cc)
         end
@@ -1666,7 +1674,8 @@ local function init(api)
                 if band(FL[0], T_FLAG) ~= 0 or END_AFTER[0] ~= 0 then return interpret_block() end
                 local eip = PC[0]
                 local b, fault, lin, status, phys = find_block(eip)
-                if fault then return 0 end
+                -- the fetch faulted: an instruction started, as the interpreter counts it
+                if fault then return 1 end
                 if not b then
                         b = new_block(lin, eip, status, phys)
                         if not b then return interpret_block() end
@@ -1740,8 +1749,9 @@ local function init(api)
                 if STATS then
                         exec_calls = exec_calls + 1
                         if exec_calls % 50 == 0 then
-                                print(format("k6: %d blocks translated, %d native, %d fallback instructions", stats.blocks,
-                                        stats.native, stats.fallback))
+                                pcem.log(format("k6: %d blocks translated, %d native, %d fallback; at %04x:%08x (lin %08x) CR0=%08x flags=%04x",
+                                        stats.blocks, stats.native, stats.fallback, SCS.seg, PC[0], (SCS.base + PC[0]) % TWO32,
+                                        CR0[0], FL[0]))
                         end
                 end
                 local cyc_period = math.floor(cycs / 2000) -- 5 us
@@ -1778,7 +1788,8 @@ return {
         name = "k6",
         kind = "cpu",
         api = 1,
-        description = "AMD K6-2+ CPU core (Lua port of PCem's 386 dynamic recompiler)",
-        implements = { "K6-2+" },
+        description = "AMD K6-2 and K6-2+ CPU core (Lua port of PCem's 386 dynamic recompiler)",
+        -- the K6-2 runs on the same C core as the K6-2+ (cpu_set() sets them up alike)
+        implements = { "K6-2", "K6-2+" },
         init = init,
 }
