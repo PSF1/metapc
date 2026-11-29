@@ -249,6 +249,18 @@ local HELPER_TABLES = { band = band, bor = bor, bxor = bxor, lshift = lshift, rs
         FG = FG, FSIGN = FSIGN, FMAX = FMAX, PARITY = PARITY }
 local function load_helpers() return assert(load(HELPERS_SRC, "=k6 flags", "t"))(HELPER_TABLES) end
 local H = load_helpers()
+-- The translated regions share copies of the helpers, a new one every 32
+-- regions: LuaJIT gives up on a function that keeps failing to compile, and
+-- then on every trace through it, so a copy for all would let one bad region
+-- slow them all; a copy each made every translation load it again.
+local shared_helpers, shared_uses = nil, 0
+local function region_helpers()
+        if not shared_helpers or shared_uses >= 32 then
+                shared_helpers, shared_uses = load_helpers(), 0
+        end
+        shared_uses = shared_uses + 1
+        return shared_helpers
+end
 local ult, sx8, sx16, CF, ZF, SF, PF, AF, OF, REBUILD, COND = H.ult, H.sx8, H.sx16, H.CF, H.ZF, H.SF, H.PF, H.AF,
         H.OF, H.REBUILD, H.COND
 
@@ -581,7 +593,7 @@ local function init(api)
                 tobit = tobit, RI = RI, S = S, FL = FL, PC = PC, OLDPC = OLDPC, ABRT = ABRT, CYC = CYC,
                 NOPAGE = NOPAGE, cast = ffi.cast,
                 i32p = ffi.typeof("int32_t *"), u16p = ffi.typeof("uint16_t *"), u8p = ffi.typeof("uint8_t *"),
-                ptr = ptr, load_helpers = load_helpers, SEGP = SEGP,
+                ptr = ptr, load_helpers = region_helpers, SEGP = SEGP,
                 readmembl = M.readmembl, readmemwl = M.readmemwl, readmemll = M.readmemll,
                 writemembl = M.writemembl, writememwl = M.writememwl, writememll = M.writememll,
                 -- used by fallbacks
@@ -1355,7 +1367,9 @@ local function init(api)
 
                 -- Run d through its C instruction function, as the interpreter
                 -- would. Returns true if the block can go on after it.
-                local function fallback(d, pc, nxt, first, fetchdat)
+                -- sti_inline: an STI whose next instruction follows here and then
+                -- looks at interrupts (see the emission loop)
+                local function fallback(d, pc, nxt, first, fetchdat, sti_inline)
                         nfall = nfall + 1
                         local fname = "FT[" .. nfall .. "]"
                         fallbacks[nfall] = band(bor(first, use32), 0x3ff)
@@ -1363,13 +1377,16 @@ local function init(api)
                                 pc, use32, pc + 1, fname, fetchdat))
                         -- STI holds off interrupts until after the next instruction
                         -- (cpu_end_block_after_ins; MOV SS and POP SS run the next one
-                        -- themselves): the dispatcher runs that one and then looks at
-                        -- interrupts, as the C core ends its block there. (Going on in
-                        -- the function would miss the one chance an STI, NOP, CLI
-                        -- gives a pending interrupt, which Windows 95 counts on.)
+                        -- themselves), and the C core looks at them there, the one
+                        -- chance an STI, NOP, CLI gives a pending interrupt (Windows 95
+                        -- counts on it). When the next instruction follows in this
+                        -- function, the hold ends here, and the code after that
+                        -- instruction looks for an interrupt (sti_inline); otherwise
+                        -- the dispatcher runs the next instruction, then looks.
                         -- What needs the dispatcher: an exception, a reset, SMI, the
                         -- STI interrupt hold, the trap flag, NMI, a write to this code.
-                        local back = "ABRT[0] ~= 0 or E.X86_WAS_RESET[0] ~= 0 or E.SMI[0] ~= 0 or E.END_AFTER[0] ~= 0 or band(fl, 256) ~= 0 or (E.NMI[0] ~= 0 and E.NMI_ENABLE[0] ~= 0 and E.NMI_MASK[0] ~= 0)"
+                        local back = "ABRT[0] ~= 0 or E.X86_WAS_RESET[0] ~= 0 or E.SMI[0] ~= 0 or band(fl, 256) ~= 0 or (E.NMI[0] ~= 0 and E.NMI_ENABLE[0] ~= 0 and E.NMI_MASK[0] ~= 0)"
+                        if not sti_inline then back = back .. " or E.END_AFTER[0] ~= 0" end
                         -- What only ends this function: the instruction jumped (INT, IRET,
                         -- far CALL and RET...) or changed the CPU status the code is
                         -- translated for (LSS to a stack of the other size, a mode
@@ -1390,6 +1407,7 @@ local function init(api)
                                 -- now pending and enabled is taken there (chain() stops
                                 -- for it); otherwise the code goes on here.
                                 emit("if E.CPU_BLOCK_END[0] ~= 0 then E.CPU_BLOCK_END[0] = 0 if band(fl, 512) ~= 0 and E.PIC_INTPENDING[0] ~= 0 then return CHAIN(PC[0], ic, cc) end end")
+                                if sti_inline then emit("E.END_AFTER[0] = 0") end
                                 return true
                         end
                         emit(format("if %s or @SMC@ then return %s end %s", back, fb_return(pc, first), on))
@@ -1471,6 +1489,24 @@ local function init(api)
                         if ok then loops[h] = last end
                 end
 
+                -- An instruction that runs right after an STI in the same function:
+                -- not one that jumps or may (its target would have to look for the
+                -- interrupt), not a REP (its passes), not another STI
+                local function plain_after_sti(rec)
+                        local d = rec and rec.d
+                        if not d or d.lock or d.rep then return false end
+                        if d.map == 2 then return not (d.op >= 0x80 and d.op <= 0x8f) end
+                        local op = d.op
+                        if (op >= 0x70 and op <= 0x7f) or (op >= 0xe0 and op <= 0xe3) or op == 0xeb or op == 0xe9 or
+                                op == 0xe8 or op == 0xc2 or op == 0xc3 or op == 0xca or op == 0xcb or (op >= 0xcc and op <= 0xcf) or
+                                op == 0xea or op == 0x9a or op == 0xf4 or op == 0xfb or op == 0x17 or op == 0x8e or
+                                (op == 0xff and d.reg >= 2 and d.reg <= 5) then
+                                return false
+                        end
+                        return true
+                end
+                local after_sti = false -- this instruction runs in the shadow of an STI just before
+
                 -- 3. Emit the instructions in address order, each after its label
                 if order[1] ~= 0 then emit("goto " .. label(0)) end
                 for k, o in ipairs(order) do
@@ -1494,15 +1530,31 @@ local function init(api)
                                 end
                         end
                         local go_on = true
+                        local sti_inline = false
                         if not done then
                                 stats.fallback = stats.fallback + 1
-                                go_on = fallback(d, pc, nxt, rec.first, rec.fetchdat)
+                                if d and d.map == 1 and d.op == 0xfb and not d.rep and not d.lock and order[k + 1] == o + d.len and
+                                        plain_after_sti(insts[o + d.len]) then
+                                        sti_inline = true
+                                        for _, e in pairs(loops) do
+                                                if e == o then sti_inline = false end
+                                        end
+                                        if loops[o + d.len] then sti_inline = false end
+                                end
+                                go_on = fallback(d, pc, nxt, rec.first, rec.fetchdat, sti_inline)
                         end
                         emit("end")
                         if wrote and nxt then
                                 -- it wrote to this code: leave, so it is translated again
                                 emit(format("if smc then do @SYNC@ PC[0] = %d return ic, cc end end", nxt))
                         end
+                        if after_sti and nxt then
+                                -- the instruction after an STI: here the C core looks at
+                                -- interrupts; with one enabled and pending, the dispatcher
+                                -- takes it (chain() stops for it)
+                                emit(format("if band(fl, 512) ~= 0 and E.PIC_INTPENDING[0] ~= 0 then %s end", exit_to(nxt)))
+                        end
+                        after_sti = sti_inline
                         -- loops whose body ends here, innermost first
                         local ending = {}
                         for h, e in pairs(loops) do
@@ -1647,6 +1699,7 @@ local function init(api)
                                 if band(b.mlo, dlo) ~= 0 or band(b.mhi, dhi) ~= 0 then
                                         cache_del(b)
                                         b.dead = true
+                                        stats.killed = (stats.killed or 0) + 1
                                 else
                                         keep[#keep + 1] = b
                                 end
@@ -1669,14 +1722,26 @@ local function init(api)
                 if STATS then
                         stats.ttime = stats.ttime + (os.clock() - t0)
                         stats.tnew = stats.tnew + 1
+                        local k = format("%08x lin %08x cs %08x eip %08x st %02x", phys, lin, SCS.base, eip, status)
+                        stats.tcount = stats.tcount or {}
+                        stats.tcount[k] = (stats.tcount[k] or 0) + 1
                 end
-                if not fn then return nil end
+                if not fn then
+                        -- code that cannot be translated (an instruction that runs on
+                        -- into the next page, one the decoder does not know): it is
+                        -- interpreted, and remembered so, rather than tried again
+                        -- each time it runs
+                        local b = { interp = true, lin = lin, eip = eip, cs = SCS.base, status = status, phys = phys }
+                        cache_put(b)
+                        return b
+                end
                 local b = { fn = fn, lin = lin, eip = eip, cs = SCS.base, status = status, phys = phys, mlo = mlo, mhi = mhi }
                 if tracked then
                         local cp = code_pages[pp]
                         if not cp then
                                 cp = { blocks = {} }
                                 code_pages[pp] = cp
+                                stats.code_pages = (stats.code_pages or 0) + 1
                                 ffi.cast("uint16_t *", ffi.cast("uint8_t *", M.pages[0]) + pp * PAGE_SIZE + EXT_OFF)[0] = 1
                                 mem_flush_write_page(phys, lin)
                         end
@@ -1775,7 +1840,7 @@ local function init(api)
         -- The translated block for EIP eip, if there is a valid one. Also
         -- returns whether the code fetch faulted (cpu_state.abrt set), and the
         -- linear address, CPU status and physical address, to make one.
-        local function find_block(eip)
+        local function find_block(eip, from_chain)
                 local lin = (SCS.base + eip) % TWO32
                 local status = band(CUR_STATUS[0], 0xff)
                 local phys
@@ -1791,7 +1856,14 @@ local function init(api)
                 local b = (not NOCACHE) and cache_get(phys, lin, eip, SCS.base, status) or nil
                 if b and b.pp then
                         local dm = b.dm
-                        if dm[0] ~= 0 or dm[1] ~= 0 then check_dirty(b.pp) end
+                        if dm[0] ~= 0 or dm[1] ~= 0 then
+                                -- writes to the page: the blocks they hit are dropped, by
+                                -- the dispatcher (check_dirty() loops over the page's
+                                -- blocks, and a loop LuaJIT gives up on, on the path of
+                                -- every block, would keep them all from compiling)
+                                if from_chain then return nil, false end
+                                check_dirty(b.pp)
+                        end
                         if b.dead then b = nil end
                 end
                 return b, false, lin, status, phys
@@ -1874,12 +1946,12 @@ local function init(api)
                         return ic, cc
                 end
                 if watch_cs then trail_add(eip) end
-                local b, fault = find_block(eip)
+                local b, fault = find_block(eip, true)
                 if fault then -- the fetch faulted: an instruction started
                         if STATS then why.fault = why.fault + 1 end
                         return ic + 1, cc
                 end
-                if not b then
+                if not b or b.interp then
                         if STATS then why.miss = why.miss + 1 end
                         return ic, cc
                 end
@@ -1925,10 +1997,10 @@ local function init(api)
                                 return interpret_block()
                         end
                         b = new_block(lin, eip, status, phys)
-                        if not b then
-                                stats.interp = stats.interp + 1
-                                return interpret_block()
-                        end
+                end
+                if b.interp then
+                        stats.interp = stats.interp + 1
+                        return interpret_block()
                 end
                 CPU_BLOCK_END[0] = 0
                 X86_WAS_RESET[0] = 0
@@ -2030,6 +2102,17 @@ local function init(api)
                                 for i = 1, math.min(6, #top) do t[i] = format("%s x%d", top[i][1], top[i][2]) end
                                 if #t > 0 then pcem.log("k6:   after C instructions: " .. table.concat(t, "; ")) end
                                 fb_count = {}
+                                pcem.log(format("k6:   %d blocks dropped for writes to their code, %d code pages", stats.killed or 0, stats.code_pages or 0))
+                                stats.killed = 0
+                                if stats.tcount then
+                                        local top = {}
+                                        for k, n in pairs(stats.tcount) do if n > 1 then top[#top + 1] = { k, n } end end
+                                        table.sort(top, function(a, b) return a[2] > b[2] end)
+                                        local t = {}
+                                        for i = 1, math.min(5, #top) do t[i] = format("%s x%d", top[i][1], top[i][2]) end
+                                        if #t > 0 then pcem.log("k6:   translated again: " .. table.concat(t, "; ")) end
+                                        stats.tcount = {}
+                                end
                                 stats.dispatch, stats.interp, stats.tnew, stats.ttime = 0, 0, 0, 0
                         end
                 end
