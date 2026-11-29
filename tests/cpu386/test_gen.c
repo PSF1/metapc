@@ -49,6 +49,7 @@
 #define COMMON_ADDR 0x3000
 #define RESUME_ADDR 0x3100
 #define LASTVEC_ADDR 0x3104
+#define PM_STACK_PTR 0x3220 /* the flat stack the 32-bit handler loads: STACK_TOP, 0x10 */
 #define PROGRAM_ADDR TEST_PROGRAM_ENTRY
 #define PROGRAM_END 0x90000
 #define STACK_TOP 0x9e000
@@ -256,6 +257,45 @@ static uint16_t rnd_selector(void) {
                 return 0;
         default:
                 return rnd();
+        }
+}
+
+/* A stack segment for MOV SS and LSS: the program's own, one of the other
+   size (16-bit at CPL 0 in 32-bit code, 32-bit in 16-bit protected mode),
+   and some that fault (read-only, DPL other than CPL, null) */
+static uint16_t rnd_stack_selector(void) {
+        static const uint16_t pm[5] = {0x10, 0x30, 0x18, 0x28, 0x20};
+        static const uint16_t rm[3] = {0x9000, 0x2000, 0x3000};
+
+        if (!gen_rm) {
+                uint16_t v = pm[rnd_below(5)];
+                if (gen_cpl3)
+                        return v == 0x10 ? 0x5b : (v | 3);
+                return v;
+        }
+        if (!gen_pm16)
+                return rm[rnd_below(3)];
+        switch (rnd_below(4)) {
+        case 0:
+                return gen_ss_sel;
+        case 1:
+                return 0x9800 | gen_tab_bits | (gen_ss_sel & 3);
+        case 2:
+                return 0x2000 | seg_bits;
+        default:
+                return 0;
+        }
+}
+
+/* PUSH and POP of registers (not ESP), so they run on the new stack in the
+   same block */
+static void gen_stack_ops(buf_t *b) {
+        int n = 1 + rnd_below(4);
+
+        while (n-- > 0) {
+                if (chance(50))
+                        opsize(b);
+                b8(b, (chance(50) ? 0x50 : 0x58) + dst_reg());
         }
 }
 
@@ -472,7 +512,7 @@ static void gen_misc(buf_t *b) {
                 gen_fpu(b);
                 break;
         case 23: /* segment registers and descriptors */
-                switch (rnd_below(8)) {
+                switch (rnd_below(9)) {
                 case 0: /* PUSH ES/CS/SS/DS/FS/GS */
                 {
                         static const uint8_t ops[6] = {0x06, 0x0e, 0x16, 0x1e, 0xa0, 0xa8};
@@ -541,6 +581,40 @@ static void gen_misc(buf_t *b) {
                         b8(b, ops[o][1] | dst_reg());
                         break;
                 }
+                case 7: /* a new stack segment, maybe of the other size, and the
+                           stack instructions after it in the same block */
+                        if (chance(50)) {
+                                mov_ax(b, rnd_stack_selector()); /* mov ss, ax */
+                                b8(b, 0x8e);
+                                b8(b, 0xd0);
+                        } else {
+                                /* mov [eBX], offset; mov word [eBX + size], selector;
+                                   lss esp, [eBX] (each with the address size of the
+                                   first, which the caller may have prefixed) */
+                                int a32 = cur_a32, osz = def_size(), other = a32 != !gen_rm;
+                                b8(b, 0xc7);
+                                b8(b, a32 ? 0x43 : 0x47);
+                                b8(b, 0);
+                                if (osz == 2)
+                                        b16(b, 0xe000);
+                                else
+                                        b32(b, chance(50) ? STACK_TOP : 0xe000);
+                                if (other)
+                                        b8(b, 0x67);
+                                if (!gen_rm)
+                                        b8(b, 0x66);
+                                b8(b, 0xc7);
+                                b8(b, a32 ? 0x43 : 0x47);
+                                b8(b, osz);
+                                b16(b, rnd_stack_selector());
+                                if (other)
+                                        b8(b, 0x67);
+                                b8(b, 0x0f);
+                                b8(b, 0xb2);
+                                b8(b, (a32 ? 0x03 : 0x07) | (4 << 3));
+                        }
+                        gen_stack_ops(b);
+                        break;
                 default: /* ARPL */
                         b8(b, 0x63);
                         b8(b, 0xc0 | (rnd_below(8) << 3) | dst_reg());
@@ -1083,12 +1157,20 @@ static void put32(uint8_t *p, uint32_t v) {
         put16(p + 2, v >> 16);
 }
 
-/* Protected mode: the start of a chunk, with the resume address at offset 7 */
+/* Protected mode: the start of a chunk, with the resume address at offset
+   13 (PM_RESUME_AT). The stack segment first: the program may have changed
+   it (to a 16-bit one, say), and the resume address is written through it. */
+#define PM_RESUME_AT 13
 static void gen_chunk_start_pm(buf_t *b) {
         static const int ptrs[4] = {3, 5, 6, 7};
         static const uint8_t sregs[4] = {0xd8, 0xc0, 0xe0, 0xe8};
         int c;
 
+        b8(b, 0x66); /* mov ax, 0x10 (0x5b at CPL 3); mov ss, ax */
+        b8(b, 0xb8);
+        b16(b, gen_cpl3 ? 0x5b : 0x10);
+        b8(b, 0x8e);
+        b8(b, 0xd0);
         b8(b, 0x36); /* mov dword [ss:RESUME], next chunk */
         b8(b, 0xc7);
         b8(b, 0x05);
@@ -1240,13 +1322,19 @@ static uint32_t gen_program_pm(uint8_t *ram, int chunks) {
         put16(&ram[IDTR_ADDR], 0x7ff);
         put32(&ram[IDTR_ADDR + 2], IDT_ADDR);
 
-        /* common handler: mov esp, STACK_TOP; jmp [ss:RESUME] */
+        /* common handler: lss esp, [cs:PM_STACK_PTR] (the program may have
+           left another stack segment); jmp [cs:RESUME] */
+        put32(&ram[PM_STACK_PTR], STACK_TOP);
+        put16(&ram[PM_STACK_PTR + 4], 0x10);
         b.p = &ram[COMMON_ADDR];
         b.addr = COMMON_ADDR;
         b.len = 0;
-        b8(&b, 0xbc);
-        b32(&b, STACK_TOP);
-        b8(&b, 0x36);
+        b8(&b, 0x2e);
+        b8(&b, 0x0f);
+        b8(&b, 0xb2);
+        b8(&b, 0x25);
+        b32(&b, PM_STACK_PTR);
+        b8(&b, 0x2e);
         b8(&b, 0xff);
         b8(&b, 0x25);
         b32(&b, RESUME_ADDR);
@@ -1335,7 +1423,7 @@ static uint32_t gen_program_pm(uint8_t *ram, int chunks) {
         for (c = 0; c < chunks; c++) {
                 uint32_t next = chunk_addr[(c + 1) % chunks];
                 uint32_t jmp_end = (c + 1 < chunks) ? chunk_addr[c + 1] : b.addr + b.len;
-                put32(&ram[chunk_addr[c] + 7], next);
+                put32(&ram[chunk_addr[c] + PM_RESUME_AT], next);
                 put32(&ram[jmp_end - 4], next - jmp_end);
         }
         return PROGRAM_ADDR;
@@ -1350,13 +1438,22 @@ static uint32_t gen_program_pm(uint8_t *ram, int chunks) {
 #define RM_LASTVEC 0xeff4
 #define RM_STUBS 0xf000
 
-/* The start of a chunk, with the resume address at offset 5 */
+/* The start of a chunk, with the resume address at offset 5 (10 in 16-bit
+   protected mode, which sets SS first) */
 static void gen_chunk_start_rm(buf_t *b) {
         static const int ptrs[4] = {3, 5, 6, 7};
         int c;
 
-        /* mov word [cs:RESUME], next chunk; in protected mode CS cannot be
-           written, and the resume address is in the stack segment instead */
+        /* in 16-bit protected mode the resume address is in the stack
+           segment (CS cannot be written): set it first */
+        if (gen_pm16) {
+                b8(b, 0xb8); /* mov ax, the stack selector; mov ss, ax */
+                b16(b, gen_ss_sel);
+                b8(b, 0x8e);
+                b8(b, 0xd0);
+        }
+        /* mov word [cs:RESUME], next chunk (in 16-bit protected mode
+           [ss:RESUME]) */
         b8(b, gen_pm16 ? 0x36 : 0x2e);
         b8(b, 0xc7);
         b8(b, 0x06);
@@ -1380,6 +1477,12 @@ static void gen_chunk_start_rm(buf_t *b) {
                 b8(b, 0x66); /* the whole register, so 32-bit addresses work too */
                 b8(b, 0xb8 + ptrs[c]);
                 b32(b, data_pointer());
+        }
+        if (!gen_pm16) {
+                b8(b, 0xb8); /* mov ax, 0x9000; mov ss, ax */
+                b16(b, 0x9000);
+                b8(b, 0x8e);
+                b8(b, 0xd0);
         }
         if (!gen_ring3 && chance(50))
                 b8(b, 0xfb); /* sti: interrupts on (the handlers turn them off) */
@@ -1452,7 +1555,7 @@ static uint32_t gen_program_rm(uint8_t *ram, int chunks) {
         for (c = 0; c < chunks; c++) {
                 uint16_t next = chunk_off[(c + 1) % chunks];
                 uint16_t jmp_end = (c + 1 < chunks) ? chunk_off[c + 1] : b.addr + b.len;
-                put16(&ram[base + chunk_off[c] + 5], next);
+                put16(&ram[base + chunk_off[c] + (gen_pm16 ? 10 : 5)], next);
                 put16(&ram[base + jmp_end - 2], next - jmp_end);
         }
         /* where a fault before the first chunk resumes (POPF in V86 mode) */
@@ -1666,6 +1769,7 @@ static uint32_t gen_program_pm16(uint8_t *ram, int chunks) {
         put_desc(&ram[tab + 0x2000], 0x20000, 0xffff, 0xf2, 0);
         put_desc(&ram[tab + 0x3000], 0x30000, 0xffff, 0xf2, 0);
         put_desc(&ram[tab + 0x9000], 0x90000, 0xffff, 0x92 | dpl, 0);
+        put_desc(&ram[tab + 0x9800], 0x90000, 0xffff, 0x92 | dpl, 4); /* the same, 32-bit (B set) */
         put_desc(&ram[tab + 0x1810], 0x10000, 0xffff, 0x9a, 0); /* CPL 0 code */
         {
                 uint8_t *g = &ram[tab + 0x1800]; /* 16-bit call gate, DPL 3 */

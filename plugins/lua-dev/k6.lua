@@ -578,6 +578,7 @@ local function init(api)
                 OP32 = OP32, SSEGS = SSEGS, TRAP = TRAP, ABRT_ERROR = ABRT_ERROR, CPU_BLOCK_END = CPU_BLOCK_END,
                 X86_WAS_RESET = X86_WAS_RESET, END_AFTER = END_AFTER, SMI = SMI, NMI = NMI,
                 NMI_ENABLE = NMI_ENABLE, NMI_MASK = NMI_MASK, CR0 = CR0, DYNAREC = X86.cpu_use_dynarec, EASEG = X86.easeg,
+                CUR_STATUS = CUR_STATUS,
         }
 
         -----------------------------------------------------------------
@@ -589,6 +590,10 @@ local function init(api)
         -- dm: the dirty_mask of the code's page, as two 32-bit words
         local function translate(lin, eip, use32, stack32, dm)
                 local page_off = band(lin, 4095)
+                -- the CPU status the code is translated for (code and stack size,
+                -- protected and V86 mode, SMM): the key of the block, as for the
+                -- C dynarec
+                local status = band(CUR_STATUS[0], 0xff)
                 local function byte_at(off)
                         -- off: from the block start; nil outside the page
                         if page_off + off >= 4096 or page_off + off < 0 then return nil end
@@ -1328,7 +1333,10 @@ local function init(api)
                         fallbacks[nfall] = band(bor(first, use32), 0x3ff)
                         emit(format("@SYNC@ OLDPC[0] = %d E.OP32[0] = %d S.ea_seg = SEGP[3] E.SSEGS[0] = 0 PC[0] = %d E.TRAP[0] = 0 CYC[0] = CYC[0] - cc cc = 0 %s(%d) ic = ic + 1 @LOAD@",
                                 pc, use32, pc + 1, fname, fetchdat))
-                        local checks = "ABRT[0] ~= 0 or E.CPU_BLOCK_END[0] ~= 0 or E.X86_WAS_RESET[0] ~= 0 or E.SMI[0] ~= 0 or E.END_AFTER[0] ~= 0 or band(fl, 256) ~= 0 or (E.NMI[0] ~= 0 and E.NMI_ENABLE[0] ~= 0 and E.NMI_MASK[0] ~= 0)"
+                        -- the block also ends when the instruction changed the CPU status it
+                        -- was translated for (LSS, MOV SS or POP SS to a stack of the other
+                        -- size, a mode switch): the code after it is translated anew
+                        local checks = format("band(E.CUR_STATUS[0], 255) ~= %d or ", status) .. "ABRT[0] ~= 0 or E.CPU_BLOCK_END[0] ~= 0 or E.X86_WAS_RESET[0] ~= 0 or E.SMI[0] ~= 0 or E.END_AFTER[0] ~= 0 or band(fl, 256) ~= 0 or (E.NMI[0] ~= 0 and E.NMI_ENABLE[0] ~= 0 and E.NMI_MASK[0] ~= 0)"
                         if nxt then
                                 if d and is_rep_string(d) then
                                         -- a partial pass: EIP stays on the instruction to run
@@ -1711,6 +1719,39 @@ local function init(api)
                 return b, false, lin, status, phys
         end
 
+        -- K6_WATCH=cs:eip (hex): when an exception is raised at that address,
+        -- log the registers, the segments, the instruction's bytes and the
+        -- last blocks run (debugging a real system)
+        local WATCH = os.getenv("K6_WATCH")
+        local watch_cs, watch_eip, trail, trail_n = nil, nil, {}, 0
+        if WATCH then
+                local c, e = WATCH:match("^(%x+):(%x+)$")
+                watch_cs, watch_eip = tonumber(c, 16), tonumber(e, 16)
+        end
+        local function trail_add(eip)
+                trail_n = trail_n + 1
+                trail[trail_n % 64] = format("%04x:%08x", SCS.seg, eip)
+        end
+        local function watch_log(abrt)
+                if SCS.seg ~= watch_cs or OLDPC[0] ~= watch_eip then return end
+                local out = { format("k6 watch: exception %d error %04x at %04x:%08x flags=%04x eflags=%04x CR0=%08x",
+                        abrt, ABRT_ERROR[0], SCS.seg, OLDPC[0], FL[0], S.eflags, CR0[0]) }
+                out[#out + 1] = format("  EAX=%08x ECX=%08x EDX=%08x EBX=%08x ESP=%08x EBP=%08x ESI=%08x EDI=%08x",
+                        RI[0] % TWO32, RI[1] % TWO32, RI[2] % TWO32, RI[3] % TWO32, RI[4] % TWO32, RI[5] % TWO32, RI[6] % TWO32, RI[7] % TWO32)
+                for i = 0, 5 do
+                        local g = SEGP[i]
+                        out[#out + 1] = format("  %s=%04x base=%08x limit=%08x low=%08x high=%08x access=%04x",
+                                SEG_NAME[i], g.seg, g.base % TWO32, g.limit % TWO32, g.limit_low % TWO32, g.limit_high % TWO32, g.access)
+                end
+                local bytes = {}
+                for i = 0, 15 do bytes[#bytes + 1] = format("%02x", code_byte((SCS.base + OLDPC[0] + i) % TWO32)) end
+                out[#out + 1] = "  bytes: " .. concat(bytes, " ")
+                local t = {}
+                for i = trail_n - 63, trail_n do if i > 0 then t[#t + 1] = trail[i % 64] end end
+                out[#out + 1] = "  last blocks: " .. concat(t, " ")
+                pcem.log(concat(out, "\n") .. "\n")
+        end
+
         -- A block that leaves for EIP eip goes straight on to the block
         -- there, if it is translated and valid and nothing has to happen in
         -- between (as the dispatcher would check: time left, no exception,
@@ -1722,6 +1763,7 @@ local function init(api)
                 local f = FL[0]
                 if band(f, T_FLAG) ~= 0 or (band(f, I_FLAG) ~= 0 and PIC_INTPENDING[0] ~= 0) then return ic, cc end
                 if NMI[0] ~= 0 and NMI_ENABLE[0] ~= 0 and NMI_MASK[0] ~= 0 then return ic, cc end
+                if watch_cs then trail_add(eip) end
                 local b, fault = find_block(eip)
                 if fault then return ic + 1, cc end -- the fetch faulted: an instruction started
                 if not b then return ic, cc end
@@ -1747,6 +1789,7 @@ local function init(api)
                         return 1
                 end
                 local eip = PC[0]
+                if watch_cs then trail_add(eip) end
                 local b, fault, lin, status, phys = find_block(eip)
                 -- the fetch faulted: an instruction started, as the interpreter counts it
                 if fault then return 1 end
@@ -1777,6 +1820,7 @@ local function init(api)
                 if ABRT[0] ~= 0 then
                         flags_rebuild()
                         local abrt = band(ABRT[0], ABRT_MASK)
+                        if watch_cs then watch_log(abrt) end
                         ABRT[0] = 0
                         x86_doabrt(abrt)
                         if ABRT[0] ~= 0 then
