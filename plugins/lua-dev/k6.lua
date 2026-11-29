@@ -478,7 +478,7 @@ local RI, S, FL, PC, OLDPC, ABRT, CYC = E.RI, E.S, E.FL, E.PC, E.OLDPC, E.ABRT, 
 local RL, WL, NOPAGE, cast, i32p, u16p, u8p, ptr = E.RL, E.WL, E.NOPAGE, E.cast, E.i32p, E.u16p, E.u8p, E.ptr
 local SEGP = E.SEGP
 local H = E.load_helpers()
-local ult, COND, CF, REBUILD = H.ult, H.COND, H.CF, H.REBUILD
+local ult, COND, CF = H.ult, H.COND, H.CF
 local CHAIN = E.CHAIN
 local readmembl, readmemwl, readmemll = E.readmembl, E.readmemwl, E.readmemll
 local writemembl, writememwl, writememll = E.writemembl, E.writememwl, E.writememll
@@ -600,7 +600,7 @@ local function init(api)
                 OP32 = OP32, SSEGS = SSEGS, TRAP = TRAP, ABRT_ERROR = ABRT_ERROR, CPU_BLOCK_END = CPU_BLOCK_END,
                 X86_WAS_RESET = X86_WAS_RESET, END_AFTER = END_AFTER, SMI = SMI, NMI = NMI,
                 NMI_ENABLE = NMI_ENABLE, NMI_MASK = NMI_MASK, CR0 = CR0, DYNAREC = X86.cpu_use_dynarec, EASEG = X86.easeg,
-                CUR_STATUS = CUR_STATUS, PIC_INTPENDING = PIC_INTPENDING,
+                CUR_STATUS = CUR_STATUS, PIC_INTPENDING = PIC_INTPENDING, FLAGS_REBUILD = X86.flags_rebuild,
         }
 
         -----------------------------------------------------------------
@@ -1028,7 +1028,7 @@ local function init(api)
                                                         flags = format("fop, f1, f2, fres = %d, t, c, res", fop_of(F_SAR, sz))
                                                 end
                                         end
-                                        local rebuild = "if fop ~= 0 then fl = REBUILD(fop, fres, f1, f2, fl) fop = 0 end"
+                                        local rebuild = "@REBUILD@"
                                         if d.mod == 3 then
                                                 emit(format("local c = %s if c ~= 0 then local t = %s %s local res = %s %s %s end", count,
                                                         reg_get(sz, d.rm), rebuild, res, reg_set(sz, d.rm, "res"), flags))
@@ -1179,13 +1179,13 @@ local function init(api)
 
                                 -- flag instructions
                                 if op == 0xf8 then
-                                        emit("if fop ~= 0 then fl = REBUILD(fop, fres, f1, f2, fl) fop = 0 end fl = band(fl, -2)")
+                                        emit("@REBUILD@ fl = band(fl, -2)")
                                         return true
                                 elseif op == 0xf9 then
-                                        emit("if fop ~= 0 then fl = REBUILD(fop, fres, f1, f2, fl) fop = 0 end fl = bor(fl, 1)")
+                                        emit("@REBUILD@ fl = bor(fl, 1)")
                                         return true
                                 elseif op == 0xf5 then
-                                        emit("if fop ~= 0 then fl = REBUILD(fop, fres, f1, f2, fl) fop = 0 end fl = bxor(fl, 1)")
+                                        emit("@REBUILD@ fl = bxor(fl, 1)")
                                         return true
                                 elseif op == 0xfc then
                                         emit("fl = band(fl, -1025)")
@@ -1608,6 +1608,13 @@ local function init(api)
                 local SMC = format("(band(DM[0], %d) ~= 0 or band(DM[1], %d) ~= 0)", mlo, mhi)
                 body = body:gsub("@SYNC@", function() return SYNC end):gsub("@LOAD@", function() return LOAD end)
                 body = body:gsub("@SMC@", function() return SMC end)
+                -- flags_rebuild() as the C instructions call it: the lazy flags into
+                -- cpu_state, the C function itself (a port of it, with all its
+                -- branches, was a function LuaJIT could give up on, and then on
+                -- every block that called it), the flags word back
+                body = body:gsub("@REBUILD@", function()
+                        return "if fop ~= 0 then S.flags_op = fop S.flags_res = fres S.flags_op1 = f1 S.flags_op2 = f2 FL[0] = fl E.FLAGS_REBUILD() fl = FL[0] fop = 0 end"
+                end)
 
                 local src = { PROLOGUE }
                 local ft = {}
