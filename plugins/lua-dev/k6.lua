@@ -1477,8 +1477,13 @@ local function init(api)
                                 -- the bytes the code depends on: the instruction, and the
                                 -- 4 bytes fetched for a fallback (15 if its length is unknown)
                                 local last = math.min(page_off + o + (d and math.max(d.len, 4) or 15) - 1, 4095)
-                                -- by byte, only what is all in the region
-                                if bytes and rshift(last, 6) ~= bytes then d = false end
+                                if bytes then
+                                        -- by byte, the instruction's own bytes (a C instruction
+                                        -- reads nothing past its end from fetchdat), and only
+                                        -- what is all in the region
+                                        if d then last = page_off + o + d.len - 1 end
+                                        if rshift(last, 6) ~= bytes then d = false end
+                                end
                                 if d ~= false then
                                         local rec = { pc = pc, d = d, first = byte_at(o),
                                                 fetchdat = byte_at(o + 1) + lshift(byte_at(o + 2), 8) + lshift(byte_at(o + 3), 16),
@@ -1549,17 +1554,20 @@ local function init(api)
                 end
 
                 -- An instruction that runs right after an STI in the same function:
-                -- not one that jumps or may (its target would have to look for the
-                -- interrupt), not a REP (its passes), not another STI
+                -- not one that may jump within it (a goto does not look for the
+                -- interrupt), not a REP (its passes), not another STI, not INT or
+                -- IRET, HLT, or one with an interrupt shadow of its own. CALL, RET
+                -- and the far and indirect jumps always leave the function through
+                -- chain() (or AFTERC, then chain()), which looks for an enabled,
+                -- pending interrupt first, as the C core does after the instruction
+                -- that follows an STI (Windows 95 idles in STI; RET, STI; CALL).
                 local function plain_after_sti(rec)
                         local d = rec and rec.d
                         if not d or d.lock or d.rep then return false end
                         if d.map == 2 then return not (d.op >= 0x80 and d.op <= 0x8f) end
                         local op = d.op
                         if (op >= 0x70 and op <= 0x7f) or (op >= 0xe0 and op <= 0xe3) or op == 0xeb or op == 0xe9 or
-                                op == 0xe8 or op == 0xc2 or op == 0xc3 or op == 0xca or op == 0xcb or (op >= 0xcc and op <= 0xcf) or
-                                op == 0xea or op == 0x9a or op == 0xf4 or op == 0xfb or op == 0x17 or op == 0x8e or
-                                (op == 0xff and d.reg >= 2 and d.reg <= 5) then
+                                (op >= 0xcc and op <= 0xcf) or op == 0xf4 or op == 0xfb or op == 0x17 or op == 0x8e then
                                 return false
                         end
                         return true
@@ -1639,7 +1647,14 @@ local function init(api)
                         if loops[o] then emit("while true do") end
                         wrote = false
                         -- each instruction in a scope of its own, for its locals
-                        emit(DUMP and format("do -- %08x", pc) or "do")
+                        if DUMP then
+                                -- the address and the instruction's bytes, to read a dump
+                                local bs = {}
+                                for i = 0, ((d and d.len) or 1) - 1 do bs[#bs + 1] = format("%02x", byte_at(o + i) or 0) end
+                                emit(format("do -- %08x %s", pc, concat(bs, " ")))
+                        else
+                                emit("do")
+                        end
                         local done, final = false, false
                         if d then
                                 done, final = branch(d, pc, nxt)
@@ -1771,14 +1786,20 @@ end]], SMC, status)
                 src[#src + 1] = "end"
                 local text = concat(src, "\n")
                 if DUMP then
-                        -- K6_DUMP=1 prints every block; K6_DUMP=<hex linear address> writes
-                        -- the blocks starting up to 512 bytes before it to K6_DUMP_OUT
-                        local at = tonumber(DUMP, 16)
+                        -- K6_DUMP=1 prints every block; K6_DUMP=<hex linear address>[,...]
+                        -- writes the blocks starting up to 512 bytes before one of them
+                        -- to K6_DUMP_OUT
                         if DUMP == "1" then print(text)
-                        elseif at and at - lin >= 0 and at - lin < 512 then
-                                local f = io.open(os.getenv("K6_DUMP_OUT") or "k6dump.txt", "a")
-                                f:write(format("---- block at %08x\n", lin), text, "\n")
-                                f:close()
+                        else
+                                for a in DUMP:gmatch("%x+") do
+                                        local at = tonumber(a, 16)
+                                        if at - lin >= 0 and at - lin < 512 then
+                                                local f = io.open(os.getenv("K6_DUMP_OUT") or "k6dump.txt", "a")
+                                                f:write(format("---- block at %08x\n", lin), text, "\n")
+                                                f:close()
+                                                break
+                                        end
+                                end
                         end
                 end
                 local chunk, err = load(text, format("=block@%08x", lin), "t")
@@ -1903,6 +1924,13 @@ end]], SMC, status)
                 end
                 local t0 = STATS and os.clock()
                 local fn, mlo, mhi = translate(lin, eip, use32, stack32, dm, bytes)
+                if not fn and bytes then
+                        -- its first instruction runs past the region: by regions then,
+                        -- rather than interpreted from now on
+                        bytes, dm = nil, page_dirty(pp)
+                        stats.bytes = stats.bytes - 1
+                        fn, mlo, mhi = translate(lin, eip, use32, stack32, dm, nil)
+                end
                 if STATS then
                         stats.ttime = stats.ttime + (os.clock() - t0)
                         stats.tnew = stats.tnew + 1
@@ -2051,7 +2079,7 @@ end]], SMC, status)
                                 -- dispatcher (check_dirty() loops over the page's blocks,
                                 -- and a loop LuaJIT gives up on, on the path of every
                                 -- block, would keep them all from compiling)
-                                if from_chain then return nil, false end
+                                if from_chain then return nil, false, true end
                                 check_dirty(b.pp)
                         end
                         if b.dead then b = nil end
@@ -2115,7 +2143,7 @@ end]], SMC, status)
         end
 
         -- K6_STATS: why chain() went back to the dispatcher
-        local why = { time = 0, abrt = 0, irq = 0, other = 0, fault = 0, miss = 0 }
+        local why = { time = 0, abrt = 0, irq = 0, other = 0, fault = 0, miss = 0, misses = {} }
         stats.why = why
         local function chain(eip, ic, cc)
                 if CYC[0] - cc <= 0 then
@@ -2136,13 +2164,23 @@ end]], SMC, status)
                         return ic, cc
                 end
                 if watch_cs then trail_add(eip) end
-                local b, fault = find_block(eip, true)
+                local b, fault, written = find_block(eip, true)
                 if fault then -- the fetch faulted: an instruction started
                         if STATS then why.fault = why.fault + 1 end
                         return ic + 1, cc
                 end
                 if not b or b.interp then
-                        if STATS then why.miss = why.miss + 1 end
+                        if STATS then
+                                why.miss = why.miss + 1
+                                -- where, and whether there is no block, one only interpreted,
+                                -- or one with its code written
+                                local m = why.misses[eip]
+                                if not m then
+                                        m = { n = 0, seg = SCS.seg, kind = b and "interp" or (written == true and "written" or "none") }
+                                        why.misses[eip] = m
+                                end
+                                m.n = m.n + 1
+                        end
                         return ic, cc
                 end
                 return b.fn(ic, cc)
@@ -2285,6 +2323,15 @@ end]], SMC, status)
                                 pcem.log(format("k6:   back to the dispatcher from chain(): %d time, %d exception/SMI/shadow, %d interrupt pending, %d trap/NMI, %d fault, %d no block; the rest from the blocks themselves",
                                         w.time, w.abrt, w.irq, w.other, w.fault, w.miss))
                                 w.time, w.abrt, w.irq, w.other, w.fault, w.miss = 0, 0, 0, 0, 0, 0
+                                do
+                                        local mt = {}
+                                        for eip, m in pairs(w.misses) do mt[#mt + 1] = { format("%04x:%08x %s", m.seg, eip, m.kind), m.n } end
+                                        table.sort(mt, function(a, b) return a[2] > b[2] end)
+                                        local t = {}
+                                        for i = 1, math.min(6, #mt) do t[i] = format("%s x%d", mt[i][1], mt[i][2]) end
+                                        if #t > 0 then pcem.log("k6:   no block at: " .. table.concat(t, "; ")) end
+                                        w.misses = {}
+                                end
                                 local top = {}
                                 for k, n in pairs(fb_count) do top[#top + 1] = { k, n } end
                                 table.sort(top, function(a, b) return a[2] > b[2] end)
