@@ -712,16 +712,21 @@ local function init(api)
                         return concat(s, " ")
                 end
 
+                -- Guest RAM is read and written a byte at a time, through one C
+                -- type: LuaJIT takes accesses of different C types to never
+                -- overlap, and would forward a stale word over a byte just
+                -- written (with the JIT only, so depending on what it compiled).
+                --
                 -- Read size bytes at linear address la (an int32 local) into v
                 -- onfault: code that runs first when the read faults (or none)
                 local function mem_read(size, la, v, pc, onfault)
                         local flt = (onfault and onfault .. " " or "") .. fault(pc)
                         if size == 4 then
-                                return format("do local p = RL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4092 then %s = cast(i32p, ptr(p, %s))[0] else %s = tobit(readmemll(%s)) if ABRT[0] ~= 0 then %s end end end",
-                                        la, la, v, la, v, la, flt)
+                                return format("do local p = RL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4092 then local q = cast(u8p, ptr(p, %s)) %s = bor(q[0], lshift(q[1], 8), lshift(q[2], 16), lshift(q[3], 24)) else %s = tobit(readmemll(%s)) if ABRT[0] ~= 0 then %s end end end",
+                                        la, la, la, v, v, la, flt)
                         elseif size == 2 then
-                                return format("do local p = RL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4094 then %s = cast(u16p, ptr(p, %s))[0] else %s = readmemwl(%s) if ABRT[0] ~= 0 then %s end end end",
-                                        la, la, v, la, v, la, flt)
+                                return format("do local p = RL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4094 then local q = cast(u8p, ptr(p, %s)) %s = bor(q[0], lshift(q[1], 8)) else %s = readmemwl(%s) if ABRT[0] ~= 0 then %s end end end",
+                                        la, la, la, v, v, la, flt)
                         end
                         return format("do local p = RL[rshift(%s, 12)] if p ~= NOPAGE then %s = cast(u8p, ptr(p, %s))[0] else %s = readmembl(%s) if ABRT[0] ~= 0 then %s end end end",
                                 la, v, la, v, la, flt)
@@ -731,10 +736,10 @@ local function init(api)
                 local function mem_write(size, la, v, pc)
                         wrote = true
                         if size == 4 then
-                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4092 then cast(i32p, ptr(p, %s))[0] = %s else writememll(%s, %s) if ABRT[0] ~= 0 then %s end if @SMC@ then smc = true end end end",
+                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4092 then local q, w = cast(u8p, ptr(p, %s)), %s q[0] = band(w, 255) q[1] = band(rshift(w, 8), 255) q[2] = band(rshift(w, 16), 255) q[3] = rshift(w, 24) else writememll(%s, %s) if ABRT[0] ~= 0 then %s end if @SMC@ then smc = true end end end",
                                         la, la, la, v, la, v, fault(pc))
                         elseif size == 2 then
-                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4094 then cast(u16p, ptr(p, %s))[0] = %s else writememwl(%s, %s) if ABRT[0] ~= 0 then %s end if @SMC@ then smc = true end end end",
+                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4094 then local q, w = cast(u8p, ptr(p, %s)), %s q[0] = band(w, 255) q[1] = band(rshift(w, 8), 255) else writememwl(%s, %s) if ABRT[0] ~= 0 then %s end if @SMC@ then smc = true end end end",
                                         la, la, la, v, la, v, fault(pc))
                         end
                         return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE then cast(u8p, ptr(p, %s))[0] = %s else writemembl(%s, %s) if ABRT[0] ~= 0 then %s end if @SMC@ then smc = true end end end",
@@ -1294,7 +1299,10 @@ local function init(api)
                 end
 
                 -- Returns translated, final (the block ends with it).
-                local COUNT = "ic = ic + 1 cc = cc + 1"
+                -- The count of a native instruction: one instruction, and the
+                -- cycles the C dynarec's timing model gives it (set for each
+                -- instruction below); JC: what a taken jump adds (jump_cycles())
+                local COUNT, JC = "ic = ic + 1 cc = cc + 1", ""
                 local function branch(d, pc, nxt)
                         local op = d.op
                         if d.lock or d.rep then return false end
@@ -1311,7 +1319,7 @@ local function init(api)
                                 cc_, rel = op - 0x80, o32 and d.imm or sx16(band(d.imm, 0xffff))
                         end
                         if cc_ then
-                                emit(format("%s if COND(%d, fop, fres, f1, f2, fl) then %s end", COUNT, cc_, go(target(rel))))
+                                emit(format("%s if COND(%d, fop, fres, f1, f2, fl) then %s %s end", COUNT, cc_, JC, go(target(rel))))
                                 return true, false
                         end
                         if d.map ~= 1 then return false end
@@ -1335,23 +1343,23 @@ local function init(api)
                                 else
                                         dec, test = "", "not (" .. cnt .. ")"
                                 end
-                                emit(format("%s %s if %s then %s end", COUNT, dec, test, go(t)))
+                                emit(format("%s %s if %s then %s %s end", COUNT, dec, test, JC, go(t)))
                                 return true, false
                         end
                         if op == 0xeb or op == 0xe9 then
                                 rel = (op == 0xeb) and sx8(band(d.imm, 0xff)) or (o32 and d.imm or sx16(band(d.imm, 0xffff)))
-                                emit(COUNT .. " " .. go(target(rel)))
+                                emit(COUNT .. " " .. JC .. " " .. go(target(rel)))
                                 return true, true
                         end
                         if op == 0xe8 then
                                 local size = o32 and 4 or 2
                                 rel = o32 and d.imm or sx16(band(d.imm, 0xffff))
-                                emit(push(size, tostring(imm_value(size, nxt)), pc) .. " " .. COUNT .. " " .. exit_to(target(rel)))
+                                emit(push(size, tostring(imm_value(size, nxt)), pc) .. " " .. COUNT .. " " .. JC .. " " .. exit_to(target(rel)))
                                 return true, true
                         end
                         if op == 0xc3 then
                                 local size = o32 and 4 or 2
-                                emit("local v " .. pop(size, pc) .. " " .. COUNT .. " do @SYNC@ PC[0] = v return CHAIN(PC[0], ic, cc) end")
+                                emit("local v " .. pop(size, pc) .. " " .. COUNT .. " " .. JC .. " do @SYNC@ PC[0] = v return CHAIN(PC[0], ic, cc) end")
                                 return true, true
                         end
                         return false
@@ -1507,11 +1515,74 @@ local function init(api)
                 end
                 local after_sti = false -- this instruction runs in the shadow of an STI just before
 
+                -- The cycles of each instruction, from the C dynarec's timing model
+                -- for the CPU (codegen_timing_k6.c), fed the instructions as
+                -- codegen_generate_call() feeds them: the prefixes one by one (0F
+                -- and the FPU escapes D8-DF end them), then the opcode with the
+                -- bytes after it; a jump also gets jump_cycles(), the cycles it
+                -- takes when taken. The model pairs instructions, so it is fed
+                -- them in address order, one region a block for it.
+                local function fetch4(off)
+                        local v = 0
+                        for i = 3, 0, -1 do v = v * 256 + (byte_at(off + i) or 0) end
+                        return v
+                end
+                local function k6_timing(o, pc)
+                        X86.timing_start()
+                        local op32, opcode, fetchdat, op_pc = use32, byte_at(o) or 0, fetch4(o + 1), pc + 1
+                        local table0f, other_table = false, false
+                        for _ = 1, 15 do
+                                local pc_off, over = false, false
+                                if opcode == 0x0f then
+                                        table0f, over = true, true
+                                elseif opcode == 0x66 then
+                                        op32 = bor(bxor(band(use32, 0x100), 0x100), band(op32, 0x200))
+                                elseif opcode == 0x67 then
+                                        op32 = bor(bxor(band(use32, 0x200), 0x200), band(op32, 0x100))
+                                elseif opcode == 0xf2 or opcode == 0xf3 then
+                                        other_table = true -- the REP tables
+                                elseif opcode >= 0xd8 and opcode <= 0xdf then
+                                        other_table, over, pc_off = true, true, true
+                                elseif not (opcode == 0x26 or opcode == 0x2e or opcode == 0x36 or opcode == 0x3e or opcode == 0x64 or
+                                        opcode == 0x65 or opcode == 0xf0) then
+                                        break
+                                end
+                                local after = o + (op_pc - pc) -- the byte after this prefix
+                                fetchdat = fetch4(after)
+                                X86.timing_prefix(opcode, fetchdat)
+                                opcode = band(fetchdat, 0xff)
+                                if not pc_off then fetchdat = fetch4(after + 1) end
+                                op_pc = op_pc + 1
+                                if over then break end
+                        end
+                        X86.timing_opcode(opcode, fetchdat, op32, op_pc % TWO32)
+                        local cyc = X86.timing_block_cycles[0]
+                        X86.timing_block_cycles[0] = 0
+                        local jc = 0
+                        local jump
+                        if table0f then
+                                jump = opcode >= 0x80 and opcode <= 0x8f
+                        elseif not other_table then
+                                jump = band(opcode, 0xf0) == 0x70 or band(opcode, 0xfc) == 0xe0 or opcode == 0xc2 or
+                                        band(opcode, 0xfe) == 0xca or band(opcode, 0xfc) == 0xcc or band(opcode, 0xfc) == 0xe8 or
+                                        (opcode == 0xff and band(fetchdat, 0x38) >= 0x10 and band(fetchdat, 0x38) < 0x30)
+                        end
+                        if jump then jc = X86.timing_jump_cycles() end
+                        return cyc, jc
+                end
+                X86.timing_block_start()
+                X86.timing_block_cycles[0] = 0
+
                 -- 3. Emit the instructions in address order, each after its label
                 if order[1] ~= 0 then emit("goto " .. label(0)) end
                 for k, o in ipairs(order) do
                         local rec = insts[o]
                         local d, pc, nxt = rec.d, rec.pc, rec.nxt
+                        do
+                                local cyc, jc = k6_timing(o, pc)
+                                COUNT = format("ic = ic + 1 cc = cc + %d", cyc)
+                                JC = jc ~= 0 and format("cc = cc + %d", jc) or ""
+                        end
                         off = o
                         emit("::" .. label(o) .. "::")
                         if loops[o] then emit("while true do") end

@@ -22,6 +22,7 @@
 #include "mem.h"
 #include "386_common.h"
 #include "x86_flags.h"
+#include "codegen.h"
 #include "lua-bridge.h"
 #include "lua-x86.h"
 
@@ -81,6 +82,17 @@ typedef struct pcem_x86_t {
         /*Whether the CPU runs on a dynarec, which decides how long a pass of
           a REP instruction is (REP_ITERATIONS in x86_ops_rep.h)*/
         int *cpu_use_dynarec;
+
+        /*The C dynarec's timing model for the CPU (codegen_timing_*, set by
+          cpu_set()): fed each instruction of a block as it is compiled, it
+          adds the cycles to *timing_block_cycles (codegen_block_cycles).*/
+        void (*timing_start)(void);
+        void (*timing_prefix)(uint8_t prefix, uint32_t fetchdat);
+        void (*timing_opcode)(uint8_t opcode, uint32_t fetchdat, int op_32, uint32_t op_pc);
+        void (*timing_block_start)(void);
+        void (*timing_block_end)(void);
+        int (*timing_jump_cycles)(void);
+        int *timing_block_cycles;
 } pcem_x86_t;
 
 static uint32_t helper_fetchl(uint32_t addr) { return fastreadl(addr); }
@@ -89,6 +101,16 @@ static void helper_flags_rebuild(void) { flags_rebuild(); }
   it (exec_recompiler()): get_phys(), which sets cpu_state.abrt for a page
   that is not mapped.*/
 static uint32_t helper_get_phys(uint32_t addr) { return get_phys(addr); }
+
+/*The timing model of the CPU, through the pointers cpu_set() sets*/
+static void helper_timing_start(void) { codegen_timing_start(); }
+static void helper_timing_prefix(uint8_t prefix, uint32_t fetchdat) { codegen_timing_prefix(prefix, fetchdat); }
+static void helper_timing_opcode(uint8_t opcode, uint32_t fetchdat, int op_32, uint32_t op_pc) {
+        codegen_timing_opcode(opcode, fetchdat, op_32, op_pc);
+}
+static void helper_timing_block_start(void) { codegen_timing_block_start(); }
+static void helper_timing_block_end(void) { codegen_timing_block_end(); }
+static int helper_timing_jump_cycles(void) { return codegen_timing_jump_cycles(); }
 
 #if defined i386 || defined __i386 || defined __i386__ || defined _X86_
 #define CDEF_FP_CONTROL2 "        uint16_t old_fp_control2, new_fp_control2;\n"
@@ -172,6 +194,13 @@ static const char x86_cdef[] =
         "        void (*cpu_set_edx)(void);\n"
         "        int *nmi_auto_clear;\n"
         "        int *cpu_use_dynarec;\n"
+        "        void (*timing_start)(void);\n"
+        "        void (*timing_prefix)(uint8_t prefix, uint32_t fetchdat);\n"
+        "        void (*timing_opcode)(uint8_t opcode, uint32_t fetchdat, int op_32, uint32_t op_pc);\n"
+        "        void (*timing_block_start)(void);\n"
+        "        void (*timing_block_end)(void);\n"
+        "        int (*timing_jump_cycles)(void);\n"
+        "        int *timing_block_cycles;\n"
         "} pcem_x86_t;\n";
 
 static pcem_x86_t x86;
@@ -220,6 +249,13 @@ static void x86_init(void) {
         x86.cpu_set_edx = cpu_set_edx;
         x86.nmi_auto_clear = &nmi_auto_clear;
         x86.cpu_use_dynarec = &cpu_use_dynarec;
+        x86.timing_start = helper_timing_start;
+        x86.timing_prefix = helper_timing_prefix;
+        x86.timing_opcode = helper_timing_opcode;
+        x86.timing_block_start = helper_timing_block_start;
+        x86.timing_block_end = helper_timing_block_end;
+        x86.timing_jump_cycles = helper_timing_jump_cycles;
+        x86.timing_block_cycles = &codegen_block_cycles;
 }
 
 static void push_layout(lua_State *L) {

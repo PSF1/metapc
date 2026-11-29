@@ -64,6 +64,7 @@ typedef struct state_t {
         uint32_t control0;
         uint32_t stack_hash; /* of the 4 KB below the stack top, where most writes outside the data go */
         uint32_t fpu_hash;   /* of the FPU and MMX state: TOP, status, control, tags, registers */
+        uint32_t low_hash;   /* debugging (TEST_LOWHASH): of the first 64 KB of RAM */
 } state_t;
 
 typedef struct checkpoint_t {
@@ -103,6 +104,12 @@ static void get_state(state_t *s) {
                 for (c = 0x9e000 - 0x1000; c < 0x9e000; c++)
                         h = (h ^ ram[c]) * 16777619u;
                 s->stack_hash = h;
+                if (getenv("TEST_LOWHASH")) {
+                        h = 2166136261u;
+                        for (c = 0; c < 0x10000; c++)
+                                h = (h ^ ram[c]) * 16777619u;
+                        s->low_hash = h;
+                }
                 h = 2166136261u;
 #define HASH_BYTES(p, n) for (c = 0; c < (int)(n); c++) h = (h ^ ((const uint8_t *)(p))[c]) * 16777619u
                 HASH_BYTES(&cpu_state.TOP, sizeof(cpu_state.TOP));

@@ -273,7 +273,14 @@ int main(int argc, char **argv) {
                         return 2;
                 }
                 test_verbose = getenv("TEST_VERBOSE") != NULL;
-                return test_trace(atoi(argv[2]), atoi(arg(argc, argv, "--budget", "20000")));
+                {
+                        /* --after N: run the N seeds before it first, in this process
+                           (state a run leaves behind can matter) */
+                        int seed = atoi(argv[2]), after = atoi(arg(argc, argv, "--after", "0"));
+                        if (after > 0)
+                                test_diff(seed - after, after, atoi(arg(argc, argv, "--budget", "20000")));
+                        return test_trace(seed, atoi(arg(argc, argv, "--budget", "20000")));
+                }
         }
 #endif
         exec = core_by_name(arg(argc, argv, "--core", "dynarec"));
