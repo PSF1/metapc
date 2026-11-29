@@ -345,6 +345,18 @@ local NOCACHE = os.getenv("K6_NOCACHE") ~= nil
 -- ("register coalescing too complex"). K6_LOCALREGS=1 keeps them in locals.
 local MEMREGS = os.getenv("K6_LOCALREGS") == nil
 
+-- The lazy flags and the effective address, written back to cpu_state.
+-- With the registers in cpu_state this is all a block writes back, and
+-- goes in as it is; with K6_LOCALREGS the registers are added once the
+-- block is done (@SYNC@), after the pass that renames them.
+local FLAGS_SYNC = "S.flags_op = fop S.flags_res = fres S.flags_op1 = f1 S.flags_op2 = f2 FL[0] = fl S.eaaddr = eaa E.EASEG[0] = eas"
+local SYNC_CODE = MEMREGS and FLAGS_SYNC or "@SYNC@"
+-- flags_rebuild() as the C instructions call it: the lazy flags into
+-- cpu_state, the C function itself (a port of it, with all its branches,
+-- was a function LuaJIT could give up on, and then on every block that
+-- called it), the flags word back
+local REBUILD_CODE = "if fop ~= 0 then S.flags_op = fop S.flags_res = fres S.flags_op1 = f1 S.flags_op2 = f2 FL[0] = fl E.FLAGS_REBUILD() fl = FL[0] fop = 0 end"
+
 local SEG_ES, SEG_CS, SEG_SS, SEG_DS, SEG_FS, SEG_GS = 0, 1, 2, 3, 4, 5
 local SEG_PREFIX = { [0x26] = SEG_ES, [0x2e] = SEG_CS, [0x36] = SEG_SS, [0x3e] = SEG_DS, [0x64] = SEG_FS,
         [0x65] = SEG_GS }
@@ -466,13 +478,15 @@ local function decode(byte, use32)
 end
 
 ---------------------------------------------------------------------------
--- Code generation. A block becomes the source of a Lua function; @SYNC@
--- and @LOAD@ stand for the code that writes the cached state back to
--- cpu_state and reads it again, filled in once the block is done.
+-- Code generation. A block becomes the source of a Lua function. Most
+-- of what an instruction does that is the same each time is in functions
+-- the block makes once (PROLOGUE, AFTERC) and exits it shares (FAULT,
+-- SMC): the time goes into making and parsing the text, so the shorter
+-- the better, and LuaJIT compiles a call to them as it would the code.
 
 -- Names the generated code uses, set up from the environment table E.
 local PROLOGUE = [[
-local E, DM = ...
+local E, DM, MLO, MHI = ... -- MLO, MHI: the 64-byte regions of the page this code is in
 local band, bor, bxor, bnot, lshift, rshift, arshift, tobit = E.band, E.bor, E.bxor, E.bnot, E.lshift, E.rshift, E.arshift, E.tobit
 local RI, S, FL, PC, OLDPC, ABRT, CYC = E.RI, E.S, E.FL, E.PC, E.OLDPC, E.ABRT, E.CYC
 local RL, WL, NOPAGE, cast, i32p, u16p, u8p, ptr = E.RL, E.WL, E.NOPAGE, E.cast, E.i32p, E.u16p, E.u8p, E.ptr
@@ -482,6 +496,19 @@ local ult, COND, CF = H.ult, H.COND, H.CF
 local CHAIN = E.CHAIN
 local readmembl, readmemwl, readmemll = E.readmembl, E.readmemwl, E.readmemll
 local writemembl, writememwl, writememll = E.writemembl, E.writememwl, E.writememll
+local function CALLC(fn, pc, op32, fetchdat, cc, fop, fres, f1, f2, fl, eaa, eas)
+        S.flags_op = fop S.flags_res = fres S.flags_op1 = f1 S.flags_op2 = f2 FL[0] = fl S.eaaddr = eaa E.EASEG[0] = eas
+        OLDPC[0] = pc E.OP32[0] = op32 S.ea_seg = SEGP[3] E.SSEGS[0] = 0 PC[0] = pc + 1 E.TRAP[0] = 0 CYC[0] = CYC[0] - cc
+        fn(fetchdat)
+        return S.flags_op, tobit(S.flags_res), tobit(S.flags_op1), tobit(S.flags_op2), FL[0], S.eaaddr, tobit(E.EASEG[0])
+end
+local function SEGL(i)
+        local sp = SEGP[i]
+        local acc = sp.access
+        local pm = band(E.CR0[0], 1) ~= 0 and band(S.eflags, 2) == 0
+        return tobit(sp.base), tobit(sp.limit_low), tobit(sp.limit_high), pm and band(acc, 10) == 8,
+                band(acc, 2) == 0 or (pm and band(acc, 8) ~= 0)
+end
 ]]
 
 local function reg_get(size, r)
@@ -647,6 +674,7 @@ local function init(api)
 
 
                 local function emit(s) L[#L + 1] = s end
+                local segsites = {} -- lines of L that read the segments again (after C code)
                 local function seg_use(i, check)
                         if check or not segs[i] then segs[i] = check and "check" or (segs[i] or "base") end
                 end
@@ -697,7 +725,7 @@ local function init(api)
                         return format("do xpc = %d goto FAULT end", pc)
                 end
                 local function gpf(pc)
-                        return "ABRT[0] = 13 E.ABRT_ERROR[0] = 0 " .. fault(pc)
+                        return format("do xpc = %d goto GPF end", pc)
                 end
 
                 -- Segment checks, as the C instruction does them:
@@ -739,15 +767,17 @@ local function init(api)
                 local wrote = false -- the instruction being translated writes memory
                 local function mem_write(size, la, v, pc)
                         wrote = true
+                        -- WRn: 0 written, 1 written over this code, 2 faulted
+                        local SM = "if band(DM[0], MLO) ~= 0 or band(DM[1], MHI) ~= 0 then smc = true end"
                         if size == 4 then
-                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4092 then local q, w = cast(u8p, ptr(p, %s)), %s q[0] = band(w, 255) q[1] = band(rshift(w, 8), 255) q[2] = band(rshift(w, 16), 255) q[3] = rshift(w, 24) else writememll(%s, %s) if ABRT[0] ~= 0 then %s end if @SMC@ then smc = true end end end",
-                                        la, la, la, v, la, v, fault(pc))
+                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4092 then local q, w = cast(u8p, ptr(p, %s)), %s q[0] = band(w, 255) q[1] = band(rshift(w, 8), 255) q[2] = band(rshift(w, 16), 255) q[3] = rshift(w, 24) else writememll(%s, %s) if ABRT[0] ~= 0 then %s end %s end end",
+                                        la, la, la, v, la, v, fault(pc), SM)
                         elseif size == 2 then
-                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4094 then local q, w = cast(u8p, ptr(p, %s)), %s q[0] = band(w, 255) q[1] = band(rshift(w, 8), 255) else writememwl(%s, %s) if ABRT[0] ~= 0 then %s end if @SMC@ then smc = true end end end",
-                                        la, la, la, v, la, v, fault(pc))
+                                return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE and band(%s, 4095) <= 4094 then local q, w = cast(u8p, ptr(p, %s)), %s q[0] = band(w, 255) q[1] = band(rshift(w, 8), 255) else writememwl(%s, %s) if ABRT[0] ~= 0 then %s end %s end end",
+                                        la, la, la, v, la, v, fault(pc), SM)
                         end
-                        return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE then cast(u8p, ptr(p, %s))[0] = %s else writemembl(%s, %s) if ABRT[0] ~= 0 then %s end if @SMC@ then smc = true end end end",
-                                la, la, v, la, v, fault(pc))
+                        return format("do local p = WL[rshift(%s, 12)] if p ~= NOPAGE then cast(u8p, ptr(p, %s))[0] = %s else writemembl(%s, %s) if ABRT[0] ~= 0 then %s end %s end end",
+                                la, la, v, la, v, fault(pc), SM)
                 end
 
                 -- The memory operand of d: code setting locals o (offset) and a
@@ -760,7 +790,7 @@ local function init(api)
                 end
 
                 local function exit_to(pc)
-                        return format("do @SYNC@ PC[0] = %d return CHAIN(%d, ic, cc) end", pc, pc)
+                        return format("do " .. SYNC_CODE .. " PC[0] = %d return CHAIN(%d, ic, cc) end", pc, pc)
                 end
 
                 -- Push and pop, as PUSH_W/PUSH_L/POP_W/POP_L do
@@ -870,7 +900,7 @@ local function init(api)
                         if movs then s[#s + 1] = step(6, "d") end
                         s[#s + 1] = step(1, "-1")
                         s[#s + 1] = format("cc = cc + %d if %s == 0 then break end", movs and 3 or 4, reg(1))
-                        s[#s + 1] = format("if CYC[0] - cc < cend then do @SYNC@ PC[0] = %d return ic, cc, true end end", pc)
+                        s[#s + 1] = format("if CYC[0] - cc < cend then do " .. SYNC_CODE .. " PC[0] = %d return ic, cc, true end end", pc)
                         s[#s + 1] = "end end"
                         emit(concat(s, " "))
                         return true
@@ -1037,7 +1067,7 @@ local function init(api)
                                                         flags = format("fop, f1, f2, fres = %d, t, c, res", fop_of(F_SAR, sz))
                                                 end
                                         end
-                                        local rebuild = "@REBUILD@"
+                                        local rebuild = REBUILD_CODE
                                         if d.mod == 3 then
                                                 emit(format("local c = %s if c ~= 0 then local t = %s %s local res = %s %s %s end", count,
                                                         reg_get(sz, d.rm), rebuild, res, reg_set(sz, d.rm, "res"), flags))
@@ -1188,13 +1218,13 @@ local function init(api)
 
                                 -- flag instructions
                                 if op == 0xf8 then
-                                        emit("@REBUILD@ fl = band(fl, -2)")
+                                        emit(REBUILD_CODE .. " fl = band(fl, -2)")
                                         return true
                                 elseif op == 0xf9 then
-                                        emit("@REBUILD@ fl = bor(fl, 1)")
+                                        emit(REBUILD_CODE .. " fl = bor(fl, 1)")
                                         return true
                                 elseif op == 0xf5 then
-                                        emit("@REBUILD@ fl = bxor(fl, 1)")
+                                        emit(REBUILD_CODE .. " fl = bxor(fl, 1)")
                                         return true
                                 elseif op == 0xfc then
                                         emit("fl = band(fl, -1025)")
@@ -1363,7 +1393,7 @@ local function init(api)
                         end
                         if op == 0xc3 then
                                 local size = o32 and 4 or 2
-                                emit("local v " .. pop(size, pc) .. " " .. COUNT .. " " .. JC .. " do @SYNC@ PC[0] = v return CHAIN(PC[0], ic, cc) end")
+                                emit("local v " .. pop(size, pc) .. " " .. COUNT .. " " .. JC .. " do " .. SYNC_CODE .. " PC[0] = v return CHAIN(PC[0], ic, cc) end")
                                 return true, true
                         end
                         return false
@@ -1385,8 +1415,18 @@ local function init(api)
                         nfall = nfall + 1
                         local fname = "FT[" .. nfall .. "]"
                         fallbacks[nfall] = band(bor(first, use32), 0x3ff)
-                        emit(format("@SYNC@ OLDPC[0] = %d E.OP32[0] = %d S.ea_seg = SEGP[3] E.SSEGS[0] = 0 PC[0] = %d E.TRAP[0] = 0 CYC[0] = CYC[0] - cc cc = 0 %s(%d) ic = ic + 1 @LOAD@",
-                                pc, use32, pc + 1, fname, fetchdat))
+                        if MEMREGS then
+                                -- CALLC (in PROLOGUE): the state written back, the C
+                                -- function, the state read again
+                                emit(format("fop, fres, f1, f2, fl, eaa, eas = CALLC(%s, %d, %d, %d, cc, fop, fres, f1, f2, fl, eaa, eas) cc = 0 ic = ic + 1",
+                                        fname, pc, use32, fetchdat))
+                                segsites[#segsites + 1] = #L
+                        else
+                                emit(format("@SYNC@ OLDPC[0] = %d E.OP32[0] = %d S.ea_seg = SEGP[3] E.SSEGS[0] = 0 PC[0] = %d E.TRAP[0] = 0 CYC[0] = CYC[0] - cc cc = 0 %s(%d) ic = ic + 1 @LOAD@",
+                                        pc, use32, pc + 1, fname, fetchdat))
+                        end
+                        -- Then AFTERC (made with the block, see translate) says
+                        -- where to go.
                         -- STI holds off interrupts until after the next instruction
                         -- (cpu_end_block_after_ins; MOV SS and POP SS run the next one
                         -- themselves), and the C core looks at them there, the one
@@ -1395,35 +1435,28 @@ local function init(api)
                         -- function, the hold ends here, and the code after that
                         -- instruction looks for an interrupt (sti_inline); otherwise
                         -- the dispatcher runs the next instruction, then looks.
-                        -- What needs the dispatcher: an exception, a reset, SMI, the
+                        -- What needs the dispatcher (1): an exception, a reset, SMI, the
                         -- STI interrupt hold, the trap flag, NMI, a write to this code.
-                        local back = "ABRT[0] ~= 0 or E.X86_WAS_RESET[0] ~= 0 or E.SMI[0] ~= 0 or band(fl, 256) ~= 0 or (E.NMI[0] ~= 0 and E.NMI_ENABLE[0] ~= 0 and E.NMI_MASK[0] ~= 0)"
-                        if not sti_inline then back = back .. " or E.END_AFTER[0] ~= 0" end
-                        -- What only ends this function: the instruction jumped (INT, IRET,
-                        -- far CALL and RET...) or changed the CPU status the code is
-                        -- translated for (LSS to a stack of the other size, a mode
+                        -- What only ends this function (2): the instruction jumped (INT,
+                        -- IRET, far CALL and RET...) or changed the CPU status the code
+                        -- is translated for (LSS to a stack of the other size, a mode
                         -- switch). Then on to the block at the new EIP, as chain()
                         -- goes, which checks what the dispatcher would first.
-                        local moved = format("band(E.CUR_STATUS[0], 255) ~= %d", status)
-                        local on = "do E.CPU_BLOCK_END[0] = 0 return CHAIN(PC[0], ic, cc) end"
-                        if nxt then
-                                if d and is_rep_string(d) then
-                                        -- a partial pass: EIP stays on the instruction to run
-                                        -- the rest later; not counted as an instruction
-                                        emit(format("if ABRT[0] == 0 and PC[0] == %d then return ic - 1, cc, true end", pc))
-                                end
-                                emit(format("if %s or @SMC@ then return %s end if PC[0] ~= %d or %s then %s end", back, fb_return(pc, first), nxt, moved, on))
-                                -- An instruction that ended the C core's block without
-                                -- jumping (cpu_block_end: OUT, CLI, POPF...) does so for
-                                -- the interrupt check between blocks: an interrupt that is
-                                -- now pending and enabled is taken there (chain() stops
-                                -- for it); otherwise the code goes on here.
-                                emit("if E.CPU_BLOCK_END[0] ~= 0 then E.CPU_BLOCK_END[0] = 0 if band(fl, 512) ~= 0 and E.PIC_INTPENDING[0] ~= 0 then return CHAIN(PC[0], ic, cc) end end")
-                                if sti_inline then emit("E.END_AFTER[0] = 0") end
-                                return true
+                        -- An instruction that ended the C core's block without jumping
+                        -- (cpu_block_end: OUT, CLI, POPF...) does so for the interrupt
+                        -- check between blocks: an interrupt that is now pending and
+                        -- enabled is taken there (2, chain() stops for it); otherwise
+                        -- the code goes on here (0).
+                        if nxt and d and is_rep_string(d) then
+                                -- a partial pass: EIP stays on the instruction to run
+                                -- the rest later; not counted as an instruction
+                                emit(format("if ABRT[0] == 0 and PC[0] == %d then return ic - 1, cc, true end", pc))
                         end
-                        emit(format("if %s or @SMC@ then return %s end %s", back, fb_return(pc, first), on))
-                        return false
+                        emit(format("do local k = AFTERC(fl, %s, %s) if k ~= 0 then if k == 1 then return %s end return CHAIN(PC[0], ic, cc) end end",
+                                nxt and tostring(nxt) or "nil", sti_inline and "false" or "true", fb_return(pc, first)))
+                        if not nxt then return false end
+                        if sti_inline then emit("E.END_AFTER[0] = 0") end
+                        return true
                 end
 
                 -- 1. Find the instructions: from the entry, following the jumps
@@ -1592,7 +1625,7 @@ local function init(api)
                         if loops[o] then emit("while true do") end
                         wrote = false
                         -- each instruction in a scope of its own, for its locals
-                        emit(format("do -- %08x", pc))
+                        emit(DUMP and format("do -- %08x", pc) or "do")
                         local done, final = false, false
                         if d then
                                 done, final = branch(d, pc, nxt)
@@ -1621,7 +1654,7 @@ local function init(api)
                         emit("end")
                         if wrote and nxt then
                                 -- it wrote to this code: leave, so it is translated again
-                                emit(format("if smc then do @SYNC@ PC[0] = %d return ic, cc end end", nxt))
+                                emit(format("if smc then xpc = %d goto SMC end", nxt))
                         end
                         if after_sti and nxt then
                                 -- the instruction after an STI: here the C core looks at
@@ -1649,7 +1682,7 @@ local function init(api)
 
                 -- The cached state, and how it is written back and read again
                 local sync = { "RI[0] = r0 RI[1] = r1 RI[2] = r2 RI[3] = r3 RI[4] = r4 RI[5] = r5 RI[6] = r6 RI[7] = r7",
-                        "S.flags_op = fop S.flags_res = fres S.flags_op1 = f1 S.flags_op2 = f2 FL[0] = fl S.eaaddr = eaa E.EASEG[0] = eas" }
+                        FLAGS_SYNC }
                 local loadc = { "r0, r1, r2, r3, r4, r5, r6, r7 = RI[0], RI[1], RI[2], RI[3], RI[4], RI[5], RI[6], RI[7]",
                         "fop, fres, f1, f2, fl = S.flags_op, tobit(S.flags_res), tobit(S.flags_op1), tobit(S.flags_op2), FL[0] eaa, eas = S.eaaddr, tobit(E.EASEG[0])" }
                 local decl = { "local r0, r1, r2, r3, r4, r5, r6, r7 = RI[0], RI[1], RI[2], RI[3], RI[4], RI[5], RI[6], RI[7]",
@@ -1663,8 +1696,8 @@ local function init(api)
                                 decl[#decl + 1] = format("local b%d, ll%d, lh%d, xo%d, nw%d", i, i, i, i, i)
                                 local s = format("b%d = tobit(SEGP[%d].base)", i, i)
                                 if segs[i] == "check" then
-                                        s = s .. format(" ll%d, lh%d = tobit(SEGP[%d].limit_low), tobit(SEGP[%d].limit_high) do local acc = SEGP[%d].access local pm = band(E.CR0[0], 1) ~= 0 and band(S.eflags, 2) == 0 xo%d = pm and band(acc, 10) == 8 nw%d = band(acc, 2) == 0 or (pm and band(acc, 8) ~= 0) end",
-                                                i, i, i, i, i, i, i)
+                                        -- SEGL (in PROLOGUE): base, limits, execute-only, not writable
+                                        s = format("b%d, ll%d, lh%d, xo%d, nw%d = SEGL(%d)", i, i, i, i, i, i)
                                 end
                                 segload[#segload + 1] = s
                         end
@@ -1672,41 +1705,55 @@ local function init(api)
                 local segcode = concat(segload, " ")
                 loadc[#loadc + 1] = segcode
 
+                -- the segments read again after C code (CALLC), now that the block
+                -- says which it uses
+                for _, i in ipairs(segsites) do L[i] = L[i] .. " " .. segcode end
                 local body = concat(L, "\n")
                 local SYNC, LOAD = concat(sync, " "), concat(loadc, " ")
-                -- The code is written with the x86 registers in cpu_state (RI[n]);
-                -- with K6_LOCALREGS they become the locals r0..r7 instead. (A
-                -- pattern pass over the whole text costs about as much as LuaJIT
-                -- parsing it, so the default writes the final form directly.)
+                -- The code is written in its final form with the x86 registers in
+                -- cpu_state (RI[n]): a pattern pass over the whole text costs about
+                -- as much as LuaJIT parsing it. With K6_LOCALREGS they become the
+                -- locals r0..r7, and @SYNC@ and @LOAD@ (which write them back and
+                -- read them again) are filled in.
                 if MEMREGS then
                         sync[1], loadc[1], decl[1] = "", "", ""
                         SYNC, LOAD = concat(sync, " "), concat(loadc, " ")
                 else
                         body = body:gsub("RI%[(%d)%]", "r%1")
+                        body = body:gsub("@(%u+)@", { SYNC = SYNC, LOAD = LOAD })
                 end
-                -- the markers, filled in one pass:
-                -- @SMC@: a write that marked a region of this code dirty;
-                -- @REBUILD@: flags_rebuild() as the C instructions call it: the lazy
-                -- flags into cpu_state, the C function itself (a port of it, with all
-                -- its branches, was a function LuaJIT could give up on, and then on
-                -- every block that called it), the flags word back
-                body = body:gsub("@(%u+)@", {
-                        SYNC = SYNC,
-                        LOAD = LOAD,
-                        SMC = format("(band(DM[0], %d) ~= 0 or band(DM[1], %d) ~= 0)", mlo, mhi),
-                        REBUILD = "if fop ~= 0 then S.flags_op = fop S.flags_res = fres S.flags_op1 = f1 S.flags_op2 = f2 FL[0] = fl E.FLAGS_REBUILD() fl = FL[0] fop = 0 end",
-                })
+                local SMC = format("(band(DM[0], %d) ~= 0 or band(DM[1], %d) ~= 0)", mlo, mhi)
 
                 local src = { PROLOGUE }
                 local ft = {}
                 for i = 1, nfall do ft[i] = format("E.OPS[%d]", fallbacks[i]) end
                 src[#src + 1] = "local FT = { " .. concat(ft, ", ") .. " }"
+                if nfall > 0 then
+                        -- After a C instruction (see fallback()): 1 back to the
+                        -- dispatcher, 2 on to the block at the new EIP, 0 go on here.
+                        -- nxt: the EIP that follows here, or nil; endafter: look at
+                        -- the STI interrupt hold.
+                        src[#src + 1] = format([[
+local function AFTERC(fl, nxt, endafter)
+        if ABRT[0] ~= 0 or E.X86_WAS_RESET[0] ~= 0 or E.SMI[0] ~= 0 or band(fl, 256) ~= 0 or (E.NMI[0] ~= 0 and E.NMI_ENABLE[0] ~= 0 and E.NMI_MASK[0] ~= 0) or (endafter and E.END_AFTER[0] ~= 0) or %s then return 1 end
+        if not nxt or PC[0] ~= nxt or band(E.CUR_STATUS[0], 255) ~= %d then E.CPU_BLOCK_END[0] = 0 return 2 end
+        if E.CPU_BLOCK_END[0] ~= 0 then
+                E.CPU_BLOCK_END[0] = 0
+                if band(fl, 512) ~= 0 and E.PIC_INTPENDING[0] ~= 0 then return 2 end
+        end
+        return 0
+end]], SMC, status)
+                end
                 src[#src + 1] = "return function(ic, cc)"
                 src[#src + 1] = concat(decl, "\n")
                 src[#src + 1] = segcode
                 src[#src + 1] = body
-                -- the fault exit, after a return as nothing reaches it but its gotos
-                src[#src + 1] = format("do return end ::FAULT:: do %s OLDPC[0] = xpc PC[0] = xpc return ic + 1, cc end", SYNC)
+                -- the shared exits, after a return as nothing reaches them but
+                -- their gotos: a #GP, then any fault (EIP back on the instruction,
+                -- counted), a write to this code (EIP on the next instruction)
+                src[#src + 1] = "do return end ::GPF:: ABRT[0] = 13 E.ABRT_ERROR[0] = 0"
+                src[#src + 1] = format("::FAULT:: do %s OLDPC[0] = xpc PC[0] = xpc return ic + 1, cc end", SYNC)
+                src[#src + 1] = format("::SMC:: do %s PC[0] = xpc return ic, cc end", SYNC)
                 src[#src + 1] = "end"
                 local text = concat(src, "\n")
                 if DUMP then
@@ -1727,7 +1774,7 @@ local function init(api)
                 -- emulator makes them (mem_init()) after loading the plugins
                 E.RL, E.WL = M.readlookup2[0], M.writelookup2[0]
                 stats.blocks = stats.blocks + 1
-                return chunk(E, dm), mlo, mhi
+                return chunk(E, dm, mlo, mhi), mlo, mhi
         end
 
         -----------------------------------------------------------------
