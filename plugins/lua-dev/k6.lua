@@ -588,7 +588,7 @@ local function init(api)
                 OP32 = OP32, SSEGS = SSEGS, TRAP = TRAP, ABRT_ERROR = ABRT_ERROR, CPU_BLOCK_END = CPU_BLOCK_END,
                 X86_WAS_RESET = X86_WAS_RESET, END_AFTER = END_AFTER, SMI = SMI, NMI = NMI,
                 NMI_ENABLE = NMI_ENABLE, NMI_MASK = NMI_MASK, CR0 = CR0, DYNAREC = X86.cpu_use_dynarec, EASEG = X86.easeg,
-                CUR_STATUS = CUR_STATUS,
+                CUR_STATUS = CUR_STATUS, PIC_INTPENDING = PIC_INTPENDING,
         }
 
         -----------------------------------------------------------------
@@ -607,6 +607,7 @@ local function init(api)
         end
 
         -- dm: the dirty_mask of the code's page, as two 32-bit words
+        local fb_sites, fb_count -- K6_STATS (see E.FBX)
         local function translate(lin, eip, use32, stack32, dm)
                 local page_off = band(lin, 4095)
                 -- the CPU status the code is translated for (code and stack size,
@@ -1344,6 +1345,14 @@ local function init(api)
                         return false
                 end
 
+                -- K6_STATS: a block that goes back to the dispatcher after a C
+                -- instruction says where and why (E.FBX); otherwise just returns
+                local function fb_return(pc, first)
+                        if not STATS then return "ic, cc" end
+                        fb_sites[#fb_sites + 1] = format("%04x:%08x op %02x", SCS.seg, pc, band(first, 0xff))
+                        return format("E.FBX(%d, %d, ic, cc)", #fb_sites, status)
+                end
+
                 -- Run d through its C instruction function, as the interpreter
                 -- would. Returns true if the block can go on after it.
                 local function fallback(d, pc, nxt, first, fetchdat)
@@ -1352,22 +1361,38 @@ local function init(api)
                         fallbacks[nfall] = band(bor(first, use32), 0x3ff)
                         emit(format("@SYNC@ OLDPC[0] = %d E.OP32[0] = %d S.ea_seg = SEGP[3] E.SSEGS[0] = 0 PC[0] = %d E.TRAP[0] = 0 CYC[0] = CYC[0] - cc cc = 0 %s(%d) ic = ic + 1 @LOAD@",
                                 pc, use32, pc + 1, fname, fetchdat))
-                        -- the block also ends when the instruction changed the CPU status it
-                        -- was translated for (LSS, MOV SS or POP SS to a stack of the other
-                        -- size, a mode switch): the code after it is translated anew
-                        local checks = format("band(E.CUR_STATUS[0], 255) ~= %d or ", status) .. "ABRT[0] ~= 0 or E.CPU_BLOCK_END[0] ~= 0 or E.X86_WAS_RESET[0] ~= 0 or E.SMI[0] ~= 0 or E.END_AFTER[0] ~= 0 or band(fl, 256) ~= 0 or (E.NMI[0] ~= 0 and E.NMI_ENABLE[0] ~= 0 and E.NMI_MASK[0] ~= 0)"
+                        -- STI holds off interrupts until after the next instruction
+                        -- (cpu_end_block_after_ins; MOV SS and POP SS run the next one
+                        -- themselves): the dispatcher runs that one and then looks at
+                        -- interrupts, as the C core ends its block there. (Going on in
+                        -- the function would miss the one chance an STI, NOP, CLI
+                        -- gives a pending interrupt, which Windows 95 counts on.)
+                        -- What needs the dispatcher: an exception, a reset, SMI, the
+                        -- STI interrupt hold, the trap flag, NMI, a write to this code.
+                        local back = "ABRT[0] ~= 0 or E.X86_WAS_RESET[0] ~= 0 or E.SMI[0] ~= 0 or E.END_AFTER[0] ~= 0 or band(fl, 256) ~= 0 or (E.NMI[0] ~= 0 and E.NMI_ENABLE[0] ~= 0 and E.NMI_MASK[0] ~= 0)"
+                        -- What only ends this function: the instruction jumped (INT, IRET,
+                        -- far CALL and RET...) or changed the CPU status the code is
+                        -- translated for (LSS to a stack of the other size, a mode
+                        -- switch). Then on to the block at the new EIP, as chain()
+                        -- goes, which checks what the dispatcher would first.
+                        local moved = format("band(E.CUR_STATUS[0], 255) ~= %d", status)
+                        local on = "do E.CPU_BLOCK_END[0] = 0 return CHAIN(PC[0], ic, cc) end"
                         if nxt then
                                 if d and is_rep_string(d) then
                                         -- a partial pass: EIP stays on the instruction to run
                                         -- the rest later; not counted as an instruction
                                         emit(format("if ABRT[0] == 0 and PC[0] == %d then return ic - 1, cc, true end", pc))
                                 end
-                                -- an instruction that jumped (INT, IRET, far CALL and RET...)
-                                -- goes on in the block at its target, as a jump does
-                                emit(format("if %s or @SMC@ then return ic, cc end if PC[0] ~= %d then return CHAIN(PC[0], ic, cc) end", checks, nxt))
+                                emit(format("if %s or @SMC@ then return %s end if PC[0] ~= %d or %s then %s end", back, fb_return(pc, first), nxt, moved, on))
+                                -- An instruction that ended the C core's block without
+                                -- jumping (cpu_block_end: OUT, CLI, POPF...) does so for
+                                -- the interrupt check between blocks: an interrupt that is
+                                -- now pending and enabled is taken there (chain() stops
+                                -- for it); otherwise the code goes on here.
+                                emit("if E.CPU_BLOCK_END[0] ~= 0 then E.CPU_BLOCK_END[0] = 0 if band(fl, 512) ~= 0 and E.PIC_INTPENDING[0] ~= 0 then return CHAIN(PC[0], ic, cc) end end")
                                 return true
                         end
-                        emit(format("if %s or @SMC@ then return ic, cc end do return CHAIN(PC[0], ic, cc) end", checks))
+                        emit(format("if %s or @SMC@ then return %s end %s", back, fb_return(pc, first), on))
                         return false
                 end
 
@@ -1811,15 +1836,53 @@ local function init(api)
         -- SMI, NMI, interrupt, trap or interrupt shadow). The hot path then
         -- runs from block to block without coming back here, and LuaJIT
         -- compiles it as one trace.
+        -- K6_STATS: where blocks went back to the dispatcher after a C
+        -- instruction, and why
+        fb_sites, fb_count = {}, {}
+        E.FBX = function(site, status, ic, cc)
+                local why
+                if ABRT[0] ~= 0 then why = "exception"
+                elseif X86_WAS_RESET[0] ~= 0 then why = "reset"
+                elseif SMI[0] ~= 0 then why = "smi"
+                elseif END_AFTER[0] ~= 0 then why = "shadow"
+                elseif band(FL[0], T_FLAG) ~= 0 then why = "trap"
+                else why = "nmi/smc" end
+                local k = fb_sites[site] .. " " .. why
+                fb_count[k] = (fb_count[k] or 0) + 1
+                return ic, cc
+        end
+
+        -- K6_STATS: why chain() went back to the dispatcher
+        local why = { time = 0, abrt = 0, irq = 0, other = 0, fault = 0, miss = 0 }
+        stats.why = why
         local function chain(eip, ic, cc)
-                if CYC[0] - cc <= 0 or ABRT[0] ~= 0 or SMI[0] ~= 0 or END_AFTER[0] ~= 0 then return ic, cc end
+                if CYC[0] - cc <= 0 then
+                        if STATS then why.time = why.time + 1 end
+                        return ic, cc
+                end
+                if ABRT[0] ~= 0 or SMI[0] ~= 0 or END_AFTER[0] ~= 0 then
+                        if STATS then why.abrt = why.abrt + 1 end
+                        return ic, cc
+                end
                 local f = FL[0]
-                if band(f, T_FLAG) ~= 0 or (band(f, I_FLAG) ~= 0 and PIC_INTPENDING[0] ~= 0) then return ic, cc end
-                if NMI[0] ~= 0 and NMI_ENABLE[0] ~= 0 and NMI_MASK[0] ~= 0 then return ic, cc end
+                if band(f, I_FLAG) ~= 0 and PIC_INTPENDING[0] ~= 0 then
+                        if STATS then why.irq = why.irq + 1 end
+                        return ic, cc
+                end
+                if band(f, T_FLAG) ~= 0 or (NMI[0] ~= 0 and NMI_ENABLE[0] ~= 0 and NMI_MASK[0] ~= 0) then
+                        if STATS then why.other = why.other + 1 end
+                        return ic, cc
+                end
                 if watch_cs then trail_add(eip) end
                 local b, fault = find_block(eip)
-                if fault then return ic + 1, cc end -- the fetch faulted: an instruction started
-                if not b then return ic, cc end
+                if fault then -- the fetch faulted: an instruction started
+                        if STATS then why.fault = why.fault + 1 end
+                        return ic + 1, cc
+                end
+                if not b then
+                        if STATS then why.miss = why.miss + 1 end
+                        return ic, cc
+                end
                 return b.fn(ic, cc)
         end
         if MAX_INS > 1 then
@@ -1928,6 +1991,7 @@ local function init(api)
 
         local PROF, prof_calls = os.getenv("K6_PROF"), 0
         local exec_calls = 0
+        local JITV_FROM, jitv_calls = tonumber(os.getenv("K6_JITV_FROM") or ""), 0
         local function exec(cycs)
                 if PROF then
                         -- K6_PROF=<jit.p mode>: profiles exec calls K6_PROF_FROM (0) to +K6_PROF_N (80)
@@ -1935,6 +1999,13 @@ local function init(api)
                         local from = tonumber(os.getenv("K6_PROF_FROM") or "0")
                         if prof_calls == from + 1 then require("jit.p").start(PROF, os.getenv("K6_PROF_OUT")) end
                         if prof_calls == from + 1 + tonumber(os.getenv("K6_PROF_N") or "80") then require("jit.p").stop() end
+                end
+                if JITV_FROM then
+                        -- K6_JITV_FROM=n: jit.v (traces made and aborted) for exec calls n
+                        -- to n + K6_JITV_N (20), to K6_JITV_OUT
+                        jitv_calls = jitv_calls + 1
+                        if jitv_calls == JITV_FROM + 1 then require("jit.v").start(os.getenv("K6_JITV_OUT")) end
+                        if jitv_calls == JITV_FROM + 1 + tonumber(os.getenv("K6_JITV_N") or "20") then require("jit.v").off() end
                 end
                 if STATS then
                         exec_calls = exec_calls + 1
@@ -1948,6 +2019,17 @@ local function init(api)
                                 pcem.log(format("k6: %.2fs real for 0.5s (%d%%), %.1f MIPS; %d new blocks in %.2fs; %d trace flushes; %d blocks, %d native, %d fallback; %d dispatches, %d interpreted; at %04x:%08x CR0=%08x",
                                         dt, dt > 0 and 50 / dt or 0, dt > 0 and dins / dt / 1e6 or 0, stats.tnew, stats.ttime, stats.flush,
                                         stats.blocks, stats.native, stats.fallback, stats.dispatch, stats.interp, SCS.seg, PC[0], CR0[0]))
+                                local w = stats.why
+                                pcem.log(format("k6:   back to the dispatcher from chain(): %d time, %d exception/SMI/shadow, %d interrupt pending, %d trap/NMI, %d fault, %d no block; the rest from the blocks themselves",
+                                        w.time, w.abrt, w.irq, w.other, w.fault, w.miss))
+                                w.time, w.abrt, w.irq, w.other, w.fault, w.miss = 0, 0, 0, 0, 0, 0
+                                local top = {}
+                                for k, n in pairs(fb_count) do top[#top + 1] = { k, n } end
+                                table.sort(top, function(a, b) return a[2] > b[2] end)
+                                local t = {}
+                                for i = 1, math.min(6, #top) do t[i] = format("%s x%d", top[i][1], top[i][2]) end
+                                if #t > 0 then pcem.log("k6:   after C instructions: " .. table.concat(t, "; ")) end
+                                fb_count = {}
                                 stats.dispatch, stats.interp, stats.tnew, stats.ttime = 0, 0, 0, 0
                         end
                 end
