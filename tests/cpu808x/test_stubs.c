@@ -236,3 +236,12 @@ void addreadlookup(uint32_t virt, uint32_t phys) {}
 page_t *pages;
 void mem_flush_write_page(uint32_t addr, uint32_t virt) {}
 int cpu_use_dynarec;
+/*The dynarec's timing model, which the x86 part of the API passes on to
+  386-and-later cores; there is no dynarec here and the 8088 never uses it.*/
+int codegen_block_cycles;
+void (*codegen_timing_start)();
+void (*codegen_timing_prefix)(uint8_t prefix, uint32_t fetchdat);
+void (*codegen_timing_opcode)(uint8_t opcode, uint32_t fetchdat, int op_32, uint32_t op_pc);
+void (*codegen_timing_block_start)();
+void (*codegen_timing_block_end)();
+int (*codegen_timing_jump_cycles)();
