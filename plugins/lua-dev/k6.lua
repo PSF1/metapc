@@ -647,7 +647,10 @@ local function init(api)
 
         -- dm: the dirty_mask of the code's page, as two 32-bit words
         local fb_sites, fb_count -- K6_STATS (see E.FBX)
-        local function translate(lin, eip, use32, stack32, dm)
+        -- bytes: nil, or the 64-byte region of the page the code is tracked
+        -- in a byte at a time (see new_block): then the block keeps to it, and
+        -- mlo, mhi are its bytes instead of the page's regions
+        local function translate(lin, eip, use32, stack32, dm, bytes)
                 local page_off = band(lin, 4095)
                 -- the CPU status the code is translated for (code and stack size,
                 -- protected and V86 mode, SMM): the key of the block, as for the
@@ -669,7 +672,7 @@ local function init(api)
                 local nfall = 0
                 local region = {}       -- offsets of the instructions the function holds
                 local off = 0           -- of the instruction being translated, from the block start
-                local mlo, mhi = 0, 0   -- 64-byte regions of the page the code was translated from
+                local mlo, mhi = 0, 0   -- 64-byte regions of the page the code was translated from (or bytes)
                 local count = 0
 
 
@@ -1466,26 +1469,37 @@ local function init(api)
                 while #work > 0 and count < MAX_INS do
                         local o = table.remove(work)
                         -- an instruction whose 4-byte fetch would cross the page stays out
-                        if not region[o] and page_off + o >= 0 and page_off + o <= 4092 then
+                        if not region[o] and page_off + o >= 0 and page_off + o <= 4092
+                                and (not bytes or rshift(page_off + o, 6) == bytes) then
                                 local pc = (eip + o) % TWO32
                                 local d = decode(function(i) return byte_at(o + i) end, use32)
                                 if d and page_off + o + d.len > 4096 then d = nil end
-                                local rec = { pc = pc, d = d, first = byte_at(o),
-                                        fetchdat = byte_at(o + 1) + lshift(byte_at(o + 2), 8) + lshift(byte_at(o + 3), 16),
-                                        nxt = d and ((pc + d.len) % TWO32) }
-                                region[o] = true
-                                insts[o] = rec
-                                count = count + 1
                                 -- the bytes the code depends on: the instruction, and the
                                 -- 4 bytes fetched for a fallback (15 if its length is unknown)
                                 local last = math.min(page_off + o + (d and math.max(d.len, 4) or 15) - 1, 4095)
-                                for r = rshift(page_off + o, 6), rshift(last, 6) do
-                                        if r < 32 then mlo = bor(mlo, lshift(1, r)) else mhi = bor(mhi, lshift(1, r - 32)) end
-                                end
-                                if d then
-                                        local targets, falls = flow(d, rec.nxt)
-                                        for _, t in ipairs(targets) do work[#work + 1] = t - eip end
-                                        if falls then work[#work + 1] = o + d.len end
+                                -- by byte, only what is all in the region
+                                if bytes and rshift(last, 6) ~= bytes then d = false end
+                                if d ~= false then
+                                        local rec = { pc = pc, d = d, first = byte_at(o),
+                                                fetchdat = byte_at(o + 1) + lshift(byte_at(o + 2), 8) + lshift(byte_at(o + 3), 16),
+                                                nxt = d and ((pc + d.len) % TWO32) }
+                                        region[o] = true
+                                        insts[o] = rec
+                                        count = count + 1
+                                        if bytes then
+                                                for k = band(page_off + o, 63), band(last, 63) do
+                                                        if k < 32 then mlo = bor(mlo, lshift(1, k)) else mhi = bor(mhi, lshift(1, k - 32)) end
+                                                end
+                                        else
+                                                for r = rshift(page_off + o, 6), rshift(last, 6) do
+                                                        if r < 32 then mlo = bor(mlo, lshift(1, r)) else mhi = bor(mhi, lshift(1, r - 32)) end
+                                                end
+                                        end
+                                        if d then
+                                                local targets, falls = flow(d, rec.nxt)
+                                                for _, t in ipairs(targets) do work[#work + 1] = t - eip end
+                                                if falls then work[#work + 1] = o + d.len end
+                                        end
                                 end
                         end
                 end
@@ -1817,14 +1831,30 @@ end]], SMC, status)
                 return ffi.cast(u32p, ffi.cast("uint8_t *", M.pages[0]) + pp * PAGE_SIZE + DIRTY_OFF)
         end
 
+        -- Code dropped for writes to it, by physical address: translated
+        -- again, it is tracked a byte at a time (CODEBLOCK_BYTE_MASK in the C
+        -- dynarec), so writes next to it (a stack, data) leave it alone
+        local dirtied = {}
+
         local function flush_all()
                 for _, cp in pairs(code_pages) do cp.blocks = {} end
                 blocks = {}
                 code_pages = {}
                 marked = {}
+                dirtied = {}
         end
 
-        -- Drop the blocks of physical page pp that overlap the written regions
+        -- The byte_dirty_mask word of the 64-byte region r of page pp (bit n:
+        -- byte n of the region written), as two 32-bit words. The memory
+        -- code marks it with dirty_mask, on every write that changes RAM.
+        local page_t_p = ffi.typeof("page_t *")
+        local function byte_dirty(pp, r)
+                return ffi.cast(u32p, ffi.cast(page_t_p, M.pages[0])[pp].byte_dirty_mask + r)
+        end
+
+        -- Drop the blocks of physical page pp that overlap what was written:
+        -- their regions (dirty_mask), or their bytes for the blocks tracked a
+        -- byte at a time
         local function check_dirty(pp)
                 local dm = page_dirty(pp)
                 local dlo, dhi = dm[0], dm[1]
@@ -1833,15 +1863,23 @@ end]], SMC, status)
                 if cp then
                         local keep = {}
                         for _, b in ipairs(cp.blocks) do
-                                if band(b.mlo, dlo) ~= 0 or band(b.mhi, dhi) ~= 0 then
+                                local d = b.dm
+                                if band(b.mlo, d[0]) ~= 0 or band(b.mhi, d[1]) ~= 0 then
                                         cache_del(b)
                                         b.dead = true
+                                        dirtied[b.phys] = true
                                         stats.killed = (stats.killed or 0) + 1
                                 else
                                         keep[#keep + 1] = b
                                 end
                         end
                         cp.blocks = keep
+                        -- every write marks both masks, so the byte masks have
+                        -- nothing more to say about the blocks left
+                        for r in pairs(cp.bregions) do
+                                local bd = byte_dirty(pp, r)
+                                bd[0], bd[1] = 0, 0
+                        end
                 end
                 dm[0], dm[1] = 0, 0
         end
@@ -1854,8 +1892,17 @@ end]], SMC, status)
                 local pp = rshift(phys, 12)
                 local tracked = pp < npages()
                 if tracked then check_dirty(pp) end
+                -- code dropped before for writes to it: only the 64-byte region it
+                -- starts in, tracked a byte at a time
+                local bytes = tracked and dirtied[phys] and band(rshift(phys, 6), 63)
+                local dm = tracked and page_dirty(pp) or NO_DIRTY
+                if bytes then
+                        dm = byte_dirty(pp, bytes)
+                        dm[0], dm[1] = 0, 0 -- writes before now do not matter
+                        stats.bytes = (stats.bytes or 0) + 1
+                end
                 local t0 = STATS and os.clock()
-                local fn, mlo, mhi = translate(lin, eip, use32, stack32, tracked and page_dirty(pp) or NO_DIRTY)
+                local fn, mlo, mhi = translate(lin, eip, use32, stack32, dm, bytes)
                 if STATS then
                         stats.ttime = stats.ttime + (os.clock() - t0)
                         stats.tnew = stats.tnew + 1
@@ -1876,16 +1923,19 @@ end]], SMC, status)
                 if tracked then
                         local cp = code_pages[pp]
                         if not cp then
-                                cp = { blocks = {} }
+                                cp = { blocks = {}, bregions = {} } -- bregions: regions with blocks tracked by byte
                                 code_pages[pp] = cp
                                 stats.code_pages = (stats.code_pages or 0) + 1
                                 ffi.cast("uint16_t *", ffi.cast("uint8_t *", M.pages[0]) + pp * PAGE_SIZE + EXT_OFF)[0] = 1
                                 mem_flush_write_page(phys, lin)
                         end
                         cp.blocks[#cp.blocks + 1] = b
+                        if bytes then cp.bregions[bytes] = true end
                 end
                 b.pp = tracked and pp or nil
-                b.dm = tracked and page_dirty(pp) or nil -- the page's dirty_mask, as two 32-bit words
+                -- the page's dirty_mask, or the region's byte_dirty_mask, as two
+                -- 32-bit words
+                b.dm = tracked and dm or nil
                 cache_put(b)
                 return b
         end
@@ -1993,11 +2043,14 @@ end]], SMC, status)
                 local b = (not NOCACHE) and cache_get(phys, lin, eip, SCS.base, status) or nil
                 if b and b.pp then
                         local dm = b.dm
-                        if dm[0] ~= 0 or dm[1] ~= 0 then
-                                -- writes to the page: the blocks they hit are dropped, by
-                                -- the dispatcher (check_dirty() loops over the page's
-                                -- blocks, and a loop LuaJIT gives up on, on the path of
-                                -- every block, would keep them all from compiling)
+                        if band(dm[0], b.mlo) ~= 0 or band(dm[1], b.mhi) ~= 0 then
+                                -- writes to this block's code (only its own regions or
+                                -- bytes count, as block->page_mask & *block->dirty_mask in
+                                -- the C dynarec: the page may have data, a stack, written
+                                -- all the time): the blocks they hit are dropped, by the
+                                -- dispatcher (check_dirty() loops over the page's blocks,
+                                -- and a loop LuaJIT gives up on, on the path of every
+                                -- block, would keep them all from compiling)
                                 if from_chain then return nil, false end
                                 check_dirty(b.pp)
                         end
@@ -2239,8 +2292,8 @@ end]], SMC, status)
                                 for i = 1, math.min(6, #top) do t[i] = format("%s x%d", top[i][1], top[i][2]) end
                                 if #t > 0 then pcem.log("k6:   after C instructions: " .. table.concat(t, "; ")) end
                                 fb_count = {}
-                                pcem.log(format("k6:   %d blocks dropped for writes to their code, %d code pages", stats.killed or 0, stats.code_pages or 0))
-                                stats.killed = 0
+                                pcem.log(format("k6:   %d blocks dropped for writes to their code, %d code pages, %d translated a byte at a time", stats.killed or 0, stats.code_pages or 0, stats.bytes or 0))
+                                stats.killed, stats.bytes = 0, 0
                                 if stats.tcount then
                                         local top = {}
                                         for k, n in pairs(stats.tcount) do if n > 1 then top[#top + 1] = { k, n } end end
