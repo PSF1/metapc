@@ -506,7 +506,17 @@ end
 
 local function init(api)
         if os.getenv("K6_NOJIT") then jit.off() end -- debugging: no JIT compilation
-        if os.getenv("K6_JITOPT") then require("jit.opt").start(os.getenv("K6_JITOPT"):match("([^,]+)")) end
+        -- A whole operating system makes far more traces and machine code than
+        -- LuaJIT's defaults hold (1000 traces, 512 KB), and a full trace cache
+        -- is flushed and everything compiled again, over and over: room for
+        -- 50000 traces in up to 1 GB of machine code, in 4 MB areas.
+        jit.opt.start("maxtrace=50000", "maxmcode=1048576", "sizemcode=4096")
+        -- K6_JITOPT=opt,opt,...: LuaJIT optimisation parameters (as -O)
+        if os.getenv("K6_JITOPT") then
+                local opts = {}
+                for o in os.getenv("K6_JITOPT"):gmatch("[^,]+") do opts[#opts + 1] = o end
+                jit.opt.start(unpack(opts))
+        end
         if os.getenv("K6_JITV") then require("jit.v").start(os.getenv("K6_JITV")) end
         local M = pcem.bind(api.machine)
         local X86 = pcem.bind(api.x86)
@@ -585,7 +595,16 @@ local function init(api)
         -- The translator
 
         local DUMP = os.getenv("K6_DUMP")
-        local stats = { blocks = 0, native = 0, fallback = 0, dispatch = 0, interp = 0 }
+        local stats = { blocks = 0, native = 0, fallback = 0, dispatch = 0, interp = 0, ttime = 0, tnew = 0 }
+        -- K6_STATS=1 logs counters every 50 slices: blocks, real time, MIPS
+        local STATS = os.getenv("K6_STATS")
+        if STATS then
+                -- LuaJIT flushes all its traces when its trace cache is full
+                stats.flush, stats.traces = 0, 0
+                jit.attach(function(what)
+                        if what == "flush" then stats.flush = stats.flush + 1 end
+                end, "trace")
+        end
 
         -- dm: the dirty_mask of the code's page, as two 32-bit words
         local function translate(lin, eip, use32, stack32, dm)
@@ -1548,8 +1567,37 @@ local function init(api)
         -- Blocks: by linear address, checked against CS, the CPU mode and
         -- the physical address, and against writes to their code.
 
+        -- The translated blocks by physical address, as the C dynarec finds
+        -- them (codeblock_hash, then the page's tree), then by linear address
+        -- (the same physical code mapped at several addresses, by processes
+        -- with other page tables); each is checked against EIP, CS base and
+        -- CPU status. By linear address alone, every switch between address
+        -- spaces would drop the other's blocks and translate them again.
+        -- No loops here: this is on the path of every block, and a loop that
+        -- LuaJIT gives up on would keep it from compiling any of them.
         local blocks = {}
         local code_pages = {} -- by physical page: { lo, hi = regions with code, list of blocks }
+        local marked = {} -- by physical address: code run once, to translate when it runs again
+
+        local function cache_get(phys, lin, eip, cs, status)
+                local t = blocks[phys]
+                if not t then return nil end
+                local b = t[lin]
+                if b and b.eip == eip and b.cs == cs and b.status == status then return b end
+                return nil
+        end
+        local function cache_del(b)
+                local t = blocks[b.phys]
+                if t and t[b.lin] == b then t[b.lin] = nil end
+        end
+        local function cache_put(b)
+                local t = blocks[b.phys]
+                if not t then
+                        t = {}
+                        blocks[b.phys] = t
+                end
+                t[b.lin] = b
+        end
 
         local function page_dirty(pp)
                 return ffi.cast(u32p, ffi.cast("uint8_t *", M.pages[0]) + pp * PAGE_SIZE + DIRTY_OFF)
@@ -1559,6 +1607,7 @@ local function init(api)
                 for _, cp in pairs(code_pages) do cp.blocks = {} end
                 blocks = {}
                 code_pages = {}
+                marked = {}
         end
 
         -- Drop the blocks of physical page pp that overlap the written regions
@@ -1571,7 +1620,7 @@ local function init(api)
                         local keep = {}
                         for _, b in ipairs(cp.blocks) do
                                 if band(b.mlo, dlo) ~= 0 or band(b.mhi, dhi) ~= 0 then
-                                        if blocks[b.lin] == b then blocks[b.lin] = nil end
+                                        cache_del(b)
                                         b.dead = true
                                 else
                                         keep[#keep + 1] = b
@@ -1590,7 +1639,12 @@ local function init(api)
                 local pp = rshift(phys, 12)
                 local tracked = pp < npages()
                 if tracked then check_dirty(pp) end
+                local t0 = STATS and os.clock()
                 local fn, mlo, mhi = translate(lin, eip, use32, stack32, tracked and page_dirty(pp) or NO_DIRTY)
+                if STATS then
+                        stats.ttime = stats.ttime + (os.clock() - t0)
+                        stats.tnew = stats.tnew + 1
+                end
                 if not fn then return nil end
                 local b = { fn = fn, lin = lin, eip = eip, cs = SCS.base, status = status, phys = phys, mlo = mlo, mhi = mhi }
                 if tracked then
@@ -1605,7 +1659,7 @@ local function init(api)
                 end
                 b.pp = tracked and pp or nil
                 b.dm = tracked and page_dirty(pp) or nil -- the page's dirty_mask, as two 32-bit words
-                blocks[lin] = b
+                cache_put(b)
                 return b
         end
 
@@ -1709,8 +1763,7 @@ local function init(api)
                 else
                         phys = band(lin, RAMMASK[0]) % TWO32
                 end
-                local b = (not NOCACHE) and blocks[lin] or nil
-                if b and (b.cs ~= SCS.base or b.status ~= status or b.phys ~= phys or b.eip ~= eip) then b = nil end
+                local b = (not NOCACHE) and cache_get(phys, lin, eip, SCS.base, status) or nil
                 if b and b.pp then
                         local dm = b.dm
                         if dm[0] ~= 0 or dm[1] ~= 0 then check_dirty(b.pp) end
@@ -1794,6 +1847,20 @@ local function init(api)
                 -- the fetch faulted: an instruction started, as the interpreter counts it
                 if fault then return 1 end
                 if not b then
+                        -- As exec_recompiler() does: code seen for the first time is
+                        -- only marked and runs through the C instruction functions;
+                        -- it is translated when it runs again. Much code runs once
+                        -- (a boot), and a translation costs far more than that.
+                        local m = marked[phys]
+                        if not (m and m.cs == SCS.base and m.status == status and m.lin == lin and m.eip == eip) then
+                                if m then
+                                        m.cs, m.status, m.lin, m.eip = SCS.base, status, lin, eip
+                                else
+                                        marked[phys] = { cs = SCS.base, status = status, lin = lin, eip = eip }
+                                end
+                                stats.interp = stats.interp + 1
+                                return interpret_block()
+                        end
                         b = new_block(lin, eip, status, phys)
                         if not b then
                                 stats.interp = stats.interp + 1
@@ -1859,7 +1926,6 @@ local function init(api)
 
         local cycles_main = 0
 
-        local STATS = os.getenv("K6_STATS")
         local PROF, prof_calls = os.getenv("K6_PROF"), 0
         local exec_calls = 0
         local function exec(cycs)
@@ -1873,10 +1939,16 @@ local function init(api)
                 if STATS then
                         exec_calls = exec_calls + 1
                         if exec_calls % 50 == 0 then
-                                pcem.log(format("k6: %d blocks translated, %d native, %d fallback; %d dispatches, %d interpreted, %d ins; at %04x:%08x CR0=%08x flags=%04x",
-                                        stats.blocks, stats.native, stats.fallback, stats.dispatch, stats.interp, INS[0], SCS.seg, PC[0],
-                                        CR0[0], FL[0]))
-                                stats.dispatch, stats.interp = 0, 0
+                                -- per 50 slices (500 ms of emulated time): real time taken,
+                                -- instructions per real second, translations and their time
+                                local now = os.clock()
+                                local dt = now - (stats.clock or now)
+                                local dins = (INS[0] - (stats.ins or INS[0])) % TWO32
+                                stats.clock, stats.ins = now, INS[0]
+                                pcem.log(format("k6: %.2fs real for 0.5s (%d%%), %.1f MIPS; %d new blocks in %.2fs; %d trace flushes; %d blocks, %d native, %d fallback; %d dispatches, %d interpreted; at %04x:%08x CR0=%08x",
+                                        dt, dt > 0 and 50 / dt or 0, dt > 0 and dins / dt / 1e6 or 0, stats.tnew, stats.ttime, stats.flush,
+                                        stats.blocks, stats.native, stats.fallback, stats.dispatch, stats.interp, SCS.seg, PC[0], CR0[0]))
+                                stats.dispatch, stats.interp, stats.tnew, stats.ttime = 0, 0, 0, 0
                         end
                 end
                 local cyc_period = math.floor(cycs / 2000) -- 5 us
