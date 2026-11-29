@@ -96,15 +96,15 @@ endif()
 # The programs boot and run on both C cores.
 add_test(NAME cpu386-c-dynarec COMMAND test-386 hash int --core dynarec --slices 2)
 add_test(NAME cpu386-c-interpreter COMMAND test-386 hash int --core interp --slices 2)
-# The K6-2+ Lua core (plugins/lua-dev/k6.lua, not installed until it is
-# faster than the C dynarec) against the C interpreter, on
+# The K6-2+ Lua core (plugins/lua/k6.lua, installed with enabled = false:
+# the tests load it directly, enabled or not) against the C interpreter, on
 # random programs, compared after every block it runs.
 if(PCEM_LUA)
         add_test(NAME cpu386-lua-k6-vs-c
-                COMMAND test-386 diff 0 100 --plugin ${CMAKE_SOURCE_DIR}/plugins/lua-dev/k6.lua)
+                COMMAND test-386 diff 0 100 --plugin ${CMAKE_SOURCE_DIR}/plugins/lua/k6.lua)
         # The same with every instruction a block of its own, so each one is
         # compared on its own.
         add_test(NAME cpu386-lua-k6-vs-c-single
-                COMMAND test-386 diff 100 100 --plugin ${CMAKE_SOURCE_DIR}/plugins/lua-dev/k6.lua)
+                COMMAND test-386 diff 100 100 --plugin ${CMAKE_SOURCE_DIR}/plugins/lua/k6.lua)
         set_tests_properties(cpu386-lua-k6-vs-c-single PROPERTIES ENVIRONMENT K6_MAXINS=1)
 endif()

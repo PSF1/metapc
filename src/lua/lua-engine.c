@@ -58,6 +58,21 @@ static void load_plugin(const char *path) {
 
         if (!L)
                 return;
+        /*enabled = false: the plugin stays in its folder but is not used, and
+          what it stands in for runs on the C code (change it to true to try
+          the plugin). No enabled field means enabled.*/
+        lua_getfield(L, -1, "enabled");
+        if (!lua_isnil(L, -1) && !lua_isboolean(L, -1)) {
+                pclog("Lua plugin %s: enabled must be true or false, not using it\n", path);
+                lua_close(L);
+                return;
+        }
+        if (lua_isboolean(L, -1) && !lua_toboolean(L, -1)) {
+                pclog("Lua plugin %s: not enabled (enabled = false), not using it\n", path);
+                lua_close(L);
+                return;
+        }
+        lua_pop(L, 1);
         lua_getfield(L, -1, "kind");
         kind = lua_tostring(L, -1);
         k = kind ? find_kind(kind) : NULL;

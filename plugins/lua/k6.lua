@@ -2467,6 +2467,11 @@ return {
         name = "k6",
         kind = "cpu",
         api = 1,
+        -- Not used yet: the K6-2 and K6-2+ run on the C core. It behaves as the
+        -- C core does (tests/cpu386), and is as fast or faster on hot code, but
+        -- far slower on code LuaJIT does not manage to compile (Windows 95's
+        -- desktop runs at ~5% of real time). Change to true to try it.
+        enabled = false,
         description = "AMD K6-2 and K6-2+ CPU core (Lua port of PCem's 386 dynamic recompiler)",
         -- the K6-2 runs on the same C core as the K6-2+ (cpu_set() sets them up alike)
         implements = { "K6-2", "K6-2+" },

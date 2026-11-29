@@ -10,9 +10,15 @@
                 name = "808x",          -- shown in the log
                 kind = "cpu",           -- which part of the emulator it provides
                 api = 1,                -- version of the plugin API it needs
+                enabled = true,         -- false: not used (see below)
                 description = "...",
                 init = function(api) ... end,
         }
+
+  enabled = false keeps a plugin out of use without removing it: the engine
+  does not load it, and what it would stand in for runs on the C code as
+  before. Changing it to true is all it takes to try the plugin. A plugin
+  with no enabled field is enabled.
 
   Each plugin gets a Lua state of its own. The engine calls init() with the
   plugin API: a table with the parts of the emulator the component may use
@@ -30,7 +36,7 @@
 
   A plugin replaces any plugin with the same file name in a folder later in
   the list, so a user's copy of a plugin replaces the one that ships with
-  MetaPC.*/
+  MetaPC (a copy with enabled = true turns on a plugin shipped disabled).*/
 
 /*Load the Lua plugins from the folders above.*/
 void lua_engine_load_plugins(void);

@@ -1953,6 +1953,7 @@ return {
         name = "808x",
         kind = "cpu",
         api = 1,
+        enabled = true, -- false: the 8088 and 8086 run on the C core
         description = "Intel 8088/8086 CPU core (Lua port of PCem's 808x.c)",
         implements = { "8088", "8086" },
         init = init,
