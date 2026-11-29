@@ -485,18 +485,18 @@ local writemembl, writememwl, writememll = E.writemembl, E.writememwl, E.writeme
 ]]
 
 local function reg_get(size, r)
-        if size == 4 then return "r" .. r end
-        if size == 2 then return "band(r" .. r .. ", 65535)" end
-        if r < 4 then return "band(r" .. r .. ", 255)" end
-        return "band(rshift(r" .. (r - 4) .. ", 8), 255)"
+        if size == 4 then return "RI[" .. r .. "]" end
+        if size == 2 then return "band(RI[" .. r .. "], 65535)" end
+        if r < 4 then return "band(RI[" .. r .. "], 255)" end
+        return "band(rshift(RI[" .. (r - 4) .. "], 8), 255)"
 end
 
 local function reg_set(size, r, v)
-        if size == 4 then return format("r%d = %s", r, v) end
-        if size == 2 then return format("r%d = bor(band(r%d, -65536), band(%s, 65535))", r, r, v) end
-        if r < 4 then return format("r%d = bor(band(r%d, -256), band(%s, 255))", r, r, v) end
+        if size == 4 then return format("RI[%d] = %s", r, v) end
+        if size == 2 then return format("RI[%d] = bor(band(RI[%d], -65536), band(%s, 65535))", r, r, v) end
+        if r < 4 then return format("RI[%d] = bor(band(RI[%d], -256), band(%s, 255))", r, r, v) end
         r = r - 4
-        return format("r%d = bor(band(r%d, -65281), lshift(band(%s, 255), 8))", r, r, v)
+        return format("RI[%d] = bor(band(RI[%d], -65281), lshift(band(%s, 255), 8))", r, r, v)
 end
 
 -- Mask a result to the operand size (int32 for 32 bits)
@@ -658,14 +658,14 @@ local function init(api)
                         if d.a32 then
                                 local parts = {}
                                 if d.base then
-                                        parts[#parts + 1] = "r" .. d.base
+                                        parts[#parts + 1] = "RI[" .. d.base .. "]"
                                         if not seg and (d.base == 4 or d.base == 5) then seg = SEG_SS end
                                 end
                                 if d.index then
                                         if d.scale > 0 then
-                                                parts[#parts + 1] = format("lshift(r%d, %d)", d.index, d.scale)
+                                                parts[#parts + 1] = format("lshift(RI[%d], %d)", d.index, d.scale)
                                         else
-                                                parts[#parts + 1] = "r" .. d.index
+                                                parts[#parts + 1] = "RI[" .. d.index .. "]"
                                         end
                                 end
                                 parts[#parts + 1] = tostring(d.disp)
@@ -680,7 +680,7 @@ local function init(api)
                                                 [0] = { 3, 6 }, { 3, 7 }, { 5, 6 }, { 5, 7 }, { 6 }, { 7 }, { 5 }, { 3 },
                                         }
                                         parts = {}
-                                        for _, r in ipairs(a16[rm]) do parts[#parts + 1] = format("band(r%d, 65535)", r) end
+                                        for _, r in ipairs(a16[rm]) do parts[#parts + 1] = format("band(RI[%d], 65535)", r) end
                                         if not seg and (rm == 2 or rm == 3 or rm == 6) then seg = SEG_SS end
                                 end
                                 parts[#parts + 1] = tostring(d.disp)
@@ -689,8 +689,12 @@ local function init(api)
                         return e, seg or SEG_DS
                 end
 
+                -- an instruction that faults leaves through the block's one fault
+                -- exit (::FAULT::, at its end): the state written back, at most
+                -- a few of them per instruction, is most of the text otherwise,
+                -- and LuaJIT spends its time parsing it
                 local function fault(pc)
-                        return format("do @SYNC@ OLDPC[0] = %d PC[0] = %d return ic + 1, cc end", pc, pc)
+                        return format("do xpc = %d goto FAULT end", pc)
                 end
                 local function gpf(pc)
                         return "ABRT[0] = 13 E.ABRT_ERROR[0] = 0 " .. fault(pc)
@@ -763,10 +767,10 @@ local function init(api)
                 local function push(size, v, pc)
                         seg_use(SEG_SS, false)
                         if stack32 then
-                                return format("do local o = tobit(r4 - %d) local a = tobit(b2 + o) %s r4 = o end", size,
+                                return format("do local o = tobit(RI[4] - %d) local a = tobit(b2 + o) %s RI[4] = o end", size,
                                         mem_write(size, "a", v, pc))
                         end
-                        return format("do local o = band(r4 - %d, 65535) local a = tobit(b2 + o) %s r4 = bor(band(r4, -65536), o) end",
+                        return format("do local o = band(RI[4] - %d, 65535) local a = tobit(b2 + o) %s RI[4] = bor(band(RI[4], -65536), o) end",
                                 size, mem_write(size, "a", v, pc))
                 end
                 -- leaves the value in local v (declared by the caller); onfault as
@@ -774,9 +778,9 @@ local function init(api)
                 local function pop(size, pc, onfault)
                         seg_use(SEG_SS, false)
                         if stack32 then
-                                return format("do local a = tobit(b2 + r4) %s r4 = tobit(r4 + %d) end", mem_read(size, "a", "v", pc, onfault), size)
+                                return format("do local a = tobit(b2 + RI[4]) %s RI[4] = tobit(RI[4] + %d) end", mem_read(size, "a", "v", pc, onfault), size)
                         end
-                        return format("do local o = band(r4, 65535) local a = tobit(b2 + o) %s r4 = bor(band(r4, -65536), band(o + %d, 65535)) end",
+                        return format("do local o = band(RI[4], 65535) local a = tobit(b2 + o) %s RI[4] = bor(band(RI[4], -65536), band(o + %d, 65535)) end",
                                 mem_read(size, "a", "v", pc, onfault), size)
                 end
 
@@ -837,10 +841,10 @@ local function init(api)
                         local op = d.op
                         local sz = (band(op, 1) == 0) and 1 or (d.o32 and 4 or 2)
                         local a32 = d.a32
-                        local function reg(r) return a32 and ("r" .. r) or format("band(r%d, 65535)", r) end
+                        local function reg(r) return a32 and ("RI[" .. r .. "]") or format("band(RI[%d], 65535)", r) end
                         local function step(r, delta)
-                                if a32 then return format("r%d = tobit(r%d + %s)", r, r, delta) end
-                                return format("r%d = bor(band(r%d, -65536), band(r%d + %s, 65535))", r, r, r, delta)
+                                if a32 then return format("RI[%d] = tobit(RI[%d] + %s)", r, r, delta) end
+                                return format("RI[%d] = bor(band(RI[%d], -65536), band(RI[%d] + %s, 65535))", r, r, r, delta)
                         end
                         local movs = (op == 0xa4 or op == 0xa5)
                         local src = d.seg or SEG_DS
@@ -879,11 +883,11 @@ local function init(api)
                         local op = d.op
                         local sz = (band(op, 1) == 0) and 1 or (d.o32 and 4 or 2)
                         local a32 = d.a32
-                        local function reg(r) return a32 and ("r" .. r) or format("band(r%d, 65535)", r) end
+                        local function reg(r) return a32 and ("RI[" .. r .. "]") or format("band(RI[%d], 65535)", r) end
                         local function step(r)
                                 local delta = format("(band(fl, 1024) ~= 0 and %d or %d)", -sz, sz)
-                                if a32 then return format("r%d = tobit(r%d + %s)", r, r, delta) end
-                                return format("r%d = bor(band(r%d, -65536), band(r%d + %s, 65535))", r, r, r, delta)
+                                if a32 then return format("RI[%d] = tobit(RI[%d] + %s)", r, r, delta) end
+                                return format("RI[%d] = bor(band(RI[%d], -65536), band(RI[%d] + %s, 65535))", r, r, r, delta)
                         end
                         local src = d.seg or SEG_DS
                         local s = {}
@@ -1004,7 +1008,7 @@ local function init(api)
                                         elseif op <= 0xd1 then
                                                 count = "1"
                                         else
-                                                count = "band(r1, 31)"
+                                                count = "band(RI[1], 31)"
                                         end
                                         local res, flags
                                         local function m(e)
@@ -1167,17 +1171,17 @@ local function init(api)
                                 -- CBW/CWDE, CWD/CDQ
                                 if op == 0x98 then
                                         if size == 4 then
-                                                emit("r0 = bor(band(r0, 65535), 0) if band(r0, 32768) ~= 0 then r0 = bor(r0, -65536) end")
+                                                emit("RI[0] = bor(band(RI[0], 65535), 0) if band(RI[0], 32768) ~= 0 then RI[0] = bor(RI[0], -65536) end")
                                         else
-                                                emit("if band(r0, 128) ~= 0 then r0 = bor(r0, 65280) else r0 = band(r0, -65281) end")
+                                                emit("if band(RI[0], 128) ~= 0 then RI[0] = bor(RI[0], 65280) else RI[0] = band(RI[0], -65281) end")
                                         end
                                         return true
                                 end
                                 if op == 0x99 then
                                         if size == 4 then
-                                                emit("r2 = (r0 < 0) and -1 or 0")
+                                                emit("RI[2] = (RI[0] < 0) and -1 or 0")
                                         else
-                                                emit("if band(r0, 32768) ~= 0 then r2 = bor(r2, 65535) else r2 = band(r2, -65536) end")
+                                                emit("if band(RI[0], 32768) ~= 0 then RI[2] = bor(RI[2], 65535) else RI[2] = band(RI[2], -65536) end")
                                         end
                                         return true
                                 end
@@ -1329,9 +1333,9 @@ local function init(api)
                                 local t = target(sx8(band(d.imm, 0xff)))
                                 local dec, cnt
                                 if d.a32 then
-                                        dec, cnt = "r1 = tobit(r1 - 1)", "r1 ~= 0"
+                                        dec, cnt = "RI[1] = tobit(RI[1] - 1)", "RI[1] ~= 0"
                                 else
-                                        dec, cnt = "r1 = bor(band(r1, -65536), band(r1 - 1, 65535))", "band(r1, 65535) ~= 0"
+                                        dec, cnt = "RI[1] = bor(band(RI[1], -65536), band(RI[1] - 1, 65535))", "band(RI[1], 65535) ~= 0"
                                 end
                                 local test
                                 if op == 0xe0 then
@@ -1651,7 +1655,8 @@ local function init(api)
                 local decl = { "local r0, r1, r2, r3, r4, r5, r6, r7 = RI[0], RI[1], RI[2], RI[3], RI[4], RI[5], RI[6], RI[7]",
                         "local fop, fres, f1, f2, fl = S.flags_op, tobit(S.flags_res), tobit(S.flags_op1), tobit(S.flags_op2), FL[0]",
                         "local eaa, eas = S.eaaddr, tobit(E.EASEG[0]) -- cpu_state.eaaddr and easeg, which C instructions may read even when they have no memory operand",
-                        "local smc = false -- a write hit the code of this function" }
+                        "local smc = false -- a write hit the code of this function",
+                        "local xpc -- the EIP of the instruction that faulted, for ::FAULT::" }
                 local segload = {}
                 for i = 0, 5 do
                         if segs[i] then
@@ -1669,23 +1674,28 @@ local function init(api)
 
                 local body = concat(L, "\n")
                 local SYNC, LOAD = concat(sync, " "), concat(loadc, " ")
+                -- The code is written with the x86 registers in cpu_state (RI[n]);
+                -- with K6_LOCALREGS they become the locals r0..r7 instead. (A
+                -- pattern pass over the whole text costs about as much as LuaJIT
+                -- parsing it, so the default writes the final form directly.)
                 if MEMREGS then
-                        -- experiment: the x86 registers stay in cpu_state
                         sync[1], loadc[1], decl[1] = "", "", ""
                         SYNC, LOAD = concat(sync, " "), concat(loadc, " ")
-                        body = body:gsub("%f[%w_]r(%d)%f[^%w_]", "RI[%1]")
+                else
+                        body = body:gsub("RI%[(%d)%]", "r%1")
                 end
-                -- a write that marked a region of this code dirty
-                local SMC = format("(band(DM[0], %d) ~= 0 or band(DM[1], %d) ~= 0)", mlo, mhi)
-                body = body:gsub("@SYNC@", function() return SYNC end):gsub("@LOAD@", function() return LOAD end)
-                body = body:gsub("@SMC@", function() return SMC end)
-                -- flags_rebuild() as the C instructions call it: the lazy flags into
-                -- cpu_state, the C function itself (a port of it, with all its
-                -- branches, was a function LuaJIT could give up on, and then on
+                -- the markers, filled in one pass:
+                -- @SMC@: a write that marked a region of this code dirty;
+                -- @REBUILD@: flags_rebuild() as the C instructions call it: the lazy
+                -- flags into cpu_state, the C function itself (a port of it, with all
+                -- its branches, was a function LuaJIT could give up on, and then on
                 -- every block that called it), the flags word back
-                body = body:gsub("@REBUILD@", function()
-                        return "if fop ~= 0 then S.flags_op = fop S.flags_res = fres S.flags_op1 = f1 S.flags_op2 = f2 FL[0] = fl E.FLAGS_REBUILD() fl = FL[0] fop = 0 end"
-                end)
+                body = body:gsub("@(%u+)@", {
+                        SYNC = SYNC,
+                        LOAD = LOAD,
+                        SMC = format("(band(DM[0], %d) ~= 0 or band(DM[1], %d) ~= 0)", mlo, mhi),
+                        REBUILD = "if fop ~= 0 then S.flags_op = fop S.flags_res = fres S.flags_op1 = f1 S.flags_op2 = f2 FL[0] = fl E.FLAGS_REBUILD() fl = FL[0] fop = 0 end",
+                })
 
                 local src = { PROLOGUE }
                 local ft = {}
@@ -1695,6 +1705,8 @@ local function init(api)
                 src[#src + 1] = concat(decl, "\n")
                 src[#src + 1] = segcode
                 src[#src + 1] = body
+                -- the fault exit, after a return as nothing reaches it but its gotos
+                src[#src + 1] = format("do return end ::FAULT:: do %s OLDPC[0] = xpc PC[0] = xpc return ic + 1, cc end", SYNC)
                 src[#src + 1] = "end"
                 local text = concat(src, "\n")
                 if DUMP then
