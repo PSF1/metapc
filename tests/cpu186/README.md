@@ -58,6 +58,7 @@ tests/test-186 ../tests/cpu186/data              # all of them
 tests/test-186 ../tests/cpu186/data --cpu 80188 --only 8086/F6 -v
 tests/test-186 scenarios                         # interrupts, HLT, traps, the peripheral block
 tests/test-186 fuzz 50                           # random code with interrupts: no core failure
+tests/test-186 bench 300 8088 80188/16           # speed of a fixed program (any Lua core, with --plugin)
 ```
 
 `--plugin FILE` runs another copy of the plugin. The scenarios check what single instructions

@@ -14,11 +14,18 @@
 
   Usage:
     test-186 DATA_DIR [--plugin FILE] [--cpu 80186|80188] [--only NAME] [-v]
+    test-186 bench SLICES TABLE MODEL [--plugin FILE]
 
   DATA_DIR holds the folders of test files (8086/, v20/). Every file runs on
   the 80186 and on the 80188 (the 16-bit and the 8-bit bus) unless --cpu
   picks one; --only runs the files whose name starts with NAME (as "8086/F6"),
   and -v prints every failing test rather than the first few of each file.
+
+  bench runs a fixed program on MODEL of CPU table TABLE for SLICES slices
+  of 1/100 s of its clock and prints the speed, to compare cores: as
+  "bench 300 8088 8088/16 --plugin 808x.lua" and "bench 300 8088 80188/16".
+  BENCH_IO=1 runs a loop on IN AL,DX instead, BENCH_IRQ=1 adds timer
+  interrupts.
 */
 #ifdef _WIN32
 #include <windows.h>
@@ -28,6 +35,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <zlib.h>
 
 #include "ibm.h"
@@ -660,6 +668,61 @@ static void run_fuzz(int seeds) {
         printf("fuzz on %s: %d programs, %lld instructions, no core failure\n", cpu_s->name, seeds, instructions);
 }
 
+/* ---- Bench: one fixed program, in slices of 1/100 s of the model's clock,
+   to compare the speed of cores (as the 808x and 186 cores on the same
+   code) ---- */
+
+static void run_bench(int slices) {
+        /* An outer loop of loads, stores, ALU work, a CALL, PUSH/POP and a
+           conditional jump, 100 times, then a REP MOVSB of 16 bytes. */
+        static const uint8_t code[] = {
+                0xb9, 0x64, 0x00,       /* 00 mov cx,100 */
+                0xbe, 0x00, 0x01,       /* 03 mov si,100h */
+                0xbf, 0x00, 0x02,       /* 06 mov di,200h */
+                0x8b, 0x04,             /* 09 mov ax,[si] */
+                0x03, 0x40, 0x04,       /* 0B add ax,[bx+si+4] */
+                0x89, 0x05,             /* 0E mov [di],ax */
+                0x46,                   /* 10 inc si */
+                0x31, 0xd2,             /* 11 xor dx,dx */
+                0xe8, 0x10, 0x00,       /* 13 call 26h */
+                0x50,                   /* 16 push ax */
+                0x5b,                   /* 17 pop bx */
+                0x3c, 0x05,             /* 18 cmp al,5 */
+                0x74, 0x01,             /* 1A jz 1Dh */
+                0x90,                   /* 1C nop */
+                0xe2, 0xe4,             /* 1D loop 03h */
+                0xb9, 0x10, 0x00,       /* 1F mov cx,16 */
+                0xf3, 0xa4,             /* 22 rep movsb */
+                0xeb, 0xda,             /* 24 jmp 00h */
+                0xd1, 0xe0,             /* 26 shl ax,1 */
+                0x25, 0xff, 0x7f,       /* 28 and ax,7FFFh */
+                0xc3                    /* 2B ret */
+        };
+        int slice, slice_cycs = cpu_s->rspeed / 100, start_ins;
+        clock_t start;
+        double secs;
+
+        /* BENCH_IO: a loop on IN AL,DX (as a wait for the vertical retrace) */
+        static const uint8_t io_code[] = {0xba, 0xda, 0x03, 0xec, 0xa8, 0x08, 0x74, 0xfb, 0xeb, 0xf6};
+
+        if (getenv("BENCH_IO"))
+                scenario_setup(io_code, sizeof(io_code));
+        else
+                scenario_setup(code, sizeof(code));
+        if (getenv("BENCH_IRQ")) { /* timer interrupts, as the fuzz test makes them */
+                timer_target = 64;
+                test_env.rng = 12345;
+                cpu_state.flags |= 0x200;
+        }
+        start_ins = ins;
+        start = clock();
+        for (slice = 0; slice < slices; slice++)
+                exec1(slice_cycs);
+        secs = (double)(clock() - start) / CLOCKS_PER_SEC;
+        printf("%s: %d slices of %d clocks in %.2f s: %.0f%% of real time, %.2f MIPS\n", cpu_s->name, slices,
+               slice_cycs, secs, slices / 100.0 / secs * 100.0, (ins - start_ins) / secs / 1e6);
+}
+
 static CPU *find_model(const char *table, const char *name) {
         CPU *cpus = cpu_table_get(table);
         int c;
@@ -672,13 +735,20 @@ static CPU *find_model(const char *table, const char *name) {
 int main(int argc, char **argv) {
         const char *plugin = TEST_186_PLUGIN, *only = NULL, *cpu_name = NULL, *data = NULL;
         CPU *cpus[2];
-        int c, ncpus = 0, scenarios = 0, fuzz = 0;
+        int c, ncpus = 0, scenarios = 0, fuzz = 0, bench = 0;
+        const char *bench_table = NULL, *bench_model = NULL;
 
         for (c = 1; c < argc; c++) {
                 if (!strcmp(argv[c], "scenarios"))
                         scenarios = 1;
                 else if (!strcmp(argv[c], "fuzz") && c + 1 < argc)
                         fuzz = atoi(argv[++c]);
+                else if (!strcmp(argv[c], "bench") && c + 3 < argc) {
+                        /* test-186 bench SLICES TABLE MODEL [--plugin FILE] */
+                        bench = atoi(argv[++c]);
+                        bench_table = argv[++c];
+                        bench_model = argv[++c];
+                }
                 else if (!strcmp(argv[c], "--plugin") && c + 1 < argc)
                         plugin = argv[++c];
                 else if (!strcmp(argv[c], "--only") && c + 1 < argc)
@@ -690,7 +760,7 @@ int main(int argc, char **argv) {
                 else
                         data = argv[c];
         }
-        if (!data && !scenarios && !fuzz) {
+        if (!data && !scenarios && !fuzz && !bench) {
                 fprintf(stderr, "usage: test-186 DATA_DIR [--plugin FILE] [--cpu 80186|80188] [--only NAME] [-v]\n"
                                 "       test-186 scenarios [--plugin FILE] [--cpu 80186|80188]\n"
                                 "       test-186 fuzz PROGRAMS [--plugin FILE] [--cpu 80186|80188]\n");
@@ -704,6 +774,18 @@ int main(int argc, char **argv) {
         }
         test_env.verbose = 0;
         test_env.io_ff = 1; /* the tests' port reads return FFh */
+
+        if (bench) {
+                cpu_s = find_model(bench_table, bench_model);
+                if (!cpu_s) {
+                        fprintf(stderr, "no model %s in table %s\n", bench_model, bench_table);
+                        return 2;
+                }
+                is8086 = cpu_s->cpu_type == CPU_8086;
+                test_mem_init();
+                run_bench(bench);
+                return 0;
+        }
 
         if (!cpu_name || !strcmp(cpu_name, "80186"))
                 cpus[ncpus++] = find_model("8086", "80186/8");
