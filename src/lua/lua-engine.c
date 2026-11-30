@@ -13,6 +13,7 @@
 #include <windows.h>
 #else
 #include <dirent.h>
+#include <limits.h>
 #endif
 
 #include <SDL.h>
@@ -105,11 +106,18 @@ static int name_compare(const void *a, const void *b) { return strcmp(*(char *co
 /*The same folder can be reached by more than one of the paths searched (the
   install prefix and the executable's folder are often the same place), so
   each folder is scanned once.*/
-static char scanned[8][1024];
+/*realpath() needs a PATH_MAX buffer: glibc's _FORTIFY_SOURCE check aborts
+  with a smaller one, even when the path would fit.*/
+#if defined(_WIN32) || !defined(PATH_MAX)
+#define CANON_MAX 1024
+#else
+#define CANON_MAX PATH_MAX
+#endif
+static char scanned[8][CANON_MAX];
 static int scanned_count;
 
 static int already_scanned(const char *dir) {
-        char canon[1024];
+        char canon[CANON_MAX];
         int c;
 
 #if defined(_WIN32)
