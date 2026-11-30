@@ -45,7 +45,11 @@ void lua_bridge_push_part(lua_State *L, const char *type, void *ptr, const char 
         lua_newtable(L);
         lua_pushstring(L, type);
         lua_setfield(L, -2, "type");
-        lua_pushlightuserdata(L, ptr);
+        /*An address as a number, not a light userdata: older LuaJIT builds on
+          ARM64 Linux only take 47-bit light userdata and panic on the higher
+          addresses there. A double holds any 48-bit address exactly, and
+          ffi.cast() turns it into the pointer.*/
+        lua_pushnumber(L, (lua_Number)(uintptr_t)ptr);
         lua_setfield(L, -2, "ptr");
         lua_pushstring(L, cdef);
         lua_setfield(L, -2, "cdef");

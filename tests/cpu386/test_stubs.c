@@ -28,6 +28,11 @@ int pci_burst_time, pci_nonburst_time;
 char logs_path[512] = ".";
 int model;
 int romset = -1;
+
+/*Called by cpu.c and mem.c for machines the tests never set up. GNU ld drops
+  the references with the code that holds them; lld (Windows on ARM) does not.*/
+void setpitclock(float clock) {}
+int xi8088_bios_128kb() { return 0; }
 int model_get_config_int(char *s) { return 0; }
 MODEL *models[ROM_MAX];
 PIC pic, pic2;
