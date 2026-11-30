@@ -6,6 +6,7 @@
 #include "wx-trw.h"
 #include "wx-utils.h"
 
+#include <wx/dcclient.h>
 #include <wx/dir.h>
 #include <wx/display.h>
 #include <wx/statline.h>
@@ -363,7 +364,16 @@ static wxStaticText *add_text(wxWindow *parent, const wxString &text, const wxFo
         if (colour.IsOk())
                 t->SetForegroundColour(colour);
         t->SetLabel(text);
-        t->SetInitialSize(t->GetBestSize());
+        /* On GTK the font set above reaches the widget through a CSS provider that is only applied on the next
+           style update, so GetBestSize() still measures the text in the default font: bold labels came out cut
+           in width and the larger title cut at the bottom. Measure the text with its real font as well. */
+        wxSize size = t->GetBestSize();
+        wxClientDC dc(t);
+        dc.SetFont(font);
+        wxCoord w, h;
+        dc.GetMultiLineTextExtent(text, &w, &h);
+        size.IncTo(wxSize(w, h));
+        t->SetInitialSize(size);
         return t;
 }
 
