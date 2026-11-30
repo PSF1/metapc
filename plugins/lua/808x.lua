@@ -34,6 +34,12 @@
   MetaPC.
 ]]
 
+-- ENABLED: whether MetaPC uses this plugin. true: the 8088 and 8086 run on
+-- this Lua core. false: the plugin is left out and they run on the C core
+-- (src/cpu/808x.c), as before there were plugins. Change it and restart
+-- MetaPC; nothing else needs to change.
+local ENABLED = true
+
 local ffi = require("ffi")
 local bit = require("bit")
 
@@ -1953,7 +1959,7 @@ return {
         name = "808x",
         kind = "cpu",
         api = 1,
-        enabled = true, -- false: the 8088 and 8086 run on the C core
+        enabled = ENABLED, -- see the top of the file
         description = "Intel 8088/8086 CPU core (Lua port of PCem's 808x.c)",
         implements = { "8088", "8086" },
         init = init,

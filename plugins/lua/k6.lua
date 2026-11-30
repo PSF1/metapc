@@ -55,6 +55,15 @@
   random programs. Cycle counts are allowed to differ.
 ]]
 
+-- ENABLED: whether MetaPC uses this plugin. true: the K6-2 and K6-2+ run on
+-- this Lua core. false: the plugin is left out and they run on the C core
+-- (the C dynarec), as before there were plugins. Change it and restart
+-- MetaPC; nothing else needs to change.
+-- Off for now: it behaves as the C core does (tests/cpu386) and is as fast
+-- or faster on hot code, but far slower where LuaJIT does not manage to
+-- compile the code (Windows 95's desktop runs at ~5% of real time).
+local ENABLED = false
+
 local ffi = require("ffi")
 local bit = require("bit")
 
@@ -2467,11 +2476,7 @@ return {
         name = "k6",
         kind = "cpu",
         api = 1,
-        -- Not used yet: the K6-2 and K6-2+ run on the C core. It behaves as the
-        -- C core does (tests/cpu386), and is as fast or faster on hot code, but
-        -- far slower on code LuaJIT does not manage to compile (Windows 95's
-        -- desktop runs at ~5% of real time). Change to true to try it.
-        enabled = false,
+        enabled = ENABLED, -- see the top of the file
         description = "AMD K6-2 and K6-2+ CPU core (Lua port of PCem's 386 dynamic recompiler)",
         -- the K6-2 runs on the same C core as the K6-2+ (cpu_set() sets them up alike)
         implements = { "K6-2", "K6-2+" },
