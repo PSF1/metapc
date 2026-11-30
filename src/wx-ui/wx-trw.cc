@@ -561,7 +561,7 @@ static bool safe_slug(const wxString &slug) {
                 return false;
         for (wxUniChar c : slug)
                 if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' ||
-                      c == '_'))
+                      c == '_' || c == ','))
                         return false;
         return true;
 }
@@ -1409,12 +1409,13 @@ void MotherboardSearchDialog::SelectResult() {
         if (sel < 0 || sel >= (int)results.size())
                 return;
         const TrwSearchResult &r = results[sel];
-        if (!safe_slug(r.slug)) {
-                SetIdle("This board's address on The Retro Web is not one MetaPC can use.");
-                return;
-        }
         board_url = TRW_SITE_URL "/motherboards/s/" + r.slug;
         board_error.clear();
+        if (!safe_slug(r.slug)) {
+                CancelPending();
+                BoardFailed("This board's address on The Retro Web has characters MetaPC does not accept.");
+                return;
+        }
         TrwBoard cached;
         if (load_board_cache(r.slug, cached)) {
                 board = cached;
