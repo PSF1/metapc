@@ -325,6 +325,7 @@ bool trw_parse_board(const wxString &html, const wxString &slug, TrwBoard &board
    the hardware for another board with that chipset. */
 struct TrwBaseModel {
         const char *model;
+        const char *chipset_name; /* shown when the user picks the hardware for a board */
         const char *boards[3];
         const char *chipsets[4];
         const char *superio;
@@ -336,25 +337,25 @@ static const char *intel_note = "This MetaPC model emulates Intel's own board lo
                                 "boards may not start on it.";
 
 static const TrwBaseModel base_models[] = {
-        {"p55t2p4", {"asuspip55t2p4"}, {"430hx"}, "w83877f", 0x20000, NULL},
-        {"p55tvp4", {"asuspip55tvp4"}, {"430vx"}, "w83877f", 0x20000, NULL},
-        {"p55va", {"epoxp55va"}, {"430vx"}, "fdc37c932fr", 0x20000, NULL},
-        {"430vx", {"shuttlehot557"}, {"430vx"}, "um8669f", 0x20000, NULL},
-        {"endeavor", {"inteladvancedev"}, {"430fx"}, "pc87306", 0x20000, intel_note},
-        {"zappa", {"inteladvancedzp"}, {"430fx"}, "pc87306", 0x20000, intel_note},
-        {"revenge", {"intelpremierepci"}, {"430lx"}, "fdc37c665", 0x20000, intel_note},
-        {"fic_va503p", {"ficva503"}, {"mvp3"}, "w83877tf", 0x20000, NULL},
-        {"vs440fx", {"intelvs440fx"}, {"440fx"}, "pc87307", 0x40000, intel_note},
-        {"ga686bx", {"gigabytega686bx"}, {"440bx"}, "w83977tf", 0x40000, NULL},
-        {"sis496", {}, {"sis496", "85c496"}, NULL, 0x20000, NULL},
-        {"ami486", {}, {"m1429", "ali1429"}, NULL, 0x10000, NULL},
-        {"ami386dx", {}, {"82c495", "opti495"}, NULL, 0x10000, NULL},
-        {"dtk386", {}, {"neatsx", "cs8281"}, NULL, 0x10000, NULL},
-        {"ami286", {}, {"neat", "cs8221"}, NULL, 0x10000, NULL},
-        {"kmxc02", {}, {"scatsx", "82c836"}, NULL, 0x10000, NULL},
-        {"award286", {}, {"scat", "82c235"}, NULL, 0x10000, NULL},
-        {"ami386", {}, {"ht18", "ht21"}, NULL, 0x10000, NULL},
-        {"tg286m", {}, {"ht12"}, NULL, 0x10000, NULL},
+        {"p55t2p4", "Intel 430HX", {"asuspip55t2p4"}, {"430hx"}, "w83877f", 0x20000, NULL},
+        {"p55tvp4", "Intel 430VX", {"asuspip55tvp4"}, {"430vx"}, "w83877f", 0x20000, NULL},
+        {"p55va", "Intel 430VX", {"epoxp55va"}, {"430vx"}, "fdc37c932fr", 0x20000, NULL},
+        {"430vx", "Intel 430VX", {"shuttlehot557"}, {"430vx"}, "um8669f", 0x20000, NULL},
+        {"endeavor", "Intel 430FX", {"inteladvancedev"}, {"430fx"}, "pc87306", 0x20000, intel_note},
+        {"zappa", "Intel 430FX", {"inteladvancedzp"}, {"430fx"}, "pc87306", 0x20000, intel_note},
+        {"revenge", "Intel 430LX", {"intelpremierepci"}, {"430lx"}, "fdc37c665", 0x20000, intel_note},
+        {"fic_va503p", "VIA Apollo MVP3", {"ficva503"}, {"mvp3"}, "w83877tf", 0x20000, NULL},
+        {"vs440fx", "Intel 440FX", {"intelvs440fx"}, {"440fx"}, "pc87307", 0x40000, intel_note},
+        {"ga686bx", "Intel 440BX", {"gigabytega686bx"}, {"440bx"}, "w83977tf", 0x40000, NULL},
+        {"sis496", "SiS 496/497", {}, {"sis496", "85c496"}, NULL, 0x20000, NULL},
+        {"ami486", "ALi M1429", {}, {"m1429", "ali1429"}, NULL, 0x10000, NULL},
+        {"ami386dx", "OPTi 82C495", {}, {"82c495", "opti495"}, NULL, 0x10000, NULL},
+        {"dtk386", "C&T NEAT SX", {}, {"neatsx", "cs8281"}, NULL, 0x10000, NULL},
+        {"ami286", "C&T NEAT", {}, {"neat", "cs8221"}, NULL, 0x10000, NULL},
+        {"kmxc02", "C&T SCAT SX", {}, {"scatsx", "82c836"}, NULL, 0x10000, NULL},
+        {"award286", "C&T SCAT", {}, {"scat", "82c235"}, NULL, 0x10000, NULL},
+        {"ami386", "Headland HT18/HT21", {}, {"ht18", "ht21"}, NULL, 0x10000, NULL},
+        {"tg286m", "Headland HT12", {}, {"ht12"}, NULL, 0x10000, NULL},
 };
 
 static wxString normalize(const wxString &s, bool drop_parentheses) {
@@ -418,7 +419,20 @@ static bool chips_contain(const std::vector<wxString> &chips, const char *part) 
         return false;
 }
 
-TrwCheck trw_check_board(const TrwBoard &board) {
+int trw_hardware_count() { return (int)(sizeof(base_models) / sizeof(base_models[0])); }
+
+wxString trw_hardware_label(int index) {
+        if (index < 0 || index >= trw_hardware_count())
+                return wxString();
+        const TrwBaseModel &b = base_models[index];
+        int m = find_model(b.model);
+        if (m < 0)
+                return wxString();
+        return wxString::Format("%s - as \"%s\" (%ld KB BIOS)", wxString::FromUTF8(b.chipset_name),
+                                wxString(models[m]->name), b.bios_size / 1024);
+}
+
+TrwCheck trw_check_board(const TrwBoard &board, int forced) {
         TrwCheck check;
         check.verdict = TRW_UNSUPPORTED;
         check.model = -1;
@@ -460,7 +474,11 @@ TrwCheck trw_check_board(const TrwBoard &board) {
                                         ? "The Retro Web does not list this board's chipset, so MetaPC cannot tell how to emulate it."
                                         : "MetaPC does not emulate the " + board.chipset + " chipset yet.";
                 check.problems.push_back(check.summary);
-                return check;
+                if (forced < 0 || forced >= trw_hardware_count() || find_model(base_models[forced].model) < 0)
+                        return check;
+                /* The user asked to try the board on hardware of their choice anyway. */
+                base = &base_models[forced];
+                check.verdict = TRW_FORCED;
         }
 
         check.model = find_model(base->model);
@@ -475,6 +493,11 @@ TrwCheck trw_check_board(const TrwBoard &board) {
                         check.good.push_back("Its ROM set is installed. You can use it or one of the board's BIOS files.");
                 else
                         check.warnings.push_back("Its ROM set is not installed, so choose one of the board's BIOS files.");
+        } else if (check.verdict == TRW_FORCED) {
+                check.warnings.push_back("You chose to run this board's BIOS on the hardware of \"" + model_name + "\" (" +
+                                         wxString::FromUTF8(base->chipset_name) +
+                                         "). It will most likely not work: a BIOS only knows how to set up its own "
+                                         "board's chipset, and may hang or not start at all.");
         } else {
                 check.summary = "The " + board.chipset + " chipset is emulated: MetaPC will run this board's BIOS on the "
                                 "hardware of \"" + model_name + "\" (experimental).";
@@ -1070,7 +1093,10 @@ class MotherboardSearchDialog : public wxDialog {
         std::vector<TrwSearchResult> results;
         bool have_board;
         TrwBoard board;
+        wxString board_url;   /* page of the board being loaded */
+        wxString board_error; /* why it could not be loaded, shown in place of its details */
         TrwCheck check;
+        int forced_hardware; /* hardware the user chose to try a board MetaPC cannot emulate on, or -1 */
         /* choice item -> board.bios index, BIOS_OWN_ROM or BIOS_LOCAL_FILE */
         std::vector<int> bios_index;
         int pending_bios;            /* board.bios index being downloaded */
@@ -1095,6 +1121,7 @@ class MotherboardSearchDialog : public wxDialog {
         void SearchDone(const wxString &html);
         void SelectResult();
         void BoardDone(const wxString &html);
+        void BoardFailed(const wxString &message);
         void ShowBoard();
         void UseBoard();
         void BiosDone(const wxMemoryBuffer &data);
@@ -1112,7 +1139,7 @@ MotherboardSearchDialog::MotherboardSearchDialog(wxWindow *parent, TrwSelection 
         : wxDialog(parent, wxID_ANY, "New machine by motherboard", wxDefaultPosition, wxDefaultSize,
                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
           selection(selection), bios_choice(NULL), wait_timer(this), pending_kind(KIND_NONE), page(1), have_board(false),
-          pending_bios(-1), done(false), gallery_status(NULL), pending_image(-1) {
+          forced_hardware(-1), pending_bios(-1), done(false), gallery_status(NULL), pending_image(-1) {
         wxInitAllImageHandlers();
         wxBoxSizer *main = new wxBoxSizer(wxVERTICAL);
 
@@ -1306,9 +1333,14 @@ void MotherboardSearchDialog::OnWebRequest(wxWebRequestEvent &evt) {
 
         if (state == wxWebRequest::State_Completed) {
                 wxWebResponse response = evt.GetResponse();
-                if (!response.IsOk() || response.GetStatus() != 200)
-                        SetIdle(wxString::Format("The Retro Web answered with an error (HTTP %d).",
-                                                 response.IsOk() ? response.GetStatus() : 0));
+                if (!response.IsOk() || response.GetStatus() != 200) {
+                        wxString message = wxString::Format("The Retro Web answered with an error (HTTP %d).",
+                                                            response.IsOk() ? response.GetStatus() : 0);
+                        if (kind == KIND_BOARD)
+                                BoardFailed(message);
+                        else
+                                SetIdle(message);
+                }
                 else if (kind == KIND_BIOS)
                         BiosDone(read_response(response));
                 else if (kind == KIND_IMAGE)
@@ -1317,10 +1349,15 @@ void MotherboardSearchDialog::OnWebRequest(wxWebRequestEvent &evt) {
                         SearchDone(response.AsString());
                 else
                         BoardDone(response.AsString());
-        } else if (state == wxWebRequest::State_Failed)
-                SetIdle("Could not reach The Retro Web: " + evt.GetErrorDescription());
-        else
-                SetIdle("The Retro Web refused the request.");
+        } else {
+                wxString message = state == wxWebRequest::State_Failed
+                                           ? "Could not reach The Retro Web: " + evt.GetErrorDescription()
+                                           : wxString("The Retro Web refused the request.");
+                if (kind == KIND_BOARD)
+                        BoardFailed(message);
+                else
+                        SetIdle(message);
+        }
 
         /* What the user asked for is done: go on with the board's thumbnails. */
         NextThumb();
@@ -1376,9 +1413,12 @@ void MotherboardSearchDialog::SelectResult() {
                 SetIdle("This board's address on The Retro Web is not one MetaPC can use.");
                 return;
         }
+        board_url = TRW_SITE_URL "/motherboards/s/" + r.slug;
+        board_error.clear();
         TrwBoard cached;
         if (load_board_cache(r.slug, cached)) {
                 board = cached;
+                forced_hardware = -1;
                 have_board = true;
                 ShowBoard();
                 SetIdle("Board read from the local copy of its page on The Retro Web.");
@@ -1388,17 +1428,27 @@ void MotherboardSearchDialog::SelectResult() {
         have_board = false;
         ShowBoard();
         board.slug = r.slug;
-        Fetch(KIND_BOARD, TRW_SITE_URL "/motherboards/s/" + r.slug);
+        Fetch(KIND_BOARD, board_url);
+}
+
+/* Clears the details of the board shown before and says, there, why this one could not be loaded. */
+void MotherboardSearchDialog::BoardFailed(const wxString &message) {
+        have_board = false;
+        board_error = message;
+        ShowBoard();
+        SetIdle(message);
 }
 
 void MotherboardSearchDialog::BoardDone(const wxString &html) {
         TrwBoard parsed;
         wxString slug = pending_url.AfterLast('/');
         if (!trw_parse_board(html, slug, parsed)) {
-                SetIdle("The board's page could not be read; the site may have changed.");
+                BoardFailed("The board's page could not be read: it does not have the layout MetaPC knows, or the "
+                            "site may have changed.");
                 return;
         }
         board = parsed;
+        forced_hardware = -1;
         have_board = true;
         save_board_cache(board);
         ShowBoard();
@@ -1430,16 +1480,38 @@ void MotherboardSearchDialog::ShowBoard() {
         int pad = FromDIP(10);
 
         if (!have_board) {
-                wxStaticText *t = new wxStaticText(details, wxID_ANY, "Search for a board and pick it from the list.");
-                t->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
-                sizer->Add(t, 0, wxALL, pad);
+                if (!board_error.empty()) {
+                        wxStaticText *heading = new wxStaticText(details, wxID_ANY, "The board could not be loaded");
+                        heading->SetFont(heading->GetFont().Bold().Scaled(1.15f));
+                        heading->SetForegroundColour(wxColour(180, 0, 0));
+                        sizer->Add(heading, 0, wxLEFT | wxRIGHT | wxTOP, pad);
+                        wxStaticText *t = new wxStaticText(details, wxID_ANY, wxString::FromUTF8("\xE2\x9C\x96 ") + board_error);
+                        t->SetForegroundColour(wxColour(180, 0, 0));
+                        t->Wrap(FromDIP(520));
+                        sizer->Add(t, 0, wxLEFT | wxRIGHT | wxTOP, pad);
+                        if (!board_url.empty()) {
+                                sizer->Add(new wxStaticText(details, wxID_ANY, "Page:"), 0, wxLEFT | wxRIGHT | wxTOP, pad);
+                                sizer->Add(new wxHyperlinkCtrl(details, wxID_ANY, board_url, board_url), 0, wxLEFT | wxRIGHT, pad);
+                        }
+                } else {
+                        wxStaticText *t = new wxStaticText(
+                                details, wxID_ANY,
+                                board_url.empty() ? wxString("Search for a board and pick it from the list.")
+                                                  : "Loading the board from The Retro Web...\n" + board_url);
+                        t->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+                        sizer->Add(t, 0, wxALL, pad);
+                }
                 details->SetSizer(sizer, true);
+                details->FitInside();
+                details->Scroll(0, 0);
                 details->Thaw();
+                details->Layout();
+                details->Refresh();
                 use_button->Disable();
                 return;
         }
 
-        check = trw_check_board(board);
+        check = trw_check_board(board, forced_hardware);
 
         wxStaticText *title = new wxStaticText(details, wxID_ANY, board.title);
         title->SetFont(title->GetFont().Bold().Scaled(1.3f));
@@ -1469,6 +1541,46 @@ void MotherboardSearchDialog::ShowBoard() {
         bullets(check.good, wxString::FromUTF8("\xE2\x9C\x94"), wxNullColour);
         bullets(check.warnings, wxString::FromUTF8("\xE2\x9A\xA0"), wxColour(170, 100, 0));
         bullets(check.problems, wxString::FromUTF8("\xE2\x9C\x96"), wxColour(180, 0, 0));
+
+        /* A board MetaPC cannot emulate can still be tried on the hardware of an emulated chipset. */
+        if (check.verdict == TRW_UNSUPPORTED || check.verdict == TRW_FORCED) {
+                wxStaticText *l = new wxStaticText(details, wxID_ANY, "Try it anyway (unsupported)");
+                l->SetFont(l->GetFont().Bold());
+                sizer->Add(l, 0, wxLEFT | wxRIGHT | wxTOP, pad);
+                wxChoice *hardware = new wxChoice(details, wxID_ANY);
+                std::vector<int> hardware_index;
+                hardware->Append("No: do not use this board");
+                hardware_index.push_back(-1);
+                for (int i = 0; i < trw_hardware_count(); i++) {
+                        wxString label = trw_hardware_label(i);
+                        if (label.empty())
+                                continue;
+                        hardware->Append("Emulated chipset: " + label);
+                        hardware_index.push_back(i);
+                        if (i == forced_hardware)
+                                hardware->SetSelection(hardware->GetCount() - 1);
+                }
+                if (hardware->GetSelection() == wxNOT_FOUND)
+                        hardware->SetSelection(0);
+                sizer->Add(hardware, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, pad / 2 + FromDIP(2));
+                wxStaticText *note = new wxStaticText(
+                        details, wxID_ANY,
+                        "Runs the board's BIOS on the hardware of an emulated chipset. It will most likely not work; "
+                        "pick the chipset closest to the board's, with a BIOS of the size it takes.");
+                note->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+                note->Wrap(FromDIP(520));
+                sizer->Add(note, 0, wxLEFT | wxRIGHT | wxTOP, pad / 2);
+                hardware->Bind(wxEVT_CHOICE, [this, hardware_index](wxCommandEvent &evt) {
+                        int sel = evt.GetSelection();
+                        forced_hardware = (sel >= 0 && sel < (int)hardware_index.size()) ? hardware_index[sel] : -1;
+                        /* The choice is rebuilt with the rest of the board's details: not from its own event. */
+                        CallAfter([this]() {
+                                ShowBoard();
+                                SetIdle("");
+                                NextThumb();
+                        });
+                });
+        }
 
         if (check.Usable()) {
                 wxStaticText *l = new wxStaticText(details, wxID_ANY, "BIOS");

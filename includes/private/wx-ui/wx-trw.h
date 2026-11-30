@@ -70,7 +70,8 @@ bool trw_parse_board(const wxString &html, const wxString &slug, TrwBoard &board
 enum TrwVerdict {
         TRW_EXACT,      /* MetaPC emulates this very board */
         TRW_COMPATIBLE, /* MetaPC emulates its chipset, and runs its BIOS on a board with that chipset */
-        TRW_UNSUPPORTED
+        TRW_UNSUPPORTED,
+        TRW_FORCED /* MetaPC cannot emulate it, but the user chose hardware to try its BIOS on anyway */
 };
 
 struct TrwCheck {
@@ -86,7 +87,13 @@ struct TrwCheck {
         bool Usable() const { return verdict != TRW_UNSUPPORTED; }
 };
 
-TrwCheck trw_check_board(const TrwBoard &board);
+/* forced: for a board MetaPC cannot emulate, the hardware (0 .. trw_hardware_count() - 1) the user
+   chose to try it on anyway, or -1. It is ignored for a board MetaPC can emulate. */
+TrwCheck trw_check_board(const TrwBoard &board, int forced = -1);
+/* The hardware a board can be tried on: an emulated chipset and the MetaPC model that has it.
+   The label is empty for a model this build does not include. */
+int trw_hardware_count();
+wxString trw_hardware_label(int index);
 /* The size of BIOS image the hardware of a model that stands in for real boards takes, or 0 if
    the model is not one of them. */
 long trw_model_bios_size(int model_index);
