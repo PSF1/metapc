@@ -935,8 +935,9 @@ local function init(api)
                 local p = a * b
                 R[cpu_reg].w = band(p, 0xffff)
                 local hi = arshift(tobit(p), 15)
-                local f = band(FL[0], bnot(bor(C_FLAG, V_FLAG)))
+                local f = band(FL[0], bnot(bor(C_FLAG, V_FLAG, Z_FLAG)))
                 if hi ~= 0 and hi ~= -1 then f = bor(f, C_FLAG, V_FLAG) end
+                if p == 0 then f = bor(f, Z_FLAG) end
                 FL[0] = f
         end
         ops[0x69] = function() -- IMUL Gw,Ew,imm16
@@ -1558,6 +1559,12 @@ local function init(api)
         end
 
         -- F6/F7: TEST, NOT, NEG, MUL, IMUL, DIV, IDIV
+        --
+        -- Intel leaves SF, ZF, AF and PF undefined after MUL and IMUL,
+        -- but the Intel chips do change ZF, and the NEC V20/V30 leave it as it
+        -- was. CPU detection programs (CheckIt, and the classic "xor al,al;
+        -- mov al,40h; mul al; jz nec" test) tell the NEC chips apart that way,
+        -- so the 80186 sets ZF from the whole product, as the 808x core does.
         local function divide_error()
                 interrupt(0, PC[0])
         end
@@ -1577,15 +1584,17 @@ local function init(api)
                 elseif sub == 4 then -- MUL
                         local p = R[0].b.l * t
                         R[0].w = p
-                        local f = band(FL[0], bnot(bor(C_FLAG, V_FLAG)))
+                        local f = band(FL[0], bnot(bor(C_FLAG, V_FLAG, Z_FLAG)))
                         if R[0].b.h ~= 0 then f = bor(f, C_FLAG, V_FLAG) end
+                        if p == 0 then f = bor(f, Z_FLAG) end
                         FL[0] = f
                         rm_cyc(27, 33, 0)
                 elseif sub == 5 then -- IMUL
                         local p = sx8(R[0].b.l) * sx8(t)
                         R[0].w = band(p, 0xffff)
-                        local f = band(FL[0], bnot(bor(C_FLAG, V_FLAG)))
+                        local f = band(FL[0], bnot(bor(C_FLAG, V_FLAG, Z_FLAG)))
                         if p < -128 or p > 127 then f = bor(f, C_FLAG, V_FLAG) end
+                        if p == 0 then f = bor(f, Z_FLAG) end
                         FL[0] = f
                         rm_cyc(27, 33, 0)
                 elseif sub == 6 then -- DIV
@@ -1621,16 +1630,18 @@ local function init(api)
                         local p = R[0].w * t
                         R[0].w = p % 65536
                         R[2].w = floor(p / 65536)
-                        local f = band(FL[0], bnot(bor(C_FLAG, V_FLAG)))
+                        local f = band(FL[0], bnot(bor(C_FLAG, V_FLAG, Z_FLAG)))
                         if R[2].w ~= 0 then f = bor(f, C_FLAG, V_FLAG) end
+                        if p == 0 then f = bor(f, Z_FLAG) end
                         FL[0] = f
                         rm_cyc(36, 42, 1)
                 elseif sub == 5 then -- IMUL
                         local p = sx16(R[0].w) * sx16(t)
                         R[0].w = band(p, 0xffff)
                         R[2].w = band(arshift(p, 16), 0xffff)
-                        local f = band(FL[0], bnot(bor(C_FLAG, V_FLAG)))
+                        local f = band(FL[0], bnot(bor(C_FLAG, V_FLAG, Z_FLAG)))
                         if p < -32768 or p > 32767 then f = bor(f, C_FLAG, V_FLAG) end
+                        if p == 0 then f = bor(f, Z_FLAG) end
                         FL[0] = f
                         rm_cyc(36, 42, 1)
                 elseif sub == 6 then -- DIV

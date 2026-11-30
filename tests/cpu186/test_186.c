@@ -466,6 +466,19 @@ static void run_scenarios(void) {
                 CHECK(CS == HANDLER_CS && stack_word(0) == 2);
         }
 
+        scenario = "MUL changes ZF, as on Intel chips (NEC V20/V30 keep it)";
+        {
+                static const uint8_t code[] = {
+                        0x30, 0xc0, /* XOR AL,AL: ZF = 1 */
+                        0xb0, 0x40, /* MOV AL,40h */
+                        0xf6, 0xe0, /* MUL AL: AX = 1000h */
+                };
+                scenario_setup(code, sizeof(code));
+                for (c = 0; c < 3; c++)
+                        exec1(1);
+                CHECK(AX == 0x1000 && !(cpu_state.flags & Z_FLAG));
+        }
+
         scenario = "peripheral control block: relocation, read back, ESC trap";
         {
                 static const uint8_t code[] = {
