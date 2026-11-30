@@ -421,7 +421,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "check")) {
                 exec_fn_t exec = core_by_name(core_arg(argc, argv, 3));
                 FILE *f = fopen(argv[2], "r");
-                int index, total = 0, failed = 0;
+                int index, total = 0, failed = 0, skipped = 0;
                 unsigned long long want;
 
                 if (!f) {
@@ -429,7 +429,18 @@ int main(int argc, char **argv) {
                         return 2;
                 }
                 while (fscanf(f, "%d %llx", &index, &want) == 2) {
-                        uint64_t got = run_case(index, exec, NULL);
+                        uint64_t got;
+#if !defined(__i386__) && !defined(__x86_64__) && !defined(_M_IX86) && !defined(_M_X64)
+                        /*The 8087 is emulated with the host's floating point, and the
+                          golden file was recorded on x86 (80-bit long double). On other
+                          hosts the cases with an FPU (bit 2 of the index, see run_case())
+                          give other results; "diff" still checks them, Lua against C.*/
+                        if ((index >> 2) & 1) {
+                                skipped++;
+                                continue;
+                        }
+#endif
+                        got = run_case(index, exec, NULL);
                         total++;
                         if (got != want) {
                                 failed++;
@@ -438,6 +449,8 @@ int main(int argc, char **argv) {
                 }
                 fclose(f);
                 printf("%d of %d cases match\n", total - failed, total);
+                if (skipped)
+                        printf("%d cases with an FPU skipped: the golden file is from an x86 host\n", skipped);
                 return (failed || !total) ? 1 : 0;
         }
         if (!strcmp(argv[1], "bench")) {

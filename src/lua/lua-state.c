@@ -3,6 +3,7 @@
   Kept apart from lua-engine.c so the tests can load plugins without the
   rest of the emulator.
 */
+#include <stdint.h>
 #include <stdio.h>
 
 #include <lua.h>
