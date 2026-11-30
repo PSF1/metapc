@@ -32,7 +32,8 @@ The configuration selection dialog is replaced by a machine manager in the style
 - Search by model or part number (without the manufacturer, for example `P55T2P4`). Only boards that
   have BIOS files on The Retro Web are listed.
 - Picking a board shows its chipset, Super I/O and other chips, CPU socket, bus speeds, RAM, slots and
-  ports, and whether MetaPC can emulate it:
+  ports, a gallery of its photos and drawings (each credited to its author, with its licence; click
+  one to see it full size), and whether MetaPC can emulate it:
   - **Can be emulated**: MetaPC already emulates that very board. Its own ROM set or one of the board's
     BIOS files can be used.
   - **Can be emulated (experimental)**: MetaPC emulates its chipset, so the board's BIOS runs on a
@@ -50,10 +51,11 @@ The configuration selection dialog is replaced by a machine manager in the style
 
 MetaPC includes none of The Retro Web's data. It only contacts the site when you search or pick a
 board, waits at least 5 seconds between requests as the site's `robots.txt` asks, and identifies itself
-as MetaPC. Boards you look at are cached for 30 days, and downloaded BIOS files are kept, in the `trw`
-folder of the data directory. Board data comes from The Retro Web under
+as MetaPC. Boards you look at are cached for 30 days, and downloaded BIOS files and images are kept,
+in the `trw` folder of the data directory. Board images load one at a time after anything you asked for. Board data comes from The Retro Web under
 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), credited in the search window, the
-cache files and the machine's details. BIOS images belong to their makers.
+cache files and the machine's details. BIOS images belong to their makers, and board images to the
+authors, under the licences The Retro Web lists for each.
 
 ### Machine Window
 ![A machine running Alley Cat, with its dockable panels](docs/screenshots/machine-window.png)

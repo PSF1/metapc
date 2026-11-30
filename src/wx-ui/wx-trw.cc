@@ -1,12 +1,14 @@
 #include "wx-trw.h"
 #include "wx-utils.h"
 
+#include <wx/dcmemory.h>
 #include <wx/dir.h>
 #include <wx/filename.h>
 #include <wx/hyperlink.h>
 #include <wx/mstream.h>
 #include <wx/statline.h>
 #include <wx/textfile.h>
+#include <wx/wrapsizer.h>
 #include <wx/wfstream.h>
 #include <wx/zipstrm.h>
 #if wxUSE_WEBREQUEST
@@ -209,6 +211,63 @@ static void parse_bios(const std::string &html, TrwBoard &board) {
         }
 }
 
+/* A link's path on The Retro Web ("/motherboard/image/x.jpg"), or an empty string if it points
+   anywhere else. */
+static wxString site_path(const std::string &link) {
+        wxString p = wxString::FromUTF8(decode_entities(link).c_str()).Strip(wxString::both);
+        if (p.StartsWith(TRW_SITE_URL "/"))
+                p = p.Mid(strlen(TRW_SITE_URL));
+        if (!p.StartsWith("/") || p.StartsWith("//"))
+                return "";
+        return p;
+}
+
+static void parse_images(const std::string &html, TrwBoard &board) {
+        size_t start = html.find("<div class=\"show-images\"");
+        if (start == std::string::npos)
+                return;
+        size_t stop = html.find("<div class=\"disclaimer\"", start);
+        std::string section = html.substr(start, stop == std::string::npos ? std::string::npos : stop - start);
+
+        const std::string marker = "<div class=\"show-image\">";
+        size_t pos = section.find(marker);
+        while (pos != std::string::npos) {
+                size_t next = section.find(marker, pos + marker.size());
+                std::string entry = section.substr(pos, next == std::string::npos ? std::string::npos : next - pos);
+                pos = next;
+
+                TrwImage image;
+                std::string m;
+                if (!find_first(entry, R"re(<a [^>]*?href="([^"]+)"[^>]*?class="glightbox")re", m))
+                        continue;
+                image.href = site_path(m);
+                if (image.href.empty())
+                        continue;
+                if (find_first(entry, R"re(<img [^>]*?src="([^"]+)")re", m))
+                        image.thumb = site_path(m);
+                if (image.thumb.empty())
+                        image.thumb = image.href;
+
+                /* The credit is HTML inside the link's data-description attribute. */
+                std::string desc;
+                if (find_first(entry, R"re(data-description="([^"]*)")re", desc)) {
+                        std::regex license_re(R"re(<a [^>]*class=['"]?license-href['"]?[^>]*?href=['"]?([^'" >]+)['"]?[^>]*>([\s\S]*?)</a>)re");
+                        std::smatch lm;
+                        if (std::regex_search(desc, lm, license_re)) {
+                                image.license_name = html_text(lm[2].str());
+                                wxString url = wxString::FromUTF8(decode_entities(lm[1].str()).c_str());
+                                if (url.StartsWith("https://") || url.StartsWith("http://"))
+                                        image.license_url = url;
+                                desc = std::regex_replace(desc, license_re, "");
+                        }
+                        image.author = html_text(desc);
+                        if (image.author.StartsWith("Image by "))
+                                image.author = image.author.Mid(strlen("Image by "));
+                }
+                board.images.push_back(image);
+        }
+}
+
 bool trw_parse_board(const wxString &html, const wxString &slug, TrwBoard &board) {
         std::string s = (const char *)html.utf8_str();
         std::string m;
@@ -253,6 +312,7 @@ bool trw_parse_board(const wxString &html, const wxString &slug, TrwBoard &board
         }
 
         parse_bios(s, board);
+        parse_images(s, board);
         return true;
 }
 
@@ -485,7 +545,8 @@ static wxString safe_filename(const wxString &name) {
         return out;
 }
 
-static const char *cache_header = "# MetaPC cache of a motherboard page on The Retro Web (" TRW_SITE_URL ").";
+/* The version number changes whenever the format does, so older caches are fetched again. */
+static const char *cache_header = "# MetaPC cache (format 2) of a motherboard page on The Retro Web (" TRW_SITE_URL ").";
 
 /* The parsed board is cached as tab-separated lines, with the source and licence on top. */
 static void save_board_cache(const TrwBoard &b) {
@@ -522,6 +583,8 @@ static void save_board_cache(const TrwBoard &b) {
         for (const TrwBios &bios : b.bios)
                 line("bios", {bios.vendor, bios.post_string, bios.core_version, bios.version, bios.href, bios.filename,
                               bios.generic ? "1" : "0"});
+        for (const TrwImage &image : b.images)
+                line("image", {image.href, image.thumb, image.author, image.license_name, image.license_url});
         f.Write(wxTextFileType_None, wxConvUTF8);
 }
 
@@ -565,6 +628,8 @@ static bool load_board_cache(const wxString &slug, TrwBoard &b) {
                         b.io_ports = v;
                 else if (key == "bios" && v.size() >= 7)
                         b.bios.push_back({v[0], v[1], v[2], v[3], v[4], v[5], v[6] == "1"});
+                else if (key == "image" && v.size() >= 5)
+                        b.images.push_back({v[0], v[1], v[2], v[3], v[4]});
         }
         return !b.title.empty();
 }
@@ -952,9 +1017,158 @@ bool trw_bus_fits(const TrwLimits &limits, int device_flags) {
 
 void trw_clear_attribution() { config_free_section(CFG_MACHINE, (char *)TRW_CONFIG_SECTION); }
 
-/* ---------------------------------------------------------------- search dialog */
-
 #if wxUSE_WEBREQUEST
+
+/* ---------------------------------------------------------------- board images */
+
+/* Local copy of an image (or of its thumbnail) in the board's folder. */
+static wxString image_file(const wxString &slug, const wxString &path, bool thumb) {
+        wxFileName dir = wxFileName::DirName(board_dir(slug));
+        dir.AppendDir("images");
+        return dir.GetPath(wxPATH_GET_VOLUME | wxPATH_GET_SEPARATOR) + (thumb ? "thumb-" : "") + safe_filename(path);
+}
+
+/* Scales an image down to fit in max, keeping its shape. */
+static wxImage fit_image(const wxImage &img, const wxSize &max) {
+        double scale = std::min((double)max.x / img.GetWidth(), (double)max.y / img.GetHeight());
+        if (scale >= 1.0)
+                return img;
+        return img.Scale(std::max(1, (int)(img.GetWidth() * scale)), std::max(1, (int)(img.GetHeight() * scale)),
+                         wxIMAGE_QUALITY_HIGH);
+}
+
+#ifdef wxHAS_SVG
+/* An SVG drawing, rendered to fit in max. The site shows drawings on white, so the transparent
+   background is filled with white. */
+static bool decode_svg(const char *data, size_t len, const wxSize &max, wxImage &out) {
+        std::string svg(data, len);
+        std::string tag, m;
+        if (!find_first(svg.substr(0, 65536), R"((<svg[\s>][^>]*>))", tag))
+                return false;
+        double w = 0, h = 0;
+        if (find_first(tag, R"(\swidth=["']([0-9.]+))", m))
+                w = atof(m.c_str());
+        if (find_first(tag, R"(\sheight=["']([0-9.]+))", m))
+                h = atof(m.c_str());
+        if ((w <= 0 || h <= 0) && find_first(tag, R"(viewBox=["']\s*[-0-9.]+[\s,]+[-0-9.]+[\s,]+([0-9.]+)[\s,]+[0-9.]+)", m)) {
+                w = atof(m.c_str());
+                if (find_first(tag, R"(viewBox=["']\s*[-0-9.]+[\s,]+[-0-9.]+[\s,]+[0-9.]+[\s,]+([0-9.]+))", m))
+                        h = atof(m.c_str());
+        }
+        if (w <= 0 || h <= 0) {
+                w = 4;
+                h = 3;
+        }
+        double scale = std::min(max.x / w, max.y / h);
+        wxSize size(std::max(1, (int)(w * scale)), std::max(1, (int)(h * scale)));
+        wxBitmapBundle bundle = wxBitmapBundle::FromSVG(svg.c_str(), size);
+        if (!bundle.IsOk())
+                return false;
+        wxImage img = bundle.GetBitmap(size).ConvertToImage();
+        if (!img.IsOk())
+                return false;
+        if (img.HasAlpha()) {
+                unsigned char *rgb = img.GetData(), *alpha = img.GetAlpha();
+                for (int i = 0; i < img.GetWidth() * img.GetHeight(); i++)
+                        for (int c = 0; c < 3; c++)
+                                rgb[i * 3 + c] = (unsigned char)((rgb[i * 3 + c] * alpha[i] + 255 * (255 - alpha[i])) / 255);
+                img.ClearAlpha();
+        }
+        out = img;
+        return true;
+}
+#endif
+
+/* Decodes a downloaded image (a photo, or an SVG drawing) and scales it to fit in max. */
+static bool decode_image(const void *data, size_t len, const wxSize &max, wxImage &out) {
+        if (!len)
+                return false;
+        std::string head((const char *)data, std::min(len, (size_t)4096));
+        if (head.find("<svg") != std::string::npos) {
+#ifdef wxHAS_SVG
+                return decode_svg((const char *)data, len, max, out);
+#else
+                return false;
+#endif
+        }
+        wxLogNull no_log; /* a failed decode is reported by the caller */
+        wxMemoryInputStream in(data, len);
+        wxImage img;
+        if (!img.LoadFile(in, wxBITMAP_TYPE_ANY) || !img.IsOk())
+                return false;
+        out = fit_image(img, max);
+        return true;
+}
+
+static bool load_image_file(const wxString &path, const wxSize &max, wxImage &out) {
+        if (!wxFileName::FileExists(path))
+                return false;
+        wxFile f;
+        if (!f.Open(path))
+                return false;
+        wxFileOffset len = f.Length();
+        if (len <= 0 || len > 64 * 1024 * 1024)
+                return false;
+        std::vector<unsigned char> data((size_t)len);
+        if (f.Read(data.data(), (size_t)len) != (ssize_t)len)
+                return false;
+        return decode_image(data.data(), data.size(), max, out);
+}
+
+static void save_image_file(const wxString &path, const wxMemoryBuffer &data) {
+        if (!wxFileName::Mkdir(wxFileName(path).GetPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL))
+                return;
+        wxFile out;
+        if (out.Create(path, true))
+                out.Write(data.GetData(), data.GetDataLen());
+}
+
+/* "By <author>, <licence>", with the licence linked to its text. */
+static void add_image_credit(wxWindow *parent, wxSizer *sizer, const TrwImage &image, int flags, int border) {
+        wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+        wxString by = image.author.empty() ? wxString("Author not listed") : "By " + image.author;
+        if (!image.license_name.empty())
+                by += ",";
+        wxStaticText *t = new wxStaticText(parent, wxID_ANY, by);
+        t->SetFont(t->GetFont().Smaller());
+        row->Add(t, 0, wxALIGN_CENTER_VERTICAL);
+        if (!image.license_name.empty()) {
+                wxWindow *license = image.license_url.empty()
+                                            ? (wxWindow *)new wxStaticText(parent, wxID_ANY, image.license_name)
+                                            : (wxWindow *)new wxHyperlinkCtrl(parent, wxID_ANY, image.license_name,
+                                                                              image.license_url);
+                license->SetFont(license->GetFont().Smaller());
+                row->Add(license, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, parent->FromDIP(3));
+        }
+        sizer->Add(row, 0, flags, border);
+}
+
+/* Shows one of the board's images at full size, or as large as the screen allows. */
+static void show_image(wxWindow *parent, const wxImage &img, const TrwBoard &board, int index) {
+        const TrwImage &info = board.images[index];
+        wxDialog dlg(parent, wxID_ANY,
+                     wxString::Format("%s - image %d of %d", board.title, index + 1, (int)board.images.size()),
+                     wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+        wxBoxSizer *sizer = new wxBoxSizer(wxVERTICAL);
+        int pad = dlg.FromDIP(10);
+        sizer->Add(new wxStaticBitmap(&dlg, wxID_ANY, wxBitmap(img)), 1, wxALIGN_CENTER | wxALL, pad);
+        wxBoxSizer *bottom = new wxBoxSizer(wxHORIZONTAL);
+        add_image_credit(&dlg, bottom, info, wxALIGN_CENTER_VERTICAL, 0);
+        wxStaticText *source = new wxStaticText(&dlg, wxID_ANY, "- from");
+        source->SetFont(source->GetFont().Smaller());
+        bottom->Add(source, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, dlg.FromDIP(4));
+        wxHyperlinkCtrl *page = new wxHyperlinkCtrl(&dlg, wxID_ANY, "The Retro Web", board.Url());
+        page->SetFont(page->GetFont().Smaller());
+        bottom->Add(page, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, dlg.FromDIP(3));
+        bottom->AddStretchSpacer();
+        bottom->Add(new wxButton(&dlg, wxID_CANCEL, "Close"), 0, wxALIGN_CENTER_VERTICAL);
+        sizer->Add(bottom, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, pad);
+        dlg.SetSizerAndFit(sizer);
+        dlg.CentreOnScreen();
+        dlg.ShowModal();
+}
+
+/* ---------------------------------------------------------------- search dialog */
 
 static wxLongLong last_request_ms = 0;
 
@@ -964,7 +1178,8 @@ class MotherboardSearchDialog : public wxDialog {
         ~MotherboardSearchDialog();
 
     private:
-        enum Kind { KIND_SEARCH, KIND_BOARD, KIND_BIOS };
+        enum Kind { KIND_NONE, KIND_SEARCH, KIND_BOARD, KIND_BIOS, KIND_THUMB, KIND_IMAGE };
+        enum ThumbState { THUMB_WANTED, THUMB_LOADING, THUMB_DONE, THUMB_FAILED };
 
         TrwSelection &selection;
         wxTextCtrl *search;
@@ -990,8 +1205,17 @@ class MotherboardSearchDialog : public wxDialog {
         TrwCheck check;
         std::vector<int> bios_index; /* choice item -> board.bios index, -1 for the model's own ROM set */
         int pending_bios;            /* board.bios index being downloaded */
+        bool done;
+
+        /* The gallery: thumbnails are fetched one at a time in the background, after anything the
+           user asked for, and kept in the board's folder. */
+        wxStaticText *gallery_status;
+        std::vector<wxStaticBitmap *> thumb_ctrls;
+        std::vector<ThumbState> thumb_state;
+        int pending_image; /* board.images index being downloaded */
 
         void Fetch(Kind kind, const wxString &url);
+        void CancelPending();
         void StartPending();
         void OnWaitTimer(wxTimerEvent &);
         void OnWebRequest(wxWebRequestEvent &evt);
@@ -1005,12 +1229,22 @@ class MotherboardSearchDialog : public wxDialog {
         void ShowBoard();
         void UseBoard();
         void BiosDone(const wxMemoryBuffer &data);
+
+        wxSize ThumbSize() const { return FromDIP(wxSize(250, 188)); }
+        void AddGallery(wxSizer *sizer);
+        void SetThumb(int index, const wxImage &img);
+        void NextThumb();
+        void ThumbDone(const wxMemoryBuffer &data, bool ok);
+        void OpenImage(int index);
+        void ImageDone(const wxMemoryBuffer &data);
 };
 
 MotherboardSearchDialog::MotherboardSearchDialog(wxWindow *parent, TrwSelection &selection)
         : wxDialog(parent, wxID_ANY, "New machine by motherboard", wxDefaultPosition, wxDefaultSize,
                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
-          selection(selection), bios_choice(NULL), wait_timer(this), page(1), have_board(false), pending_bios(-1) {
+          selection(selection), bios_choice(NULL), wait_timer(this), pending_kind(KIND_NONE), page(1), have_board(false),
+          pending_bios(-1), done(false), gallery_status(NULL), pending_image(-1) {
+        wxInitAllImageHandlers();
         wxBoxSizer *main = new wxBoxSizer(wxVERTICAL);
 
         wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
@@ -1120,18 +1354,28 @@ void MotherboardSearchDialog::SetIdle(const wxString &message) {
 
 /* Starts a request once The Retro Web's crawl delay has passed since the previous one. */
 void MotherboardSearchDialog::Fetch(Kind kind, const wxString &url) {
-        wait_timer.Stop();
-        if (request.IsOk() && request.GetState() == wxWebRequest::State_Active)
-                request.Cancel();
+        CancelPending();
         pending_kind = kind;
         pending_url = url;
         wxLongLong wait = last_request_ms + TRW_REQUEST_INTERVAL_MS - wxGetLocalTimeMillis();
         if (wait > 0) {
-                SetBusy(wxString::Format("Waiting %d s before asking The Retro Web again, as the site asks...",
-                                         (int)((wait.GetValue() + 999) / 1000)));
+                if (kind != KIND_THUMB)
+                        SetBusy(wxString::Format("Waiting %d s before asking The Retro Web again, as the site asks...",
+                                                 (int)((wait.GetValue() + 999) / 1000)));
                 wait_timer.StartOnce((int)wait.GetValue());
         } else
                 StartPending();
+}
+
+/* Drops the request that is waiting or running. A thumbnail it was fetching is fetched later. */
+void MotherboardSearchDialog::CancelPending() {
+        wait_timer.Stop();
+        if (request.IsOk() && request.GetState() == wxWebRequest::State_Active)
+                request.Cancel();
+        if (pending_kind == KIND_THUMB && pending_image >= 0 && pending_image < (int)thumb_state.size() &&
+            thumb_state[pending_image] == THUMB_LOADING)
+                thumb_state[pending_image] = THUMB_WANTED;
+        pending_kind = KIND_NONE;
 }
 
 void MotherboardSearchDialog::OnWaitTimer(wxTimerEvent &) { StartPending(); }
@@ -1140,55 +1384,77 @@ void MotherboardSearchDialog::StartPending() {
         last_request_ms = wxGetLocalTimeMillis();
         request = wxWebSession::GetDefault().CreateRequest(this, pending_url);
         if (!request.IsOk()) {
+                if (pending_kind == KIND_THUMB) {
+                        ThumbDone(wxMemoryBuffer(), false);
+                        return;
+                }
+                pending_kind = KIND_NONE;
                 SetIdle("Could not connect to The Retro Web.");
                 return;
         }
         request.SetHeader("User-Agent", "MetaPC/" PCEM_VERSION_STRING " (+https://github.com/PSF1/metapc)");
-        if (pending_kind == KIND_BIOS)
+        if (pending_kind == KIND_BIOS || pending_kind == KIND_THUMB || pending_kind == KIND_IMAGE)
                 request.SetHeader("Accept", "*/*");
-        SetBusy(pending_kind == KIND_SEARCH ? "Searching The Retro Web..."
-                : pending_kind == KIND_BOARD ? "Reading the board's page on The Retro Web..."
-                                             : "Downloading the BIOS from The Retro Web...");
+        if (pending_kind != KIND_THUMB)
+                SetBusy(pending_kind == KIND_SEARCH  ? "Searching The Retro Web..."
+                        : pending_kind == KIND_BOARD ? "Reading the board's page on The Retro Web..."
+                        : pending_kind == KIND_IMAGE ? "Downloading the image from The Retro Web..."
+                                                     : "Downloading the BIOS from The Retro Web...");
         request.Start();
 }
 
+static wxMemoryBuffer read_response(wxWebResponse &response) {
+        wxMemoryBuffer data;
+        wxInputStream *in = response.GetStream();
+        char buf[16384];
+        while (in && in->CanRead()) {
+                in->Read(buf, sizeof(buf));
+                size_t n = in->LastRead();
+                if (!n)
+                        break;
+                data.AppendData(buf, n);
+        }
+        return data;
+}
+
 void MotherboardSearchDialog::OnWebRequest(wxWebRequestEvent &evt) {
-        switch (evt.GetState()) {
-        case wxWebRequest::State_Completed: {
+        /* Events of a request that was replaced or dropped meanwhile are of no use. */
+        if (!request.IsOk() || evt.GetRequest().GetId() != request.GetId() || pending_kind == KIND_NONE)
+                return;
+        Kind kind = pending_kind;
+        wxWebRequest::State state = evt.GetState();
+        if (state != wxWebRequest::State_Completed && state != wxWebRequest::State_Failed &&
+            state != wxWebRequest::State_Unauthorized)
+                return;
+        pending_kind = KIND_NONE;
+
+        if (kind == KIND_THUMB) {
                 wxWebResponse response = evt.GetResponse();
-                if (!response.IsOk() || response.GetStatus() != 200) {
+                bool ok = state == wxWebRequest::State_Completed && response.IsOk() && response.GetStatus() == 200;
+                ThumbDone(ok ? read_response(response) : wxMemoryBuffer(), ok);
+                return;
+        }
+
+        if (state == wxWebRequest::State_Completed) {
+                wxWebResponse response = evt.GetResponse();
+                if (!response.IsOk() || response.GetStatus() != 200)
                         SetIdle(wxString::Format("The Retro Web answered with an error (HTTP %d).",
                                                  response.IsOk() ? response.GetStatus() : 0));
-                        return;
-                }
-                if (pending_kind == KIND_BIOS) {
-                        wxMemoryBuffer data;
-                        wxInputStream *in = response.GetStream();
-                        char buf[16384];
-                        while (in && in->CanRead()) {
-                                in->Read(buf, sizeof(buf));
-                                size_t n = in->LastRead();
-                                if (!n)
-                                        break;
-                                data.AppendData(buf, n);
-                        }
-                        BiosDone(data);
-                } else if (pending_kind == KIND_SEARCH)
+                else if (kind == KIND_BIOS)
+                        BiosDone(read_response(response));
+                else if (kind == KIND_IMAGE)
+                        ImageDone(read_response(response));
+                else if (kind == KIND_SEARCH)
                         SearchDone(response.AsString());
                 else
                         BoardDone(response.AsString());
-                break;
-        }
-        case wxWebRequest::State_Failed:
+        } else if (state == wxWebRequest::State_Failed)
                 SetIdle("Could not reach The Retro Web: " + evt.GetErrorDescription());
-                break;
-        case wxWebRequest::State_Unauthorized:
+        else
                 SetIdle("The Retro Web refused the request.");
-                break;
-        case wxWebRequest::State_Cancelled:
-        default:
-                break;
-        }
+
+        /* What the user asked for is done: go on with the board's thumbnails. */
+        NextThumb();
 }
 
 void MotherboardSearchDialog::StartSearch(int new_page) {
@@ -1247,6 +1513,7 @@ void MotherboardSearchDialog::SelectResult() {
                 have_board = true;
                 ShowBoard();
                 SetIdle("Board read from the local copy of its page on The Retro Web.");
+                NextThumb();
                 return;
         }
         have_board = false;
@@ -1281,10 +1548,15 @@ static void add_field(wxWindow *parent, wxFlexGridSizer *grid, const wxString &l
 }
 
 void MotherboardSearchDialog::ShowBoard() {
+        CancelPending();
         details->Freeze();
         details->DestroyChildren();
         bios_choice = NULL;
         bios_index.clear();
+        gallery_status = NULL;
+        thumb_ctrls.clear();
+        thumb_state.clear();
+        pending_image = -1;
         wxBoxSizer *sizer = new wxBoxSizer(wxVERTICAL);
         int pad = FromDIP(10);
 
@@ -1383,6 +1655,8 @@ void MotherboardSearchDialog::ShowBoard() {
         add_field(details, grid, "I/O ports", join(board.io_ports));
         sizer->Add(grid, 0, wxEXPAND | wxALL, pad);
 
+        AddGallery(sizer);
+
         details->SetSizer(sizer, true);
         details->FitInside();
         details->Scroll(0, 0);
@@ -1403,6 +1677,7 @@ void MotherboardSearchDialog::UseBoard() {
                 return;
         }
         if (bios_index[sel] < 0) {
+                done = true;
                 EndModal(wxID_OK);
                 return;
         }
@@ -1430,7 +1705,148 @@ void MotherboardSearchDialog::BiosDone(const wxMemoryBuffer &data) {
         }
         selection.bios_path = path;
         SetIdle("");
+        done = true;
         EndModal(wxID_OK);
+}
+
+/* Photos and drawings of the board, each with its credit; a click shows it full size. */
+void MotherboardSearchDialog::AddGallery(wxSizer *sizer) {
+        int pad = FromDIP(10);
+        wxStaticText *heading = new wxStaticText(details, wxID_ANY, "Images (from The Retro Web)");
+        heading->SetFont(heading->GetFont().Bold());
+        sizer->Add(heading, 0, wxLEFT | wxRIGHT, pad);
+        gallery_status = new wxStaticText(details, wxID_ANY,
+                                          board.images.empty() ? "The Retro Web has no images of this board." : "");
+        gallery_status->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+        sizer->Add(gallery_status, 0, wxLEFT | wxRIGHT | wxTOP, pad / 2);
+        if (board.images.empty()) {
+                sizer->AddSpacer(pad);
+                return;
+        }
+
+        wxWrapSizer *gallery = new wxWrapSizer(wxHORIZONTAL);
+        wxSize thumb = ThumbSize();
+        wxBitmap blank(thumb);
+        {
+                wxMemoryDC dc(blank);
+                dc.SetBackground(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE)));
+                dc.Clear();
+        }
+        for (size_t i = 0; i < board.images.size(); i++) {
+                const TrwImage &image = board.images[i];
+                wxBoxSizer *cell = new wxBoxSizer(wxVERTICAL);
+                wxStaticBitmap *bmp = new wxStaticBitmap(details, wxID_ANY, blank);
+                bmp->SetCursor(wxCursor(wxCURSOR_HAND));
+                bmp->SetToolTip("Click to see the image full size");
+                bmp->Bind(wxEVT_LEFT_UP, [this, i](wxMouseEvent &) { OpenImage((int)i); });
+                cell->Add(bmp, 0);
+                add_image_credit(details, cell, image, wxTOP, FromDIP(2));
+                gallery->Add(cell, 0, wxRIGHT | wxBOTTOM, pad);
+                thumb_ctrls.push_back(bmp);
+
+                wxImage img;
+                bool cached = load_image_file(image_file(board.slug, image.thumb, true), thumb, img);
+                thumb_state.push_back(cached ? THUMB_DONE : THUMB_WANTED);
+                if (cached)
+                        bmp->SetBitmap(wxBitmap(img));
+        }
+        sizer->Add(gallery, 0, wxLEFT | wxRIGHT | wxTOP, pad);
+}
+
+void MotherboardSearchDialog::SetThumb(int index, const wxImage &img) {
+        if (index < 0 || index >= (int)thumb_ctrls.size())
+                return;
+        thumb_ctrls[index]->SetBitmap(wxBitmap(img));
+        details->Layout();
+        details->FitInside();
+}
+
+/* Starts fetching the next thumbnail that is not on disk, unless a request is waiting or running. */
+void MotherboardSearchDialog::NextThumb() {
+        if (done || !have_board || !gallery_status || pending_kind != KIND_NONE || wait_timer.IsRunning() ||
+            (request.IsOk() && request.GetState() == wxWebRequest::State_Active))
+                return;
+        int failed = 0;
+        for (size_t i = 0; i < thumb_state.size(); i++) {
+                if (thumb_state[i] == THUMB_FAILED)
+                        failed++;
+                if (thumb_state[i] != THUMB_WANTED)
+                        continue;
+                const wxString &path = board.images[i].thumb;
+                if (!path.StartsWith("/") || path.StartsWith("//")) {
+                        thumb_state[i] = THUMB_FAILED;
+                        failed++;
+                        continue;
+                }
+                thumb_state[i] = THUMB_LOADING;
+                pending_image = (int)i;
+                gallery_status->SetLabel(wxString::Format("Loading image %d of %d from The Retro Web...", (int)i + 1,
+                                                          (int)thumb_state.size()));
+                Fetch(KIND_THUMB, TRW_SITE_URL + path);
+                return;
+        }
+        if (thumb_state.empty())
+                return;
+        gallery_status->SetLabel(failed ? wxString::Format("%d of the images could not be loaded.", failed)
+                                        : wxString("Click an image to see it full size."));
+}
+
+void MotherboardSearchDialog::ThumbDone(const wxMemoryBuffer &data, bool ok) {
+        pending_kind = KIND_NONE;
+        int i = pending_image;
+        pending_image = -1;
+        if (i >= 0 && i < (int)thumb_state.size()) {
+                wxImage img;
+                if (ok && decode_image(data.GetData(), data.GetDataLen(), ThumbSize(), img)) {
+                        save_image_file(image_file(board.slug, board.images[i].thumb, true), data);
+                        SetThumb(i, img);
+                        thumb_state[i] = THUMB_DONE;
+                } else {
+                        thumb_state[i] = THUMB_FAILED;
+                        thumb_ctrls[i]->SetToolTip("This image could not be loaded. Click to try the full-size image.");
+                }
+        }
+        NextThumb();
+}
+
+/* The largest an image is shown: most of the screen. */
+static wxSize viewer_size() {
+        wxRect screen = wxGetClientDisplayRect();
+        return wxSize(std::max(200, screen.width * 9 / 10 - 40), std::max(150, screen.height * 85 / 100 - 120));
+}
+
+void MotherboardSearchDialog::OpenImage(int index) {
+        if (!have_board || index < 0 || index >= (int)board.images.size())
+                return;
+        const TrwImage &image = board.images[index];
+        wxImage img;
+        if (load_image_file(image_file(board.slug, image.href, false), viewer_size(), img)) {
+                show_image(this, img, board, index);
+                return;
+        }
+        if (!image.href.StartsWith("/") || image.href.StartsWith("//")) {
+                SetIdle("This image's link does not point to The Retro Web.");
+                return;
+        }
+        Fetch(KIND_IMAGE, TRW_SITE_URL + image.href);
+        pending_image = index;
+}
+
+void MotherboardSearchDialog::ImageDone(const wxMemoryBuffer &data) {
+        int i = pending_image;
+        pending_image = -1;
+        if (i < 0 || i >= (int)board.images.size()) {
+                SetIdle("");
+                return;
+        }
+        wxImage img;
+        if (!decode_image(data.GetData(), data.GetDataLen(), viewer_size(), img)) {
+                SetIdle("The image could not be read; MetaPC may not know its format.");
+                return;
+        }
+        save_image_file(image_file(board.slug, board.images[i].href, false), data);
+        SetIdle("");
+        show_image(this, img, board, i);
 }
 
 bool trw_choose_motherboard(wxWindow *parent, TrwSelection &selection) {

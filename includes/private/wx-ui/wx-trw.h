@@ -38,6 +38,15 @@ struct TrwChipGroup {
         std::vector<wxString> chips;
 };
 
+/* A photo or drawing of the board. Each one has its own author and licence. */
+struct TrwImage {
+        wxString href;         /* full-size image path on the site */
+        wxString thumb;        /* thumbnail path on the site */
+        wxString author;
+        wxString license_name; /* empty if the site lists none */
+        wxString license_url;
+};
+
 struct TrwBoard {
         wxString slug;
         wxString title;
@@ -50,6 +59,7 @@ struct TrwBoard {
         std::vector<wxString> slots;
         std::vector<wxString> io_ports;
         std::vector<TrwBios> bios;
+        std::vector<TrwImage> images;
 
         wxString Url() const;
 };
