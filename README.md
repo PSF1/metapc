@@ -131,9 +131,16 @@ port of PCem's C core and runs every XT-class machine (IBM PC/XT, Turbo XT clone
   It runs XT machines at full speed with plenty to spare.
 - The C core is still built in. It takes over if no plugin is found or a plugin fails, and
   `lua_cpu = 0` in `pcem.cfg` selects it.
-- Any CPU can be a plugin: a CPU plugin says which built-in CPU types it runs, and can add new CPU
-  models to the lists machines offer, all from its `.lua` file, without changing or rebuilding
-  MetaPC.
+- Any CPU can be a plugin: a CPU plugin says which CPU types it runs, can define new CPU types and
+  can add new CPU models to the lists machines offer, all from its `.lua` file, without changing or
+  rebuilding MetaPC.
+- **New CPUs: the Intel 80186 and 80188** (`plugins/lua/186.lua`), which PCem never had. The 8086
+  machines offer the 80186 at 8, 10, 12 and 16 MHz, the 8088 machines the 80188, as a chip put in
+  place of the 8086/8088. It runs the 80186 instruction set and is tested on 65,000 tests captured
+  from real chips (the parts of the [SingleStepTests](https://github.com/SingleStepTests) 8086 and
+  V20 suites that hold for the 80186). Two limits, also written to the machine's log: its clock
+  counts are approximate (from Intel's data sheet), and the chip's integrated peripherals (timers,
+  DMA, interrupt controller) are not emulated, as in a PC they would clash with the PC's own.
 
 See [docs/lua-plugins.md](docs/lua-plugins.md) for how a component plugin is made.
 
@@ -187,6 +194,7 @@ You will need the following libraries and buildtools (and their dependencies):
 - PCap
 - LibSlirp
 - LuaJIT 2.1 (for the Lua component plugins; build with `-DPCEM_LUA=OFF` to leave them out)
+- zlib (optional: only the 80186/80188 CPU tests use it)
 - Ninja (Recommended, but you can use a Makefile generator if you prefer)
 
 Open a terminal window, navigate to the MetaPC directory, create a build directory, then enter in that build directory: 
@@ -197,7 +205,8 @@ ninja
 
 then `./src/pcem` to run on most platforms, and open `./src/MetaPC.app` on macOS
 
-`ctest` runs the unit tests (among them, the 8088/8086 CPU tests for both the C and the Lua core).
+`ctest` runs the unit tests (among them, the 8088/8086 CPU tests for both the C and the Lua core,
+and the 80186/80188 tests, which need zlib).
 
 BIOS ROM images, configuration files, and other data are stored in `~/.pcem` on non-macOS platforms. You can also create a `.pcem` folder with
 the Binary, and run it in a portable mode.
