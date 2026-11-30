@@ -126,7 +126,7 @@ void writememwl(uint32_t addr, uint16_t val) {
 }
 
 uint8_t inb(uint16_t port) {
-        uint8_t v = (uint8_t)((port * 0x9e3779b1u + test_env.io_count++ * 0x85ebca6bu) >> 13);
+        uint8_t v = test_env.io_ff ? 0xff : (uint8_t)((port * 0x9e3779b1u + test_env.io_count++ * 0x85ebca6bu) >> 13);
         test_hash_event('i', port, v);
         return v;
 }

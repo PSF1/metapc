@@ -21,6 +21,7 @@ typedef struct test_env_t {
         uint32_t io_count; /* number of port reads so far */
         int allow_nmi;
         int verbose;
+        int io_ff; /* port reads return FFh (the 80186 tests), not random values */
 } test_env_t;
 
 extern test_env_t test_env;

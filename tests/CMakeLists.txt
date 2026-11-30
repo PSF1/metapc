@@ -46,6 +46,42 @@ if(PCEM_LUA)
                 COMMAND test-808x plugins ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x/plugins)
 endif()
 
+# The 80186/80188 core (plugins/lua/186.lua), a CPU PCem has no C core for,
+# on tests captured from real chips (cpu186/data, from the SingleStepTests
+# suites: see cpu186/README.md).
+find_package(ZLIB)
+if(PCEM_LUA AND ZLIB_FOUND)
+        add_executable(test-186
+                ${CMAKE_SOURCE_DIR}/src/cpu/808x.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/x87.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/x87_timings.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/cpu_tables.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-state.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-machine.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-x86.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-cpu.c
+                cpu808x/test_stubs.c
+                cpu186/test_186.c
+                )
+        target_include_directories(test-186 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x)
+        target_compile_options(test-186 PRIVATE -fno-common)
+        target_compile_definitions(test-186 PRIVATE
+                TEST_WITH_LUA
+                TEST_186_PLUGIN="${CMAKE_SOURCE_DIR}/plugins/lua/186.lua"
+                )
+        target_link_libraries(test-186 PRIVATE PkgConfig::LUAJIT ZLIB::ZLIB)
+        if(NOT APPLE)
+                target_link_libraries(test-186 PRIVATE m)
+        endif()
+        add_test(NAME cpu186-singlestep
+                COMMAND test-186 ${CMAKE_CURRENT_SOURCE_DIR}/cpu186/data)
+        # Interrupts, HLT, traps, the peripheral block, timing sanity.
+        add_test(NAME cpu186-scenarios COMMAND test-186 scenarios)
+        # Random code with timer interrupts and NMIs: the core never fails.
+        add_test(NAME cpu186-fuzz COMMAND test-186 fuzz 50)
+endif()
+
 # The 386-and-later core (interpreter and dynarec), with the CPU models
 # set up as in the emulator.
 file(GLOB TEST386_CODEGEN ${CMAKE_SOURCE_DIR}/src/codegen/*.c)
