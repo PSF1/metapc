@@ -252,6 +252,8 @@ jobs:
   macos:
     name: macOS arm64 (MetaPC.app)
     runs-on: macos-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Check out repository
@@ -286,9 +288,25 @@ jobs:
           name: MetaPC-${{ env.VERSION }}-macOS-arm64-${{ github.run_number }}
           path: artifacts/*.zip
 
+      # macOS runners are scarce and GitHub cancels the job after about 15
+      # minutes without one, so a release can be published without the Mac
+      # package. When this job is re-run later, it adds the package to the
+      # release that is already there.
+      - name: Add to an existing release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+          fi
+
   release:
     name: Publish release
-    if: github.ref_type == 'tag'
+    # Published once Linux and Windows are done, whatever happened to macOS
+    # (see "Add to an existing release" in the macos job).
+    if: always() && github.ref_type == 'tag' && needs.linux.result == 'success' && needs.windows.result == 'success'
     needs: [linux, windows, macos]
     runs-on: ubuntu-latest
     permissions:
