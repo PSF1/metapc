@@ -1,4 +1,5 @@
 #include "wx-config.h"
+#include "wx-bios.h"
 #include "wx-hdnew.h"
 #include "wx-hdsize.h"
 #include "wx-deviceconfig.h"
@@ -12,8 +13,10 @@
 
 #include <wx/progdlg.h>
 #include <wx/choicdlg.h>
+#include <wx/filename.h>
 #include <wx/utils.h>
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <random>
@@ -128,6 +131,7 @@ ConfigDialog::ConfigDialog(wxWindow *parent) {
 #endif
 void ConfigDialog::FindControls() {
         cb_model = Ctrl<wxComboBox>("IDC_COMBO1");
+        cb_bios = Ctrl<wxComboBox>("IDC_COMBO_BIOS");
         cb_cpu_manu = Ctrl<wxComboBox>("IDC_COMBOCPUM");
         cb_cpu = Ctrl<wxComboBox>("IDC_COMBO3");
         cb_fpu = Ctrl<wxComboBox>("IDC_COMBOFPU");
@@ -607,6 +611,69 @@ bool ConfigDialog::ValidateMacaddr() {
 }
 
 #endif
+/* The size of BIOS image a machine made from a real board takes (0: any size MetaPC loads). */
+long ConfigDialog::BiosSize(int model_index) {
+        return limits.active && model_index == limits.model ? trw_model_bios_size(model_index) : 0;
+}
+
+/* The BIOS image the saved configuration gives this model, or empty for its own ROM set. */
+wxString ConfigDialog::ConfiguredBiosPath(int model_index) {
+        return custom_bios_applies(models[model_index]->id) ? wxString(custom_bios_path) : wxString();
+}
+
+/* The BIOS choices for a model: its own ROM set (the default, when installed), the images in
+   the user's BIOS library, and a file of the user's own, imported into the library. */
+void ConfigDialog::RecalcBiosList(int model_index, const wxString &select_path) {
+        long size = BiosSize(model_index);
+        wx_combobox_clear(cb_bios);
+        bios_list_paths.clear();
+        if (romspresent[models[model_index]->id]) {
+                cb_bios->Append(wxString("Default: the ROM set of ") + models[model_index]->name);
+                bios_list_paths.push_back(wxString());
+        }
+        std::vector<wxString> files = bios_library_files(size);
+        if (!select_path.empty() && std::find(files.begin(), files.end(), select_path) == files.end())
+                files.insert(files.begin(), select_path);
+        for (const wxString &f : files) {
+                long file_size = custom_bios_file_size(f.mb_str());
+                cb_bios->Append(wxString::Format("%s (%ld KB)", wxFileName(f).GetFullName(), file_size / 1024));
+                bios_list_paths.push_back(f);
+        }
+        bios_custom_item = (int)bios_list_paths.size();
+        cb_bios->Append("Custom: a BIOS file on this computer...");
+        bios_list_paths.push_back(wxString());
+
+        int sel = 0;
+        for (size_t i = 0; i < (size_t)bios_custom_item; i++)
+                if (bios_list_paths[i] == select_path)
+                        sel = (int)i;
+        wx_combobox_select(cb_bios, sel);
+        bios_prev_sel = sel;
+        cb_bios->SetToolTip(bios_list_paths[sel].empty() ? wxString() : bios_list_paths[sel]);
+}
+
+wxString ConfigDialog::SelectedBiosPath() {
+        int sel = cb_bios->GetSelection();
+        return sel >= 0 && sel < bios_custom_item ? bios_list_paths[sel] : wxString();
+}
+
+void ConfigDialog::OnBiosChanged(wxCommandEvent &event) {
+        int sel = cb_bios->GetSelection();
+        if (sel == bios_custom_item) {
+                wxString path;
+                int model_index = SelectedModel();
+                if (bios_import_dialog(this, BiosSize(model_index), path))
+                        RecalcBiosList(model_index, path);
+                else
+                        wx_combobox_select(cb_bios, bios_prev_sel);
+                return;
+        }
+        if (sel >= 0) {
+                bios_prev_sel = sel;
+                cb_bios->SetToolTip(bios_list_paths[sel].empty() ? wxString() : bios_list_paths[sel]);
+        }
+}
+
 void ConfigDialog::InitControls() {
         static const char *floppy_types[] = {"None",       "5.25\" 360k", "5.25\" 1.2M",        "5.25\" 1.2M Dual RPM",
                                              "3.5\" 720k", "3.5\" 1.44M", "3.5\" 1.44M 3-Mode", "3.5\" 2.88M"};
@@ -645,6 +712,7 @@ void ConfigDialog::InitControls() {
 
         int model_index = romstomodel[romset];
 
+        RecalcBiosList(model_index, ConfiguredBiosPath(model_index));
         RecalcVidList(model_index, false);
 
         PopulateCpuManufacturers(model_index, cpu_manufacturer);
@@ -738,6 +806,7 @@ void ConfigDialog::BindEvents() {
         page_list->Bind(wxEVT_LIST_ITEM_SELECTED, &ConfigDialog::OnPageSelected, this);
 
         cb_model->Bind(wxEVT_COMBOBOX, &ConfigDialog::OnModelChanged, this);
+        cb_bios->Bind(wxEVT_COMBOBOX, &ConfigDialog::OnBiosChanged, this);
         cb_cpu_manu->Bind(wxEVT_COMBOBOX, &ConfigDialog::OnCpuManufacturerChanged, this);
         cb_cpu->Bind(wxEVT_COMBOBOX, &ConfigDialog::OnCpuChanged, this);
         cb_video->Bind(wxEVT_COMBOBOX, &ConfigDialog::OnVideoChanged, this);
@@ -829,6 +898,7 @@ void ConfigDialog::OnModelChanged(wxCommandEvent &event) {
         UpdateCpuDependent(temp_model, temp_cpu_m, temp_cpu, SelectedFpuType(temp_model, temp_cpu_m, temp_cpu));
 
         UpdateMemoryUnit(temp_model);
+        RecalcBiosList(temp_model, ConfiguredBiosPath(temp_model));
 
         int mem = spin_mem->GetValue();
         /* Keep the amount, not the number: 640 KB must not become 640 MB. */
@@ -1187,6 +1257,8 @@ void ConfigDialog::Save() {
         int temp_lpt1_device = SelectedIndex(cb_lpt1);
         char *temp_hdd = SelectedHdd();
         bool hdd_changed = temp_hdd && strncmp(temp_hdd, hdd_controller_name, sizeof(hdd_controller_name) - 1);
+        wxString temp_bios = SelectedBiosPath();
+        bool bios_changed = temp_model != model || temp_bios != ConfiguredBiosPath(temp_model);
 
 #ifdef USE_NETWORKING
         int temp_network_card = SelectedNetworkCard();
@@ -1200,7 +1272,8 @@ void ConfigDialog::Save() {
             temp_sound_card_current != sound_card_current ||
             temp_voodoo != voodoo_enabled || temp_dynarec != cpu_use_dynarec || temp_fda_type != fdd_get_type(0) ||
             temp_fdb_type != fdd_get_type(1) || temp_mouse_type != mouse_type || hdd_changed || hd_changed ||
-            cdrom_channel != new_cdrom_channel || zip_channel != new_zip_channel || lpt1_current != temp_lpt1_device
+            cdrom_channel != new_cdrom_channel || zip_channel != new_zip_channel || lpt1_current != temp_lpt1_device ||
+            bios_changed
 #ifdef USE_NETWORKING
             || temp_network_card != network_card_current || macaddr_changed
 #endif
@@ -1211,6 +1284,9 @@ void ConfigDialog::Save() {
                 savenvr();
                 model = temp_model;
                 romset = model_getromset();
+                if (bios_changed)
+                        custom_bios_set(temp_bios.empty() ? NULL : (const char *)temp_bios.mb_str(),
+                                        models[model]->internal_name);
                 gfxcard = gfx;
                 mem_size = mem;
                 cpu_manufacturer = temp_cpu_m;

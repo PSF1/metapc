@@ -52,6 +52,10 @@ class ConfigDialog : public wxDialog {
         std::vector<char *> hdd_names;
         std::vector<int> cd_list_to_model;
         std::vector<int> cpu_list_to_index;
+        /* BIOS list item -> image path; empty for the model's own ROM set. The last item asks for
+           a file of the user's own. */
+        std::vector<wxString> bios_list_paths;
+        int bios_custom_item, bios_prev_sel;
         /* Limits of the real board the machine was created from, if any. */
         TrwLimits limits;
 
@@ -60,7 +64,7 @@ class ConfigDialog : public wxDialog {
         int new_zip_channel;
         int prev_model;
 
-        wxComboBox *cb_model, *cb_cpu_manu, *cb_cpu, *cb_fpu, *cb_waitstates;
+        wxComboBox *cb_model, *cb_bios, *cb_cpu_manu, *cb_cpu, *cb_fpu, *cb_waitstates;
         wxCheckBox *chk_dynarec, *chk_sync;
         wxSpinCtrl *spin_mem;
         wxStaticText *text_mem_unit;
@@ -90,6 +94,11 @@ class ConfigDialog : public wxDialog {
         void FindControls();
         int SelectedModel();
         int SelectedCpu();
+        long BiosSize(int model_index);
+        void RecalcBiosList(int model_index, const wxString &select_path);
+        wxString SelectedBiosPath();
+        wxString ConfiguredBiosPath(int model_index);
+        void OnBiosChanged(wxCommandEvent &event);
         int MaxMemory(int model_index);
         int SelectedIndex(wxComboBox *cb);
         char *SelectedHdd();

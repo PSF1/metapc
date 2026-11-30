@@ -2,6 +2,7 @@ include_directories(${CMAKE_SOURCE_DIR}/includes/private/wx-ui)
 
 set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-app.h
+        ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-bios.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-common.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-config.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-machineinfo.h
@@ -67,6 +68,7 @@ set(PCEM_SRC ${PCEM_SRC}
         wx-ui/wx-joystickconfig.cc
         wx-ui/wx-createdisc.cc
         wx-ui/wx-trw.cc
+        wx-ui/wx-bios.cc
         ${CMAKE_CURRENT_BINARY_DIR}/wx-ui/wx-resources.cpp
         )
 

@@ -87,6 +87,9 @@ struct TrwCheck {
 };
 
 TrwCheck trw_check_board(const TrwBoard &board);
+/* The size of BIOS image the hardware of a model that stands in for real boards takes, or 0 if
+   the model is not one of them. */
+long trw_model_bios_size(int model_index);
 
 /* What the user picked in the motherboard search. */
 struct TrwSelection {

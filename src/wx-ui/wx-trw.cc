@@ -1,4 +1,5 @@
 #include "wx-trw.h"
+#include "wx-bios.h"
 #include "wx-utils.h"
 
 #include <wx/dcmemory.h>
@@ -386,6 +387,15 @@ static int find_model(const char *internal_name) {
         return -1;
 }
 
+long trw_model_bios_size(int model_index) {
+        if (model_index < 0)
+                return 0;
+        for (const TrwBaseModel &b : base_models)
+                if (!strcmp(models[model_index]->internal_name, b.model))
+                        return b.bios_size;
+        return 0;
+}
+
 static wxString join(const std::vector<wxString> &items, const wxString &sep = ", ") {
         wxString s;
         for (const wxString &i : items)
@@ -497,12 +507,13 @@ TrwCheck trw_check_board(const TrwBoard &board) {
         }
 
         if (!check.own_rom || check.verdict != TRW_EXACT) {
-                if (board.bios.empty()) {
-                        check.problems.push_back("The Retro Web has no BIOS file for this board.");
-                        check.verdict = TRW_UNSUPPORTED;
-                } else
+                if (board.bios.empty())
+                        check.warnings.push_back(wxString::Format("The Retro Web has no BIOS file for this board: choose "
+                                                                  "a %ld KB BIOS file of your own.",
+                                                                  check.bios_size / 1024));
+                else
                         check.good.push_back(wxString::Format("MetaPC needs a %ld KB BIOS image; it is checked after "
-                                                              "downloading.",
+                                                              "downloading, or when you choose a file of your own.",
                                                               check.bios_size / 1024));
         }
         return check;
@@ -530,19 +541,6 @@ static bool safe_slug(const wxString &slug) {
                       c == '_'))
                         return false;
         return true;
-}
-
-static wxString safe_filename(const wxString &name) {
-        wxString base = wxFileName(name).GetFullName();
-        wxString out;
-        for (wxUniChar c : base)
-                out += ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' ||
-                        c == '_')
-                               ? c
-                               : wxUniChar('_');
-        if (out.empty() || out.StartsWith("."))
-                out = "bios" + out;
-        return out;
 }
 
 /* The version number changes whenever the format does, so older caches are fetched again. */
@@ -634,152 +632,21 @@ static bool load_board_cache(const wxString &slug, TrwBoard &b) {
         return !b.title.empty();
 }
 
-struct RomFile {
-        wxString name;
-        std::vector<unsigned char> data;
-};
-
-/* Which half of an even/odd BIOS pair a file name says it is: 0 even (low), 1 odd (high), -1 unknown. */
-static int half_label(const wxString &name, const wxString &other) {
-        wxString a = wxFileName(name).GetName().Lower(), b = wxFileName(other).GetName().Lower();
-        if (a.Contains("even") || a.Contains("low"))
-                return 0;
-        if (a.Contains("odd") || a.Contains("high"))
-                return 1;
-        if (a.EndsWith("lo") || a.EndsWith("-l") || a.EndsWith("_l"))
-                return 0;
-        if (a.EndsWith("hi") || a.EndsWith("-h") || a.EndsWith("_h"))
-                return 1;
-        /* Names that differ only in their last letter, such as BIOSL/BIOSH or 386E/386O. */
-        if (a.length() == b.length() && a.length() > 1 && a.Left(a.length() - 1) == b.Left(b.length() - 1)) {
-                wxUniChar c = a.Last();
-                if (c == 'l' || c == 'e')
-                        return 0;
-                if (c == 'h' || c == 'o')
-                        return 1;
-        }
-        return -1;
-}
-
-/* An x86 BIOS starts at its reset vector, 16 bytes from the end, with a jump. */
-static bool valid_reset_vector(const std::vector<unsigned char> &image) {
-        if (image.size() < 16)
-                return false;
-        unsigned char op = image[image.size() - 16];
-        return op == 0xea || op == 0xe9 || op == 0xeb;
-}
-
-static size_t common_prefix(const wxString &a, const wxString &b) {
-        size_t n = 0;
-        while (n < a.length() && n < b.length() && wxTolower(a[n]) == wxTolower(b[n]))
-                n++;
-        return n;
-}
-
-/* Finds the pair of half-size files that interleave into a valid BIOS image. Pairs whose names
-   say which half they are, and whose names are most alike, are preferred. */
-static bool interleave_halves(const std::vector<RomFile> &halves, long size, std::vector<unsigned char> &image,
-                              wxString &name) {
-        int best_score = -1;
-        for (size_t i = 0; i < halves.size(); i++)
-                for (size_t j = 0; j < halves.size(); j++) {
-                        if (i == j)
-                                continue;
-                        const RomFile &even = halves[i], &odd = halves[j];
-                        int even_label = half_label(even.name, odd.name), odd_label = half_label(odd.name, even.name);
-                        if (even_label == 1 || odd_label == 0)
-                                continue; /* the names say the other way round */
-                        std::vector<unsigned char> out(size);
-                        for (long k = 0; k < size / 2; k++) {
-                                out[2 * k] = even.data[k];
-                                out[2 * k + 1] = odd.data[k];
-                        }
-                        if (!valid_reset_vector(out))
-                                continue;
-                        int score = (even_label == 0 ? 100 : 0) + (odd_label == 1 ? 100 : 0) +
-                                    (int)common_prefix(even.name, odd.name);
-                        if (score > best_score) {
-                                best_score = score;
-                                image = out;
-                                name = wxFileName(even.name).GetName() + "+" + wxFileName(odd.name).GetName() + ".bin";
-                        }
-                }
-        return best_score >= 0;
-}
-
 /* Picks the BIOS image out of a download (a zip, or the image itself) and saves it in the
    board's folder. Returns the saved path, or an empty string and an error. */
 static wxString store_bios(const wxMemoryBuffer &data, const TrwBoard &board, const TrwBios &bios, long wanted_size,
                            wxString &error) {
-        const unsigned char *bytes = (const unsigned char *)data.GetData();
-        size_t len = data.GetDataLen();
-        wxString dir = board_dir(board.slug);
-        if (!safe_slug(board.slug) || !wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
-                error = "Could not create the folder " + dir;
+        if (!safe_slug(board.slug)) {
+                error = "This board's address on The Retro Web is not one MetaPC can use.";
                 return "";
         }
-
-        auto save = [&](const void *p, size_t n, const wxString &name) -> wxString {
-                wxString path = dir + safe_filename(name);
-                wxFile out;
-                if (!out.Create(path, true) || out.Write(p, n) != n) {
-                        error = "Could not write " + path;
-                        return "";
-                }
-                return path;
-        };
-
-        if (len >= 4 && bytes[0] == 'P' && bytes[1] == 'K') {
-                wxMemoryInputStream mem(bytes, len);
-                wxZipInputStream zip(mem);
-                std::unique_ptr<wxZipEntry> entry;
-                std::vector<wxString> sizes;
-                std::vector<RomFile> halves;
-                while (entry.reset(zip.GetNextEntry()), entry) {
-                        if (entry->IsDir())
-                                continue;
-                        wxFileOffset size = entry->GetSize();
-                        sizes.push_back(wxString::Format("%s (%lld KB)", entry->GetName(), (long long)size / 1024));
-                        if (size != wanted_size && size != wanted_size / 2)
-                                continue;
-                        RomFile f;
-                        f.name = wxFileName(entry->GetName()).GetFullName();
-                        f.data.resize(size);
-                        zip.Read(f.data.data(), size);
-                        if ((wxFileOffset)zip.LastRead() != size) {
-                                error = "Could not read " + entry->GetName() + " from the downloaded file.";
-                                return "";
-                        }
-                        if (size == wanted_size)
-                                return save(f.data.data(), size, f.name);
-                        halves.push_back(f);
-                }
-
-                /* BIOSes for 16 and 32-bit boards often come as two chips, one holding the even
-                   bytes and one the odd bytes; they are interleaved back into one image. */
-                if (halves.size() >= 2) {
-                        std::vector<unsigned char> image;
-                        wxString name;
-                        if (interleave_halves(halves, wanted_size, image, name))
-                                return save(image.data(), image.size(), name);
-                        error = wxString::Format("The download has two %ld KB halves of a BIOS, but MetaPC could not tell "
-                                                 "which holds the even bytes: no order gives a valid start-up jump. "
-                                                 "It contains: %s.",
-                                                 wanted_size / 2048, join(sizes));
-                        return "";
-                }
-                error = wxString::Format("The download has no %ld KB BIOS image (or two %ld KB halves of one), which the "
-                                         "emulated hardware needs. It contains: %s.",
-                                         wanted_size / 1024, wanted_size / 2048,
-                                         sizes.empty() ? wxString("nothing") : join(sizes));
+        std::vector<unsigned char> image;
+        wxString name;
+        if (!bios_extract(data.GetData(), data.GetDataLen(), wanted_size, image, name, error))
                 return "";
-        }
-        if ((long)len != wanted_size) {
-                error = wxString::Format("The BIOS file is %ld KB, but the emulated hardware needs %ld KB.", (long)len / 1024,
-                                         wanted_size / 1024);
-                return "";
-        }
-        return save(bytes, len, bios.filename.empty() ? wxString("bios.bin") : bios.filename);
+        if (name.empty())
+                name = bios.filename;
+        return bios_save(board_dir(board.slug), name, image, error);
 }
 
 /* ---------------------------------------------------------------- attribution */
@@ -1025,7 +892,7 @@ void trw_clear_attribution() { config_free_section(CFG_MACHINE, (char *)TRW_CONF
 static wxString image_file(const wxString &slug, const wxString &path, bool thumb) {
         wxFileName dir = wxFileName::DirName(board_dir(slug));
         dir.AppendDir("images");
-        return dir.GetPath(wxPATH_GET_VOLUME | wxPATH_GET_SEPARATOR) + (thumb ? "thumb-" : "") + safe_filename(path);
+        return dir.GetPath(wxPATH_GET_VOLUME | wxPATH_GET_SEPARATOR) + (thumb ? "thumb-" : "") + bios_safe_filename(path);
 }
 
 /* Scales an image down to fit in max, keeping its shape. */
@@ -1180,6 +1047,7 @@ class MotherboardSearchDialog : public wxDialog {
     private:
         enum Kind { KIND_NONE, KIND_SEARCH, KIND_BOARD, KIND_BIOS, KIND_THUMB, KIND_IMAGE };
         enum ThumbState { THUMB_WANTED, THUMB_LOADING, THUMB_DONE, THUMB_FAILED };
+        enum { BIOS_OWN_ROM = -1, BIOS_LOCAL_FILE = -2 };
 
         TrwSelection &selection;
         wxTextCtrl *search;
@@ -1203,7 +1071,8 @@ class MotherboardSearchDialog : public wxDialog {
         bool have_board;
         TrwBoard board;
         TrwCheck check;
-        std::vector<int> bios_index; /* choice item -> board.bios index, -1 for the model's own ROM set */
+        /* choice item -> board.bios index, BIOS_OWN_ROM or BIOS_LOCAL_FILE */
+        std::vector<int> bios_index;
         int pending_bios;            /* board.bios index being downloaded */
         bool done;
 
@@ -1258,8 +1127,8 @@ MotherboardSearchDialog::MotherboardSearchDialog(wxWindow *parent, TrwSelection 
 
         wxStaticText *hint = new wxStaticText(
                 this, wxID_ANY,
-                "Searches the motherboards on The Retro Web that have BIOS files. Type the model without the manufacturer. "
-                "Pick a board to see whether MetaPC can emulate it.");
+                "Searches the motherboards on The Retro Web. Type the model without the manufacturer. Pick a board to "
+                "see whether MetaPC can emulate it.");
         hint->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
         hint->Wrap(FromDIP(900));
         main->Add(hint, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
@@ -1477,7 +1346,7 @@ void MotherboardSearchDialog::StartSearch(int new_page) {
                 else
                         encoded += wxString::Format("%%%02X", c);
         }
-        wxString url = wxString::Format(TRW_SITE_URL "/motherboards?name=%s&hasBios=1&itemsPerPage=%d&page=%d", encoded,
+        wxString url = wxString::Format(TRW_SITE_URL "/motherboards?name=%s&itemsPerPage=%d&page=%d", encoded,
                                TRW_RESULTS_PER_PAGE, page);
         Fetch(KIND_SEARCH, url);
 }
@@ -1494,7 +1363,7 @@ void MotherboardSearchDialog::SearchDone(const wxString &html) {
         results_list->Clear();
         for (const TrwSearchResult &r : results)
                 results_list->Append(r.title);
-        SetIdle(results.empty() ? wxString("No boards with BIOS files match. Type the model without the manufacturer.")
+        SetIdle(results.empty() ? wxString("No boards match. Type the model without the manufacturer.")
                                 : wxString::Format("%d boards on this page. Pick one to check it.", (int)results.size()));
 }
 
@@ -1608,7 +1477,7 @@ void MotherboardSearchDialog::ShowBoard() {
                 bios_choice = new wxChoice(details, wxID_ANY);
                 if (check.verdict == TRW_EXACT && check.own_rom) {
                         bios_choice->Append("MetaPC's ROM set for " + wxString(models[check.model]->name));
-                        bios_index.push_back(-1);
+                        bios_index.push_back(BIOS_OWN_ROM);
                 }
                 for (int pass = 0; pass < 2; pass++)
                         for (size_t i = 0; i < board.bios.size(); i++) {
@@ -1627,13 +1496,16 @@ void MotherboardSearchDialog::ShowBoard() {
                                 bios_choice->Append(label.Strip(wxString::both));
                                 bios_index.push_back((int)i);
                         }
+                bios_choice->Append("Custom: a BIOS file on this computer...");
+                bios_index.push_back(BIOS_LOCAL_FILE);
                 if (bios_choice->GetCount())
                         bios_choice->SetSelection(0);
                 sizer->Add(bios_choice, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, pad / 2 + FromDIP(2));
                 wxStaticText *note = new wxStaticText(
                         details, wxID_ANY,
                         "Board BIOS files are downloaded from The Retro Web when you use the board and kept in MetaPC's "
-                        "trw folder. BIOS images belong to their makers.");
+                        "trw folder. A file of your own (an image or a zip) is copied into MetaPC's bios folder. BIOS "
+                        "images belong to their makers.");
                 note->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
                 note->Wrap(FromDIP(520));
                 sizer->Add(note, 0, wxLEFT | wxRIGHT | wxTOP, pad / 2);
@@ -1676,7 +1548,16 @@ void MotherboardSearchDialog::UseBoard() {
                 wx_messagebox(this, "Choose a BIOS for the board.", "MetaPC", wxOK | wxICON_INFORMATION);
                 return;
         }
-        if (bios_index[sel] < 0) {
+        if (bios_index[sel] == BIOS_OWN_ROM) {
+                done = true;
+                EndModal(wxID_OK);
+                return;
+        }
+        if (bios_index[sel] == BIOS_LOCAL_FILE) {
+                wxString path;
+                if (!bios_import_dialog(this, check.bios_size, path))
+                        return;
+                selection.bios_path = path;
                 done = true;
                 EndModal(wxID_OK);
                 return;

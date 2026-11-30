@@ -94,7 +94,9 @@ long custom_bios_file_size(const char *path) {
         return size;
 }
 
-int custom_bios_size_supported(long size) { return size == 0x10000 || size == 0x20000 || size == 0x40000; }
+int custom_bios_size_supported(long size) {
+        return size == 0x2000 || size == 0x4000 || size == 0x8000 || size == 0x10000 || size == 0x20000 || size == 0x40000;
+}
 
 FILE *flash_fopen(char *rel_path, char *mode) {
         if (custom_bios_active()) {
@@ -115,7 +117,8 @@ FILE *flash_fopen(char *rel_path, char *mode) {
 }
 
 /* Loads the custom BIOS image flat at the top of the ROM area, the way the models' own
-   64, 128 and 256 KB images are loaded. */
+   64, 128 and 256 KB images are loaded. A smaller (8, 16 or 32 KB) image goes at the top of
+   the 64 KB segment, where an XT or AT finds its BIOS chips, with nothing below it. */
 static int load_custom_bios() {
         long size = custom_bios_file_size(custom_bios_path);
         FILE *f;
@@ -127,9 +130,14 @@ static int load_custom_bios() {
         f = fopen(custom_bios_path, "rb");
         if (!f)
                 return 0;
-        romfread(rom, size, 1, f);
+        if (size < 0x10000) {
+                romfread(rom + 0x10000 - size, size, 1, f);
+                biosmask = 0xffff;
+        } else {
+                romfread(rom, size, 1, f);
+                biosmask = size - 1;
+        }
         fclose(f);
-        biosmask = size - 1;
         pclog("Loaded custom BIOS %s (%ld KB) for model %s\n", custom_bios_path, size / 1024, custom_bios_model);
         return 1;
 }

@@ -29,25 +29,37 @@ The configuration selection dialog is replaced by a machine manager in the style
 ### Machines from Real Motherboards
 **New > By motherboard** creates a machine from a motherboard catalogued on
 [The Retro Web](https://theretroweb.com):
-- Search by model or part number (without the manufacturer, for example `P55T2P4`). Only boards that
-  have BIOS files on The Retro Web are listed.
+- Search by model or part number (without the manufacturer, for example `P55T2P4`).
 - Picking a board shows its chipset, Super I/O and other chips, CPU socket, bus speeds, RAM, slots and
   ports, a gallery of its photos and drawings (each credited to its author, with its licence; click
   one to see it full size), and whether MetaPC can emulate it:
-  - **Can be emulated**: MetaPC already emulates that very board. Its own ROM set or one of the board's
-    BIOS files can be used.
+  - **Can be emulated**: MetaPC already emulates that very board. Its own ROM set, one of the board's
+    BIOS files or a BIOS file of your own can be used.
   - **Can be emulated (experimental)**: MetaPC emulates its chipset, so the board's BIOS runs on a
     MetaPC model with the same chipset (preferring one with the same Super I/O). Warnings say what may
     not work, such as a different Super I/O or onboard video, sound or SCSI that is not emulated.
   - **Cannot be emulated**: the reason, usually a chipset MetaPC does not emulate yet.
 - **Use this board** downloads the chosen BIOS, takes it out of its zip (joining the even and odd
   halves of BIOSes that come as two chips) and checks its size and start-up code before using it.
+  **Custom** takes a BIOS file from your computer instead (an image or a zip, such as those on The
+  Retro Web), for boards whose BIOS the site does not have.
 - The configuration dialog then keeps to the board: the model is fixed, and it offers only the CPUs
   for the board's bus speeds, memory up to the board's maximum, and the video, sound, network and disk
   cards made for its slots (8 or 16-bit ISA, VLB, PCI). These limits are saved with the machine and
   still apply in **Settings**.
-- A machine can use a BIOS image of its own in place of its model's ROM set; a flash BIOS keeps its
-  settings in the machine's own NVR files.
+
+### BIOS of Your Choice
+The configuration dialog has a **BIOS** list under the machine model:
+- **Default** is the model's own ROM set.
+- Images in your BIOS library (the `bios` folder of the data directory) can be picked for any machine.
+  For a machine made from a real board, only images of the size its hardware takes are listed.
+- **Custom** asks for a BIOS file, an image or a zip file such as those on The Retro Web. A zip is
+  searched for the image, joining the even and odd halves of BIOSes that come as two chips. The image
+  is checked and copied into the BIOS library.
+- Images of 8, 16, 32, 64, 128 and 256 KB are loaded; those under 64 KB at the top of the BIOS segment,
+  as on an XT or AT. The BIOS must suit the model's chipset and Super I/O, or it may not start.
+- The chosen BIOS only applies to that model: choosing another model goes back to its default. A flash
+  BIOS keeps its settings in the machine's own NVR files, a file for each image.
 
 MetaPC includes none of The Retro Web's data. It only contacts the site when you search or pick a
 board, waits at least 5 seconds between requests as the site's `robots.txt` asks, and identifies itself

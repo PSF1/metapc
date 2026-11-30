@@ -19,7 +19,7 @@ int custom_bios_applies(int romset_id);
 int custom_bios_active(void);
 /* Size in bytes of a BIOS image file, or -1 if it cannot be read. */
 long custom_bios_file_size(const char *path);
-/* Non-zero if a BIOS image of this size can be loaded as a custom BIOS. */
+/* Non-zero if a BIOS image of this size can be loaded as a custom BIOS: 8 to 256 KB. */
 int custom_bios_size_supported(long size);
 
 /* Opens the file that keeps a flash BIOS's writable blocks (ESCD, DMI, settings) between runs.
