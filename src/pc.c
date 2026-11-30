@@ -206,6 +206,9 @@ void pc_reset() {
 }
 #undef printf
 
+static int plugins_loaded; /*the plugins have added their CPU models*/
+static void config_check_cpu(void);
+
 void initpc(int argc, char *argv[]) {
         // char *p;
         //        char *config_file = NULL;
@@ -273,6 +276,9 @@ void initpc(int argc, char *argv[]) {
 #ifdef PCEM_LUA
         lua_engine_load_plugins();
 #endif
+        /*The CPU tables are complete now: check the CPU again.*/
+        plugins_loaded = 1;
+        config_check_cpu();
 
         //        if (config_file)
         //                saveconfig();
@@ -651,6 +657,38 @@ void closepc() {
 
 END_OF_MAIN();*/
 
+/*Whether the configured CPU is in its CPU table. Plugins add models at the end
+  of the tables when they load, which is after the first loadconfig(): until
+  then a model a plugin adds is not there.*/
+static int cpu_in_table(void) {
+        CPU *cpus = models[model]->cpu[cpu_manufacturer].cpus;
+        int c;
+
+        if (!cpus || cpu < 0)
+                return 0;
+        for (c = 0; c <= cpu; c++)
+                if (cpus[c].cpu_type == -1)
+                        return 0;
+        return 1;
+}
+
+/*The FPU of the configuration, once the CPU is known to be in its table. A
+  CPU that is still not there once the plugins are loaded (its plugin was
+  taken out or failed) is replaced by the first CPU of the table.*/
+static void config_check_cpu(void) {
+        if (!cpu_in_table()) {
+                if (!plugins_loaded) {
+                        fpu_type = FPU_NONE;
+                        return;
+                }
+                pclog("CPU %d of the configuration does not exist (is the plugin that adds it missing?); using the first "
+                      "CPU of the machine\n",
+                      cpu);
+                cpu = 0;
+        }
+        fpu_type = fpu_get_type(model, cpu_manufacturer, cpu, config_get_string(CFG_MACHINE, NULL, "fpu", "none"));
+}
+
 void loadconfig(char *fn) {
         int c, d;
         char s[512];
@@ -705,8 +743,7 @@ void loadconfig(char *fn) {
                         config_get_string(CFG_MACHINE, NULL, "custom_bios_model", ""));
         cpu_manufacturer = config_get_int(CFG_MACHINE, NULL, "cpu_manufacturer", 0);
         cpu = config_get_int(CFG_MACHINE, NULL, "cpu", 0);
-        p = (char *)config_get_string(CFG_MACHINE, NULL, "fpu", "none");
-        fpu_type = fpu_get_type(model, cpu_manufacturer, cpu, p);
+        config_check_cpu();
         cpu_use_dynarec = config_get_int(CFG_MACHINE, NULL, "cpu_use_dynarec", 0);
         cpu_waitstates = config_get_int(CFG_MACHINE, NULL, "cpu_waitstates", 0);
 

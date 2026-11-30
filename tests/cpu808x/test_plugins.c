@@ -113,6 +113,35 @@ int test_plugins(const char *dir) {
         CHECK(model && core_of(model) && !strcmp(core_of(model), "808x"));
         CHECK(find_model(cpu_table_get("8088"), "Never/99") == NULL);
 
+        /* A type defined by a plugin: numbered after the built-in types, set
+           up like the type it names, and its models keep that type in the
+           tables but run on the plugin, which sees the new type. */
+        CHECK(load(dir, "bad-type-like.lua") != 0);
+        CHECK(cpu_type_from_name("TZ80") == -1);
+        CHECK(load(dir, "new-type.lua") == 0);
+        CHECK(cpu_type_from_name("T8088") > CPU_CYRIX_III);
+        CHECK(cpu_type_base(cpu_type_from_name("T8088")) == CPU_8088);
+        CHECK(cpu_type_base(CPU_K6_2P) == CPU_K6_2P);
+        CHECK(!strcmp(cpu_type_name(cpu_type_from_name("T8088")), "T8088"));
+        model = find_model(cpu_table_get("8088"), "TType/8");
+        CHECK(model && model->cpu_type == CPU_8088);
+        CHECK(model && core_of(model) && !strcmp(core_of(model), "test-new-type"));
+        if (model) {
+                start = ins;
+                CHECK(lua_cpu_exec(50) == 0);
+                CHECK(ins == start + 50);
+        }
+        /* The same type again is the same type; a model of it copied from a
+           model set up differently is refused. */
+        CHECK(load(dir, "bad-new-type.lua") != 0);
+        CHECK(find_model(cpu_table_get("8086"), "TBad/8") == NULL);
+        {
+                const char *error = NULL;
+                CHECK(cpu_type_add("T8088", CPU_8088, &error) == cpu_type_from_name("T8088"));
+                CHECK(cpu_type_add("T8088", CPU_8086, &error) == -1 && error);
+                CHECK(cpu_type_add("8086", CPU_8086, &error) == -1);
+        }
+
         /* A core that raises an error is dropped. */
         model = find_model(cpu_table_get("8088"), "Test/9");
         CHECK(core_of(model) != NULL);

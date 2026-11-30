@@ -6,11 +6,25 @@
 
 #include <pcem/cpu.h>
 
-/*CPU_8088 .. CPU_CYRIX_III from a name ("8088", "K6-2+", ...), or -1.*/
+/*CPU_8088 .. CPU_CYRIX_III, or a type added by cpu_type_add(), from a name
+  ("8088", "K6-2+", ...), or -1.*/
 int cpu_type_from_name(const char *name);
 
 /*The name of a CPU type, or NULL.*/
 const char *cpu_type_name(int type);
+
+/*Add a CPU type that a plugin defines (a CPU MetaPC has no C core for). The
+  rest of the emulator sets a machine up for it exactly as for the built-in
+  type "like" (bus width, speeds, which C structures exist): the models of the
+  new type keep "like" as their cpu_type in the CPU tables, and only the
+  plugins see the new type. Its number comes after the built-in types. Adding
+  a name that already exists with the same "like" returns the existing type.
+  Returns the type, or -1 with *error set.*/
+int cpu_type_add(const char *name, int like, const char **error);
+
+/*The built-in type a type is set up like: the type itself for a built-in
+  type, or -1 for no type.*/
+int cpu_type_base(int type);
 
 /*The current contents of a CPU table, by the name of its array without the
   "cpus_" prefix ("8088", "K6_SS7", ...), or NULL. The array ends with an

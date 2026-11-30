@@ -3,17 +3,23 @@
 
   A CPU plugin says which CPUs it runs:
 
-    implements = { "8088", "8086" }   built-in CPU types it runs instead of
-                                      the C core (names in cpu_plugins.c)
+    types = {                         new CPU types it defines, each one set
+            { name = "80186", like = "8086" },  up by the rest of MetaPC like
+    }                                 a built-in type (see cpu_type_add())
+    implements = { "8088", "8086" }   CPU types it runs instead of the C core
+                                      (names in cpu_plugins.c, or new types)
     models = {                        new models it adds to the CPU tables
             { table = "8088", like = "8088/8", name = "V20/8", speed = 8000000 },
+            { table = "8086", like = "8086/8", name = "80186/8", type = "80186" },
     }
 
   A new model is a copy of the model named by "like" in the same table, with
   the fields given changed (name, speed, multi, pci_speed, cpuid_model,
   edx_reset); it keeps the CPU type of the model it copies, which decides how
   the rest of the machine is set up for it, and it always runs on the plugin
-  that added it.
+  that added it. A model with "type" is of that type as far as the plugins
+  can tell (api.cpu() and "implements"); the type must be one set up like the
+  type of the model it copies.
 
   init(api) gets the plugin API (see lua-bridge.h for the parts):
 
@@ -43,7 +49,8 @@
 
 #include <pcem/logging.h>
 
-#define LUA_CPU_API_VERSION 1
+/*1: the first version. 2: "types", and "type" in "models".*/
+#define LUA_CPU_API_VERSION 2
 #define MAX_CORES 16
 #define MAX_TYPES 64
 #define MAX_MODELS 64
@@ -58,6 +65,7 @@ typedef struct lua_cpu_model_t {
         char table[32];
         int index;
         int core;
+        int type; /*as the plugins see it: a type added by a plugin, or the model's cpu_type*/
 } lua_cpu_model_t;
 
 int lua_cpu_enabled = 1;
@@ -71,13 +79,29 @@ static int added_count;
 static CPU *selected_for;
 static int selected_core = -1;
 
+/*The entry of "added" for a model, or NULL for a built-in model.*/
+static lua_cpu_model_t *added_model(CPU *cpu) {
+        int c;
+
+        for (c = 0; c < added_count; c++)
+                if (cpu == cpu_table_get(added[c].table) + added[c].index)
+                        return &added[c];
+        return NULL;
+}
+
+/*The type of a model as the plugins see it.*/
+static int model_type(CPU *cpu) {
+        lua_cpu_model_t *m = added_model(cpu);
+        return m ? m->type : cpu->cpu_type;
+}
+
 static int api_cpu(lua_State *L) {
         if (!cpu_s) {
                 lua_pushnil(L);
                 return 1;
         }
         lua_pushstring(L, cpu_s->name);
-        lua_pushstring(L, cpu_type_name(cpu_s->cpu_type));
+        lua_pushstring(L, cpu_type_name(model_type(cpu_s)));
         return 2;
 }
 
@@ -91,6 +115,60 @@ static void push_api(lua_State *L) {
         lua_setfield(L, -2, "x86");
         lua_pushcfunction(L, api_cpu);
         lua_setfield(L, -2, "cpu");
+}
+
+/*Add the types of "types". They are added before the plugin's init() runs,
+  so that "implements" and "models" can name them. Adding a type again (the
+  same plugin loaded again) gives the same type, so a plugin refused later on
+  leaves nothing in the way of a fixed copy of it. Returns 0, or -1.*/
+static int add_types(lua_State *L, const char *name) {
+        int c;
+
+        lua_getfield(L, -1, "types");
+        if (lua_isnil(L, -1)) {
+                lua_pop(L, 1);
+                return 0;
+        }
+        if (!lua_istable(L, -1)) {
+                pclog("Lua plugin %s: types must be a list\n", name);
+                lua_pop(L, 1);
+                return -1;
+        }
+        for (c = 1;; c++) {
+                const char *type_name, *like, *error = "too many CPU types";
+                int like_type, type;
+
+                lua_rawgeti(L, -1, c);
+                if (lua_isnil(L, -1)) {
+                        lua_pop(L, 1);
+                        break;
+                }
+                if (!lua_istable(L, -1)) {
+                        pclog("Lua plugin %s: each type is a table with name and like\n", name);
+                        lua_pop(L, 2);
+                        return -1;
+                }
+                lua_getfield(L, -1, "name");
+                type_name = lua_tostring(L, -1);
+                lua_getfield(L, -2, "like");
+                like = lua_tostring(L, -1);
+                like_type = like ? cpu_type_from_name(like) : -1;
+                if (!type_name || like_type < 0 || cpu_type_base(like_type) != like_type) {
+                        pclog("Lua plugin %s: type '%s' needs a name, and a built-in type to be set up like (not '%s')\n",
+                              name, type_name ? type_name : "?", like ? like : "?");
+                        lua_pop(L, 4);
+                        return -1;
+                }
+                type = cpu_type_add(type_name, like_type, &error);
+                if (type < 0 || type >= MAX_TYPES) {
+                        pclog("Lua plugin %s: cannot add CPU type '%s': %s\n", name, type_name, error);
+                        lua_pop(L, 4);
+                        return -1;
+                }
+                lua_pop(L, 3);
+        }
+        lua_pop(L, 1);
+        return 0;
 }
 
 /*Types from "implements", checked before anything is registered. Returns
@@ -144,9 +222,9 @@ static int get_int_field(lua_State *L, const char *field, int *value) {
 
 /*Add one entry of "models" (on top of the stack) for core.*/
 static int add_model(lua_State *L, const char *name, int core) {
-        const char *table, *like, *model_name, *error = NULL;
+        const char *table, *like, *model_name, *type_name, *error = NULL;
         CPU *cpus, model;
-        int c, index, v;
+        int c, index, v, type;
 
         lua_getfield(L, -1, "table");
         table = lua_tostring(L, -1);
@@ -182,6 +260,20 @@ static int add_model(lua_State *L, const char *name, int core) {
         strcpy(model.name, model_name);
         lua_pop(L, 3);
 
+        type = model.cpu_type;
+        lua_getfield(L, -1, "type");
+        type_name = lua_tostring(L, -1);
+        if (type_name) {
+                type = cpu_type_from_name(type_name);
+                if (type < 0 || cpu_type_base(type) != model.cpu_type) {
+                        pclog("Lua plugin %s: model '%s' cannot be of type '%s': it is a copy of a %s\n", name,
+                              model.name, type_name, cpu_type_name(model.cpu_type));
+                        lua_pop(L, 1);
+                        return -1;
+                }
+        }
+        lua_pop(L, 1);
+
         if (get_int_field(L, "speed", &v))
                 model.rspeed = v;
         if (get_int_field(L, "multi", &v))
@@ -201,6 +293,7 @@ static int add_model(lua_State *L, const char *name, int core) {
         snprintf(added[added_count].table, sizeof(added[added_count].table), "%s", table);
         added[added_count].index = index;
         added[added_count].core = core;
+        added[added_count].type = type;
         added_count++;
         return 0;
 }
@@ -247,6 +340,8 @@ int lua_cpu_attach(lua_State *L, const char *name) {
                       LUA_CPU_API_VERSION);
                 return -1;
         }
+        if (add_types(L, name))
+                return -1;
         type_count = read_implements(L, name, types);
         if (type_count < 0)
                 return -1;
@@ -344,15 +439,19 @@ void lua_cpu_report(void) {
 }
 
 static int core_for(CPU *cpu) {
-        int c;
+        lua_cpu_model_t *m = added_model(cpu);
+        int type = model_type(cpu);
 
-        /*A model whose plugin failed to load runs like the other models of its
-          type.*/
-        for (c = 0; c < added_count; c++)
-                if (added[c].core >= 0 && cpu == cpu_table_get(added[c].table) + added[c].index)
-                        return added[c].core;
-        if (cpu->cpu_type >= 0 && cpu->cpu_type < MAX_TYPES && type_core[cpu->cpu_type])
-                return type_core[cpu->cpu_type] - 1;
+        /*A model whose plugin failed to load runs on the core of its type if
+          one runs it, or else like the other models of the built-in type it
+          is set up like.*/
+        if (m && m->core >= 0)
+                return m->core;
+        if (type >= 0 && type < MAX_TYPES && type_core[type])
+                return type_core[type] - 1;
+        type = cpu->cpu_type;
+        if (type >= 0 && type < MAX_TYPES && type_core[type])
+                return type_core[type] - 1;
         return -1;
 }
 

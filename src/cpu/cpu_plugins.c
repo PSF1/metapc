@@ -22,19 +22,68 @@ static const char *type_names[] = {
         "K6-3+",   "PentiumPro", "Pentium2", "Celeron",    "Celeron-A", "CyrixIII",
 };
 
+#define BUILTIN_TYPES ((int)(sizeof(type_names) / sizeof(type_names[0])))
+#define MAX_ADDED_TYPES 16
+
+/*Types added by plugins, numbered from BUILTIN_TYPES on.*/
+static struct {
+        char name[32];
+        int like;
+} added_types[MAX_ADDED_TYPES];
+static int added_type_count;
+
 int cpu_type_from_name(const char *name) {
         int c;
 
-        for (c = 0; c < (int)(sizeof(type_names) / sizeof(type_names[0])); c++)
+        for (c = 0; c < BUILTIN_TYPES; c++)
                 if (!strcmp(type_names[c], name))
                         return c;
+        for (c = 0; c < added_type_count; c++)
+                if (!strcmp(added_types[c].name, name))
+                        return BUILTIN_TYPES + c;
         return -1;
 }
 
 const char *cpu_type_name(int type) {
-        if (type < 0 || type >= (int)(sizeof(type_names) / sizeof(type_names[0])))
-                return NULL;
-        return type_names[type];
+        if (type >= 0 && type < BUILTIN_TYPES)
+                return type_names[type];
+        if (type >= BUILTIN_TYPES && type < BUILTIN_TYPES + added_type_count)
+                return added_types[type - BUILTIN_TYPES].name;
+        return NULL;
+}
+
+int cpu_type_base(int type) {
+        if (type >= 0 && type < BUILTIN_TYPES)
+                return type;
+        if (type >= BUILTIN_TYPES && type < BUILTIN_TYPES + added_type_count)
+                return added_types[type - BUILTIN_TYPES].like;
+        return -1;
+}
+
+int cpu_type_add(const char *name, int like, const char **error) {
+        int type = cpu_type_from_name(name);
+
+        if (like < 0 || like >= BUILTIN_TYPES) {
+                *error = "a new type must be set up like a built-in type";
+                return -1;
+        }
+        if (type >= 0) {
+                if (cpu_type_base(type) == like && type >= BUILTIN_TYPES)
+                        return type;
+                *error = "a different type with that name already exists";
+                return -1;
+        }
+        if (!name[0] || strlen(name) >= sizeof(added_types[0].name)) {
+                *error = "the name is empty or too long";
+                return -1;
+        }
+        if (added_type_count >= MAX_ADDED_TYPES) {
+                *error = "too many CPU types";
+                return -1;
+        }
+        strcpy(added_types[added_type_count].name, name);
+        added_types[added_type_count].like = like;
+        return BUILTIN_TYPES + added_type_count++;
 }
 
 typedef struct cpu_table_t {
