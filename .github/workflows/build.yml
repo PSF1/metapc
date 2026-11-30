@@ -288,26 +288,34 @@ jobs:
           name: MetaPC-${{ env.VERSION }}-macOS-arm64-${{ github.run_number }}
           path: artifacts/*.zip
 
-      # macOS runners are scarce and GitHub cancels the job after about 15
-      # minutes without one, so a release can be published without the Mac
-      # package. When this job is re-run later, it adds the package to the
-      # release that is already there.
-      - name: Add to an existing release
+      # macOS runners are scarce, so the release does not wait for this job:
+      # it is published once Linux and Windows are done, and this job adds
+      # its package to it. If the release is not there yet (Linux or Windows
+      # still running), it waits for it. If GitHub cancels this job for lack
+      # of a runner, re-running it later adds the package then.
+      - name: Add to the release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$TAG" artifacts/*.zip --clobber --repo "$GITHUB_REPOSITORY"
-          fi
+          for i in $(seq 1 60); do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              gh release upload "$TAG" artifacts/*.zip --clobber --repo "$GITHUB_REPOSITORY"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "The release $TAG was not created within 30 minutes; re-run this job once it exists."
+          exit 1
 
   release:
     name: Publish release
-    # Published once Linux and Windows are done, whatever happened to macOS
-    # (see "Add to an existing release" in the macos job).
-    if: always() && github.ref_type == 'tag' && needs.linux.result == 'success' && needs.windows.result == 'success'
-    needs: [linux, windows, macos]
+    # Published once Linux and Windows are done, without waiting for macOS:
+    # its runner can stay queued for a long time (see "Add to the release" in
+    # the macos job, which adds the Mac package).
+    if: github.ref_type == 'tag'
+    needs: [linux, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
