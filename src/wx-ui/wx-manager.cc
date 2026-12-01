@@ -3,6 +3,7 @@
 #include "wx-config.h"
 #include "wx-hostconfig.h"
 #include "wx-machineinfo.h"
+#include "wx-machinefile.h"
 #include "wx-trw.h"
 #include "wx-utils.h"
 
@@ -50,6 +51,8 @@ enum {
         ID_MGR_DELETE,
         ID_MGR_FOLDER,
         ID_MGR_HOSTCONFIG,
+        ID_MGR_EXPORT,
+        ID_MGR_IMPORT,
 };
 
 static wxBitmap load_bitmap(const char *name) {
@@ -168,6 +171,8 @@ ManagerFrame::ManagerFrame(Frame *app_frame)
         Bind(wxEVT_MENU, &ManagerFrame::OnDelete, this, ID_MGR_DELETE);
         Bind(wxEVT_MENU, &ManagerFrame::OnOpenFolder, this, ID_MGR_FOLDER);
         Bind(wxEVT_MENU, &ManagerFrame::OnHostConfig, this, ID_MGR_HOSTCONFIG);
+        Bind(wxEVT_MENU, &ManagerFrame::OnExport, this, ID_MGR_EXPORT);
+        Bind(wxEVT_MENU, &ManagerFrame::OnImport, this, ID_MGR_IMPORT);
         Bind(wxEVT_MENU, &ManagerFrame::OnAbout, this, wxID_ABOUT);
         Bind(wxEVT_MENU, [this](wxCommandEvent &) { Close(); }, wxID_EXIT);
         Bind(wxEVT_CLOSE_WINDOW, &ManagerFrame::OnClose, this);
@@ -189,6 +194,9 @@ void ManagerFrame::BuildMenu() {
         file->Append(ID_MGR_HOSTCONFIG, "&Host network settings...");
         file->AppendSeparator();
 #endif
+        file->Append(ID_MGR_IMPORT, "&Import machine...\tCtrl+I");
+        file->Append(ID_MGR_EXPORT, "&Export machine...\tCtrl+E");
+        file->AppendSeparator();
         file->Append(ID_MGR_FOLDER, "&Open configs folder");
         file->AppendSeparator();
         file->Append(wxID_EXIT, "E&xit");
@@ -353,6 +361,7 @@ void ManagerFrame::UpdateCommands() {
         enable(ID_MGR_COPY, has);
         enable(ID_MGR_RENAME, has && !busy);
         enable(ID_MGR_DELETE, has && !busy);
+        mb->Enable(ID_MGR_EXPORT, has && !busy);
 }
 
 /* ---------------------------------------------------------------- details pane */
@@ -411,7 +420,8 @@ void ManagerFrame::UpdateDetails(bool force) {
 
         if (sel < 0) {
                 sizer->Add(add_text(details,
-                                    "No machines yet.\n\nUse New to create your first machine.",
+                                    "No machines yet.\n\nUse New to create your first machine, or File > Import "
+                                    "machine to add one exported to a .metapc file.",
                                     details->GetFont()),
                            0, wxALL, FromDIP(20));
         } else {
@@ -767,6 +777,29 @@ void ManagerFrame::OnDelete(wxCommandEvent &event) {
         }
 }
 
+/* A running machine's configuration and NVR files change while it runs: only a powered off one is exported. */
+void ManagerFrame::OnExport(wxCommandEvent &event) {
+        int sel = SelectedIndex();
+        if (sel < 0)
+                return;
+        wxString name = machines[sel].name;
+        if (machines[sel].running || machines[sel].starting || IsRunning(name)) {
+                wx_messagebox(this, wxString::Format("Shut \"%s\" down before exporting it.", name), "MetaPC", wxOK);
+                return;
+        }
+        machine_file_export(this, name, ConfigPath(name));
+}
+
+void ManagerFrame::OnImport(wxCommandEvent &event) {
+        wxString name = machine_file_import(
+                this, [this](const wxString &n) { return ConfigPath(n); },
+                [this](wxString &n) { return AskName("Import machine", n); });
+        if (name.empty())
+                return;
+        RefreshMachines(true);
+        SelectName(name);
+}
+
 void ManagerFrame::OnOpenFolder(wxCommandEvent &event) { wxLaunchDefaultApplication(wxString(configs_path)); }
 
 void ManagerFrame::OnHostConfig(wxCommandEvent &event) {
@@ -807,15 +840,19 @@ void ManagerFrame::OnContextMenu(wxContextMenuEvent &event) {
                 menu.Append(ID_MGR_COPY, "&Clone...");
                 menu.Append(ID_MGR_RENAME, "&Rename...");
                 menu.Append(ID_MGR_DELETE, "&Delete");
+                menu.AppendSeparator();
+                menu.Append(ID_MGR_EXPORT, "&Export...");
                 bool busy = machines[sel].running || machines[sel].starting;
                 menu.Enable(ID_MGR_START, !busy);
                 menu.Enable(ID_MGR_STOP, busy);
                 menu.Enable(ID_MGR_SETTINGS, !busy);
                 menu.Enable(ID_MGR_RENAME, !busy);
                 menu.Enable(ID_MGR_DELETE, !busy);
+                menu.Enable(ID_MGR_EXPORT, !busy);
                 menu.AppendSeparator();
         }
         menu.Append(ID_MGR_NEW, "&New...");
+        menu.Append(ID_MGR_IMPORT, "&Import...");
         PopupMenu(&menu);
 }
 

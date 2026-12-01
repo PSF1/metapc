@@ -1,0 +1,651 @@
+#include "wx-machinefile.h"
+#include "wx-utils.h"
+
+#include <wx/checklst.h>
+#include <wx/datetime.h>
+#include <wx/dir.h>
+#include <wx/filename.h>
+#include <wx/fileconf.h>
+#include <wx/progdlg.h>
+#include <wx/sstream.h>
+#include <wx/wfstream.h>
+#include <wx/zipstrm.h>
+
+#include <map>
+#include <memory>
+#include <set>
+#include <vector>
+
+extern "C" {
+#include "ibm.h"
+#include "config.h"
+#include "paths.h"
+#include "model.h"
+}
+
+/* The archive format this build writes and the newest one it reads. */
+#define MACHINE_FILE_FORMAT 1
+
+static const char *MANIFEST_ENTRY = "metapc-machine.ini";
+static const char *CONFIG_ENTRY = "machine.cfg";
+static const char *NVR_DIR = "nvr/";
+static const char *FILES_DIR = "files/";
+static const char *MANIFEST_SECTION = "MetaPC machine";
+/* A configuration value inside the archive that names a file of the archive. */
+static const char *FILE_PLACEHOLDER = "$METAPC/";
+
+/* The configuration loader keeps at most this many bytes of a value. */
+#define CONFIG_VALUE_MAX 255
+
+#define COPY_CHUNK (1024 * 1024)
+
+/* ---------------------------------------------------------------- configuration text */
+
+/* A machine configuration as text lines, so it goes into the archive as it is, every section included. */
+struct ConfigLine {
+        wxString text;
+        wxString section; /* the section the line is in; empty for the main one */
+        wxString key;     /* empty for a section header, blank or comment line */
+        wxString value;
+};
+
+static std::vector<ConfigLine> parse_config(const wxString &text) {
+        std::vector<ConfigLine> lines;
+        wxString section;
+        for (wxString line : wxSplit(text, '\n', 0)) {
+                line.Replace("\r", "");
+                ConfigLine l;
+                l.text = line;
+                wxString t = line;
+                t.Trim(false);
+                if (t.StartsWith("[")) {
+                        int end = t.Find(']');
+                        if (end != wxNOT_FOUND)
+                                section = t.Mid(1, end - 1);
+                } else if (!t.empty() && !t.StartsWith("#")) {
+                        /* The way config.c reads it: the name ends at a space or '=', then spaces and '=' are skipped. */
+                        size_t i = 0;
+                        while (i < t.length() && t[i] != '=' && t[i] != ' ')
+                                i++;
+                        l.key = t.Left(i);
+                        while (i < t.length() && (t[i] == '=' || t[i] == ' '))
+                                i++;
+                        l.value = t.Mid(i);
+                }
+                l.section = section;
+                lines.push_back(l);
+        }
+        while (!lines.empty() && lines.back().text.empty())
+                lines.pop_back();
+        return lines;
+}
+
+static wxString config_text(const std::vector<ConfigLine> &lines) {
+        wxString text;
+        for (const ConfigLine &l : lines)
+                text += (l.key.empty() ? l.text : l.key + " = " + l.value) + "\n";
+        return text;
+}
+
+/* Machine configurations hold file names in the C library's encoding (the code page on Windows). */
+static bool read_local_text(const wxString &path, wxString &text) {
+        wxFFile f(path, "rb");
+        if (!f.IsOpened())
+                return false;
+        wxMemoryBuffer buf;
+        char chunk[4096];
+        size_t n;
+        while ((n = f.Read(chunk, sizeof(chunk))) > 0)
+                buf.AppendData(chunk, n);
+        text = wxString((const char *)buf.GetData(), wxConvLibc, buf.GetDataLen());
+        if (text.empty() && buf.GetDataLen())
+                text = wxString((const char *)buf.GetData(), wxConvISO8859_1, buf.GetDataLen());
+        return true;
+}
+
+static wxString config_value(const std::vector<ConfigLine> &lines, const wxString &section, const wxString &key) {
+        for (const ConfigLine &l : lines)
+                if (l.section == section && l.key == key)
+                        return l.value;
+        return wxString();
+}
+
+/* What a configuration setting holding a file name is, for the user. */
+static wxString file_label(const ConfigLine &l) {
+        static const std::map<wxString, wxString> labels = {
+                {"disc_a", "Floppy A:"},         {"disc_b", "Floppy B:"},         {"cdrom_path", "CD-ROM image"},
+                {"hdc_fn", "Hard disk (IDE 0)"}, {"hdd_fn", "Hard disk (IDE 1)"}, {"hde_fn", "Hard disk (IDE 2)"},
+                {"hdf_fn", "Hard disk (IDE 3)"}, {"hdg_fn", "Hard disk (IDE 4)"}, {"hdh_fn", "Hard disk (IDE 5)"},
+                {"hdi_fn", "Hard disk (IDE 6)"}, {"custom_bios", "Custom BIOS"},
+        };
+        if (l.section.empty()) {
+                auto it = labels.find(l.key);
+                if (it != labels.end())
+                        return it->second;
+                return l.key;
+        }
+        return l.section + ": " + l.key;
+}
+
+/* Settings that name something of the host, never a file to carry along. */
+static bool host_setting(const ConfigLine &l) {
+        return l.section.empty() && (l.key == "cdrom_device_path" || l.key == "cdrom_host_id");
+}
+
+static wxString format_size(wxULongLong size) {
+        double s = size.ToDouble();
+        if (s >= 1024.0 * 1024 * 1024)
+                return wxString::Format("%.1f GB", s / (1024.0 * 1024 * 1024));
+        if (s >= 1024.0 * 1024)
+                return wxString::Format("%.1f MB", s / (1024.0 * 1024));
+        return wxString::Format("%.0f KB", s / 1024.0 + 0.5);
+}
+
+/* ---------------------------------------------------------------- versions */
+
+struct Version {
+        std::vector<long> core;
+        std::vector<wxString> pre;
+};
+
+static bool parse_version(wxString s, Version &v) {
+        s.Trim(false);
+        s = s.BeforeFirst(' ');
+        if (s.StartsWith("v") || s.StartsWith("V"))
+                s = s.Mid(1);
+        wxString core = s.BeforeFirst('-'), pre = s.AfterFirst('-');
+        for (const wxString &part : wxSplit(core, '.', 0)) {
+                long n;
+                if (part.empty() || !part.IsNumber() || !part.ToLong(&n))
+                        return false;
+                v.core.push_back(n);
+        }
+        if (!pre.empty())
+                for (const wxString &part : wxSplit(pre, '.', 0))
+                        v.pre.push_back(part);
+        return !v.core.empty();
+}
+
+int machine_file_compare_versions(const wxString &a, const wxString &b, bool *known) {
+        Version va, vb;
+        *known = parse_version(a, va) && parse_version(b, vb);
+        if (!*known)
+                return 0;
+        for (size_t i = 0; i < std::max(va.core.size(), vb.core.size()); i++) {
+                long x = i < va.core.size() ? va.core[i] : 0, y = i < vb.core.size() ? vb.core[i] : 0;
+                if (x != y)
+                        return x < y ? -1 : 1;
+        }
+        /* A pre-release comes before its release. */
+        if (va.pre.empty() || vb.pre.empty())
+                return va.pre.empty() == vb.pre.empty() ? 0 : va.pre.empty() ? 1 : -1;
+        for (size_t i = 0; i < std::min(va.pre.size(), vb.pre.size()); i++) {
+                long x, y;
+                bool nx = va.pre[i].IsNumber() && va.pre[i].ToLong(&x), ny = vb.pre[i].IsNumber() && vb.pre[i].ToLong(&y);
+                int c;
+                if (nx && ny)
+                        c = x < y ? -1 : x > y ? 1 : 0;
+                else if (nx != ny)
+                        c = nx ? -1 : 1;
+                else
+                        c = va.pre[i].Cmp(vb.pre[i]);
+                if (c)
+                        return c < 0 ? -1 : 1;
+        }
+        return va.pre.size() < vb.pre.size() ? -1 : va.pre.size() > vb.pre.size() ? 1 : 0;
+}
+
+/* ---------------------------------------------------------------- copying with progress */
+
+class Progress {
+    public:
+        Progress(wxWindow *parent, const wxString &title, wxULongLong total)
+                : dlg(title, "Preparing...", 1000, parent,
+                      wxPD_APP_MODAL | wxPD_CAN_ABORT | wxPD_AUTO_HIDE | wxPD_ELAPSED_TIME | wxPD_REMAINING_TIME),
+                  total(total > 0 ? total : 1), done(0) {}
+
+        bool Step(const wxString &message, size_t bytes) {
+                done += bytes;
+                int value = (int)((done.ToDouble() * 1000.0) / total.ToDouble());
+                if (value > 999)
+                        value = 999;
+                if (!message.empty())
+                        this->message = message;
+                return dlg.Update(value, this->message);
+        }
+
+    private:
+        wxProgressDialog dlg;
+        wxULongLong total, done;
+        wxString message;
+};
+
+/* Copies in to out; false if reading or writing failed or the user cancelled. */
+static bool copy_stream(wxInputStream &in, wxOutputStream &out, Progress &progress, const wxString &message) {
+        std::unique_ptr<char[]> buf(new char[COPY_CHUNK]);
+        if (!progress.Step(message, 0))
+                return false;
+        while (true) {
+                in.Read(buf.get(), COPY_CHUNK);
+                size_t n = in.LastRead();
+                if (n == 0)
+                        break;
+                if (!out.WriteAll(buf.get(), n))
+                        return false;
+                if (!progress.Step(wxString(), n))
+                        return false;
+        }
+        return in.GetLastError() == wxSTREAM_EOF || in.GetLastError() == wxSTREAM_NO_ERROR;
+}
+
+/* ---------------------------------------------------------------- export */
+
+struct ExportFile {
+        wxString path;
+        wxString label;
+        wxULongLong size;
+        wxString entry; /* its name inside the archive */
+};
+
+/* The NVR files of the machine: <nvr_path>/<config name>.<suffix>, leaving out those of another machine whose
+   name starts with "<config name>." too. */
+static std::vector<std::pair<wxString, wxString>> machine_nvr_files(const wxString &name) {
+        std::vector<std::pair<wxString, wxString>> files;
+        wxArrayString others;
+        wxDir configs(configs_path);
+        wxString f;
+        if (configs.IsOpened())
+                for (bool found = configs.GetFirst(&f, "*.cfg", wxDIR_FILES); found; found = configs.GetNext(&f)) {
+                        wxString other = wxFileName(f).GetName();
+                        if (other.length() > name.length() && other.StartsWith(name + "."))
+                                others.Add(other + ".");
+                }
+
+        wxDir dir(nvr_path);
+        if (!dir.IsOpened())
+                return files;
+        for (bool found = dir.GetFirst(&f, name + ".*", wxDIR_FILES); found; found = dir.GetNext(&f)) {
+                bool other = false;
+                for (const wxString &o : others)
+                        other |= f.StartsWith(o);
+                wxString suffix = f.Mid(name.length() + 1);
+                if (!other && !suffix.empty())
+                        files.push_back({wxFileName(nvr_path, f).GetFullPath(), suffix});
+        }
+        return files;
+}
+
+/* Lets the user choose which of the machine's files go into the archive. False if cancelled. */
+static bool choose_export_files(wxWindow *parent, const wxString &name, std::vector<ExportFile> &files,
+                                std::vector<bool> &chosen) {
+        wxDialog dlg(parent, wxID_ANY, "Export machine", wxDefaultPosition, wxDefaultSize,
+                     wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+        wxBoxSizer *sizer = new wxBoxSizer(wxVERTICAL);
+        wxStaticText *intro = new wxStaticText(
+                &dlg, wxID_ANY,
+                wxString::Format("\"%s\" will be saved to a .metapc file with its configuration and its CMOS/NVR "
+                                 "settings, ready to import in MetaPC " PCEM_VERSION_STRING " or newer.\n\n"
+                                 "Choose the files it uses that go along. A file left out is not set in the "
+                                 "imported machine.",
+                                 name));
+        intro->Wrap(dlg.FromDIP(460));
+        sizer->Add(intro, 0, wxALL, dlg.FromDIP(12));
+
+        wxArrayString items;
+        for (const ExportFile &f : files)
+                items.Add(wxString::Format("%s: %s (%s)", f.label, wxFileName(f.path).GetFullName(), format_size(f.size)));
+        wxCheckListBox *list = new wxCheckListBox(&dlg, wxID_ANY, wxDefaultPosition, dlg.FromDIP(wxSize(460, 160)), items);
+        for (size_t i = 0; i < files.size(); i++)
+                list->Check(i, true);
+        sizer->Add(list, 1, wxEXPAND | wxLEFT | wxRIGHT, dlg.FromDIP(12));
+
+        wxStaticText *total = new wxStaticText(&dlg, wxID_ANY, "");
+        sizer->Add(total, 0, wxALL, dlg.FromDIP(12));
+        auto update_total = [&]() {
+                wxULongLong sum = 0;
+                for (size_t i = 0; i < files.size(); i++)
+                        if (list->IsChecked(i))
+                                sum += files[i].size;
+                total->SetLabel("Files chosen: " + format_size(sum) + " (before compression)");
+        };
+        update_total();
+        list->Bind(wxEVT_CHECKLISTBOX, [&](wxCommandEvent &) { update_total(); });
+        list->Bind(wxEVT_LISTBOX_DCLICK, [&](wxCommandEvent &) {}); /* no toggle on double click */
+
+        sizer->Add(dlg.CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, dlg.FromDIP(12));
+        static_cast<wxButton *>(dlg.FindWindow(wxID_OK))->SetLabel("Export...");
+        dlg.SetSizerAndFit(sizer);
+        dlg.CentreOnParent();
+        if (dlg.ShowModal() != wxID_OK)
+                return false;
+        chosen.assign(files.size(), false);
+        for (size_t i = 0; i < files.size(); i++)
+                chosen[i] = list->IsChecked(i);
+        return true;
+}
+
+static bool put_text(wxZipOutputStream &zip, const wxString &entry, const wxString &text) {
+        wxScopedCharBuffer utf8 = text.utf8_str();
+        return zip.PutNextEntry(entry) && zip.WriteAll(utf8.data(), utf8.length());
+}
+
+static bool put_file(wxZipOutputStream &zip, const wxString &entry, const wxString &path, Progress &progress,
+                     const wxString &message) {
+        wxFFileInputStream in(path);
+        if (!in.IsOk())
+                return false;
+        wxZipEntry *e = new wxZipEntry(entry, wxFileName(path).GetModificationTime(), in.GetLength());
+        return zip.PutNextEntry(e) && copy_stream(in, zip, progress, message);
+}
+
+void machine_file_export(wxWindow *parent, const wxString &name, const wxString &cfg_path) {
+        wxString text;
+        if (!read_local_text(cfg_path, text)) {
+                wx_messagebox(parent, wxString::Format("Could not read the configuration of \"%s\".", name), "MetaPC",
+                              wxOK | wxICON_ERROR);
+                return;
+        }
+        std::vector<ConfigLine> lines = parse_config(text);
+
+        /* Each existing file named by a setting, once even if several settings name it. */
+        std::vector<ExportFile> files;
+        std::vector<int> line_file(lines.size(), -1);
+        for (size_t i = 0; i < lines.size(); i++) {
+                const ConfigLine &l = lines[i];
+                if (l.key.empty() || l.value.empty() || host_setting(l))
+                        continue;
+                wxFileName fn(l.value);
+                if (!fn.IsAbsolute() || !fn.FileExists())
+                        continue;
+                fn.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+                int index = -1;
+                for (size_t j = 0; j < files.size(); j++)
+                        if (wxFileName(files[j].path).SameAs(fn))
+                                index = j;
+                if (index < 0) {
+                        ExportFile f;
+                        f.path = fn.GetFullPath();
+                        f.label = file_label(l);
+                        f.size = fn.GetSize() == wxInvalidSize ? wxULongLong(0) : fn.GetSize();
+                        f.entry = wxString::Format("%s%d/%s", FILES_DIR, (int)files.size(), fn.GetFullName());
+                        index = files.size();
+                        files.push_back(f);
+                }
+                line_file[i] = index;
+        }
+
+        std::vector<bool> chosen(files.size(), true);
+        if (!files.empty() && !choose_export_files(parent, name, files, chosen))
+                return;
+
+        wxFileDialog save(parent, "Export machine", wxEmptyString, name + ".metapc", "MetaPC machine (*.metapc)|*.metapc",
+                          wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+        if (save.ShowModal() != wxID_OK)
+                return;
+        wxString out_path = save.GetPath();
+        if (wxFileName(out_path).GetExt().empty())
+                out_path += ".metapc";
+
+        /* The configuration as it goes into the archive: chosen files point into it, the others are not set. */
+        for (size_t i = 0; i < lines.size(); i++)
+                if (line_file[i] >= 0)
+                        lines[i].value = chosen[line_file[i]] ? FILE_PLACEHOLDER + files[line_file[i]].entry : wxString();
+
+        wxString manifest;
+        manifest << "# MetaPC machine file. This entry marks the archive as a machine exported by MetaPC.\n"
+                 << "[" << MANIFEST_SECTION << "]\n"
+                 << "format = " << MACHINE_FILE_FORMAT << "\n"
+                 << "version = " << PCEM_VERSION_STRING << "\n"
+                 << "name = " << name << "\n"
+                 << "model = " << config_value(lines, "", "model") << "\n"
+                 << "exported = " << wxDateTime::Now().FormatISOCombined(' ') << "\n";
+
+        std::vector<std::pair<wxString, wxString>> nvr = machine_nvr_files(name);
+        wxULongLong total = 0;
+        for (size_t i = 0; i < files.size(); i++)
+                if (chosen[i])
+                        total += files[i].size;
+        for (const auto &n : nvr)
+                total += wxFileName(n.first).GetSize();
+
+        /* Written next to the destination and renamed at the end, so a failed export leaves no broken file. */
+        wxString part_path = out_path + ".part";
+        bool ok;
+        {
+                wxFFileOutputStream out(part_path);
+                ok = out.IsOk();
+                if (ok) {
+                        wxZipOutputStream zip(out, -1, wxConvUTF8);
+                        Progress progress(parent, "Exporting " + name, total);
+                        ok = put_text(zip, MANIFEST_ENTRY, manifest) && put_text(zip, CONFIG_ENTRY, config_text(lines));
+                        for (size_t i = 0; ok && i < nvr.size(); i++)
+                                ok = put_file(zip, NVR_DIR + nvr[i].second, nvr[i].first, progress, "CMOS/NVR settings");
+                        for (size_t i = 0; ok && i < files.size(); i++)
+                                if (chosen[i])
+                                        ok = put_file(zip, files[i].entry, files[i].path, progress,
+                                                      files[i].label + ": " + wxFileName(files[i].path).GetFullName());
+                        ok = zip.Close() && ok;
+                }
+                ok = out.Close() && ok;
+        }
+        if (ok) {
+                if (wxFileExists(out_path))
+                        wxRemoveFile(out_path);
+                ok = wxRenameFile(part_path, out_path, false);
+        }
+        if (!ok) {
+                wxRemoveFile(part_path);
+                wx_messagebox(parent, wxString::Format("\"%s\" was not exported.", name), "MetaPC", wxOK | wxICON_ERROR);
+                return;
+        }
+        pclog("Exported machine %s to %s\n", (const char *)name.mb_str(), (const char *)out_path.mb_str());
+        wx_messagebox(parent, wxString::Format("\"%s\" was exported to\n%s", name, out_path), "MetaPC",
+                      wxOK | wxICON_INFORMATION);
+}
+
+/* ---------------------------------------------------------------- import */
+
+/* An entry name made only of plain parts, so extracting it never leaves the folder it goes to. */
+static bool safe_entry_name(const wxString &name) {
+        if (name.empty() || name.StartsWith("/") || name.Contains("\\") || name.Contains(":"))
+                return false;
+        for (const wxString &part : wxSplit(name, '/', 0))
+                if (part.empty() || part == "." || part == "..")
+                        return false;
+        return true;
+}
+
+static bool read_entry_text(wxZipInputStream &zip, wxString &text) {
+        wxStringOutputStream out(NULL, wxConvUTF8);
+        zip.Read(out);
+        text = out.GetString();
+        return zip.GetLastError() == wxSTREAM_EOF || zip.GetLastError() == wxSTREAM_NO_ERROR;
+}
+
+static wxString unique_folder(const wxString &parent, const wxString &name) {
+        wxString path = wxFileName(parent, name).GetFullPath();
+        for (int i = 2; wxDirExists(path) || wxFileExists(path); i++)
+                path = wxFileName(parent, wxString::Format("%s (%d)", name, i)).GetFullPath();
+        return path;
+}
+
+wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxString &)> cfg_path_for,
+                             std::function<bool(wxString &)> ask_name) {
+        wxFileDialog open(parent, "Import machine", wxEmptyString, wxEmptyString,
+                          "MetaPC machine (*.metapc)|*.metapc|All files (*.*)|*.*", wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+        if (open.ShowModal() != wxID_OK)
+                return wxString();
+        wxString path = open.GetPath();
+        auto fail = [&](const wxString &message) {
+                wx_messagebox(parent, message, "Import machine", wxOK | wxICON_ERROR);
+                return wxString();
+        };
+
+        /* First pass: the manifest, the configuration and what else the archive holds. */
+        wxString manifest_text, cfg_text;
+        bool has_manifest = false, has_cfg = false;
+        std::vector<std::pair<wxString, wxULongLong>> entries;
+        {
+                wxFFileInputStream in(path);
+                if (!in.IsOk())
+                        return fail("Could not open " + path + ".");
+                wxZipInputStream zip(in, wxConvUTF8);
+                std::unique_ptr<wxZipEntry> entry;
+                while (entry.reset(zip.GetNextEntry()), entry) {
+                        wxString name = entry->GetInternalName();
+                        if (entry->IsDir())
+                                continue;
+                        if (name == MANIFEST_ENTRY)
+                                has_manifest = read_entry_text(zip, manifest_text);
+                        else if (name == CONFIG_ENTRY)
+                                has_cfg = read_entry_text(zip, cfg_text);
+                        else
+                                entries.push_back({name, (wxULongLong)entry->GetSize()});
+                }
+        }
+        if (!has_manifest)
+                return fail(path + "\n\nis not a MetaPC machine file.");
+
+        wxStringInputStream manifest_stream(manifest_text);
+        wxFileConfig manifest(manifest_stream, wxConvUTF8);
+        manifest.SetPath(wxString("/") + MANIFEST_SECTION);
+        long format = manifest.ReadLong("format", 0);
+        wxString version = manifest.Read("version", "");
+        wxString model_name = manifest.Read("model", "");
+        bool known;
+        int newer = machine_file_compare_versions(version, PCEM_VERSION_STRING, &known);
+        if (format < 1 || format > MACHINE_FILE_FORMAT || (known && newer > 0))
+                return fail(wxString::Format("This machine was exported by MetaPC %s. Update MetaPC to that version or "
+                                             "newer to import it (this is MetaPC %s).",
+                                             version.empty() ? wxString("(unknown)") : version, PCEM_VERSION_STRING));
+        if (!has_cfg)
+                return fail(path + "\n\nhas no machine configuration.");
+        bool model_found = false;
+        for (int c = 0; models[c]; c++)
+                model_found |= model_name == models[c]->internal_name;
+        if (!model_found)
+                return fail(wxString::Format("This machine uses a motherboard (%s) that this version of MetaPC does not "
+                                             "emulate.",
+                                             model_name));
+
+        wxString name = manifest.Read("name", wxFileName(path).GetName());
+        if (!ask_name(name))
+                return wxString();
+
+        /* Where each archive file goes. Files of the same group (files/<n>/) stay together; a group whose name is
+           taken already goes to its own subfolder. */
+        std::map<wxString, wxString> targets;
+        std::vector<wxString> nvr_entries;
+        wxULongLong total = 0;
+        wxString folder;
+        bool has_files = false;
+        for (const auto &e : entries)
+                has_files |= e.first.StartsWith(FILES_DIR) && safe_entry_name(e.first);
+        if (has_files) {
+                wxString base = wxFileName(wxString(pcem_path), "").GetPath();
+                wxDirDialog dir(parent, "Choose a folder for the disk images and other files of \"" + name + "\"",
+                                wxFileName(base, "machines").GetFullPath());
+                wxFileName::Mkdir(wxFileName(base, "machines").GetFullPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+                if (dir.ShowModal() != wxID_OK)
+                        return wxString();
+                folder = unique_folder(dir.GetPath(), name);
+        }
+        std::set<wxString> taken;
+        std::map<wxString, wxString> group_folder;
+        for (const auto &e : entries) {
+                const wxString &entry = e.first;
+                if (!safe_entry_name(entry))
+                        continue;
+                if (entry.StartsWith(NVR_DIR)) {
+                        wxString suffix = entry.Mid(strlen(NVR_DIR));
+                        if (!suffix.Contains("/")) {
+                                nvr_entries.push_back(entry);
+                                targets[entry] = wxFileName(nvr_path, name + "." + suffix).GetFullPath();
+                                total += e.second;
+                        }
+                } else if (entry.StartsWith(FILES_DIR)) {
+                        wxString rest = entry.Mid(strlen(FILES_DIR));
+                        wxString group = rest.BeforeFirst('/'), file = rest.AfterFirst('/');
+                        if (group.empty() || file.empty() || file.Contains("/"))
+                                continue;
+                        if (!group_folder.count(group))
+                                group_folder[group] = taken.count(file.Lower()) ? wxFileName(folder, group).GetFullPath() : folder;
+                        wxString target = wxFileName(group_folder[group], file).GetFullPath();
+                        if (group_folder[group] == folder)
+                                taken.insert(file.Lower());
+                        targets[entry] = target;
+                        total += e.second;
+                }
+        }
+
+        /* The configuration with the archive's files pointing to where they go. */
+        std::vector<ConfigLine> lines = parse_config(cfg_text);
+        for (ConfigLine &l : lines) {
+                if (l.key.empty() || !l.value.StartsWith(FILE_PLACEHOLDER))
+                        continue;
+                auto it = targets.find(l.value.Mid(strlen(FILE_PLACEHOLDER)));
+                l.value = it != targets.end() ? it->second : wxString();
+                wxScopedCharBuffer local = l.value.mb_str(wxConvLibc);
+                if (local.data() && strlen(local.data()) > CONFIG_VALUE_MAX)
+                        return fail("The folder chosen for the files has too long a path:\n" + folder +
+                                    "\n\nChoose a shorter one.");
+                if (!l.value.empty() && (!local.data() || !local.length()))
+                        return fail("The folder chosen for the files has characters this system cannot use in a "
+                                    "machine configuration:\n" +
+                                    folder + "\n\nChoose another one.");
+        }
+        wxScopedCharBuffer cfg_local = config_text(lines).mb_str(wxConvLibc);
+        if (!cfg_local.data())
+                return fail(path + "\n\nhas a machine configuration this system cannot read.");
+
+        /* Second pass: extract. Anything written is removed again if the import does not finish. */
+        std::vector<wxString> written;
+        bool ok = true;
+        {
+                wxFFileInputStream in(path);
+                wxZipInputStream zip(in, wxConvUTF8);
+                Progress progress(parent, "Importing " + name, total);
+                std::unique_ptr<wxZipEntry> entry;
+                while (ok && (entry.reset(zip.GetNextEntry()), entry)) {
+                        auto it = targets.find(entry->GetInternalName());
+                        if (entry->IsDir() || it == targets.end())
+                                continue;
+                        wxFileName target(it->second);
+                        if (!target.DirExists() && !wxFileName::Mkdir(target.GetPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL)) {
+                                ok = false;
+                                break;
+                        }
+                        wxFFileOutputStream out(it->second);
+                        if (!out.IsOk()) {
+                                ok = false;
+                                break;
+                        }
+                        written.push_back(it->second);
+                        bool is_nvr = it->first.StartsWith(NVR_DIR);
+                        ok = copy_stream(zip, out, progress, is_nvr ? wxString("CMOS/NVR settings") : target.GetFullName());
+                        ok = out.Close() && ok;
+                }
+        }
+        wxString cfg_path = cfg_path_for(name);
+        if (ok) {
+                wxFFile cfg(cfg_path, "wb");
+                ok = cfg.IsOpened() && cfg.Write(cfg_local.data(), cfg_local.length()) == cfg_local.length();
+                ok = cfg.Close() && ok;
+                if (!ok)
+                        wxRemoveFile(cfg_path);
+        }
+        if (!ok) {
+                for (const wxString &w : written)
+                        wxRemoveFile(w);
+                if (!folder.empty() && wxDirExists(folder))
+                        wxFileName::Rmdir(folder, wxPATH_RMDIR_RECURSIVE);
+                return fail(wxString::Format("\"%s\" was not imported.", name));
+        }
+
+        pclog("Imported machine %s from %s\n", (const char *)name.mb_str(), (const char *)path.mb_str());
+        wxString message = wxString::Format("\"%s\" was imported.", name);
+        if (!folder.empty())
+                message += "\n\nIts files are in\n" + folder;
+        wx_messagebox(parent, message, "MetaPC", wxOK | wxICON_INFORMATION);
+        return name;
+}

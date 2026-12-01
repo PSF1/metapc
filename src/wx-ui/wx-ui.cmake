@@ -6,6 +6,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-common.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-config.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-machineinfo.h
+        ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-machinefile.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-manager.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-panels.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-createdisc.h
@@ -51,6 +52,7 @@ set(PCEM_SRC ${PCEM_SRC}
         wx-ui/wx-main.cc
         wx-ui/wx-manager.cc
         wx-ui/wx-machineinfo.cc
+        wx-ui/wx-machinefile.cc
         wx-ui/wx-panels.cc
         wx-ui/wx-utils.cc
         wx-ui/wx-display.cc

@@ -65,6 +65,8 @@ class ManagerFrame : public wxFrame {
         void OnDelete(wxCommandEvent &event);
         void OnOpenFolder(wxCommandEvent &event);
         void OnHostConfig(wxCommandEvent &event);
+        void OnExport(wxCommandEvent &event);
+        void OnImport(wxCommandEvent &event);
         void OnAbout(wxCommandEvent &event);
         void OnContextMenu(wxContextMenuEvent &event);
         void OnClose(wxCloseEvent &event);
