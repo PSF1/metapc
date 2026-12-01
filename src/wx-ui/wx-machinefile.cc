@@ -1,12 +1,14 @@
 #include "wx-machinefile.h"
 #include "wx-utils.h"
 
+#include <wx/busyinfo.h>
 #include <wx/checklst.h>
 #include <wx/datetime.h>
 #include <wx/dir.h>
 #include <wx/filename.h>
 #include <wx/fileconf.h>
 #include <wx/progdlg.h>
+#include <wx/stdpaths.h>
 #include <wx/sstream.h>
 #include <wx/wfstream.h>
 #include <wx/zipstrm.h>
@@ -30,6 +32,10 @@ static const char *MANIFEST_ENTRY = "metapc-machine.ini";
 static const char *CONFIG_ENTRY = "machine.cfg";
 static const char *NVR_DIR = "nvr/";
 static const char *FILES_DIR = "files/";
+/* The ROM files the machine uses, under the names it opens them by (as in the ROM folders). */
+static const char *ROMS_DIR = "roms/";
+/* The machine's own ROM folder, looked up before the shared ones (machine_roms_path). */
+static const char *MACHINE_ROMS_KEY = "machine_roms";
 static const char *MANIFEST_SECTION = "MetaPC machine";
 /* A configuration value inside the archive that names a file of the archive. */
 static const char *FILE_PLACEHOLDER = "$METAPC/";
@@ -245,7 +251,53 @@ struct ExportFile {
         wxString label;
         wxULongLong size;
         wxString entry; /* its name inside the archive */
+        /* For the ROM files, listed as one choice: each one's entry and path. */
+        std::vector<std::pair<wxString, wxString>> roms;
 };
+
+/* The ROM files the machine opens when it starts, found by starting its setup in another process
+   (--list-roms): which ones depends on the motherboard, the cards and their settings. */
+static bool machine_rom_files(wxWindow *parent, const wxString &cfg_path, ExportFile &roms) {
+        wxString list = wxFileName::CreateTempFileName("metapc-roms");
+        if (list.empty())
+                return false;
+        long result;
+        {
+                wxWindowDisabler disable;
+                wxBusyInfo busy("Finding the ROM files the machine uses...", parent);
+                wxString exe = wxStandardPaths::Get().GetExecutablePath();
+                wxWCharBuffer exe_w = exe.wc_str(), cfg_w = cfg_path.wc_str(), list_w = list.wc_str();
+                const wchar_t *argv[] = {exe_w.data(), L"--config", cfg_w.data(), L"--list-roms", list_w.data(), NULL};
+                result = wxExecute(argv, wxEXEC_SYNC | wxEXEC_NOEVENTS);
+        }
+        wxString text;
+        bool ok = result == 0 && read_local_text(list, text);
+        wxRemoveFile(list);
+        if (!ok)
+                return false;
+
+        roms.label = "ROM files";
+        roms.size = 0;
+        for (wxString line : wxSplit(text, '\n', 0)) {
+                line.Replace("\r", "");
+                wxString rel = line.BeforeFirst('\t'), path = line.AfterFirst('\t');
+                rel.Replace("\\", "/");
+                while (rel.StartsWith("./"))
+                        rel = rel.Mid(2);
+                wxFileName fn(path);
+                if (rel.empty() || !fn.FileExists())
+                        continue;
+                bool safe = !rel.StartsWith("/") && !rel.Contains(":");
+                for (const wxString &part : wxSplit(rel, '/', 0))
+                        safe &= !part.empty() && part != "." && part != "..";
+                if (!safe)
+                        continue;
+                roms.roms.push_back({ROMS_DIR + rel, fn.GetFullPath()});
+                if (fn.GetSize() != wxInvalidSize)
+                        roms.size += fn.GetSize();
+        }
+        return true;
+}
 
 /* The NVR files of the machine: <nvr_path>/<config name>.<suffix>, leaving out those of another machine whose
    name starts with "<config name>." too. */
@@ -293,7 +345,13 @@ static bool choose_export_files(wxWindow *parent, const wxString &name, std::vec
 
         wxArrayString items;
         for (const ExportFile &f : files)
-                items.Add(wxString::Format("%s: %s (%s)", f.label, wxFileName(f.path).GetFullName(), format_size(f.size)));
+                if (f.roms.empty())
+                        items.Add(wxString::Format("%s: %s (%s)", f.label, wxFileName(f.path).GetFullName(),
+                                                   format_size(f.size)));
+                else
+                        items.Add(wxString::Format("%s: %d file%s, so the imported machine runs the same firmware (%s)",
+                                                   f.label, (int)f.roms.size(), f.roms.size() == 1 ? "" : "s",
+                                                   format_size(f.size)));
         wxCheckListBox *list = new wxCheckListBox(&dlg, wxID_ANY, wxDefaultPosition, dlg.FromDIP(wxSize(460, 160)), items);
         for (size_t i = 0; i < files.size(); i++)
                 list->Check(i, true);
@@ -374,6 +432,22 @@ void machine_file_export(wxWindow *parent, const wxString &name, const wxString 
                 line_file[i] = index;
         }
 
+        /* The ROM files go as one choice, after the files named by the settings. */
+        int roms_index = -1;
+        {
+                ExportFile roms;
+                if (!machine_rom_files(parent, cfg_path, roms)) {
+                        if (wx_messagebox(parent,
+                                          "Could not find out which ROM files this machine uses.\n\nExport it without "
+                                          "them? The machine that imports it then uses its own ROM files.",
+                                          "Export machine", wxYES_NO | wxICON_WARNING) != wxYES)
+                                return;
+                } else if (!roms.roms.empty()) {
+                        roms_index = files.size();
+                        files.push_back(roms);
+                }
+        }
+
         std::vector<bool> chosen(files.size(), true);
         if (!files.empty() && !choose_export_files(parent, name, files, chosen))
                 return;
@@ -390,6 +464,28 @@ void machine_file_export(wxWindow *parent, const wxString &name, const wxString 
         for (size_t i = 0; i < lines.size(); i++)
                 if (line_file[i] >= 0)
                         lines[i].value = chosen[line_file[i]] ? FILE_PLACEHOLDER + files[line_file[i]].entry : wxString();
+        /* The ROM folder of this installation means nothing in another one: the machine gets the archive's. */
+        bool with_roms = roms_index >= 0 && chosen[roms_index];
+        wxString roms_value = with_roms ? wxString(FILE_PLACEHOLDER) + wxString(ROMS_DIR).BeforeLast('/') : wxString();
+        bool roms_set = false;
+        for (ConfigLine &l : lines)
+                if (l.section.empty() && l.key == MACHINE_ROMS_KEY) {
+                        l.value = roms_value;
+                        roms_set = true;
+                }
+        if (!roms_set && with_roms) {
+                size_t at = 0;
+                while (at < lines.size() && lines[at].section.empty())
+                        at++;
+                /* Before the blank line that ends the main section, if there is one. */
+                if (at > 0 && at < lines.size() && lines[at - 1].key.empty() &&
+                    lines[at - 1].text.Strip(wxString::both).empty())
+                        at--;
+                ConfigLine l;
+                l.key = MACHINE_ROMS_KEY;
+                l.value = roms_value;
+                lines.insert(lines.begin() + at, l);
+        }
 
         wxString manifest;
         manifest << "# MetaPC machine file. This entry marks the archive as a machine exported by MetaPC.\n"
@@ -420,10 +516,16 @@ void machine_file_export(wxWindow *parent, const wxString &name, const wxString 
                         ok = put_text(zip, MANIFEST_ENTRY, manifest) && put_text(zip, CONFIG_ENTRY, config_text(lines));
                         for (size_t i = 0; ok && i < nvr.size(); i++)
                                 ok = put_file(zip, NVR_DIR + nvr[i].second, nvr[i].first, progress, "CMOS/NVR settings");
-                        for (size_t i = 0; ok && i < files.size(); i++)
-                                if (chosen[i])
+                        for (size_t i = 0; ok && i < files.size(); i++) {
+                                if (!chosen[i])
+                                        continue;
+                                if (files[i].roms.empty())
                                         ok = put_file(zip, files[i].entry, files[i].path, progress,
                                                       files[i].label + ": " + wxFileName(files[i].path).GetFullName());
+                                for (size_t r = 0; ok && r < files[i].roms.size(); r++)
+                                        ok = put_file(zip, files[i].roms[r].first, files[i].roms[r].second, progress,
+                                                      "ROM files: " + wxFileName(files[i].roms[r].second).GetFullName());
+                        }
                         ok = zip.Close() && ok;
                 }
                 ok = out.Close() && ok;
@@ -540,7 +642,7 @@ wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxSt
         wxString folder;
         bool has_files = false;
         for (const auto &e : entries)
-                has_files |= e.first.StartsWith(FILES_DIR) && safe_entry_name(e.first);
+                has_files |= (e.first.StartsWith(FILES_DIR) || e.first.StartsWith(ROMS_DIR)) && safe_entry_name(e.first);
         if (has_files) {
                 wxString base = wxFileName(wxString(pcem_path), "").GetPath();
                 wxDirDialog dir(parent, "Choose a folder for the disk images and other files of \"" + name + "\"",
@@ -551,6 +653,7 @@ wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxSt
                 folder = unique_folder(dir.GetPath(), name);
         }
         std::set<wxString> taken;
+        wxString roms_folder;
         std::map<wxString, wxString> group_folder;
         for (const auto &e : entries) {
                 const wxString &entry = e.first;
@@ -563,6 +666,16 @@ wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxSt
                                 targets[entry] = wxFileName(nvr_path, name + "." + suffix).GetFullPath();
                                 total += e.second;
                         }
+                } else if (entry.StartsWith(ROMS_DIR)) {
+                        /* Under the names the machine opens them by, in its own ROM folder. */
+                        roms_folder = wxFileName(folder, "roms").GetFullPath();
+                        wxFileName target(roms_folder, "");
+                        wxArrayString parts = wxSplit(entry.Mid(strlen(ROMS_DIR)), '/', 0);
+                        for (size_t i = 0; i + 1 < parts.size(); i++)
+                                target.AppendDir(parts[i]);
+                        target.SetFullName(parts.back());
+                        targets[entry] = target.GetFullPath();
+                        total += e.second;
                 } else if (entry.StartsWith(FILES_DIR)) {
                         wxString rest = entry.Mid(strlen(FILES_DIR));
                         wxString group = rest.BeforeFirst('/'), file = rest.AfterFirst('/');
@@ -583,8 +696,12 @@ wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxSt
         for (ConfigLine &l : lines) {
                 if (l.key.empty() || !l.value.StartsWith(FILE_PLACEHOLDER))
                         continue;
-                auto it = targets.find(l.value.Mid(strlen(FILE_PLACEHOLDER)));
-                l.value = it != targets.end() ? it->second : wxString();
+                wxString archived = l.value.Mid(strlen(FILE_PLACEHOLDER));
+                auto it = targets.find(archived);
+                if (archived + "/" == ROMS_DIR)
+                        l.value = roms_folder;
+                else
+                        l.value = it != targets.end() ? it->second : wxString();
                 wxScopedCharBuffer local = l.value.mb_str(wxConvLibc);
                 if (local.data() && strlen(local.data()) > CONFIG_VALUE_MAX)
                         return fail("The folder chosen for the files has too long a path:\n" + folder +

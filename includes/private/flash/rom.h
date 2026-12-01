@@ -4,6 +4,11 @@
 FILE *romfopen(char *fn, char *mode);
 int rom_present(char *fn);
 
+extern char machine_roms_path[512];
+/* --list-roms: notes every ROM file opened from now on, then writes the list to a file. */
+void rom_record_start(void);
+int rom_record_write(const char *path);
+
 typedef struct rom_t {
         uint8_t *rom;
         uint32_t mask;

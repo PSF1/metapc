@@ -28,6 +28,7 @@
 #include "disc.h"
 #include "disc_img.h"
 #include "mem.h"
+#include "rom.h"
 #include "paths.h"
 #include "nethandler.h"
 
@@ -308,9 +309,17 @@ int pc_main(int argc, char **argv) {
         _sound_speed_changed = sound_speed_changed;
 
         /* --data-dir must be known before the paths are set up. */
-        for (int c = 1; c + 1 < argc; c++)
+        const char *list_roms = NULL;
+        for (int c = 1; c + 1 < argc; c++) {
                 if (!strcasecmp(argv[c], "--data-dir"))
                         set_pcem_path_override(argv[c + 1]);
+                else if (!strcasecmp(argv[c], "--list-roms"))
+                        list_roms = argv[c + 1];
+        }
+        /* --list-roms file: sets the machine up as when it starts, writes the ROM files it opened to file
+           and quits, without running it. Used to put a machine's ROMs into a .metapc file. */
+        if (list_roms)
+                rom_record_start();
 
         paths_init();
 
@@ -331,6 +340,11 @@ int pc_main(int argc, char **argv) {
         initpc(argc, argv);
         pclog("Startup: resetting the machine\n");
         resetpchard();
+        if (list_roms) {
+                int ok = rom_record_write(list_roms);
+                pclog("ROM files listed in %s\n", list_roms);
+                exit(ok ? 0 : 1);
+        }
 
         pclog("Startup: initialising sound\n");
         sound_init();

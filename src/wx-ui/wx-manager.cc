@@ -35,6 +35,7 @@ extern "C" {
 #include "cpu.h"
 #include "mem_bios.h"
 #include "model.h"
+int emulator_check_roms(void);
 }
 
 /* How long a machine counts as "starting" after launch, until its process shows up as running. */
@@ -572,6 +573,8 @@ void ManagerFrame::OnNew(wxCommandEvent &event) {
         } else
                 load_default_config(cfg);
 
+        /* Which ROM sets and video cards are there depends on the machine: it may carry ROMs of its own. */
+        emulator_check_roms();
         has_been_inited = 0;
         if (ConfigDialog::Open(this)) {
                 saveconfig((char *)(const char *)cfg.mb_str());
@@ -588,6 +591,8 @@ void ManagerFrame::OnSettings(wxCommandEvent &event) {
 
         wxString cfg = ConfigPath(machines[sel].name);
         loadconfig((char *)(const char *)cfg.mb_str());
+        /* Which ROM sets and video cards are there depends on the machine: it may carry ROMs of its own. */
+        emulator_check_roms();
         has_been_inited = 0;
         if (ConfigDialog::Open(this))
                 saveconfig((char *)(const char *)cfg.mb_str());

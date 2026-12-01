@@ -1,31 +1,86 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 #include "ibm.h"
 #include "config.h"
 #include "mem.h"
 #include "rom.h"
 #include "paths.h"
 
+/* A machine may have ROM files of its own (an imported machine carries those it was exported with): they are
+   looked up there before the shared ROM folders. Set from the machine configuration's machine_roms. */
+char machine_roms_path[512] = "";
+
+/* The ROM files a machine opened, for --list-roms: <name as asked>\t<file opened>, once each. */
+static int rom_record_on;
+static int rom_record_skip;
+static char **rom_record_lines;
+static int rom_record_count;
+
+void rom_record_start(void) { rom_record_on = 1; }
+
+static void rom_record(const char *fn, const char *path) {
+        char line[1100];
+        int i;
+
+        if (!rom_record_on || rom_record_skip)
+                return;
+        snprintf(line, sizeof(line), "%s\t%s", fn, path);
+        for (i = 0; i < rom_record_count; i++)
+                if (!strcmp(rom_record_lines[i], line))
+                        return;
+        rom_record_lines = realloc(rom_record_lines, (rom_record_count + 1) * sizeof(char *));
+        rom_record_lines[rom_record_count++] = strdup(line);
+}
+
+int rom_record_write(const char *path) {
+        FILE *f = fopen(path, "wt");
+        int i;
+
+        if (!f)
+                return 0;
+        for (i = 0; i < rom_record_count; i++)
+                fprintf(f, "%s\n", rom_record_lines[i]);
+        return fclose(f) == 0;
+}
+
 FILE *romfopen(char *fn, char *mode) {
         FILE *f;
         char s[512];
         int i;
 
+        if (machine_roms_path[0]) {
+                snprintf(s, sizeof(s), "%s", machine_roms_path);
+                put_backslash(s);
+                strncat(s, fn, sizeof(s) - strlen(s) - 1);
+                f = fopen(s, mode);
+                if (f) {
+                        if (mode[0] == 'r')
+                                rom_record(fn, s);
+                        return f;
+                }
+        }
         for (i = 0; i < num_roms_paths; ++i) {
                 get_roms_path(i, s, 511);
                 put_backslash(s);
                 strcat(s, fn);
                 f = fopen(s, mode);
-                if (f)
+                if (f) {
+                        if (mode[0] == 'r')
+                                rom_record(fn, s);
                         return f;
+                }
         }
         return 0;
 }
 
 int rom_present(char *fn) {
         FILE *f;
+        /* Only asks whether the file is there: the machine does not use it for that. */
+        rom_record_skip++;
         f = romfopen(fn, "rb");
+        rom_record_skip--;
         if (f) {
                 fclose(f);
                 return 1;

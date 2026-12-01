@@ -22,6 +22,7 @@
 #include "disc.h"
 #include "disc_img.h"
 #include "mem.h"
+#include "rom.h"
 #include "mem_bios.h"
 #include "x86_ops.h"
 #include "codegen.h"
@@ -213,6 +214,7 @@ void initpc(int argc, char *argv[]) {
         // char *p;
         //        char *config_file = NULL;
         int c;
+        int list_roms = 0;
 
         for (c = 1; c < argc; c++) {
                 if (!strcasecmp(argv[c], "--help")) {
@@ -222,6 +224,7 @@ void initpc(int argc, char *argv[]) {
                         printf("--load_drive_a file.img - load drive A: with the given disc image\n");
                         printf("--load_drive_b file.img - load drive B: with the given disc image\n");
                         printf("--data-dir folder - use the given data folder (ROMs, configs, NVR) instead of the usual one\n");
+                        printf("--list-roms file  - set up the --config machine, write the ROM files it uses to file and quit\n");
                         exit(-1);
                 } else if (!strcasecmp(argv[c], "--fullscreen")) {
                         start_in_fullscreen = 1;
@@ -240,6 +243,10 @@ void initpc(int argc, char *argv[]) {
                         }
 
                         config_override = 1;
+                        c++;
+                } else if (!strcasecmp(argv[c], "--list-roms")) {
+                        /* Handled in pc_main(). */
+                        list_roms = 1;
                         c++;
                 } else if (!strcasecmp(argv[c], "--data-dir") || !strcasecmp(argv[c], "--elevated-by")) {
                         /* --data-dir is handled in pc_main(), --elevated-by by the UI. */
@@ -265,7 +272,7 @@ void initpc(int argc, char *argv[]) {
 
         loadconfig(NULL);
         /* The paths are known now: start the log, one file per machine (or the manager). */
-        pclog_open(config_override ? config_name : "manager");
+        pclog_open(list_roms ? "list-roms" : config_override ? config_name : "manager");
         pclog("MetaPC " PCEM_VERSION_STRING "\n");
         if (config_override)
                 pclog("Machine configuration: %s\n", config_file_default);
@@ -741,6 +748,7 @@ void loadconfig(char *fn) {
         romset = model_getromset();
         custom_bios_set(config_get_string(CFG_MACHINE, NULL, "custom_bios", ""),
                         config_get_string(CFG_MACHINE, NULL, "custom_bios_model", ""));
+        snprintf(machine_roms_path, sizeof(machine_roms_path), "%s", config_get_string(CFG_MACHINE, NULL, "machine_roms", ""));
         cpu_manufacturer = config_get_int(CFG_MACHINE, NULL, "cpu_manufacturer", 0);
         cpu = config_get_int(CFG_MACHINE, NULL, "cpu", 0);
         config_check_cpu();
@@ -986,6 +994,8 @@ void saveconfig(char *fn) {
         config_set_string(CFG_MACHINE, NULL, "model", model_get_internal_name());
         config_set_string(CFG_MACHINE, NULL, "custom_bios", custom_bios_path);
         config_set_string(CFG_MACHINE, NULL, "custom_bios_model", custom_bios_model);
+        if (machine_roms_path[0])
+                config_set_string(CFG_MACHINE, NULL, "machine_roms", machine_roms_path);
         config_set_int(CFG_MACHINE, NULL, "cpu_manufacturer", cpu_manufacturer);
         config_set_int(CFG_MACHINE, NULL, "cpu", cpu);
         config_set_string(CFG_MACHINE, NULL, "fpu", (char *)fpu_get_internal_name(model, cpu_manufacturer, cpu, fpu_type));
