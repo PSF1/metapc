@@ -29,6 +29,7 @@
 #include "disc_img.h"
 #include "mem.h"
 #include "rom.h"
+#include "rom_probe.h"
 #include "paths.h"
 #include "nethandler.h"
 
@@ -309,17 +310,25 @@ int pc_main(int argc, char **argv) {
         _sound_speed_changed = sound_speed_changed;
 
         /* --data-dir must be known before the paths are set up. */
-        const char *list_roms = NULL;
+        const char *list_roms = NULL, *probe_roms = NULL;
         for (int c = 1; c + 1 < argc; c++) {
                 if (!strcasecmp(argv[c], "--data-dir"))
                         set_pcem_path_override(argv[c + 1]);
                 else if (!strcasecmp(argv[c], "--list-roms"))
                         list_roms = argv[c + 1];
+                else if (!strcasecmp(argv[c], "--probe-roms"))
+                        probe_roms = argv[c + 1];
         }
         /* --list-roms file: sets the machine up as when it starts, writes the ROM files it opened to file
            and quits, without running it. Used to put a machine's ROMs into a .metapc file. */
         if (list_roms)
                 rom_record_start();
+        /* --probe-roms file: the same, but without the machine's ROM files: finds out which ones it needs
+           and what each holds (see rom_probe.h). */
+        if (probe_roms && rom_probe_start(probe_roms)) {
+                fprintf(stderr, "Cannot write next to %s\n", probe_roms);
+                exit(1);
+        }
 
         paths_init();
 
@@ -343,6 +352,11 @@ int pc_main(int argc, char **argv) {
         if (list_roms) {
                 int ok = rom_record_write(list_roms);
                 pclog("ROM files listed in %s\n", list_roms);
+                exit(ok ? 0 : 1);
+        }
+        if (probe_roms) {
+                int ok = rom_probe_finish() == 0;
+                pclog("ROM probe written to %s\n", probe_roms);
                 exit(ok ? 0 : 1);
         }
 

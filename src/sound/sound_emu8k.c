@@ -2020,7 +2020,7 @@ void emu8k_init(emu8k_t *emu8k, uint16_t emu_addr, int onboard_ram) {
 
         emu8k->rom = malloc(1024 * 1024);
         fread(emu8k->rom, 1024 * 1024, 1, f);
-        fclose(f);
+        romfclose(f);
         /*AWE-DUMP creates ROM images offset by 2 bytes, so if we detect this
           then correct it*/
         if (emu8k->rom[3] == 0x314d && emu8k->rom[4] == 0x474d) {

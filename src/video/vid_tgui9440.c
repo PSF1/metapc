@@ -776,7 +776,7 @@ static void *tgui9400cxi_elx_init() {
         /*Try combined ROM dump first. If not present, use seperated dump*/
         FILE *f = romfopen("elx_pc425x/elx_pc425x.bin", "rb");
         if (f) {
-                fclose(f);
+                romfclose(f);
                 return tgui_init("elx_pc425x/elx_pc425x.bin", TGUI_9400CXI, 512 << 10);
         }
 

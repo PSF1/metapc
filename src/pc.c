@@ -23,6 +23,7 @@
 #include "disc_img.h"
 #include "mem.h"
 #include "rom.h"
+#include "rom_probe.h"
 #include "mem_bios.h"
 #include "x86_ops.h"
 #include "codegen.h"
@@ -225,6 +226,8 @@ void initpc(int argc, char *argv[]) {
                         printf("--load_drive_b file.img - load drive B: with the given disc image\n");
                         printf("--data-dir folder - use the given data folder (ROMs, configs, NVR) instead of the usual one\n");
                         printf("--list-roms file  - set up the --config machine, write the ROM files it uses to file and quit\n");
+                        printf("--probe-roms file - find out which ROM files the --config machine needs (without them), write\n"
+                               "                    them to file and quit\n");
                         exit(-1);
                 } else if (!strcasecmp(argv[c], "--fullscreen")) {
                         start_in_fullscreen = 1;
@@ -244,7 +247,7 @@ void initpc(int argc, char *argv[]) {
 
                         config_override = 1;
                         c++;
-                } else if (!strcasecmp(argv[c], "--list-roms")) {
+                } else if (!strcasecmp(argv[c], "--list-roms") || !strcasecmp(argv[c], "--probe-roms")) {
                         /* Handled in pc_main(). */
                         list_roms = 1;
                         c++;
@@ -286,6 +289,9 @@ void initpc(int argc, char *argv[]) {
         /*The CPU tables are complete now: check the CPU again.*/
         plugins_loaded = 1;
         config_check_cpu();
+        /* The probe looks for the motherboard's own ROMs: its built-in video, if it has any, but no cards. */
+        if (rom_probe_active && model_has_optional_gfx(model))
+                gfxcard = GFX_BUILTIN;
 
         //        if (config_file)
         //                saveconfig();
@@ -415,9 +421,13 @@ void resetpchard() {
 
         if (!AT && models[model]->max_ram > 640 && models[model]->max_ram <= 768 && !video_is_ega_vga())
                 mem_set_704kb();
+        rom_probe_phase("board");
         model_init();
+        rom_probe_phase(NULL);
         mouse_emu_init();
+        rom_probe_phase(model_has_fixed_gfx(model) || gfxcard == GFX_BUILTIN ? "video" : NULL);
         video_init();
+        rom_probe_phase(NULL);
         speaker_init();
         lpt1_device_init();
 

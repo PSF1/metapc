@@ -3,6 +3,7 @@
 #include "mem.h"
 #include "mem_bios.h"
 #include "rom.h"
+#include "rom_probe.h"
 #include "video.h"
 #include "xi8088.h"
 #include "model.h"
@@ -28,28 +29,28 @@ static int mem_load_basic(char *path) {
                 if (!f)
                         return 1; /*I don't really care if BASIC is there or not*/
                 romfread(rom + 0x6000, 8192, 1, f);
-                fclose(f);
+                romfclose(f);
                 sprintf(s, "%s/basicc11.f8", path);
                 f = romfopen(s, "rb");
                 if (!f)
                         return 0; /*But if some of it is there, then all of it must be*/
                 romfread(rom + 0x8000, 8192, 1, f);
-                fclose(f);
+                romfclose(f);
                 sprintf(s, "%s/basicc11.fa", path);
                 f = romfopen(s, "rb");
                 if (!f)
                         return 0;
                 romfread(rom + 0xA000, 8192, 1, f);
-                fclose(f);
+                romfclose(f);
                 sprintf(s, "%s/basicc11.fc", path);
                 f = romfopen(s, "rb");
                 if (!f)
                         return 0;
                 romfread(rom + 0xC000, 8192, 1, f);
-                fclose(f);
+                romfclose(f);
         } else {
                 romfread(rom + 0x6000, 32768, 1, f);
-                fclose(f);
+                romfclose(f);
         }
 
         return 1;
@@ -99,6 +100,9 @@ int custom_bios_size_supported(long size) {
 }
 
 FILE *flash_fopen(char *rel_path, char *mode) {
+        /* The flash file is the state a machine saved, not one of its ROMs: the probe has none. */
+        if (rom_probe_active)
+                return NULL;
         if (custom_bios_active()) {
                 /* The flash file holds the BIOS's main block too, so each BIOS image gets its own
                    file: choosing another image later must not bring the old code back. */
@@ -173,8 +177,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 loadfont("pc1512/40078.ic127", FONT_CGA);
                 return 1;
         case ROM_PC1640:
@@ -186,12 +190,12 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 f = romfopen("pc1640/40100", "rb");
                 if (!f)
                         break;
-                fclose(f);
+                romfclose(f);
                 return 1;
         case ROM_PC200:
                 f = romfopen("pc200/pc20v2.1", "rb");
@@ -202,8 +206,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 loadfont("pc200/40109.bin", FONT_PC200);
                 return 1;
         case ROM_PPC512:
@@ -215,8 +219,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 loadfont("ppc512/40109.bin", FONT_PC200);
                 return 1;
         case ROM_TANDY:
@@ -224,14 +228,14 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
         case ROM_TANDY1000HX:
                 f = romfopen("tandy1000hx/v020000.u12", "rb");
                 if (!f)
                         break;
                 romfread(rom, 0x20000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
         case ROM_TANDY1000SL2:
@@ -245,16 +249,16 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 return 1;
                 /*                case ROM_IBMPCJR:
                                 f=fopen("pcjr/bios.rom","rb");
                                 romfread(rom+0xE000,8192,1,f);
-                                fclose(f);
+                                romfclose(f);
                                 f=fopen("pcjr/basic.rom","rb");
                                 romfread(rom+0x6000,32768,1,f);
-                                fclose(f);
+                                romfclose(f);
                                 break;*/
         case ROM_IBMXT:
                 f = romfopen("ibmxt/xt.rom", "rb");
@@ -265,12 +269,12 @@ int loadbios() {
                                 break;
                         romfread(rom, 0x8000, 1, f);
                         romfread(rom + 0x8000, 0x8000, 1, ff);
-                        fclose(ff);
-                        fclose(f);
+                        romfclose(ff);
+                        romfclose(f);
                         return 1;
                 } else {
                         romfread(rom, 65536, 1, f);
-                        fclose(f);
+                        romfclose(f);
                         return 1;
                 }
                 break;
@@ -280,7 +284,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x10000, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_GENXT:
@@ -288,7 +292,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0xE000, 8192, 1, f);
-                fclose(f);
+                romfclose(f);
                 if (!mem_load_basic("genxt"))
                         break;
                 return 1;
@@ -298,7 +302,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0x8000, 32768, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_HYUNDAI_SUPER16T:
@@ -306,7 +310,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0xC000, 16384, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_HYUNDAI_SUPER16TE:
@@ -314,7 +318,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0xC000, 16384, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_DTKXT:
@@ -322,7 +326,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0xE000, 8192, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
         case ROM_OLIM24:
                 f = romfopen("olivetti_m24/olivetti_m24_version_1.43_low.bin", "rb");
@@ -333,8 +337,8 @@ int loadbios() {
                         rom[c + 0xc000] = getc(f);
                         rom[c + 0xc001] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 return 1;
 
         case ROM_PC2086:
@@ -348,12 +352,12 @@ int loadbios() {
                         rom[c + 0x0001] = getc(ff);
                 }
                 pclog("%02X %02X %02X\n", rom[0xfff0], rom[0xfff1], rom[0xfff2]);
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 f = romfopen("pc2086/40186.ic171", "rb");
                 if (!f)
                         break;
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x3fff;
                 return 1;
 
@@ -362,11 +366,11 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x4000, 1, f);
-                fclose(f);
+                romfclose(f);
                 f = romfopen("pc3086/c000.bin", "rb");
                 if (!f)
                         break;
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x3fff;
                 return 1;
 
@@ -375,14 +379,14 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_IBMAT:
                 /*                f=romfopen("amic206.bin","rb");
                                 if (!f) break;
                                 romfread(rom,65536,1,f);
-                                fclose(f);
+                                romfclose(f);
                                 return 1;*/
         case ROM_IBMAT386:
                 f = romfopen("ibmat/62x0820.u27", "rb");
@@ -393,8 +397,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 return 1;
         case ROM_CMDPC30:
                 f = romfopen("cmdpc30/commodore pc 30 iii even.bin", "rb");
@@ -405,8 +409,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 biosmask = 0x7fff;
                 return 1;
         case ROM_DELL200:
@@ -418,14 +422,14 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 return 1;
                 /*                case ROM_IBMAT386:
                                 f=romfopen("at386/at386.bin","rb");
                                 if (!f) break;
                                 romfread(rom,65536,1,f);
-                                fclose(f);
+                                romfclose(f);
                                 return 1;*/
         case ROM_AMA932J:
                 //                f=romfopen("at386/at386.bin","rb");
@@ -433,11 +437,11 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 f = romfopen("ama932j/oti067.bin", "rb");
                 if (!f)
                         break;
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_AMI386SX:
@@ -446,7 +450,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_AMI386DX_OPTI495: /*This uses the OPTi 82C495 chipset*/
@@ -454,14 +458,14 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
         case ROM_MR386DX_OPTI495: /*This uses the OPTi 82C495 chipset*/
                 f = romfopen("mr386dx/opt495sx.mr", "rb");
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_ACER386:
@@ -469,13 +473,13 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 rom[0xB0] = 0xB0 - 0x51;
                 rom[0x40d4] = 0x51; /*PUSH CX*/
                 f = romfopen("acer386/oti067.bin", "rb");
                 if (!f)
                         break;
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_KMXC02:
@@ -483,7 +487,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_AMI286:
@@ -491,7 +495,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 //                memset(romext,0x63,0x8000);
                 return 1;
 
@@ -500,7 +504,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 //                memset(romext,0x63,0x8000);
                 return 1;
 
@@ -509,7 +513,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_GDC212M:
@@ -517,7 +521,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_GRID1520:
@@ -525,7 +529,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0x8000, 32768, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_HYUNDAI_SUPER286TR:
@@ -533,7 +537,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_GW286CT:
@@ -541,7 +545,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_SPC4200P:
@@ -549,7 +553,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_SPC4216P:
@@ -563,13 +567,13 @@ int loadbios() {
                                 rom[c] = getc(f);
                                 rom[c + 1] = getc(ff);
                         }
-                        fclose(ff);
-                        fclose(f);
+                        romfclose(ff);
+                        romfclose(f);
                         return 1;
                 } else {
                         romfread(rom, 65536, 1, f);
 
-                        fclose(f);
+                        romfclose(f);
                         return 1;
                 }
                 break;
@@ -578,7 +582,7 @@ int loadbios() {
                 f = romfopen("spc4620p/svb6120a_font.rom", "rb");
                 if (!f)
                         break;
-                fclose(f);
+                romfclose(f);
                 f = romfopen("spc4620p/31005h.u8", "rb");
                 ff = romfopen("spc4620p/31005h.u10", "rb");
                 if (f && ff) {
@@ -588,8 +592,8 @@ int loadbios() {
                                 rom[c] = getc(f);
                                 rom[c + 1] = getc(ff);
                         }
-                        fclose(ff);
-                        fclose(f);
+                        romfclose(ff);
+                        romfclose(f);
                         return 1;
                 }
                 break;
@@ -602,8 +606,8 @@ int loadbios() {
                                 rom[c] = getc(f);
                                 rom[c + 1] = getc(ff);
                         }
-                        fclose(ff);
-                        fclose(f);
+                        romfclose(ff);
+                        romfclose(f);
                         return 1;
                 }
                 break;
@@ -612,13 +616,13 @@ int loadbios() {
                 f = romfopen("spc6033p/svb6120a_font.rom", "rb");
                 if (!f)
                         break;
-                fclose(f);
+                romfclose(f);
                 f = romfopen("spc6033p/phoenix.bin", "rb");
                 if (f) {
                         fseek(f, 0x10000, SEEK_SET);
                         romfread(rom, 65536, 1, f);
 
-                        fclose(f);
+                        romfclose(f);
                         return 1;
                 }
                 break;
@@ -629,7 +633,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0x8000, 32768, 1, f);
-                fclose(f);
+                romfclose(f);
                 //                memset(romext,0x63,0x8000);
                 return 1;
 
@@ -639,7 +643,7 @@ int loadbios() {
                         break;
                 //                f=fopen("pc081682.bin","rb");
                 romfread(rom + 0xE000, 8192, 1, f);
-                fclose(f);
+                romfclose(f);
                 if (!mem_load_basic("ibmpc"))
                         break;
                 return 1;
@@ -655,8 +659,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 return 1;
 
         case ROM_AMI486:
@@ -664,7 +668,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 // is486=1;
                 return 1;
 
@@ -674,7 +678,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 // is486=1;
                 return 1;
 
@@ -683,7 +687,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x20000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 // is486=1;
                 return 1;
@@ -693,7 +697,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x20000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 pclog("Load SIS496 %x %x\n", rom[0x1fff0], rom[0xfff0]);
                 return 1;
@@ -703,7 +707,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x20000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -712,7 +716,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x20000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -724,7 +728,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x20000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 // is486=1;
                 return 1;
@@ -734,7 +738,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x20000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -744,13 +748,13 @@ int loadbios() {
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom + 0x10000, 0x10000, 1, f);
-                fclose(f);
+                romfclose(f);
                 f = romfopen("revenge/1009af2_.bi1", "rb");
                 if (!f)
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom, 0xc000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 // is486=1;
                 return 1;
@@ -760,13 +764,13 @@ int loadbios() {
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom + 0x10000, 0x10000, 1, f);
-                fclose(f);
+                romfclose(f);
                 f = romfopen("endeavor/1006cb0_.bi1", "rb");
                 if (!f)
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom, 0xd000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 // is486=1;
                 return 1;
@@ -783,8 +787,8 @@ int loadbios() {
 			rom[c] = getc(f);
 			rom[c+1] = getc(ff);
 		}
-		fclose(ff);
-		fclose(f);
+		romfclose(ff);
+		romfclose(f);
 #endif
                 //#if 0
                 f = romfopen("ibmps1es/f80000.bin", "rb");
@@ -792,7 +796,7 @@ int loadbios() {
                         break;
                 fseek(f, 0x60000, SEEK_SET);
                 romfread(rom, 0x20000, 1, f);
-                fclose(f);
+                romfclose(f);
                 //#endif
                 biosmask = 0x1ffff;
                 return 1;
@@ -803,7 +807,7 @@ int loadbios() {
                         break;
                 fseek(f, 0x20000, SEEK_SET);
                 romfread(rom, 0x20000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -816,8 +820,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 biosmask = 0x7fff;
                 return 1;
 
@@ -826,7 +830,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0xE000, 8192, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_LTXT:
@@ -834,7 +838,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0xE000, 8192, 1, f);
-                fclose(f);
+                romfclose(f);
                 if (!mem_load_basic("ltxt"))
                         break;
                 return 1;
@@ -844,7 +848,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0xE000, 8192, 1, f);
-                fclose(f);
+                romfclose(f);
                 if (!mem_load_basic("lxt3"))
                         break;
                 return 1;
@@ -858,8 +862,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 return 1;
 
         case ROM_DTK386: /*Uses NEAT chipset*/
@@ -867,7 +871,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_PXXT:
@@ -875,7 +879,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0xE000, 8192, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_JUKOPC:
@@ -883,7 +887,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0xE000, 8192, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_IBMPS2_M30_286:
@@ -891,7 +895,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x20000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -904,8 +908,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 f = romfopen("i8550021/90x7420.zm13", "rb");
                 ff = romfopen("i8550021/90x7429.zm18", "rb");
                 if (!f || !ff)
@@ -914,8 +918,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -928,8 +932,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -942,8 +946,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -952,7 +956,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0x8000, 32768, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_IBMXT286:
@@ -964,8 +968,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 return 1;
 
         case ROM_EPSON_PCAX:
@@ -977,8 +981,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 biosmask = 0x7fff;
                 return 1;
 
@@ -991,8 +995,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 return 1;
 
         case ROM_EPSON_PCAX3:
@@ -1004,8 +1008,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 return 1;
 
         case ROM_T3100E:
@@ -1014,7 +1018,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_T1000:
@@ -1025,7 +1029,7 @@ int loadbios() {
                 romfread(rom, 0x8000, 1, f);
                 memcpy(rom + 0x8000, rom, 0x8000);
                 biosmask = 0x7fff;
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_T1200:
@@ -1036,7 +1040,7 @@ int loadbios() {
                 romfread(rom, 0x8000, 1, f);
                 memcpy(rom + 0x8000, rom, 0x8000);
                 biosmask = 0x7fff;
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_PB_L300SX:
@@ -1044,7 +1048,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_NCR_PC4I:
@@ -1052,7 +1056,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x4000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x3fff;
                 return 1;
 
@@ -1061,7 +1065,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0x8000, 32768, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_COMPAQ_PII:
@@ -1073,8 +1077,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 biosmask = 0x7fff;
                 return 1;
 
@@ -1092,7 +1096,7 @@ int loadbios() {
                 } else
                         fseek(f, 0x10000, SEEK_SET);
                 romfread(rom, 65536, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_PB570:
@@ -1103,14 +1107,14 @@ int loadbios() {
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom + 0x10000, 0x10000, 1, f);
-                fclose(f);
+                romfclose(f);
                 f = romfopen("pb570/1007by0r.bi1", "rb");
                 if (!f)
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom, 0xc000, 1, f);
                 romfread(rom + 0xc000, 0x1000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -1120,13 +1124,13 @@ int loadbios() {
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom + 0x10000, 0x10000, 1, f);
-                fclose(f);
+                romfclose(f);
                 f = romfopen("zappa/1006bs0_.bi1", "rb");
                 if (!f)
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom, 0xd000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -1140,13 +1144,13 @@ int loadbios() {
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom + 0x10000, 0x10000, 1, f);
-                fclose(f);
+                romfclose(f);
                 f = romfopen("infowaym/1006bs0_.bi1", "rb");
                 if (!f)
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom, 0xd000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -1158,14 +1162,14 @@ int loadbios() {
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom + 0x10000, 0x10000, 1, f);
-                fclose(f);
+                romfclose(f);
                 f = romfopen("pb520r/1009bc0r.bi1", "rb");
                 if (!f)
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom, 0xc000, 1, f);
                 romfread(rom + 0xc000, 0x1000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -1174,7 +1178,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom + 0xE000, 8192, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_XI8088:
@@ -1190,7 +1194,7 @@ int loadbios() {
                         /* smaller bios, more UMBs */
                         romfread(rom, 0x10000, 1, f);
                 }
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_IBMPS2_M70_TYPE3:
@@ -1202,8 +1206,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -1216,8 +1220,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -1230,8 +1234,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 biosmask = 0x7fff;
                 return 1;
 
@@ -1240,7 +1244,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 32768, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x7fff;
                 return 1;
 
@@ -1249,7 +1253,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x20000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -1262,8 +1266,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 return 1;
 
         case ROM_FIC_VA503P:
@@ -1271,7 +1275,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x20000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -1280,7 +1284,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x10000, 1, f);
-                fclose(f);
+                romfclose(f);
                 return 1;
 
         case ROM_IBMPS1_2133_451:
@@ -1288,7 +1292,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x20000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1ffff;
                 return 1;
 
@@ -1301,8 +1305,8 @@ int loadbios() {
                         rom[c] = getc(f);
                         rom[c + 1] = getc(ff);
                 }
-                fclose(ff);
-                fclose(f);
+                romfclose(ff);
+                romfclose(f);
                 return 1;
 
         case ROM_LEDGE_MODELM:
@@ -1310,7 +1314,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x4000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x3fff;
                 return 1;
 
@@ -1319,7 +1323,7 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x2000, 1, f);
-                fclose(f);
+                romfclose(f);
                 biosmask = 0x1fff;
                 return 1;
 
@@ -1329,32 +1333,32 @@ int loadbios() {
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom + 0x10000, 0x10000, 1, f);
-                fclose(f);
+                romfclose(f);
                 f = romfopen("vs440fx/1018CS1_.BI1", "rb");
                 if (!f)
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom + 0x00000, 0x10000, 1, f);
-                fclose(f);
+                romfclose(f);
                 f = romfopen("vs440fx/1018CS1_.BI2", "rb");
                 if (!f)
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom + 0x30000, 0x10000, 1, f);
-                fclose(f);
+                romfclose(f);
                 f = romfopen("vs440fx/1018CS1_.BI3", "rb");
                 if (!f)
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom + 0x20000, 0x0a000, 1, f);
-                fclose(f);
+                romfclose(f);
 
                 f = romfopen("vs440fx/1018CS1_.RCV", "rb");
                 if (!f)
                         break;
                 fseek(f, 0x80, SEEK_SET);
                 romfread(rom + 0x2c000, 0x04000, 1, f);
-                fclose(f);
+                romfclose(f);
 
                 biosmask = 0x3ffff;
                 return 1;
@@ -1364,15 +1368,15 @@ int loadbios() {
                 if (!f)
                         break;
                 romfread(rom, 0x40000, 1, f);
-                fclose(f);
+                romfclose(f);
 
                 biosmask = 0x3ffff;
                 return 1;
         }
         printf("Failed to load ROM!\n");
         if (f)
-                fclose(f);
+                romfclose(f);
         if (ff)
-                fclose(ff);
+                romfclose(ff);
         return 0;
 }

@@ -2,6 +2,8 @@
 #define _ROM_H_
 
 FILE *romfopen(char *fn, char *mode);
+/* Closes a file romfopen() opened (the ROM probe notes how far it was read). */
+int romfclose(FILE *f);
 int rom_present(char *fn);
 
 extern char machine_roms_path[512];

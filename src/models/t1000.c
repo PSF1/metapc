@@ -544,7 +544,7 @@ void xt_t1000_init() {
                         memset(t1000.romdrive, 0xFF, T1000_ROMSIZE);
                         fread(t1000.romdrive, T1000_ROMSIZE, 1, f);
                 }
-                fclose(f);
+                romfclose(f);
         }
         mem_mapping_add(&t1000.rom_mapping, 0xA0000, 0x10000, t1000_read_rom, t1000_read_romw, t1000_read_roml, NULL, NULL, NULL,
                         NULL, MEM_MAPPING_INTERNAL, &t1000);

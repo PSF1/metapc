@@ -56,8 +56,8 @@ void *tandy_rom_init() {
                 tandy_rom[c] = getc(f);
                 tandy_rom[c + 1] = getc(ff);
         }
-        fclose(ff);
-        fclose(f);
+        romfclose(ff);
+        romfclose(f);
 
         mem_mapping_add(&tandy_rom_mapping, 0xe0000, 0x10000, tandy_read_rom, tandy_read_romw, tandy_read_roml, NULL, NULL, NULL,
                         tandy_rom, MEM_MAPPING_EXTERNAL, NULL);

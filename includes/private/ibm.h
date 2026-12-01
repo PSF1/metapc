@@ -61,6 +61,8 @@ uint32_t inl(uint16_t port);
 void outl(uint16_t port, uint32_t val);
 
 FILE *romfopen(char *fn, char *mode);
+/* Closes a file romfopen() opened (the ROM probe notes how far it was read). */
+int romfclose(FILE *f);
 extern int mem_size;
 extern int readlnum, writelnum;
 

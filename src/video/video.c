@@ -1043,7 +1043,7 @@ void loadfont(char *s, fontformat_t format) {
                 }
                 break;
         }
-        fclose(f);
+        romfclose(f);
 }
 
 static struct {

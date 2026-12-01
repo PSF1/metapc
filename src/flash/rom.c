@@ -7,6 +7,7 @@
 #include "mem.h"
 #include "rom.h"
 #include "paths.h"
+#include "rom_probe.h"
 
 /* A machine may have ROM files of its own (an imported machine carries those it was exported with): they are
    looked up there before the shared ROM folders. Set from the machine configuration's machine_roms. */
@@ -50,6 +51,9 @@ FILE *romfopen(char *fn, char *mode) {
         char s[512];
         int i;
 
+        if (rom_probe_active)
+                return rom_probe_fopen(fn, mode);
+
         if (machine_roms_path[0]) {
                 snprintf(s, sizeof(s), "%s", machine_roms_path);
                 put_backslash(s);
@@ -73,6 +77,12 @@ FILE *romfopen(char *fn, char *mode) {
                 }
         }
         return 0;
+}
+
+int romfclose(FILE *f) {
+        if (rom_probe_active)
+                rom_probe_note_close(f);
+        return fclose(f);
 }
 
 int rom_present(char *fn) {
@@ -115,7 +125,8 @@ int rom_init(rom_t *rom, char *fn, uint32_t address, int size, int mask, int fil
         rom->rom = malloc(size);
         fseek(f, file_offset, SEEK_SET);
         fread(rom->rom, size, 1, f);
-        fclose(f);
+        romfclose(f);
+        rom_probe_note_mapping(fn, address);
 
         rom->mask = mask;
 
@@ -135,11 +146,11 @@ int rom_init_interleaved(rom_t *rom, char *fn_low, char *fn_high, uint32_t addre
                 if (!f_low)
                         pclog("ROM image not found : %s\n", fn_low);
                 else
-                        fclose(f_low);
+                        romfclose(f_low);
                 if (!f_high)
                         pclog("ROM image not found : %s\n", fn_high);
                 else
-                        fclose(f_high);
+                        romfclose(f_high);
                 return -1;
         }
 
@@ -150,8 +161,10 @@ int rom_init_interleaved(rom_t *rom, char *fn_low, char *fn_high, uint32_t addre
                 rom->rom[c] = getc(f_low);
                 rom->rom[c + 1] = getc(f_high);
         }
-        fclose(f_high);
-        fclose(f_low);
+        romfclose(f_high);
+        romfclose(f_low);
+        rom_probe_note_mapping(fn_low, address);
+        rom_probe_note_mapping(fn_high, address);
 
         rom->mask = mask;
 
