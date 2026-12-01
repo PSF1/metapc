@@ -74,18 +74,26 @@ enum TrwVerdict {
         TRW_FORCED /* MetaPC cannot emulate it, but the user chose hardware to try its BIOS on anyway */
 };
 
+/* One ROM chip of a model that runs only its own ROM set, under the name the model opens it by. */
+struct TrwRomFile {
+        const char *path; /* in the ROM folders, e.g. "pc1512/40043.v1" */
+        long size;
+        const char *label;
+};
+
 struct TrwCheck {
         TrwVerdict verdict;
         int model;           /* index in models[] of the hardware MetaPC uses, or -1 */
         long bios_size;      /* BIOS image size that hardware takes */
         bool own_rom;        /* the model's own ROM set is installed (TRW_EXACT only) */
         bool rom_set_only;   /* the model runs only its own ROM set, never a board BIOS file */
+        std::vector<TrwRomFile> rom_files; /* that ROM set's files (rom_set_only only) */
         wxString summary;
         std::vector<wxString> good;
         std::vector<wxString> warnings;
         std::vector<wxString> problems;
 
-        bool Usable() const { return verdict != TRW_UNSUPPORTED && (!rom_set_only || own_rom); }
+        bool Usable() const { return verdict != TRW_UNSUPPORTED; }
 };
 
 /* forced: for a board MetaPC cannot emulate, the hardware (0 .. trw_hardware_count() - 1) the user
@@ -104,6 +112,9 @@ struct TrwSelection {
         TrwBoard board;
         int model;          /* index in models[] */
         wxString bios_path; /* BIOS image to use, or empty for the model's own ROM set */
+        /* ROM files the user chose for a model that runs only its own ROM set: the name the model opens
+           each by, and the file to copy into the machine's own ROM folder. Empty for the installed set. */
+        std::vector<std::pair<wxString, wxString>> rom_files;
 };
 
 /* Shows the motherboard search. Returns true and fills selection when the user picks a board

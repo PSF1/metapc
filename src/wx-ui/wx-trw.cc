@@ -5,6 +5,7 @@
 #include <wx/dcmemory.h>
 #include <wx/dir.h>
 #include <wx/filename.h>
+#include <wx/filepicker.h>
 #include <wx/hyperlink.h>
 #include <wx/mstream.h>
 #include <wx/statline.h>
@@ -331,7 +332,18 @@ struct TrwBaseModel {
         const char *superio;
         long bios_size; /* 0: the model runs only its own ROM set (split or several ROM chips) */
         const char *note;
+        const TrwRomFile *roms; /* that ROM set (bios_size 0 only), ending with a NULL path */
 };
+
+/* The chips are named as The Retro Web lists them on the board. */
+static const TrwRomFile pc1512_roms[] = {{"pc1512/40043.v1", 0x2000, "BIOS, even bytes (Amstrad 40043)"},
+                                         {"pc1512/40044.v1", 0x2000, "BIOS, odd bytes (Amstrad 40044)"},
+                                         {"pc1512/40078.ic127", 0x2000, "Character set (Amstrad 40078)"},
+                                         {NULL, 0, NULL}};
+static const TrwRomFile pc1640_roms[] = {{"pc1640/40043.v3", 0x2000, "BIOS, odd bytes (Amstrad 40043)"},
+                                         {"pc1640/40044.v3", 0x2000, "BIOS, even bytes (Amstrad 40044)"},
+                                         {"pc1640/40100", 0x8000, "Video BIOS (Amstrad 40100)"},
+                                         {NULL, 0, NULL}};
 
 static const char *intel_note = "This MetaPC model emulates Intel's own board logic, so BIOSes made for other "
                                 "boards may not start on it.";
@@ -357,8 +369,8 @@ static const TrwBaseModel base_models[] = {
         {"ami386", "Headland HT18/HT21", {}, {"ht18", "ht21"}, NULL, 0x10000, NULL},
         {"tg286m", "Headland HT12", {}, {"ht12"}, NULL, 0x10000, NULL},
         /* Machines whose BIOS spans several ROM chips, so only MetaPC's ROM set fits them. */
-        {"pc1512", "Amstrad PC1512", {"amstradpc1512"}, {}, NULL, 0, NULL},
-        {"pc1640", "Amstrad PC1640", {"amstradpc1640"}, {}, NULL, 0, NULL},
+        {"pc1512", "Amstrad PC1512", {"amstradpc1512"}, {}, NULL, 0, NULL, pc1512_roms},
+        {"pc1640", "Amstrad PC1640", {"amstradpc1640"}, {}, NULL, 0, NULL, pc1640_roms},
 };
 
 static wxString normalize(const wxString &s, bool drop_parentheses) {
@@ -490,19 +502,19 @@ TrwCheck trw_check_board(const TrwBoard &board, int forced) {
         wxString model_name = models[check.model]->name;
         check.own_rom = romspresent[models[check.model]->id] != 0;
         check.rom_set_only = base->bios_size == 0;
+        for (const TrwRomFile *r = base->roms; r && r->path; r++)
+                check.rom_files.push_back(*r);
 
         if (check.verdict == TRW_EXACT) {
                 check.summary = "MetaPC emulates this board as \"" + model_name + "\".";
                 check.good.push_back(check.summary);
                 if (check.rom_set_only) {
                         if (check.own_rom)
-                                check.good.push_back("Its ROM set is installed. Its BIOS spans several ROM chips, so MetaPC "
-                                                     "runs it from that ROM set, not from a BIOS file.");
+                                check.good.push_back("Its ROM set is installed. You can use it or ROM files of your own, "
+                                                     "one for each of the board's ROM chips.");
                         else
-                                check.problems.push_back("Its ROM set is not installed: copy the board's ROM files into "
-                                                         "MetaPC's roms/" + wxString(models[check.model]->internal_name) +
-                                                         " folder. Its BIOS spans several ROM chips, so a single BIOS "
-                                                         "file cannot stand in for it.");
+                                check.warnings.push_back("Its ROM set is not installed, so choose ROM files of your own, "
+                                                         "one for each of the board's ROM chips.");
                 } else if (check.own_rom)
                         check.good.push_back("Its ROM set is installed. You can use it or one of the board's BIOS files.");
                 else
@@ -1072,6 +1084,70 @@ static void show_image(wxWindow *parent, const wxImage &img, const TrwBoard &boa
         dlg.ShowModal();
 }
 
+/* ---------------------------------------------------------------- ROM files of the user's own */
+
+/* Asks for one file for each ROM chip of a model that runs only its own ROM set, checking each
+   file's size. Fills chosen with the name the model opens each by and the file chosen. */
+static bool choose_rom_files(wxWindow *parent, const wxString &model_name, const std::vector<TrwRomFile> &roms,
+                             std::vector<std::pair<wxString, wxString>> &chosen) {
+        wxDialog dlg(parent, wxID_ANY, "ROM files for " + model_name, wxDefaultPosition, wxDefaultSize,
+                     wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+        int pad = dlg.FromDIP(10);
+        wxBoxSizer *sizer = new wxBoxSizer(wxVERTICAL);
+        wxStaticText *intro = new wxStaticText(
+                &dlg, wxID_ANY,
+                "Choose a dump of each ROM chip of the board. They are copied into the machine's own ROM folder, "
+                "so only this machine uses them.");
+        intro->Wrap(dlg.FromDIP(480));
+        sizer->Add(intro, 0, wxALL, pad);
+        wxFlexGridSizer *grid = new wxFlexGridSizer(2, dlg.FromDIP(6), dlg.FromDIP(10));
+        grid->AddGrowableCol(1, 1);
+        std::vector<wxFilePickerCtrl *> pickers;
+        for (const TrwRomFile &r : roms) {
+                grid->Add(new wxStaticText(&dlg, wxID_ANY, wxString::Format("%s, %ld KB", r.label, r.size / 1024)), 0,
+                          wxALIGN_CENTER_VERTICAL);
+                wxFilePickerCtrl *picker = new wxFilePickerCtrl(&dlg, wxID_ANY, wxEmptyString,
+                                                                wxString("ROM file for ") + r.label, "All files (*.*)|*.*",
+                                                                wxDefaultPosition, dlg.FromDIP(wxSize(320, -1)),
+                                                                wxFLP_OPEN | wxFLP_FILE_MUST_EXIST | wxFLP_USE_TEXTCTRL);
+                grid->Add(picker, 1, wxEXPAND);
+                pickers.push_back(picker);
+        }
+        sizer->Add(grid, 1, wxEXPAND | wxLEFT | wxRIGHT, pad);
+        sizer->Add(dlg.CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, pad);
+        dlg.SetSizerAndFit(sizer);
+        dlg.CentreOnParent();
+
+        dlg.Bind(
+                wxEVT_BUTTON,
+                [&](wxCommandEvent &) {
+                        std::vector<std::pair<wxString, wxString>> files;
+                        for (size_t i = 0; i < roms.size(); i++) {
+                                wxString path = pickers[i]->GetPath();
+                                if (path.empty() || !wxFileExists(path)) {
+                                        wx_messagebox(&dlg, wxString("Choose a file for ") + roms[i].label + ".", "MetaPC",
+                                                      wxOK | wxICON_INFORMATION);
+                                        return;
+                                }
+                                wxULongLong size = wxFileName::GetSize(path);
+                                if (size != wxULongLong((unsigned long)roms[i].size)) {
+                                        wx_messagebox(&dlg,
+                                                      wxString::Format("%s is %s bytes, but the %s chip holds %ld bytes "
+                                                                       "(%ld KB).",
+                                                                       wxFileName(path).GetFullName(), size.ToString(),
+                                                                       roms[i].label, roms[i].size, roms[i].size / 1024),
+                                                      "MetaPC", wxOK | wxICON_WARNING);
+                                        return;
+                                }
+                                files.push_back({wxString(roms[i].path), path});
+                        }
+                        chosen = files;
+                        dlg.EndModal(wxID_OK);
+                },
+                wxID_OK);
+        return dlg.ShowModal() == wxID_OK;
+}
+
 /* ---------------------------------------------------------------- search dialog */
 
 static wxLongLong last_request_ms = 0;
@@ -1084,7 +1160,7 @@ class MotherboardSearchDialog : public wxDialog {
     private:
         enum Kind { KIND_NONE, KIND_SEARCH, KIND_BOARD, KIND_BIOS, KIND_THUMB, KIND_IMAGE };
         enum ThumbState { THUMB_WANTED, THUMB_LOADING, THUMB_DONE, THUMB_FAILED };
-        enum { BIOS_OWN_ROM = -1, BIOS_LOCAL_FILE = -2 };
+        enum { BIOS_OWN_ROM = -1, BIOS_LOCAL_FILE = -2, BIOS_LOCAL_ROMS = -3 };
 
         TrwSelection &selection;
         wxTextCtrl *search;
@@ -1111,7 +1187,7 @@ class MotherboardSearchDialog : public wxDialog {
         wxString board_error; /* why it could not be loaded, shown in place of its details */
         TrwCheck check;
         int forced_hardware; /* hardware the user chose to try a board MetaPC cannot emulate on, or -1 */
-        /* choice item -> board.bios index, BIOS_OWN_ROM or BIOS_LOCAL_FILE */
+        /* choice item -> board.bios index, BIOS_OWN_ROM, BIOS_LOCAL_FILE or BIOS_LOCAL_ROMS */
         std::vector<int> bios_index;
         int pending_bios;            /* board.bios index being downloaded */
         bool done;
@@ -1623,7 +1699,10 @@ void MotherboardSearchDialog::ShowBoard() {
                                 bios_choice->Append(label.Strip(wxString::both));
                                 bios_index.push_back((int)i);
                         }
-                if (!check.rom_set_only) {
+                if (check.rom_set_only) {
+                        bios_choice->Append("Custom: ROM files on this computer...");
+                        bios_index.push_back(BIOS_LOCAL_ROMS);
+                } else {
                         bios_choice->Append("Custom: a BIOS file on this computer...");
                         bios_index.push_back(BIOS_LOCAL_FILE);
                 }
@@ -1671,6 +1750,7 @@ void MotherboardSearchDialog::UseBoard() {
         selection.board = board;
         selection.model = check.model;
         selection.bios_path.clear();
+        selection.rom_files.clear();
 
         int sel = bios_choice ? bios_choice->GetSelection() : wxNOT_FOUND;
         if (sel == wxNOT_FOUND || sel >= (int)bios_index.size()) {
@@ -1678,6 +1758,13 @@ void MotherboardSearchDialog::UseBoard() {
                 return;
         }
         if (bios_index[sel] == BIOS_OWN_ROM) {
+                done = true;
+                EndModal(wxID_OK);
+                return;
+        }
+        if (bios_index[sel] == BIOS_LOCAL_ROMS) {
+                if (!choose_rom_files(this, models[check.model]->name, check.rom_files, selection.rom_files))
+                        return;
                 done = true;
                 EndModal(wxID_OK);
                 return;

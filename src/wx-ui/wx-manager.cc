@@ -35,6 +35,8 @@ extern "C" {
 #include "cpu.h"
 #include "mem_bios.h"
 #include "model.h"
+#include "mem.h"
+#include "rom.h"
 int emulator_check_roms(void);
 }
 
@@ -559,6 +561,7 @@ void ManagerFrame::OnNew(wxCommandEvent &event) {
                 return;
 
         wxString cfg = ConfigPath(name);
+        wxString roms_folder; /* the new machine's own ROM folder, if it has one */
         if (mode == NEW_BY_BOARD) {
                 TrwSelection selection;
                 if (!trw_choose_motherboard(this, selection)) {
@@ -570,6 +573,17 @@ void ManagerFrame::OnNew(wxCommandEvent &event) {
                 custom_bios_set(selection.bios_path.empty() ? NULL : (const char *)selection.bios_path.mb_str(),
                                 models[model]->internal_name);
                 trw_save_attribution(selection.board, models[model]->internal_name);
+                if (!selection.rom_files.empty()) {
+                        /* The ROM files the user chose go into the machine's own ROM folder. */
+                        wxString error;
+                        roms_folder = machine_file_install_roms(name, selection.rom_files, error);
+                        if (roms_folder.empty()) {
+                                wx_messagebox(this, error, "MetaPC", wxOK | wxICON_WARNING);
+                                UpdateDetails(true);
+                                return;
+                        }
+                        snprintf(machine_roms_path, sizeof(machine_roms_path), "%s", (const char *)roms_folder.mb_str());
+                }
         } else
                 load_default_config(cfg);
 
@@ -580,6 +594,10 @@ void ManagerFrame::OnNew(wxCommandEvent &event) {
                 saveconfig((char *)(const char *)cfg.mb_str());
                 RefreshMachines(true);
                 SelectName(name);
+        } else if (!roms_folder.empty()) {
+                /* No machine was made: its ROM folder goes too. */
+                machine_roms_path[0] = 0;
+                wxFileName::Rmdir(wxFileName(roms_folder).GetPath(), wxPATH_RMDIR_RECURSIVE);
         }
         UpdateDetails(true);
 }

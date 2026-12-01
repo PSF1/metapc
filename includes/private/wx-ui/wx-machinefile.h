@@ -7,6 +7,7 @@
 #endif
 
 #include <functional>
+#include <utility>
 #include <vector>
 
 /* Machine files (*.metapc): a ZIP archive holding everything one machine needs to run in another MetaPC
@@ -36,6 +37,12 @@ wxString machine_file_folder_size(const wxString &folder);
 /* Renames folder after new_name (made unique) and points the settings of cfg_path into the new one. */
 bool machine_file_move_folder(const wxString &cfg_path, const wxString &folder, const wxString &new_name,
                               wxString &new_folder);
+
+/* Copies ROM files (the name the machine opens each by, the file to copy) into a new folder of its own,
+   <data folder>/machines/<name>/roms, for its machine_roms setting. Returns that ROM folder, or an empty
+   string with error set (and nothing left behind). */
+wxString machine_file_install_roms(const wxString &name, const std::vector<std::pair<wxString, wxString>> &roms,
+                                   wxString &error);
 
 /* Compares two MetaPC version strings ("v1.0.0-beta.4 build 1234abcd"). Returns <0, 0 or >0, or sets
    *known to false (returning 0) when either one is not a release version, such as "vNext". */
