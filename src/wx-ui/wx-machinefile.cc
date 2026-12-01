@@ -882,10 +882,8 @@ bool machine_file_move_folder(const wxString &cfg_path, const wxString &folder, 
         return write_local_text(cfg_path, config_text(lines));
 }
 
-wxString machine_file_install_roms(const wxString &name, const std::vector<std::pair<wxString, wxString>> &roms,
-                                   wxString &error) {
-        wxString folder = unique_folder(machines_dir(), name);
-        wxString roms_folder = wxFileName(folder, "roms").GetFullPath();
+bool machine_file_copy_roms(const wxString &roms_folder, const std::vector<std::pair<wxString, wxString>> &roms,
+                            wxString &error) {
         for (const auto &r : roms) {
                 wxFileName target(roms_folder, "");
                 wxArrayString parts = wxSplit(r.first, '/', 0);
@@ -893,12 +891,22 @@ wxString machine_file_install_roms(const wxString &name, const std::vector<std::
                         target.AppendDir(parts[i]);
                 target.SetFullName(parts.back());
                 if (!wxFileName::Mkdir(target.GetPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL) ||
-                    !wxCopyFile(r.second, target.GetFullPath(), false)) {
+                    !wxCopyFile(r.second, target.GetFullPath(), true)) {
                         error = "Could not copy " + r.second + " to " + target.GetFullPath() + ".";
-                        if (wxDirExists(folder))
-                                wxFileName::Rmdir(folder, wxPATH_RMDIR_RECURSIVE);
-                        return wxString();
+                        return false;
                 }
+        }
+        return true;
+}
+
+wxString machine_file_install_roms(const wxString &name, const std::vector<std::pair<wxString, wxString>> &roms,
+                                   wxString &error) {
+        wxString folder = unique_folder(machines_dir(), name);
+        wxString roms_folder = wxFileName(folder, "roms").GetFullPath();
+        if (!machine_file_copy_roms(roms_folder, roms, error)) {
+                if (wxDirExists(folder))
+                        wxFileName::Rmdir(folder, wxPATH_RMDIR_RECURSIVE);
+                return wxString();
         }
         return roms_folder;
 }

@@ -590,7 +590,7 @@ void ManagerFrame::OnNew(wxCommandEvent &event) {
         /* Which ROM sets and video cards are there depends on the machine: it may carry ROMs of its own. */
         emulator_check_roms();
         has_been_inited = 0;
-        if (ConfigDialog::Open(this)) {
+        if (ConfigDialog::Open(this, name)) {
                 saveconfig((char *)(const char *)cfg.mb_str());
                 RefreshMachines(true);
                 SelectName(name);
@@ -612,7 +612,7 @@ void ManagerFrame::OnSettings(wxCommandEvent &event) {
         /* Which ROM sets and video cards are there depends on the machine: it may carry ROMs of its own. */
         emulator_check_roms();
         has_been_inited = 0;
-        if (ConfigDialog::Open(this))
+        if (ConfigDialog::Open(this, machines[sel].name))
                 saveconfig((char *)(const char *)cfg.mb_str());
         UpdateDetails(true);
 }

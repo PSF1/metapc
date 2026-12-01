@@ -20,7 +20,9 @@ extern int has_been_inited;
 
 class ConfigDialog : public wxDialog {
     public:
-        static bool Open(wxWindow *parent);
+        /* machine_name: the machine being set up, for its own folder (its ROM files); empty for the
+           running machine (config_name). */
+        static bool Open(wxWindow *parent, const wxString &machine_name = wxString());
 
         ConfigDialog(wxWindow *parent);
 
@@ -56,6 +58,12 @@ class ConfigDialog : public wxDialog {
            a file of the user's own. */
         std::vector<wxString> bios_list_paths;
         int bios_custom_item, bios_prev_sel;
+        /* ROM files of the user's own, one per chip: the item that asks for them, and the one for
+           those chosen (-1 if none), with the files (name the model opens each by, file chosen). */
+        int bios_own_pick_item, bios_own_item;
+        int own_rom_model;
+        std::vector<std::pair<wxString, wxString>> own_rom_files;
+        wxString machine_name;
         /* Limits of the real board the machine was created from, if any. */
         TrwLimits limits;
 
@@ -99,6 +107,7 @@ class ConfigDialog : public wxDialog {
         wxString SelectedBiosPath();
         wxString ConfiguredBiosPath(int model_index);
         void OnBiosChanged(wxCommandEvent &event);
+        bool InstallOwnRoms();
         int MaxMemory(int model_index);
         int SelectedIndex(wxComboBox *cb);
         char *SelectedHdd();

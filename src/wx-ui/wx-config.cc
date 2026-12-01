@@ -5,6 +5,8 @@
 #include "wx-deviceconfig.h"
 #include "wx-joystickconfig.h"
 #include "wx-frontend.h"
+#include "wx-machinefile.h"
+#include "wx-romprobe.h"
 
 #include <wx/choicebk.h>
 #include <wx/listctrl.h>
@@ -39,6 +41,7 @@ extern "C" {
 #include "mouse.h"
 #include "mem.h"
 #include "mem_bios.h"
+#include "rom.h"
 #include "nethandler.h"
 #include "nvr.h"
 #include "scsi_cd.h"
@@ -108,6 +111,8 @@ wxString ConfigDialog::NormalizeMacaddr(const wxString &text, bool *valid) {
 ConfigDialog::ConfigDialog(wxWindow *parent) {
         wxXmlResource::Get()->LoadDialog(this, parent, "ConfigureDlg");
 
+        bios_own_pick_item = bios_own_item = -1;
+        own_rom_model = -1;
         romstolist.assign(ROM_MAX, 0);
         listtomodel.assign(ROM_MAX, 0);
         romstomodel.assign(ROM_MAX, 0);
@@ -630,6 +635,9 @@ void ConfigDialog::RecalcBiosList(int model_index, const wxString &select_path) 
         if (romspresent[models[model_index]->id]) {
                 cb_bios->Append(wxString("Default: the ROM set of ") + models[model_index]->name);
                 bios_list_paths.push_back(wxString());
+        } else if (own_rom_model != model_index || own_rom_files.empty()) {
+                cb_bios->Append("Not installed: choose its ROM files or a BIOS image below");
+                bios_list_paths.push_back(wxString());
         }
         std::vector<wxString> files = bios_library_files(size);
         if (!select_path.empty() && std::find(files.begin(), files.end(), select_path) == files.end())
@@ -639,14 +647,25 @@ void ConfigDialog::RecalcBiosList(int model_index, const wxString &select_path) 
                 cb_bios->Append(wxString::Format("%s (%ld KB)", wxFileName(f).GetFullName(), file_size / 1024));
                 bios_list_paths.push_back(f);
         }
+        bios_own_item = -1;
+        if (own_rom_model == model_index && !own_rom_files.empty()) {
+                bios_own_item = (int)bios_list_paths.size();
+                cb_bios->Append(wxString::Format("Your own ROM files (%d chosen)", (int)own_rom_files.size()));
+                bios_list_paths.push_back(wxString());
+        }
         bios_custom_item = (int)bios_list_paths.size();
         cb_bios->Append("Custom: a BIOS file on this computer...");
+        bios_list_paths.push_back(wxString());
+        bios_own_pick_item = (int)bios_list_paths.size();
+        cb_bios->Append("Custom: ROM files on this computer, one per chip...");
         bios_list_paths.push_back(wxString());
 
         int sel = 0;
         for (size_t i = 0; i < (size_t)bios_custom_item; i++)
-                if (bios_list_paths[i] == select_path)
+                if ((int)i != bios_own_item && !bios_list_paths[i].empty() && bios_list_paths[i] == select_path)
                         sel = (int)i;
+        if (bios_own_item >= 0 && select_path.empty())
+                sel = bios_own_item;
         wx_combobox_select(cb_bios, sel);
         bios_prev_sel = sel;
         cb_bios->SetToolTip(bios_list_paths[sel].empty() ? wxString() : bios_list_paths[sel]);
@@ -657,8 +676,40 @@ wxString ConfigDialog::SelectedBiosPath() {
         return sel >= 0 && sel < bios_custom_item ? bios_list_paths[sel] : wxString();
 }
 
+/* Copies the ROM files the user chose into the machine's own ROM folder, which the machine looks in
+   before the shared ones. */
+bool ConfigDialog::InstallOwnRoms() {
+        wxString error;
+        if (machine_roms_path[0] && wxDirExists(wxString(machine_roms_path))) {
+                if (machine_file_copy_roms(wxString(machine_roms_path), own_rom_files, error))
+                        return true;
+        } else {
+                wxString name = !machine_name.empty() ? machine_name : wxString(config_name);
+                if (name.empty())
+                        name = "machine";
+                wxString folder = machine_file_install_roms(name, own_rom_files, error);
+                if (!folder.empty()) {
+                        wx_strlcpy(machine_roms_path, folder, sizeof(machine_roms_path));
+                        return true;
+                }
+        }
+        wx_messagebox(this, error, "MetaPC", wxOK | wxICON_WARNING);
+        return false;
+}
+
 void ConfigDialog::OnBiosChanged(wxCommandEvent &event) {
         int sel = cb_bios->GetSelection();
+        if (sel == bios_own_pick_item) {
+                int model_index = SelectedModel();
+                std::vector<std::pair<wxString, wxString>> files;
+                if (rom_probe_choose_files(this, model_index, files)) {
+                        own_rom_files = files;
+                        own_rom_model = model_index;
+                        RecalcBiosList(model_index, wxString());
+                } else
+                        wx_combobox_select(cb_bios, bios_prev_sel);
+                return;
+        }
         if (sel == bios_custom_item) {
                 wxString path;
                 int model_index = SelectedModel();
@@ -688,16 +739,17 @@ void ConfigDialog::InitControls() {
         if (limits.active)
                 model = limits.model;
 
+        /* Every machine is listed: one whose ROM files are not installed can be given files of the
+           user's own (in the BIOS list). */
         int d = 0;
         for (int c = 0; models[c] != NULL; c++) {
-                if (romspresent[models[c]->id] || custom_bios_applies(models[c]->id)) {
-                        cb_model->Append(models[c]->name);
-                        modeltolist[c] = d;
-                        listtomodel[d] = c;
-                        romstolist[models[c]->id] = d;
-                        romstomodel[models[c]->id] = c;
-                        d++;
-                }
+                bool has_roms = romspresent[models[c]->id] || custom_bios_applies(models[c]->id);
+                cb_model->Append(has_roms ? wxString(models[c]->name) : wxString(models[c]->name) + " (needs ROM files)");
+                modeltolist[c] = d;
+                listtomodel[d] = c;
+                romstolist[models[c]->id] = d;
+                romstomodel[models[c]->id] = c;
+                d++;
         }
         wx_combobox_select(cb_model, modeltolist[model]);
         model = listtomodel[modeltolist[model]];
@@ -1258,7 +1310,8 @@ void ConfigDialog::Save() {
         char *temp_hdd = SelectedHdd();
         bool hdd_changed = temp_hdd && strncmp(temp_hdd, hdd_controller_name, sizeof(hdd_controller_name) - 1);
         wxString temp_bios = SelectedBiosPath();
-        bool bios_changed = temp_model != model || temp_bios != ConfiguredBiosPath(temp_model);
+        bool own_roms = bios_own_item >= 0 && cb_bios->GetSelection() == bios_own_item && own_rom_model == temp_model;
+        bool bios_changed = temp_model != model || temp_bios != ConfiguredBiosPath(temp_model) || own_roms;
 
 #ifdef USE_NETWORKING
         int temp_network_card = SelectedNetworkCard();
@@ -1282,6 +1335,8 @@ void ConfigDialog::Save() {
                         return;
 
                 savenvr();
+                if (own_roms && !InstallOwnRoms())
+                        return;
                 model = temp_model;
                 romset = model_getromset();
                 if (bios_changed)
@@ -1390,6 +1445,15 @@ void ConfigDialog::OnOk(wxCommandEvent &event) {
                         }
                 }
         }
+        /* A machine starts only with its BIOS: its ROM set, a BIOS image or ROM files of the user's own. */
+        bool own_roms = bios_own_item >= 0 && cb_bios->GetSelection() == bios_own_item && own_rom_model == temp_model;
+        if (!romspresent[models[temp_model]->id] && SelectedBiosPath().empty() && !own_roms) {
+                wx_messagebox(this,
+                              wxString("The ROM files of ") + models[temp_model]->name +
+                                      " are not installed. Choose its ROM files, or a BIOS image, in the BIOS list.",
+                              "MetaPC", wxOK | wxICON_INFORMATION);
+                return;
+        }
         Save();
         pauseEmulation = 0;
         EndModal(wxID_OK);
@@ -1400,7 +1464,8 @@ void ConfigDialog::OnCancel(wxCommandEvent &event) {
         EndModal(wxID_CANCEL);
 }
 
-bool ConfigDialog::Open(wxWindow *parent) {
+bool ConfigDialog::Open(wxWindow *parent, const wxString &machine_name) {
         ConfigDialog dlg(parent);
+        dlg.machine_name = machine_name;
         return dlg.ShowModal() == wxID_OK;
 }

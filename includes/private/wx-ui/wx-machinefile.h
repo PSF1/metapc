@@ -43,6 +43,9 @@ bool machine_file_move_folder(const wxString &cfg_path, const wxString &folder, 
    string with error set (and nothing left behind). */
 wxString machine_file_install_roms(const wxString &name, const std::vector<std::pair<wxString, wxString>> &roms,
                                    wxString &error);
+/* The same into a ROM folder the machine already has, replacing files of the same name. */
+bool machine_file_copy_roms(const wxString &roms_folder, const std::vector<std::pair<wxString, wxString>> &roms,
+                            wxString &error);
 
 /* Compares two MetaPC version strings ("v1.0.0-beta.4 build 1234abcd"). Returns <0, 0 or >0, or sets
    *known to false (returning 0) when either one is not a release version, such as "vNext". */

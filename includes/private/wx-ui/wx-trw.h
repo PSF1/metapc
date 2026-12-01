@@ -74,20 +74,12 @@ enum TrwVerdict {
         TRW_FORCED /* MetaPC cannot emulate it, but the user chose hardware to try its BIOS on anyway */
 };
 
-/* One ROM chip of a model that runs only its own ROM set, under the name the model opens it by. */
-struct TrwRomFile {
-        const char *path; /* in the ROM folders, e.g. "pc1512/40043.v1" */
-        long size;
-        const char *label;
-};
-
 struct TrwCheck {
         TrwVerdict verdict;
         int model;           /* index in models[] of the hardware MetaPC uses, or -1 */
         long bios_size;      /* BIOS image size that hardware takes */
         bool own_rom;        /* the model's own ROM set is installed (TRW_EXACT only) */
         bool rom_set_only;   /* the model runs only its own ROM set, never a board BIOS file */
-        std::vector<TrwRomFile> rom_files; /* that ROM set's files (rom_set_only only) */
         wxString summary;
         std::vector<wxString> good;
         std::vector<wxString> warnings;
