@@ -766,20 +766,76 @@ void ManagerFrame::OnRename(wxCommandEvent &event) {
         wxString name = old_name;
         if (!AskName("Rename machine", name))
                 return;
-        wxRenameFile(ConfigPath(old_name), ConfigPath(name), false);
+        wxString cfg = ConfigPath(old_name);
+        std::vector<wxString> nvr = machine_file_nvr(old_name);
+        wxString folder = machine_file_folder(cfg);
+        if (!wxRenameFile(cfg, ConfigPath(name), false)) {
+                wx_messagebox(this, wxString::Format("Could not rename \"%s\".", old_name), "MetaPC", wxOK | wxICON_ERROR);
+                return;
+        }
+        cfg = ConfigPath(name);
+
+        /* The NVR files go by the machine's name: renamed with it, it keeps its CMOS settings. */
+        wxString failed;
+        for (const wxString &f : nvr) {
+                wxString suffix = wxFileName(f).GetFullName().Mid(old_name.length() + 1);
+                if (!wxRenameFile(f, wxFileName(nvr_path, name + "." + suffix).GetFullPath(), true))
+                        failed += "\n" + f;
+        }
+        /* Its own folder follows the new name too, unless another machine (a clone) uses its files. */
+        if (!folder.empty() && machine_file_folder_users(folder, cfg).empty()) {
+                wxString new_folder;
+                if (!machine_file_move_folder(cfg, folder, name, new_folder))
+                        failed += "\n" + folder;
+        }
+        if (!failed.empty())
+                wx_messagebox(this, "These files kept their old name (they may be in use):" + failed, "Rename machine",
+                              wxOK | wxICON_WARNING);
         RefreshMachines(true);
         SelectName(name);
 }
 
+/* Deletes the configuration, the NVR files and the machine's own folder (its imported disks and ROMs).
+   Files elsewhere, such as a disk image the user made, are never deleted. */
 void ManagerFrame::OnDelete(wxCommandEvent &event) {
         int sel = SelectedIndex();
         if (sel < 0 || machines[sel].running || machines[sel].starting)
                 return;
         wxString name = machines[sel].name;
-        if (wx_messagebox(this, wxString::Format("Do you want to delete \"%s\"?", name), "MetaPC", wxOK | wxCANCEL) == wxOK) {
-                wxRemoveFile(ConfigPath(name));
-                RefreshMachines(true);
+        wxString cfg = ConfigPath(name);
+        std::vector<wxString> nvr = machine_file_nvr(name);
+        wxString folder = machine_file_folder(cfg);
+        wxArrayString users = machine_file_folder_users(folder, cfg);
+
+        wxString message = wxString::Format("Do you want to delete \"%s\"?\n\nIts configuration and its CMOS/NVR "
+                                            "settings will be deleted.",
+                                            name);
+        if (!folder.empty() && users.empty())
+                message += wxString::Format("\n\nIts folder will be deleted too, with the disk images and ROM files in "
+                                            "it (%s):\n%s",
+                                            machine_file_folder_size(folder), folder);
+        else if (!folder.empty()) {
+                wxString list;
+                for (const wxString &u : users)
+                        list += (list.empty() ? "\"" : ", \"") + u + "\"";
+                message += wxString::Format("\n\nIts folder is kept, because %s use%s its files too:\n%s", list,
+                                            users.size() == 1 ? "s" : "", folder);
         }
+        if (wx_messagebox(this, message, "Delete machine", wxOK | wxCANCEL | wxICON_WARNING) != wxOK)
+                return;
+
+        wxString failed;
+        if (!wxRemoveFile(cfg))
+                failed += "\n" + cfg;
+        for (const wxString &f : nvr)
+                if (!wxRemoveFile(f))
+                        failed += "\n" + f;
+        if (!folder.empty() && users.empty() && !wxFileName::Rmdir(folder, wxPATH_RMDIR_RECURSIVE))
+                failed += "\n" + folder;
+        if (!failed.empty())
+                wx_messagebox(this, "These could not be deleted (they may be in use):" + failed, "Delete machine",
+                              wxOK | wxICON_WARNING);
+        RefreshMachines(true);
 }
 
 /* A running machine's configuration and NVR files change while it runs: only a powered off one is exported. */

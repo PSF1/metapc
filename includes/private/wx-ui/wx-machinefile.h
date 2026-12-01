@@ -7,6 +7,7 @@
 #endif
 
 #include <functional>
+#include <vector>
 
 /* Machine files (*.metapc): a ZIP archive holding everything one machine needs to run in another MetaPC
    installation of the same version or newer: its configuration, its NVR files (CMOS settings, flash) and
@@ -21,6 +22,20 @@ void machine_file_export(wxWindow *parent, const wxString &name, const wxString 
    imported machine, or an empty string. */
 wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxString &)> cfg_path_for,
                              std::function<bool(wxString &)> ask_name);
+
+/* A machine's own files, for deleting and renaming it. */
+
+/* Its NVR files (<nvr folder>/<name>.*). */
+std::vector<wxString> machine_file_nvr(const wxString &name);
+/* Its folder under <data folder>/machines (where an import puts its disks and ROMs): the one its settings point
+   into, or an empty string if none or several. */
+wxString machine_file_folder(const wxString &cfg_path);
+/* The other machines whose settings point into folder (a clone shares its original's files). */
+wxArrayString machine_file_folder_users(const wxString &folder, const wxString &except_cfg);
+wxString machine_file_folder_size(const wxString &folder);
+/* Renames folder after new_name (made unique) and points the settings of cfg_path into the new one. */
+bool machine_file_move_folder(const wxString &cfg_path, const wxString &folder, const wxString &new_name,
+                              wxString &new_folder);
 
 /* Compares two MetaPC version strings ("v1.0.0-beta.4 build 1234abcd"). Returns <0, 0 or >0, or sets
    *known to false (returning 0) when either one is not a release version, such as "vNext". */

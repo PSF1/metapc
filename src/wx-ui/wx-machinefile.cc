@@ -761,3 +761,123 @@ wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxSt
         wx_messagebox(parent, message, "MetaPC", wxOK | wxICON_INFORMATION);
         return name;
 }
+
+/* ---------------------------------------------------------------- a machine's own files */
+
+static wxString machines_dir() {
+        return wxFileName(wxFileName(wxString(pcem_path), "").GetPath(), "machines").GetFullPath();
+}
+
+/* True if path is inside folder. */
+static bool path_in(const wxString &path, const wxString &folder) {
+        wxFileName p(path), f(folder, "");
+        p.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+        f.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+        wxString ps = p.GetFullPath(), fs = f.GetPath(wxPATH_GET_VOLUME | wxPATH_GET_SEPARATOR);
+#ifdef _WIN32
+        ps.MakeLower();
+        fs.MakeLower();
+        ps.Replace("/", "\\");
+        fs.Replace("/", "\\");
+#endif
+        return ps.StartsWith(fs);
+}
+
+/* The settings of a configuration that name a file or folder (absolute paths). */
+static std::vector<wxString> config_paths(const wxString &cfg_path) {
+        std::vector<wxString> paths;
+        wxString text;
+        if (!read_local_text(cfg_path, text))
+                return paths;
+        for (const ConfigLine &l : parse_config(text))
+                if (!l.key.empty() && !l.value.empty() && !host_setting(l) && wxFileName(l.value).IsAbsolute())
+                        paths.push_back(l.value);
+        return paths;
+}
+
+static bool write_local_text(const wxString &path, const wxString &text) {
+        wxScopedCharBuffer local = text.mb_str(wxConvLibc);
+        if (!local.data())
+                return false;
+        wxFFile f(path, "wb");
+        bool ok = f.IsOpened() && f.Write(local.data(), local.length()) == local.length();
+        return f.Close() && ok;
+}
+
+std::vector<wxString> machine_file_nvr(const wxString &name) {
+        std::vector<wxString> files;
+        for (const auto &n : machine_nvr_files(name))
+                files.push_back(n.first);
+        return files;
+}
+
+wxString machine_file_folder(const wxString &cfg_path) {
+        wxString base = machines_dir();
+        wxString found;
+        for (const wxString &p : config_paths(cfg_path)) {
+                if (!path_in(p, base))
+                        continue;
+                /* The first folder under machines/ on the way to the file. */
+                wxFileName fn(p);
+                fn.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+                wxFileName b(base, "");
+                b.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+                if (fn.GetDirCount() <= b.GetDirCount() && !wxDirExists(p))
+                        continue;
+                wxString first = fn.GetDirCount() > b.GetDirCount() ? fn.GetDirs()[b.GetDirCount()] : fn.GetFullName();
+                wxString folder = wxFileName(base, first).GetFullPath();
+                if (!wxDirExists(folder))
+                        continue;
+                if (!found.empty() && !wxFileName(found).SameAs(wxFileName(folder)))
+                        return wxString(); /* files in several machine folders: none is its own */
+                found = folder;
+        }
+        return found;
+}
+
+wxArrayString machine_file_folder_users(const wxString &folder, const wxString &except_cfg) {
+        wxArrayString users;
+        wxDir dir(configs_path);
+        wxString f;
+        if (!dir.IsOpened() || folder.empty())
+                return users;
+        for (bool found = dir.GetFirst(&f, "*.cfg", wxDIR_FILES); found; found = dir.GetNext(&f)) {
+                wxString cfg = wxFileName(configs_path, f).GetFullPath();
+                if (wxFileName(cfg).SameAs(wxFileName(except_cfg)))
+                        continue;
+                for (const wxString &p : config_paths(cfg))
+                        if (path_in(p, folder)) {
+                                users.Add(wxFileName(f).GetName());
+                                break;
+                        }
+        }
+        return users;
+}
+
+wxString machine_file_folder_size(const wxString &folder) {
+        wxULongLong size = wxDir::GetTotalSize(folder);
+        return size == wxInvalidSize ? wxString("unknown size") : format_size(size);
+}
+
+bool machine_file_move_folder(const wxString &cfg_path, const wxString &folder, const wxString &new_name,
+                              wxString &new_folder) {
+        new_folder = unique_folder(machines_dir(), new_name);
+        if (!wxRenameFile(folder, new_folder, false))
+                return false;
+        wxString text;
+        if (!read_local_text(cfg_path, text))
+                return false;
+        std::vector<ConfigLine> lines = parse_config(text);
+        wxFileName old_base(folder, "");
+        old_base.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+        size_t old_len = old_base.GetPath().length();
+        for (ConfigLine &l : lines) {
+                if (l.key.empty() || l.value.empty() || host_setting(l) || !wxFileName(l.value).IsAbsolute() ||
+                    !path_in(l.value, folder))
+                        continue;
+                wxFileName fn(l.value);
+                fn.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+                l.value = new_folder + fn.GetFullPath().Mid(old_len);
+        }
+        return write_local_text(cfg_path, config_text(lines));
+}
