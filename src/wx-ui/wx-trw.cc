@@ -329,7 +329,7 @@ struct TrwBaseModel {
         const char *boards[3];
         const char *chipsets[4];
         const char *superio;
-        long bios_size;
+        long bios_size; /* 0: the model runs only its own ROM set (split or several ROM chips) */
         const char *note;
 };
 
@@ -356,6 +356,9 @@ static const TrwBaseModel base_models[] = {
         {"award286", "C&T SCAT", {}, {"scat", "82c235"}, NULL, 0x10000, NULL},
         {"ami386", "Headland HT18/HT21", {}, {"ht18", "ht21"}, NULL, 0x10000, NULL},
         {"tg286m", "Headland HT12", {}, {"ht12"}, NULL, 0x10000, NULL},
+        /* Machines whose BIOS spans several ROM chips, so only MetaPC's ROM set fits them. */
+        {"pc1512", "Amstrad PC1512", {"amstradpc1512"}, {}, NULL, 0, NULL},
+        {"pc1640", "Amstrad PC1640", {"amstradpc1640"}, {}, NULL, 0, NULL},
 };
 
 static wxString normalize(const wxString &s, bool drop_parentheses) {
@@ -426,7 +429,7 @@ wxString trw_hardware_label(int index) {
                 return wxString();
         const TrwBaseModel &b = base_models[index];
         int m = find_model(b.model);
-        if (m < 0)
+        if (m < 0 || !b.bios_size) /* nothing to run a board BIOS file on */
                 return wxString();
         return wxString::Format("%s - as \"%s\" (%ld KB BIOS)", wxString::FromUTF8(b.chipset_name),
                                 wxString(models[m]->name), b.bios_size / 1024);
@@ -438,6 +441,7 @@ TrwCheck trw_check_board(const TrwBoard &board, int forced) {
         check.model = -1;
         check.bios_size = 0;
         check.own_rom = false;
+        check.rom_set_only = false;
 
         wxString title = normalize_title(board.title);
         wxString chipset = normalize(board.chipset, false);
@@ -474,7 +478,7 @@ TrwCheck trw_check_board(const TrwBoard &board, int forced) {
                                         ? "The Retro Web does not list this board's chipset, so MetaPC cannot tell how to emulate it."
                                         : "MetaPC does not emulate the " + board.chipset + " chipset yet.";
                 check.problems.push_back(check.summary);
-                if (forced < 0 || forced >= trw_hardware_count() || find_model(base_models[forced].model) < 0)
+                if (forced < 0 || forced >= trw_hardware_count() || trw_hardware_label(forced).empty())
                         return check;
                 /* The user asked to try the board on hardware of their choice anyway. */
                 base = &base_models[forced];
@@ -485,11 +489,21 @@ TrwCheck trw_check_board(const TrwBoard &board, int forced) {
         check.bios_size = base->bios_size;
         wxString model_name = models[check.model]->name;
         check.own_rom = romspresent[models[check.model]->id] != 0;
+        check.rom_set_only = base->bios_size == 0;
 
         if (check.verdict == TRW_EXACT) {
                 check.summary = "MetaPC emulates this board as \"" + model_name + "\".";
                 check.good.push_back(check.summary);
-                if (check.own_rom)
+                if (check.rom_set_only) {
+                        if (check.own_rom)
+                                check.good.push_back("Its ROM set is installed. Its BIOS spans several ROM chips, so MetaPC "
+                                                     "runs it from that ROM set, not from a BIOS file.");
+                        else
+                                check.problems.push_back("Its ROM set is not installed: copy the board's ROM files into "
+                                                         "MetaPC's roms/" + wxString(models[check.model]->internal_name) +
+                                                         " folder. Its BIOS spans several ROM chips, so a single BIOS "
+                                                         "file cannot stand in for it.");
+                } else if (check.own_rom)
                         check.good.push_back("Its ROM set is installed. You can use it or one of the board's BIOS files.");
                 else
                         check.warnings.push_back("Its ROM set is not installed, so choose one of the board's BIOS files.");
@@ -529,7 +543,7 @@ TrwCheck trw_check_board(const TrwBoard &board, int forced) {
                         }
         }
 
-        if (!check.own_rom || check.verdict != TRW_EXACT) {
+        if (!check.rom_set_only && (!check.own_rom || check.verdict != TRW_EXACT)) {
                 if (board.bios.empty())
                         check.warnings.push_back(wxString::Format("The Retro Web has no BIOS file for this board: choose "
                                                                   "a %ld KB BIOS file of your own.",
@@ -1592,7 +1606,7 @@ void MotherboardSearchDialog::ShowBoard() {
                         bios_choice->Append("MetaPC's ROM set for " + wxString(models[check.model]->name));
                         bios_index.push_back(BIOS_OWN_ROM);
                 }
-                for (int pass = 0; pass < 2; pass++)
+                for (int pass = 0; pass < 2 && !check.rom_set_only; pass++)
                         for (size_t i = 0; i < board.bios.size(); i++) {
                                 const TrwBios &b = board.bios[i];
                                 if (b.generic != (pass == 1))
@@ -1609,8 +1623,10 @@ void MotherboardSearchDialog::ShowBoard() {
                                 bios_choice->Append(label.Strip(wxString::both));
                                 bios_index.push_back((int)i);
                         }
-                bios_choice->Append("Custom: a BIOS file on this computer...");
-                bios_index.push_back(BIOS_LOCAL_FILE);
+                if (!check.rom_set_only) {
+                        bios_choice->Append("Custom: a BIOS file on this computer...");
+                        bios_index.push_back(BIOS_LOCAL_FILE);
+                }
                 if (bios_choice->GetCount())
                         bios_choice->SetSelection(0);
                 sizer->Add(bios_choice, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, pad / 2 + FromDIP(2));

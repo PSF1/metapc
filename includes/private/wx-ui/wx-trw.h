@@ -79,12 +79,13 @@ struct TrwCheck {
         int model;           /* index in models[] of the hardware MetaPC uses, or -1 */
         long bios_size;      /* BIOS image size that hardware takes */
         bool own_rom;        /* the model's own ROM set is installed (TRW_EXACT only) */
+        bool rom_set_only;   /* the model runs only its own ROM set, never a board BIOS file */
         wxString summary;
         std::vector<wxString> good;
         std::vector<wxString> warnings;
         std::vector<wxString> problems;
 
-        bool Usable() const { return verdict != TRW_UNSUPPORTED; }
+        bool Usable() const { return verdict != TRW_UNSUPPORTED && (!rom_set_only || own_rom); }
 };
 
 /* forced: for a board MetaPC cannot emulate, the hardware (0 .. trw_hardware_count() - 1) the user
@@ -95,7 +96,7 @@ TrwCheck trw_check_board(const TrwBoard &board, int forced = -1);
 int trw_hardware_count();
 wxString trw_hardware_label(int index);
 /* The size of BIOS image the hardware of a model that stands in for real boards takes, or 0 if
-   the model is not one of them. */
+   the model is not one of them or runs only its own ROM set. */
 long trw_model_bios_size(int model_index);
 
 /* What the user picked in the motherboard search. */
