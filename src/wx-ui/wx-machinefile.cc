@@ -643,15 +643,10 @@ wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxSt
         bool has_files = false;
         for (const auto &e : entries)
                 has_files |= (e.first.StartsWith(FILES_DIR) || e.first.StartsWith(ROMS_DIR)) && safe_entry_name(e.first);
-        if (has_files) {
-                wxString base = wxFileName(wxString(pcem_path), "").GetPath();
-                wxDirDialog dir(parent, "Choose a folder for the disk images and other files of \"" + name + "\"",
-                                wxFileName(base, "machines").GetFullPath());
-                wxFileName::Mkdir(wxFileName(base, "machines").GetFullPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
-                if (dir.ShowModal() != wxID_OK)
-                        return wxString();
-                folder = unique_folder(dir.GetPath(), name);
-        }
+        /* Everything the machine brings (disk images, ROM files...) goes into its own folder,
+           <data folder>/machines/<name>. */
+        if (has_files)
+                folder = unique_folder(wxFileName(wxFileName(wxString(pcem_path), "").GetPath(), "machines").GetFullPath(), name);
         std::set<wxString> taken;
         wxString roms_folder;
         std::map<wxString, wxString> group_folder;
@@ -704,12 +699,12 @@ wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxSt
                         l.value = it != targets.end() ? it->second : wxString();
                 wxScopedCharBuffer local = l.value.mb_str(wxConvLibc);
                 if (local.data() && strlen(local.data()) > CONFIG_VALUE_MAX)
-                        return fail("The folder chosen for the files has too long a path:\n" + folder +
-                                    "\n\nChoose a shorter one.");
+                        return fail("The path of a file of the machine would be too long:\n" + l.value +
+                                    "\n\nImport it with a shorter name.");
                 if (!l.value.empty() && (!local.data() || !local.length()))
-                        return fail("The folder chosen for the files has characters this system cannot use in a "
-                                    "machine configuration:\n" +
-                                    folder + "\n\nChoose another one.");
+                        return fail("The machine's folder has characters this system cannot use in a machine "
+                                    "configuration:\n" +
+                                    folder + "\n\nImport it with another name.");
         }
         wxScopedCharBuffer cfg_local = config_text(lines).mb_str(wxConvLibc);
         if (!cfg_local.data())
