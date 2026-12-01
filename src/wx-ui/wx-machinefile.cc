@@ -910,3 +910,148 @@ wxString machine_file_install_roms(const wxString &name, const std::vector<std::
         }
         return roms_folder;
 }
+
+/* ---------------------------------------------------------------- clone */
+
+/* Settings whose file another machine may use as well: a removable disc, a CD image, a BIOS image
+   of the BIOS library. They are copied only if they are in the machine's own folder. */
+static bool shared_setting(const ConfigLine &l) {
+        return l.section.empty() &&
+               (l.key == "disc_a" || l.key == "disc_b" || l.key == "cdrom_path" || l.key == "custom_bios");
+}
+
+bool machine_file_clone(wxWindow *parent, const wxString &name, const wxString &cfg_path, const wxString &new_name,
+                        const wxString &new_cfg_path) {
+        wxString text;
+        if (!read_local_text(cfg_path, text)) {
+                wx_messagebox(parent, wxString::Format("Could not read the configuration of \"%s\".", name), "MetaPC",
+                              wxOK | wxICON_ERROR);
+                return false;
+        }
+        std::vector<ConfigLine> lines = parse_config(text);
+        wxString old_folder = machine_file_folder(cfg_path);
+        wxString new_folder = unique_folder(machines_dir(), new_name);
+        size_t old_len = 0;
+        if (!old_folder.empty()) {
+                wxFileName base(old_folder, "");
+                base.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+                old_len = base.GetPath().length();
+        }
+
+        /* What gets copied where: the machine's own folder as it is, then each file a setting names
+           outside it, into the clone's folder. */
+        std::vector<std::pair<wxString, wxString>> copies;
+        std::set<wxString> taken;
+        if (!old_folder.empty()) {
+                wxArrayString all;
+                wxDir::GetAllFiles(old_folder, &all, wxEmptyString, wxDIR_FILES | wxDIR_DIRS | wxDIR_HIDDEN);
+                for (const wxString &f : all) {
+                        wxFileName fn(f);
+                        fn.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+                        wxString rel = fn.GetFullPath().Mid(old_len + 1);
+                        copies.push_back({fn.GetFullPath(), wxFileName(new_folder, rel).GetFullPath()});
+                        if (!rel.Contains(wxFileName::GetPathSeparator()))
+                                taken.insert(rel.Lower());
+                }
+        }
+        std::map<wxString, wxString> outside; /* file outside the folder -> its copy */
+        wxString not_copied;
+        for (ConfigLine &l : lines) {
+                if (l.key.empty() || l.value.empty() || host_setting(l) || !wxFileName(l.value).IsAbsolute())
+                        continue;
+                wxFileName fn(l.value);
+                fn.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+                if (!old_folder.empty() && path_in(l.value, old_folder)) {
+                        l.value = new_folder + fn.GetFullPath().Mid(old_len);
+                        continue;
+                }
+                if (shared_setting(l))
+                        continue;
+                if (wxDirExists(l.value)) {
+                        /* A folder of its own elsewhere (the ROM folder of a machine cloned before clones
+                           copied everything): copied whole. */
+                        wxString dir_name = fn.GetFullName().empty() ? fn.GetDirs().Last() : fn.GetFullName();
+                        wxString file = dir_name;
+                        for (int i = 2; taken.count(file.Lower()); i++)
+                                file = wxString::Format("%s (%d)", dir_name, i);
+                        taken.insert(file.Lower());
+                        wxString target = wxFileName(new_folder, file).GetFullPath();
+                        wxFileName dir_base(l.value, "");
+                        dir_base.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+                        size_t dir_len = dir_base.GetPath().length();
+                        wxArrayString all;
+                        wxDir::GetAllFiles(l.value, &all, wxEmptyString, wxDIR_FILES | wxDIR_DIRS | wxDIR_HIDDEN);
+                        for (const wxString &f : all) {
+                                wxFileName ff(f);
+                                ff.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+                                copies.push_back({ff.GetFullPath(), wxFileName(target, ff.GetFullPath().Mid(dir_len + 1)).GetFullPath()});
+                        }
+                        l.value = target;
+                        continue;
+                }
+                if (!fn.FileExists()) {
+                        /* A host disk (\\.\PhysicalDrive...) or a file that is not there: the clone names it too. */
+                        not_copied += "\n" + file_label(l) + ": " + l.value;
+                        continue;
+                }
+                wxString key = fn.GetFullPath();
+#ifdef _WIN32
+                key.MakeLower();
+#endif
+                if (!outside.count(key)) {
+                        wxString file = fn.GetFullName();
+                        for (int i = 2; taken.count(file.Lower()); i++)
+                                file = wxString::Format("%s (%d).%s", fn.GetName(), i, fn.GetExt());
+                        taken.insert(file.Lower());
+                        outside[key] = wxFileName(new_folder, file).GetFullPath();
+                        copies.push_back({fn.GetFullPath(), outside[key]});
+                }
+                l.value = outside[key];
+        }
+        std::vector<std::pair<wxString, wxString>> nvr;
+        for (const auto &n : machine_nvr_files(name))
+                nvr.push_back({n.first, wxFileName(nvr_path, new_name + "." + n.second).GetFullPath()});
+
+        wxULongLong total = 0;
+        for (const auto &c : copies)
+                total += wxFileName::GetSize(c.first) == wxInvalidSize ? wxULongLong(0) : wxFileName::GetSize(c.first);
+
+        bool ok = true;
+        std::vector<wxString> made;
+        {
+                Progress progress(parent, "Cloning " + name, total);
+                for (const auto &c : copies) {
+                        wxFileName target(c.second);
+                        wxFileName::Mkdir(target.GetPath(), wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+                        wxFileInputStream in(c.first);
+                        wxFileOutputStream out(c.second);
+                        ok = in.IsOk() && out.IsOk();
+                        if (ok)
+                                made.push_back(c.second);
+                        ok = ok && copy_stream(in, out, progress, "Copying " + wxFileName(c.first).GetFullName()) &&
+                             out.Close();
+                        if (!ok)
+                                break;
+                }
+        }
+        for (size_t i = 0; ok && i < nvr.size(); i++) {
+                ok = wxCopyFile(nvr[i].first, nvr[i].second, false);
+                if (ok)
+                        made.push_back(nvr[i].second);
+        }
+        ok = ok && write_local_text(new_cfg_path, config_text(lines));
+        if (!ok) {
+                /* Cancelled or failed: nothing of the clone is left. */
+                for (const wxString &f : made)
+                        wxRemoveFile(f);
+                if (wxDirExists(new_folder))
+                        wxFileName::Rmdir(new_folder, wxPATH_RMDIR_RECURSIVE);
+                wxRemoveFile(new_cfg_path);
+                return false;
+        }
+        if (!not_copied.empty())
+                wx_messagebox(parent,
+                              "These are not files MetaPC can copy, so the clone uses them too:" + not_copied,
+                              "Clone machine", wxOK | wxICON_INFORMATION);
+        return true;
+}

@@ -231,7 +231,7 @@ void ManagerFrame::BuildToolBar() {
         tb->AddTool(ID_MGR_STOP, "Stop", load_bitmap("BITMAP_MGR_STOP"),
                     "Force the selected machine's process to stop (for a machine that does not respond)");
         tb->AddSeparator();
-        tb->AddTool(ID_MGR_COPY, "Clone", load_bitmap("BITMAP_MGR_COPY"), "Copy the selected machine's configuration");
+        tb->AddTool(ID_MGR_COPY, "Clone", load_bitmap("BITMAP_MGR_COPY"), "Copy the selected machine with its own copies of all its files");
         tb->AddTool(ID_MGR_RENAME, "Rename", load_bitmap("BITMAP_MGR_RENAME"), "Rename the selected machine");
         tb->AddTool(ID_MGR_DELETE, "Delete", load_bitmap("BITMAP_MGR_DELETE"), "Delete the selected machine");
 #ifdef USE_NETWORKING
@@ -765,13 +765,26 @@ void ManagerFrame::OnStop(wxCommandEvent &event) {
 }
 
 void ManagerFrame::OnCopy(wxCommandEvent &event) {
-        wxString old_name = SelectedName();
-        if (old_name.empty())
+        int sel = SelectedIndex();
+        if (sel < 0)
                 return;
+        wxString old_name = machines[sel].name;
+        /* Its disks are copied: they must not change while they are. */
+        if (machines[sel].running || machines[sel].starting) {
+                wx_messagebox(this, wxString::Format("Power off \"%s\" to clone it.", old_name), "Clone machine",
+                              wxOK | wxICON_INFORMATION);
+                return;
+        }
         wxString name = old_name;
         if (!AskName("Clone machine", name))
                 return;
-        wxCopyFile(ConfigPath(old_name), ConfigPath(name), true);
+        /* The clone gets copies of everything: it shares no files with the original. */
+        if (!machine_file_clone(this, old_name, ConfigPath(old_name), name, ConfigPath(name))) {
+                wx_messagebox(this, wxString::Format("\"%s\" was not cloned.", old_name), "Clone machine",
+                              wxOK | wxICON_WARNING);
+                RefreshMachines(true);
+                return;
+        }
         RefreshMachines(true);
         SelectName(name);
 }

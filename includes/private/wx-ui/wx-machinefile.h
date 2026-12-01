@@ -38,6 +38,14 @@ wxString machine_file_folder_size(const wxString &folder);
 bool machine_file_move_folder(const wxString &cfg_path, const wxString &folder, const wxString &new_name,
                               wxString &new_folder);
 
+/* Clones the machine name (configuration cfg_path) as new_name (new_cfg_path) with nothing shared: its
+   NVR files, its own folder and every file its settings name (hard disk images...) are copied into the
+   clone's own folder, <data folder>/machines/<new_name>, and the clone's settings point to the copies.
+   Removable discs, CD images and BIOS library images outside the machine's folder are left shared. The
+   machine must be powered off. Returns false, leaving nothing behind, if it failed or was cancelled. */
+bool machine_file_clone(wxWindow *parent, const wxString &name, const wxString &cfg_path, const wxString &new_name,
+                        const wxString &new_cfg_path);
+
 /* Copies ROM files (the name the machine opens each by, the file to copy) into a new folder of its own,
    <data folder>/machines/<name>/roms, for its machine_roms setting. Returns that ROM folder, or an empty
    string with error set (and nothing left behind). */
