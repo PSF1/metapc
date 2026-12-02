@@ -36,6 +36,7 @@
 #include "lua-machine.h"
 #include "lua-board.h"
 #include "lua-io.h"
+#include "lua-memwin.h"
 #include "lua-chipset.h"
 
 #include <pcem/logging.h>
@@ -231,6 +232,7 @@ void lua_chipset_report(void) {
 
 static void drop(lua_chipset_t *cs) {
         lua_io_release(cs->L);
+        lua_mem_windows_clear();
         luaL_unref(cs->L, LUA_REGISTRYINDEX, cs->start_ref);
         cs->start_ref = LUA_NOREF;
         pclog("Lua chipset plugin %s dropped, its chipsets run on the built-in C code\n", cs->name);
@@ -251,6 +253,7 @@ int lua_chipset_start(const char *name) {
         /*The ports the plugin set for the machine before are gone (the
           machine start took every handler out): forget them.*/
         lua_io_release(cs->L);
+        lua_mem_windows_clear();
         lua_rawgeti(cs->L, LUA_REGISTRYINDEX, cs->start_ref);
         lua_pushstring(cs->L, name);
         if (lua_pcall(cs->L, 1, 0, 0)) {

@@ -93,6 +93,15 @@ address translations it has cached after the memory map changes. `cpu_cache_int_
 `softresetx86()` followed by `cpu_set_edx()` resets the CPU, as the keyboard controller does (bit 0
 of port 92h).
 
+`mem_window(index, base, size, ram_offset, ram_size)` is for chipsets that decode DRAM banks: it
+shows the RAM from `ram_offset` on at the physical range `[base, base + size)`, repeated every
+`ram_size` bytes, or nothing there (reads all ones, writes lost) if `ram_size` is 0; a `size` of 0
+takes window `index` (0 to 15) out. This is what a board does when a bank is decoded bigger than the
+memory in it, as BIOSes do to size the memory. Windows work above 1 MB only, all values are
+multiples of 16 KB, and the accesses are made in C (`src/lua/lua-memwin.c`), so a window costs
+nothing per access; where no window is, the RAM is MetaPC's usual one. A machine start takes every
+window out. `mem_size` is the machine's RAM, in KB.
+
 ### `api.io`: I/O ports handled by Lua functions (`src/lua/lua-io.c`)
 
 Given to chipset plugins. `api.io.sethandler(base, size, handlers)` makes the ports `base` to
@@ -203,6 +212,19 @@ cannot show SMRAM at another address in SMM, as the chipset does), register 25h 
 the ISA bus clock, and the fast reset of port 92h resets the CPU at once. The comments at the start
 of the plugin give the details.
 
+The plugin also decodes the DRAM banks of register 24h, which 86Box only stores. The board has up
+to eight banks of 1, 4 or 16 MB, and a BIOS sizes them by decoding eight 16 MB banks and seeing
+where each one repeats; on MetaPC's RAM, one block with no banks, it would always find one 16 MB
+bank (the IBM BIOS then reports error 164 with less RAM). The plugin splits the RAM into the banks
+a board could have (8 MB is two 4 MB banks) and, while register 24h decodes other banks, shows them
+through RAM windows (`mem_window` above). The values of register 24h come from the IBM
+PS/ValuePoint BIOS's own table, as no datasheet was at hand.
+
+The IBM PS/ValuePoint 433DX/Sp BIOS (LDJT80A) boots on it with a generic VGA card (with the S3
+Vision864 card its error screens stay black), an IDE hard disk (the board always has one: without
+it, the BIOS waits about 90 seconds) and a PS/2 mouse (without it, error 8603). With a new CMOS it
+reports errors 161/162 until its configuration utility (Enter at the error screen) saves once.
+
 ## The 80186 and 80188
 
 [`plugins/lua/186.lua`](../plugins/lua/186.lua) adds a CPU PCem never had: the Intel 80186 and
@@ -271,13 +293,15 @@ chipset, once on C code and once on the plugin, and compares everything the chip
 value read, each memory state it sets and each change to the caches. The OPTi 82C495 plugin is
 compared with MetaPC's C code, the OPTi 82C802G plugin with 86Box's, which the test builds
 unchanged from a copy in `tests/chipset/86box` (see its README). It also checks the 82C802G's port
-92h, and how MetaPC deals with broken plugins (`tests/chipset/plugins`). From the build folder:
+92h and its DRAM banks (the IBM BIOS's memory sizing, for 2 to 128 MB), and how MetaPC deals with
+broken plugins (`tests/chipset/plugins`). From the build folder:
 
 ```
 tests/test-chipset diff opti495 500                           # the plugin against the C code
 tests/test-chipset diff opti802g 500                          # the plugin against 86Box's C code
 tests/test-chipset diff opti802g 500 --plugin path/to/copy.lua
 tests/test-chipset port92
+tests/test-chipset banks -v
 tests/test-chipset load ../tests/chipset/plugins/start-fails.lua --expect c -v
 ```
 

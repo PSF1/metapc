@@ -148,7 +148,8 @@ endif()
 # Chipsets as Lua plugins against C code: the OPTi 82C495 plugin
 # (plugins/lua/opti495.lua) against src/models/opti495.c, the OPTi 82C802G
 # plugin (plugins/lua/opti802g.lua) against 86Box's code for it
-# (chipset/86box, see its README.md); and the chipset plugin API.
+# (chipset/86box, see its README.md), the 82C802G's port 92h and DRAM
+# banks; and the chipset plugin API.
 if(PCEM_LUA)
         add_library(test-chipset-86box OBJECT
                 chipset/86box/opti895.c
@@ -181,6 +182,7 @@ if(PCEM_LUA)
         add_test(NAME chipset-opti495-lua-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-lua-vs-86box COMMAND test-chipset diff opti802g 500)
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)
+        add_test(NAME chipset-opti802g-banks COMMAND test-chipset banks)
         foreach(plugin bad-name future-api no-start)
                 add_test(NAME lua-chipset-api-${plugin}
                         COMMAND test-chipset load ${CMAKE_CURRENT_SOURCE_DIR}/chipset/plugins/${plugin}.lua --expect refused)

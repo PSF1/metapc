@@ -20,6 +20,14 @@
                                           mem_a20_recalc() after a change
     softresetx86(), cpu_set_edx()         reset the CPU (bit 0 of port 92h),
                                           as the keyboard controller does
+    mem_window(index, base, size, ram_offset, ram_size)
+                                          show the RAM from ram_offset at
+                                          [base, base + size), repeated every
+                                          ram_size bytes, or nothing there if
+                                          ram_size is 0 (DRAM bank decoding;
+                                          above 1 MB only, see lua-memwin.h);
+                                          size 0 takes window index out
+    mem_size                              the machine's RAM, in KB
 */
 #include <stddef.h>
 #include <stdint.h>
@@ -32,6 +40,7 @@
 #include "x86.h"
 #include "lua-bridge.h"
 #include "lua-board.h"
+#include "lua-memwin.h"
 
 typedef struct pcem_board_t {
         void (*mem_set_mem_state)(uint32_t base, uint32_t size, int state);
@@ -43,6 +52,8 @@ typedef struct pcem_board_t {
         void (*mem_a20_recalc)(void);
         void (*softresetx86)(void);
         void (*cpu_set_edx)(void);
+        int (*mem_window)(int index, uint32_t base, uint32_t size, uint32_t ram_offset, uint32_t ram_size);
+        int *mem_size;
 } pcem_board_t;
 
 static const char board_cdef[] = "typedef struct pcem_board_t {\n"
@@ -55,6 +66,9 @@ static const char board_cdef[] = "typedef struct pcem_board_t {\n"
                                  "        void (*mem_a20_recalc)(void);\n"
                                  "        void (*softresetx86)(void);\n"
                                  "        void (*cpu_set_edx)(void);\n"
+                                 "        int (*mem_window)(int index, uint32_t base, uint32_t size, uint32_t ram_offset,\n"
+                                 "                          uint32_t ram_size);\n"
+                                 "        int *mem_size;\n"
                                  "} pcem_board_t;\n";
 
 static pcem_board_t board;
@@ -70,6 +84,8 @@ static void board_init(void) {
         board.mem_a20_recalc = mem_a20_recalc;
         board.softresetx86 = softresetx86;
         board.cpu_set_edx = cpu_set_edx;
+        board.mem_window = lua_mem_window;
+        board.mem_size = &mem_size;
 }
 
 static void push_layout(lua_State *L) {
@@ -80,6 +96,8 @@ static void push_layout(lua_State *L) {
         LUA_LAYOUT_FIELD(L, pcem_board_t, cpu_update_waitstates);
         LUA_LAYOUT_FIELD(L, pcem_board_t, mem_a20_alt);
         LUA_LAYOUT_FIELD(L, pcem_board_t, cpu_set_edx);
+        LUA_LAYOUT_FIELD(L, pcem_board_t, mem_window);
+        LUA_LAYOUT_FIELD(L, pcem_board_t, mem_size);
 }
 
 void lua_board_push(lua_State *L) {

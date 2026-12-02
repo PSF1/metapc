@@ -15,6 +15,13 @@
         The port 92h of the OPTi 82C802G plugin: the A20 gate and the CPU
         reset (86Box's code for it is not part of the test).
 
+    test-chipset banks [--plugin FILE] [-v]
+        The DRAM banks of the OPTi 82C802G plugin (register 24h): for
+        several amounts of RAM, sizes the memory as the IBM PS/ValuePoint
+        BIOS does, through the RAM windows the plugin sets, and checks that
+        it finds the banks the plugin gives the machine, and that the RAM is
+        the usual one once register 24h is set for them.
+
     test-chipset load FILE --expect refused|c|handler-fails [-v]
         Loads one plugin and checks what MetaPC does with it: refused (the
         plugin is not used), c (it loads, but the chipset ends up on its C
@@ -39,6 +46,7 @@
 #include "timer.h"
 #include "opti495.h"
 #include "lua-chipset.h"
+#include "lua-memwin.h"
 
 /* ---- Stand-ins for the rest of the emulator ---- */
 
@@ -115,6 +123,24 @@ static void event(int kind, uint32_t a, uint32_t b, uint32_t c) {
 }
 
 void mem_set_mem_state(uint32_t base, uint32_t size, int state) { event(EV_MEM_STATE, base, size, state); }
+
+/*RAM windows (src/lua/lua-memwin.c): kept as set, for the banks test; they
+  are not events, as neither C chipset has them.*/
+typedef struct window_t {
+        uint32_t base, size, ram_offset, ram_size;
+} window_t;
+static window_t windows[LUA_MEM_WINDOWS];
+
+int lua_mem_window(int index, uint32_t base, uint32_t size, uint32_t ram_offset, uint32_t ram_size) {
+        if (index < 0 || index >= LUA_MEM_WINDOWS)
+                return -1;
+        windows[index].base = base;
+        windows[index].size = size;
+        windows[index].ram_offset = ram_offset;
+        windows[index].ram_size = ram_size;
+        return 0;
+}
+void lua_mem_windows_clear(void) { memset(windows, 0, sizeof(windows)); }
 void cpu_update_waitstates() { event(EV_WAITSTATES, cpu_cache_ext_enabled, cpu_cache_int_enabled, 0); }
 void flushmmucache() { event(EV_FLUSH, 0, 0, 0); }
 void flushmmucache_nopc() { event(EV_FLUSH_NOPC, 0, 0, 0); }
@@ -301,6 +327,177 @@ static int port92(void) {
         return fails != 0;
 }
 
+/* ---- DRAM banks of the OPTi 82C802G ---- */
+
+#define MB 0x100000u
+
+static uint8_t *bank_ram;
+
+/*Where a physical address is in the RAM, as lua-memwin.c makes it: through
+  the window that has it (above 1 MB), else the RAM itself; -1 for nothing.*/
+static int64_t ram_address(uint32_t addr) {
+        uint32_t ram_bytes = (uint32_t)mem_size * 1024;
+        int c;
+
+        if (addr >= MB) {
+                for (c = 0; c < LUA_MEM_WINDOWS; c++) {
+                        window_t *w = &windows[c];
+
+                        if (w->size && addr >= w->base && addr - w->base < w->size) {
+                                uint32_t offset;
+
+                                if (!w->ram_size)
+                                        return -1;
+                                offset = w->ram_offset + (addr - w->base) % w->ram_size;
+                                return offset < ram_bytes ? (int64_t)offset : -1;
+                        }
+                }
+        }
+        return addr < ram_bytes ? (int64_t)addr : -1;
+}
+
+static uint32_t phys_readl(uint32_t addr) {
+        int64_t a = ram_address(addr);
+        uint32_t val;
+
+        if (a < 0)
+                return 0xffffffff;
+        memcpy(&val, &bank_ram[a], 4);
+        return val;
+}
+
+static void phys_writel(uint32_t addr, uint32_t val) {
+        int64_t a = ram_address(addr);
+
+        if (a >= 0)
+                memcpy(&bank_ram[a], &val, 4);
+}
+
+/*The IBM PS/ValuePoint BIOS's memory sizing (LDJT80A, F000:2643h): with
+  register 24h set to 46h (eight 16 MB banks), see where each bank repeats.
+  Returns its two bits per bank (0 none, 1: 1 MB, 2: 4 MB, 3: 16 MB).*/
+static uint32_t ibm_bank_probe(void) {
+        uint32_t found = 0;
+        int bank;
+
+        outb(0x22, 0x24);
+        outb(0x24, inb(0x24) | 0x46);
+        for (bank = 0; bank < 8; bank++) {
+                uint32_t base = bank * 16 * MB;
+                int code;
+
+                phys_writel(base, 0x55aaaa55);
+                phys_writel(base + 4, 0);
+                if (phys_readl(base) != 0x55aaaa55)
+                        code = 0;
+                else {
+                        phys_writel(base + MB, 0xaa5555aa);
+                        phys_writel(base + MB + 4, 0);
+                        if (phys_readl(base) == 0xaa5555aa)
+                                code = 1;
+                        else {
+                                phys_writel(base, 0x55aaaa55);
+                                phys_writel(base + 4, 0);
+                                phys_writel(base + 4 * MB, 0xaa5555aa);
+                                phys_writel(base + 4 * MB + 4, 0);
+                                code = (phys_readl(base) == 0xaa5555aa) ? 2 : 3;
+                        }
+                }
+                found = (found << 2) | code;
+        }
+        return found;
+}
+
+static int windows_set(void) {
+        int c;
+
+        for (c = 0; c < LUA_MEM_WINDOWS; c++)
+                if (windows[c].size)
+                        return 1;
+        return 0;
+}
+
+static int banks(void) {
+        /*RAM in KB, the banks the plugin should give it, and the value of
+          register 24h for them (the IBM BIOS's table; 0: none fits)*/
+        static const struct {
+                int kb;
+                uint32_t banks;
+                uint8_t reg24;
+        } cases[] = {
+                {2048, 0x5000, 0x00},  {4096, 0x8000, 0x02},  {8192, 0xa000, 0x05},  {12288, 0x8a00, 0x07},
+                {16384, 0xc000, 0x11}, {20480, 0x8c00, 0x57}, {32768, 0xf000, 0x13}, {65536, 0xff00, 0x14},
+                {131072, 0xffff, 0x46}, {3072, 0, 0},
+        };
+        const chipset_t *chip = find_chipset("opti802g");
+        int fails = 0;
+        size_t c;
+
+        for (c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+                uint32_t found, addr;
+                int bad = 0;
+
+                mem_size = cases[c].kb;
+                bank_ram = calloc(mem_size, 1024);
+                start(chip, 1);
+                found = ibm_bank_probe();
+                if (!cases[c].banks) {
+                        /*no banks for this size: the RAM is left alone*/
+                        if (windows_set()) {
+                                fprintf(stdout, "%d KB: RAM windows set, though no banks hold this size\n", cases[c].kb);
+                                bad = 1;
+                        }
+                } else {
+                        if (found != cases[c].banks) {
+                                fprintf(stdout, "%d KB: the BIOS found banks %04X, expected %04X\n", cases[c].kb, found,
+                                        cases[c].banks);
+                                bad = 1;
+                        }
+                        outb(0x22, 0x24);
+                        outb(0x24, (inb(0x24) & 0x88) | cases[c].reg24);
+                        if (windows_set()) {
+                                fprintf(stdout, "%d KB: RAM windows left with register 24h set for the banks\n", cases[c].kb);
+                                bad = 1;
+                        }
+                        /*the RAM is all there, once each*/
+                        for (addr = MB; addr < (uint32_t)mem_size * 1024 && !bad; addr += 256 * 1024)
+                                phys_writel(addr, addr);
+                        for (addr = MB; addr < (uint32_t)mem_size * 1024 && !bad; addr += 256 * 1024) {
+                                if (phys_readl(addr) != addr) {
+                                        fprintf(stdout, "%d KB: %08X does not keep what was written\n", cases[c].kb, addr);
+                                        bad = 1;
+                                }
+                        }
+                        if (phys_readl((uint32_t)mem_size * 1024) != 0xffffffff) {
+                                fprintf(stdout, "%d KB: something answers past the RAM\n", cases[c].kb);
+                                bad = 1;
+                        }
+                }
+                if (!bad && verbose)
+                        fprintf(stdout, "%d KB: banks %04X, register 24h %02X\n", cases[c].kb, found, cases[c].reg24);
+                fails += bad;
+                free(bank_ram);
+        }
+
+        /*register 24h set for less RAM than there is hides the rest*/
+        mem_size = 8192;
+        bank_ram = calloc(mem_size, 1024);
+        start(chip, 1);
+        outb(0x22, 0x24);
+        outb(0x24, 0x02); /*one 4 MB bank*/
+        phys_writel(2 * MB, 0x12345678);
+        if (phys_readl(5 * MB) != 0xffffffff || phys_readl(2 * MB) != 0x12345678) {
+                fprintf(stdout, "8 MB with one 4 MB bank decoded: the RAM past 4 MB still answers\n");
+                fails++;
+        }
+        free(bank_ram);
+        mem_size = 4096;
+
+        if (!fails)
+                fprintf(stdout, "DRAM banks: the IBM BIOS's sizing finds the banks for every size, as expected\n");
+        return fails != 0;
+}
+
 /* ---- Plugins MetaPC does not use, or stops using ---- */
 
 static int start_opti495(void) {
@@ -379,6 +576,12 @@ int main(int argc, char **argv) {
                         return 1;
                 return diff(chip, atoi(argv[3]));
         }
+        if (argc >= 2 && !strcmp(argv[1], "banks")) {
+                snprintf(path, sizeof(path), "%s/opti802g.lua", TEST_PLUGIN_DIR);
+                if (load(plugin ? plugin : path))
+                        return 1;
+                return banks();
+        }
         if (argc >= 2 && !strcmp(argv[1], "port92")) {
                 snprintf(path, sizeof(path), "%s/opti802g.lua", TEST_PLUGIN_DIR);
                 if (load(plugin ? plugin : path))
@@ -400,6 +603,7 @@ int main(int argc, char **argv) {
         }
         fprintf(stdout, "usage: test-chipset diff opti495|opti802g COUNT [--plugin FILE] [-v]\n"
                         "       test-chipset port92 [--plugin FILE] [-v]\n"
+                        "       test-chipset banks [--plugin FILE] [-v]\n"
                         "       test-chipset load FILE --expect refused|c|handler-fails [-v]\n");
         return 1;
 }
