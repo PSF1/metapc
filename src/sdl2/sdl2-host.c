@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 #include "sdl2-host.h"
+#include "mcp.h"
 
 static const sdl_host_t default_host = {0};
 static const sdl_host_t *current_host = &default_host;
@@ -21,6 +22,12 @@ void sdl_host_message(const char *title, const char *format, ...) {
         vsnprintf(message, sizeof(message), format, ap);
         va_end(ap);
 
+        /* Driven by an MCP client, maybe with no one at the desktop: a message box would hold the
+           machine until someone closes it. */
+        if (mcp_active()) {
+                fprintf(stderr, "%s: %s\n", title, message);
+                return;
+        }
         if (current_host->message) {
                 current_host->message(title, message);
                 return;

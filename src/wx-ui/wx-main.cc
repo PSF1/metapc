@@ -10,6 +10,7 @@
 
 extern "C" {
 int pc_main(int, char **);
+#include "mcp.h"
 }
 
 #if WIN32
@@ -67,6 +68,11 @@ int main(int argc, char **argv)
         int argc = __argc;
         char **argv = __argv;
 #endif
+
+        /* pcem --mcp without a machine is the MCP launcher: no window at all. */
+        int mcp_exit_code;
+        if (mcp_early_main(argc, argv, &mcp_exit_code))
+                return mcp_exit_code;
 
 #ifdef FORCE_X11
         setenv("SDL_VIDEODRIVER", "x11", 1);

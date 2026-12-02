@@ -14,6 +14,7 @@
 #include "config.h"
 #include "sdl2-emu.h"
 #include "sdl2-host.h"
+#include "mcp.h"
 
 static void (*render_loop)(void) = NULL;
 
@@ -22,6 +23,9 @@ static void standalone_start_render_loop(void (*loop)(void)) { render_loop = loo
 static const sdl_host_t standalone_host = {.start_render_loop = standalone_start_render_loop};
 
 static int run(int argc, char **argv) {
+        int exit_code;
+        if (mcp_early_main(argc, argv, &exit_code))
+                return exit_code;
         SDL_SetMainReady();
         sdl_host_set(&standalone_host);
 

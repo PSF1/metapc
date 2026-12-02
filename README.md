@@ -158,6 +158,20 @@ port of PCem's C core and runs every XT-class machine (IBM PC/XT, Turbo XT clone
 
 See [docs/lua-plugins.md](docs/lua-plugins.md) for how a component plugin is made.
 
+### Machines Driven by an AI Agent (MCP)
+MetaPC has a built-in [MCP](https://modelcontextprotocol.io) server, so an agent such as Claude Code
+can use an emulated PC as its user would: look at the screen, type, move and click the mouse, change
+floppies and CDs. It can also look inside: memory, CPU registers, I/O ports, the CMOS.
+- `pcem --mcp` is the launcher: an MCP client keeps it configured, lists the machines, starts one
+  (with its window, so you can watch) and drives it.
+- `pcem --config machine.cfg --mcp` drives that machine over stdin/stdout, and `--mcp-port N` over
+  `http://127.0.0.1:N/mcp` (local connections only).
+- Waits are in emulated time (`wait_for_text`, `run_for`), and a machine can start paused, so a run
+  can be repeated exactly.
+- `stop` shuts the machine down cleanly: the CMOS and the disk images are saved.
+
+See [docs/mcp.md](docs/mcp.md) for setting it up and the list of tools.
+
 ### Other Changes
 - **Random MAC address**: a dice button next to the MAC address field generates a new address.
 - **`--data-dir <folder>`** command-line option: uses the given data folder instead of the usual one.

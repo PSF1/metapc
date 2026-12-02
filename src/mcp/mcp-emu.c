@@ -1,0 +1,446 @@
+/*
+  MCP server, emulator side: the hooks through which the server (src/mcp/
+  mcp-server.cc) drives the machine.
+
+  The server runs on its own threads. Whatever reads or changes the machine
+  runs on the emulation thread, between two runpc() slices, so the CPU and the
+  devices are never caught halfway: mcp_emu_call() queues a function and the
+  emulation thread runs it from mcp_emu_poll(), which mainthread() calls on
+  every loop, also while paused.
+
+  Emulated time is counted in runpc() slices (10 ms each, see mainthread()).
+  Keys are held and released over slices, so a key press is seen by the
+  guest whatever the host speed.
+*/
+#include <SDL2/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ibm.h"
+#include "config.h"
+#include "cpu.h"
+#include "x86.h"
+#include "x86_flags.h"
+#include "mem.h"
+#include "model.h"
+#include "nvr.h"
+#include "disc.h"
+#include "ide.h"
+#include "ide_atapi.h"
+#include "cdrom-image.h"
+#include "cdrom-ioctl.h"
+#include "cdrom-host.h"
+#include "sdl2-emu.h"
+#include "sdl2-host.h"
+#include "mcp.h"
+#include "mcp-emu.h"
+#include "logging-internal.h"
+
+
+uint8_t mcp_key_state[272];
+int mcp_mouse_dx, mcp_mouse_dy, mcp_mouse_dz, mcp_mouse_buttons;
+
+static SDL_mutex *call_lock = NULL;
+static SDL_cond *call_cond = NULL;
+static SDL_mutex *call_serial = NULL;
+static mcp_emu_fn pending_fn = NULL;
+static void *pending_data = NULL;
+static int pending_done = 0;
+static volatile int emu_alive = 0;
+
+static volatile uint64_t ticks = 0;
+static volatile int64_t pause_at = -1;
+static int start_paused = 0;
+
+void mcp_emu_init(int paused) {
+        if (call_lock)
+                return;
+        call_lock = SDL_CreateMutex();
+        call_cond = SDL_CreateCond();
+        call_serial = SDL_CreateMutex();
+        start_paused = paused;
+}
+
+int mcp_emu_alive(void) { return emu_alive; }
+
+uint64_t mcp_emu_ticks(void) { return ticks; }
+
+int mcp_emu_paused(void) { return pauseEmulation != 0; }
+
+int mcp_emu_call(mcp_emu_fn fn, void *data, int timeout_ms) {
+        int ret;
+        uint32_t start = SDL_GetTicks();
+
+        if (!call_lock)
+                return -1;
+        SDL_LockMutex(call_serial);
+        SDL_LockMutex(call_lock);
+        if (!emu_alive) {
+                SDL_UnlockMutex(call_lock);
+                SDL_UnlockMutex(call_serial);
+                return -1;
+        }
+        pending_fn = fn;
+        pending_data = data;
+        pending_done = 0;
+        while (!pending_done && emu_alive) {
+                if ((int)(SDL_GetTicks() - start) >= timeout_ms)
+                        break;
+                SDL_CondWaitTimeout(call_cond, call_lock, 50);
+        }
+        /* The emulation thread runs fn holding call_lock, so once we hold it again fn has either run
+           or will never run: data on our stack is safe to drop. */
+        ret = pending_done ? 0 : emu_alive ? -2 : -1;
+        pending_fn = NULL;
+        pending_data = NULL;
+        SDL_UnlockMutex(call_lock);
+        SDL_UnlockMutex(call_serial);
+        return ret;
+}
+
+static int ui_pause(void *data) {
+        if (emulation_state == EMULATION_RUNNING)
+                pause_emulation();
+        return 0;
+}
+
+static int ui_resume(void *data) {
+        resume_emulation();
+        return 0;
+}
+
+static int ui_stop(void *data) {
+        stop_emulation_now();
+        return 0;
+}
+
+void mcp_emu_poll(void) {
+        if (!call_lock)
+                return;
+        if (!emu_alive) {
+                emu_alive = 1;
+                if (start_paused) {
+                        start_paused = 0;
+                        pauseEmulation = 1;
+                        sdl_host_ui_call(ui_pause, NULL);
+                }
+        }
+        SDL_LockMutex(call_lock);
+        if (pending_fn) {
+                pending_fn(pending_data);
+                pending_fn = NULL;
+                pending_done = 1;
+                SDL_CondBroadcast(call_cond);
+        }
+        SDL_UnlockMutex(call_lock);
+}
+
+void mcp_emu_thread_exit(void) {
+        if (!call_lock)
+                return;
+        SDL_LockMutex(call_lock);
+        emu_alive = 0;
+        SDL_CondBroadcast(call_cond);
+        SDL_UnlockMutex(call_lock);
+}
+
+void mcp_emu_pause_at(int64_t tick) { pause_at = tick; }
+
+void mcp_emu_pause(void) {
+        pause_at = -1;
+        pauseEmulation = 1; /* at once: no slice runs after this one */
+        sdl_host_ui_call(ui_pause, NULL);
+}
+
+void mcp_emu_resume(void) {
+        pauseEmulation = 0;
+        sdl_host_ui_call(ui_resume, NULL);
+}
+
+void mcp_emu_request_stop(void) { sdl_host_ui_call(ui_stop, NULL); }
+
+/* ---- Keyboard ---- */
+
+#define KEY_QUEUE_SIZE 4096
+static mcp_key_event_t key_queue[KEY_QUEUE_SIZE];
+static int key_head = 0, key_count = 0;
+static int key_hold = 0; /* slices left before the next event */
+static SDL_mutex *key_lock = NULL;
+
+static void key_lock_init(void) {
+        if (!key_lock)
+                key_lock = SDL_CreateMutex();
+}
+
+int mcp_keys_queue(const mcp_key_event_t *events, int n) {
+        int i;
+        key_lock_init();
+        SDL_LockMutex(key_lock);
+        if (key_count + n > KEY_QUEUE_SIZE) {
+                SDL_UnlockMutex(key_lock);
+                return -1;
+        }
+        for (i = 0; i < n; i++)
+                key_queue[(key_head + key_count + i) % KEY_QUEUE_SIZE] = events[i];
+        key_count += n;
+        SDL_UnlockMutex(key_lock);
+        return 0;
+}
+
+/* The buttons as they will be once the queue has run: a new move keeps them. */
+int mcp_mouse_buttons_now(void) {
+        int i, b = mcp_mouse_buttons;
+        key_lock_init();
+        SDL_LockMutex(key_lock);
+        for (i = 0; i < key_count; i++) {
+                mcp_key_event_t *ev = &key_queue[(key_head + i) % KEY_QUEUE_SIZE];
+                if (ev->mouse)
+                        b = ev->buttons;
+        }
+        SDL_UnlockMutex(key_lock);
+        return b;
+}
+
+int mcp_keys_pending(void) { return key_count + (key_hold > 0); }
+
+void mcp_keys_clear(void) {
+        key_lock_init();
+        SDL_LockMutex(key_lock);
+        key_count = 0;
+        key_hold = 0;
+        memset(mcp_key_state, 0, sizeof(mcp_key_state));
+        mcp_mouse_dx = mcp_mouse_dy = mcp_mouse_dz = mcp_mouse_buttons = 0;
+        SDL_UnlockMutex(key_lock);
+}
+
+static void keys_tick(void) {
+        if (!key_lock)
+                return;
+        if (key_hold > 0) {
+                key_hold--;
+                return;
+        }
+        if (!key_count)
+                return;
+        SDL_LockMutex(key_lock);
+        if (key_count) {
+                mcp_key_event_t *ev = &key_queue[key_head];
+                if (ev->mouse) {
+                        mcp_mouse_dx += ev->dx;
+                        mcp_mouse_dy += ev->dy;
+                        mcp_mouse_dz += ev->dz;
+                        mcp_mouse_buttons = ev->buttons;
+                } else if (ev->key < 272)
+                        mcp_key_state[ev->key] = ev->down;
+                key_hold = ev->ticks > 0 ? ev->ticks - 1 : 0;
+                key_head = (key_head + 1) % KEY_QUEUE_SIZE;
+                key_count--;
+        }
+        SDL_UnlockMutex(key_lock);
+}
+
+void mcp_emu_tick(void) {
+        ticks++;
+        keys_tick();
+        if (pause_at >= 0 && (int64_t)ticks >= pause_at) {
+                pause_at = -1;
+                pauseEmulation = 1;
+                sdl_host_ui_call(ui_pause, NULL);
+        }
+}
+
+/* ---- Text screen ---- */
+
+static uint16_t bda_word(uint32_t addr) { return ram[addr] | (ram[addr + 1] << 8); }
+
+void mcp_emu_read_text(void *p) {
+        mcp_text_screen_t *s = (mcp_text_screen_t *)p;
+        int x, y, page;
+        uint32_t vbase;
+
+        memset(s, 0, sizeof(*s));
+        s->mode = ram[0x449] & 0x7f;
+        s->cols = bda_word(0x44a);
+        s->rows = ram[0x484] ? ram[0x484] + 1 : 25;
+        /* Before the BIOS sets the video mode up, the data area is empty: assume 80x25 colour text. */
+        if (s->cols == 0) {
+                s->mode = 3;
+                s->cols = 80;
+        }
+        s->text = s->mode <= 3 || s->mode == 7;
+        if (s->cols > MCP_TEXT_MAX_COLS)
+                s->cols = MCP_TEXT_MAX_COLS;
+        if (s->rows < 1 || s->rows > MCP_TEXT_MAX_ROWS)
+                s->rows = 25;
+        page = ram[0x462] & 7;
+        s->cursor_x = ram[0x450 + page * 2];
+        s->cursor_y = ram[0x451 + page * 2];
+        vbase = (s->mode == 7) ? 0xb0000 : 0xb8000;
+        s->base = vbase + bda_word(0x44e);
+        if (!s->text)
+                return;
+        for (y = 0; y < s->rows; y++) {
+                for (x = 0; x < s->cols; x++) {
+                        uint32_t a = s->base + (y * s->cols + x) * 2;
+                        s->chars[y][x] = mem_readb_phys(a);
+                        s->attrs[y][x] = mem_readb_phys(a + 1);
+                }
+        }
+}
+
+/* ---- CPU ---- */
+
+void mcp_emu_read_regs(void *p) {
+        mcp_regs_t *r = (mcp_regs_t *)p;
+        x86seg *segs[6] = {&cpu_state.seg_es, &cpu_state.seg_cs, &cpu_state.seg_ss,
+                           &cpu_state.seg_ds, &cpu_state.seg_fs, &cpu_state.seg_gs};
+        int i;
+
+        memset(r, 0, sizeof(*r));
+        flags_rebuild();
+        for (i = 0; i < 8; i++)
+                r->gpr[i] = cpu_state.regs[i].l;
+        r->eip = cpu_state.pc;
+        r->eflags = cpu_state.flags | ((uint32_t)cpu_state.eflags << 16);
+        for (i = 0; i < 6; i++) {
+                r->sel[i] = segs[i]->seg;
+                r->base[i] = segs[i]->base;
+                r->limit[i] = segs[i]->limit;
+        }
+        r->cr[0] = cr0;
+        r->cr[2] = cr2;
+        r->cr[3] = cr3;
+        r->cr[4] = cr4;
+        r->is386 = is386;
+        r->cpl_v86 = (cr0 & 1) ? ((cpu_state.eflags & VM_FLAG) ? 4 : CPL) : -1;
+}
+
+/* ---- Memory and CMOS ---- */
+
+void mcp_emu_mem_op(void *p) {
+        mcp_mem_op_t *op = (mcp_mem_op_t *)p;
+        uint32_t i;
+        for (i = 0; i < op->len; i++) {
+                if (op->write)
+                        mem_writeb_phys(op->addr + i, op->buf[i]);
+                else
+                        op->buf[i] = mem_readb_phys(op->addr + i);
+        }
+}
+
+void mcp_emu_port_op(void *p) {
+        mcp_mem_op_t *op = (mcp_mem_op_t *)p;
+        uint32_t i;
+        for (i = 0; i < op->len; i++) {
+                if (op->write)
+                        outb(op->addr, op->buf[i]);
+                else
+                        op->buf[i] = inb(op->addr);
+        }
+}
+
+void mcp_emu_cmos_op(void *p) {
+        mcp_mem_op_t *op = (mcp_mem_op_t *)p;
+        uint32_t i;
+        for (i = 0; i < op->len && op->addr + i < 128; i++) {
+                if (op->write)
+                        nvrram[op->addr + i] = op->buf[i];
+                else
+                        op->buf[i] = nvrram[op->addr + i];
+        }
+        if (op->write)
+                savenvr();
+}
+
+int mcp_cmos_fix_checksum(void) {
+        int i, sum = 0;
+        for (i = 0x10; i <= 0x2d; i++)
+                sum += nvrram[i];
+        nvrram[0x2e] = (sum >> 8) & 0xff;
+        nvrram[0x2f] = sum & 0xff;
+        savenvr();
+        return sum & 0xffff;
+}
+
+void mcp_emu_save_nvr(void *unused) { savenvr(); }
+
+/* ---- Media ---- */
+
+void mcp_emu_media_op(void *p) {
+        mcp_media_op_t *op = (mcp_media_op_t *)p;
+        op->result = 0;
+        if (op->kind == 0) {
+                disc_close(op->drive);
+                if (!op->eject) {
+                        disc_load(op->drive, (char *)op->path);
+                        op->result = !drive_empty[op->drive];
+                } else
+                        op->result = 1;
+        } else {
+                if (atapi)
+                        atapi->exit();
+                atapi_close();
+                if (op->eject) {
+                        ioctl_set_drive(0);
+                        old_cdrom_drive = cdrom_drive;
+                        cdrom_drive = 0;
+                        cdrom_host_remember(0);
+                        op->result = 1;
+                } else {
+                        old_cdrom_drive = cdrom_drive;
+                        op->result = image_open((char *)op->path) == 0;
+                        cdrom_drive = CDROM_IMAGE;
+                        cdrom_host_remember(0);
+                }
+        }
+        saveconfig(NULL);
+}
+
+void mcp_emu_media_info(void *p) {
+        mcp_media_info_t *m = (mcp_media_info_t *)p;
+        int d;
+        memset(m, 0, sizeof(*m));
+        for (d = 0; d < 2; d++) {
+                strncpy(m->floppy[d], discfns[d], sizeof(m->floppy[d]) - 1);
+                m->floppy_empty[d] = drive_empty[d];
+        }
+        m->cdrom_drive = cdrom_drive;
+        strncpy(m->cdrom_image, image_path, sizeof(m->cdrom_image) - 1);
+}
+
+/* ---- Control ---- */
+
+void mcp_emu_reset(void *p) {
+        int kind = *(int *)p;
+        savenvr();
+        mcp_keys_clear();
+        if (kind == 1)
+                resetpchard();
+        else if (kind == 2)
+                resetpc_cad();
+        else
+                resetpc();
+}
+
+void mcp_set_speed(int speed) {
+        emu_turbo = 0;
+        emu_speed = speed;
+}
+
+int mcp_get_speed(void) { return emu_speed_effective(); }
+
+void mcp_get_status(mcp_status_t *s) {
+        memset(s, 0, sizeof(*s));
+        strncpy(s->machine, config_name, sizeof(s->machine) - 1);
+        strncpy(s->model, model_getname(), sizeof(s->model) - 1);
+        strncpy(s->cpu, models[model]->cpu[cpu_manufacturer].cpus[cpu].name, sizeof(s->cpu) - 1);
+        s->mem_kb = mem_size;
+        s->running = emu_alive;
+        s->paused = pauseEmulation != 0;
+        s->ticks = ticks;
+        s->speed = emu_speed_effective();
+        s->video_mode = ram ? (ram[0x449] & 0x7f) : -1;
+}
+
+const char *mcp_log_path(void) { return pclog_path(); }

@@ -194,3 +194,19 @@ if(PCEM_LUA)
         add_test(NAME lua-chipset-api-handler-fails
                 COMMAND test-chipset load ${CMAKE_CURRENT_SOURCE_DIR}/chipset/plugins/handler-fails.lua --expect handler-fails)
 endif()
+
+# The MCP server's JSON and loopback HTTP (src/mcp/). Driving a machine
+# through it needs ROMs: tests/mcp/boot_test.py does that by hand.
+add_executable(test-mcp
+        ${CMAKE_SOURCE_DIR}/src/mcp/mcp-json.cc
+        ${CMAKE_SOURCE_DIR}/src/mcp/mcp-net.cc
+        mcp/test_mcp.cc
+        )
+target_include_directories(test-mcp PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/mcp ${CMAKE_SOURCE_DIR}/src/mcp)
+if(WIN32)
+        target_link_libraries(test-mcp PRIVATE ws2_32)
+else()
+        find_package(Threads REQUIRED)
+        target_link_libraries(test-mcp PRIVATE Threads::Threads)
+endif()
+add_test(NAME mcp-json-http COMMAND test-mcp)

@@ -8,6 +8,7 @@
 #include "video.h"
 #include "sdl2-video.h"
 #include "sdl2-display.h"
+#include "mcp-emu.h"
 
 #include "sdl2-video-gl3.h"
 #include "sdl2-video-renderer.h"
@@ -198,6 +199,35 @@ static void sdl_blit_memtoscreen(int x, int y, int y1, int y2, int w, int h) {
         blit_rect.h = h;
         SDL_UnlockMutex(blitMutex);
         video_blit_complete();
+}
+
+/* A copy of the last emulated frame, as 0x00RRGGBB pixels, for the MCP server (see mcp-emu.h).
+   It is the image the cards drew, before any colour filter or CRT effect. */
+int mcp_capture_frame(uint32_t **pixels, int *width, int *height) {
+        int w, h, y;
+        uint32_t *out;
+
+        if (!blitMutex || !screen)
+                return 0;
+        SDL_LockMutex(blitMutex);
+        w = blit_rect.w;
+        h = blit_rect.h;
+        if (w <= 0 || h <= 0 || w > screen->w || h > screen->h) {
+                SDL_UnlockMutex(blitMutex);
+                return 0;
+        }
+        out = (uint32_t *)malloc((size_t)w * h * 4);
+        if (out) {
+                for (y = 0; y < h; y++)
+                        memcpy(out + (size_t)y * w, screen->dat + ((size_t)y * screen->w * 4), (size_t)w * 4);
+        }
+        SDL_UnlockMutex(blitMutex);
+        if (!out)
+                return 0;
+        *pixels = out;
+        *width = w;
+        *height = h;
+        return 1;
 }
 
 static void build_filter_lut(int filter) {

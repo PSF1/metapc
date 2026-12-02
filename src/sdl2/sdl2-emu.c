@@ -41,6 +41,7 @@
 
 #include "plugin.h"
 #include "pic.h"
+#include "mcp.h"
 
 uint64_t timer_freq;
 
@@ -140,6 +141,7 @@ int mainthread(void *param) {
                         drawits += (int)(new_time - old_time) * speed;
                 old_time = new_time;
 
+                mcp_emu_poll();
                 if (drawits > 0 && !pauseEmulation) {
                         uint64_t start_time = timer_read();
                         uint64_t end_time;
@@ -148,6 +150,7 @@ int mainthread(void *param) {
                         if (drawits > 50 * (speed > 1 ? speed : 1))
                                 drawits = 0;
                         runpc();
+                        mcp_emu_tick();
                         if (auto_shot_period > 0 && ++auto_shot_count >= auto_shot_period) {
                                 auto_shot_count = 0;
                                 take_screenshot = 1;
@@ -164,6 +167,7 @@ int mainthread(void *param) {
                         SDL_Delay(1);
         }
 
+        mcp_emu_thread_exit();
         SDL_LockMutex(mainMutex);
         SDL_CondSignal(mainCond);
         SDL_UnlockMutex(mainMutex);
@@ -369,6 +373,7 @@ int pc_main(int argc, char **argv) {
         sdl_video_init();
         joystick_init();
         pclog("Startup: core initialised\n");
+        mcp_start();
 
         return TRUE;
 }

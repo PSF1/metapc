@@ -229,6 +229,10 @@ void initpc(int argc, char *argv[]) {
                         printf("--list-roms file  - set up the --config machine, write the ROM files it uses to file and quit\n");
                         printf("--probe-roms file - find out which ROM files the --config machine needs (without them), write\n"
                                "                    them to file and quit\n");
+                        printf("--mcp             - with --config: drive the machine through MCP on stdin/stdout; without\n"
+                               "                    --config: the MCP launcher, which starts machines and drives them\n");
+                        printf("--mcp-port N      - drive the --config machine through MCP on http://127.0.0.1:N/mcp\n");
+                        printf("--mcp-paused      - with --mcp or --mcp-port: start the machine paused\n");
                         exit(-1);
                 } else if (!strcasecmp(argv[c], "--fullscreen")) {
                         start_in_fullscreen = 1;
@@ -251,6 +255,9 @@ void initpc(int argc, char *argv[]) {
                 } else if (!strcasecmp(argv[c], "--list-roms") || !strcasecmp(argv[c], "--probe-roms")) {
                         /* Handled in pc_main(). */
                         list_roms = 1;
+                        c++;
+                } else if (!strcasecmp(argv[c], "--mcp-port")) {
+                        /* Handled in mcp_early_main(). */
                         c++;
                 } else if (!strcasecmp(argv[c], "--data-dir") || !strcasecmp(argv[c], "--elevated-by")) {
                         /* --data-dir is handled in pc_main(), --elevated-by by the UI. */

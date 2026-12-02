@@ -1,5 +1,6 @@
 #include "plat-keyboard.h"
 #include "plat-mouse.h"
+#include "mcp.h"
 #include <string.h>
 
 uint8_t pcem_key[272];
@@ -41,6 +42,6 @@ void keyboard_poll_host() {
         for (c = 0; c < 272; ++c) {
                 if (!key_down(c))
                         hotkey_mask[c] = 0;
-                pcem_key[c] = key_down(c) && !hotkey_mask[c];
+                pcem_key[c] = (key_down(c) && !hotkey_mask[c]) || mcp_key_state[c];
         }
 }

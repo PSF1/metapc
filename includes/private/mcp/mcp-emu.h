@@ -1,0 +1,134 @@
+/* MetaPC - MCP server: the emulator side, in C (src/mcp/mcp-emu.c). Everything that touches the
+   machine runs on the emulation thread, between two slices, through mcp_emu_call(). */
+#ifndef _MCP_EMU_H_
+#define _MCP_EMU_H_
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void mcp_emu_init(int start_paused);
+
+/* Runs fn(data) on the emulation thread and waits for it. 0 when done, -1 if the emulation is not
+   running, -2 if it timed out (fn is then never run). */
+typedef void (*mcp_emu_fn)(void *data);
+int mcp_emu_call(mcp_emu_fn fn, void *data, int timeout_ms);
+int mcp_emu_alive(void);
+
+/* Emulated time, in 10 ms slices since the machine started. */
+uint64_t mcp_emu_ticks(void);
+int mcp_emu_paused(void);
+
+/* Pauses when the emulated time reaches tick (or now, if it is already past). -1 cancels. */
+void mcp_emu_pause_at(int64_t tick);
+void mcp_emu_pause(void);
+void mcp_emu_resume(void);
+void mcp_emu_request_stop(void);
+
+/* Keyboard and mouse: one queue of input changes, each held for `ticks` slices before the next one.
+   A key change (mouse = 0) sets pcem_key[key] (scancode set 1, +0x80 for E0 keys) to down. A mouse
+   change (mouse = 1) moves the mouse by dx, dy (and the wheel by dz) and sets its buttons
+   (1 left, 2 right, 4 middle). */
+typedef struct mcp_key_event_t {
+        uint16_t key;
+        uint8_t down;
+        uint16_t ticks;
+        uint8_t mouse;
+        int16_t dx, dy, dz;
+        uint8_t buttons;
+} mcp_key_event_t;
+/* The mouse buttons held now, for a move that keeps them. */
+int mcp_mouse_buttons_now(void);
+int mcp_keys_queue(const mcp_key_event_t *events, int n); /* 0, or -1 if the queue is full */
+int mcp_keys_pending(void);
+void mcp_keys_clear(void);
+
+/* Text screen, read through the BIOS data area and the video memory. */
+#define MCP_TEXT_MAX_COLS 160
+#define MCP_TEXT_MAX_ROWS 64
+typedef struct mcp_text_screen_t {
+        int mode;      /* BIOS video mode (0x449) */
+        int text;      /* 1 if the mode is a text mode */
+        int cols, rows;
+        int cursor_x, cursor_y;
+        uint32_t base; /* physical address of the page shown */
+        uint8_t chars[MCP_TEXT_MAX_ROWS][MCP_TEXT_MAX_COLS];
+        uint8_t attrs[MCP_TEXT_MAX_ROWS][MCP_TEXT_MAX_COLS];
+} mcp_text_screen_t;
+void mcp_emu_read_text(void *screen); /* mcp_text_screen_t; run on the emulation thread */
+
+typedef struct mcp_regs_t {
+        uint32_t gpr[8]; /* EAX ECX EDX EBX ESP EBP ESI EDI */
+        uint32_t eip;
+        uint32_t eflags;
+        uint16_t sel[6]; /* ES CS SS DS FS GS */
+        uint32_t base[6], limit[6];
+        uint32_t cr[5]; /* CR0, CR2-CR4 at their numbers; cr[1] unused */
+        int is386, cpl_v86;
+} mcp_regs_t;
+void mcp_emu_read_regs(void *regs); /* mcp_regs_t */
+
+/* Memory and CMOS: on the emulation thread. */
+typedef struct mcp_mem_op_t {
+        uint32_t addr;
+        uint32_t len;
+        uint8_t *buf;
+        int write;
+} mcp_mem_op_t;
+void mcp_emu_mem_op(void *op);  /* mcp_mem_op_t, physical addresses */
+void mcp_emu_cmos_op(void *op); /* mcp_mem_op_t, offsets 0..127 */
+void mcp_emu_port_op(void *op); /* mcp_mem_op_t, I/O ports: len bytes from the same port */
+int mcp_cmos_fix_checksum(void); /* the AT checksum over 0x10-0x2D, at 0x2E-0x2F; on the emu thread */
+
+/* Media. */
+typedef struct mcp_media_op_t {
+        int kind;  /* 0 floppy, 1 CD-ROM */
+        int drive; /* floppy: 0 A:, 1 B: */
+        int eject;
+        const char *path;
+        int result;
+} mcp_media_op_t;
+void mcp_emu_media_op(void *op);
+
+typedef struct mcp_media_info_t {
+        char floppy[2][260];
+        int floppy_empty[2];
+        int cdrom_drive; /* 0 none, CDROM_IMAGE (200) an image, other: a host drive */
+        char cdrom_image[1024];
+} mcp_media_info_t;
+void mcp_emu_media_info(void *info);
+
+/* 0 soft reset, 1 hard reset (power cycle), 2 Ctrl+Alt+Del */
+void mcp_emu_reset(void *kind);
+void mcp_emu_save_nvr(void *unused);
+
+/* Speed: a multiplier, 0 for unlimited. */
+void mcp_set_speed(int speed);
+int mcp_get_speed(void);
+
+typedef struct mcp_status_t {
+        char machine[256];
+        char model[128];
+        char cpu[128];
+        int mem_kb;
+        int running, paused;
+        uint64_t ticks;
+        int speed;
+        int video_mode;
+} mcp_status_t;
+void mcp_get_status(mcp_status_t *status);
+
+/* The last emulated frame, as 0x00RRGGBB pixels (malloc'ed). 0 if there is none yet. */
+int mcp_capture_frame(uint32_t **pixels, int *width, int *height);
+/* PNG of an RGB frame (malloc'ed), or NULL. */
+unsigned char *mcp_png_encode(const uint32_t *pixels, int width, int height, size_t *size);
+
+const char *mcp_log_path(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* _MCP_EMU_H_ */

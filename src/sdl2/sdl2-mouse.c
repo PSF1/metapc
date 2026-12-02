@@ -2,6 +2,7 @@
 #include <string.h>
 #include "plat-mouse.h"
 #include "sdl2-display.h"
+#include "mcp.h"
 
 int mouse_buttons;
 static int mouse_x = 0, mouse_y = 0, mouse_z = 0;
@@ -40,6 +41,12 @@ void mouse_poll_host() {
         } else {
                 mouse_x = mouse_y = mouse_z = mouse_buttons = 0;
         }
+        /* The MCP client moves the mouse whether or not the window holds the host's. */
+        mouse_x += mcp_mouse_dx;
+        mouse_y += mcp_mouse_dy;
+        mouse_z += mcp_mouse_dz;
+        mouse_buttons |= mcp_mouse_buttons;
+        mcp_mouse_dx = mcp_mouse_dy = mcp_mouse_dz = 0;
 }
 
 void mouse_get_mickeys(int *x, int *y, int *z) {

@@ -105,6 +105,8 @@ void pclog_open(const char *name) {
         LOG_UNLOCK();
 }
 
+const char *pclog_path() { return log_file; }
+
 uint8_t pclog_start() {
         LOG_LOCK();
         int ret = log_open_file();
