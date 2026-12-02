@@ -44,8 +44,11 @@
 #define MAX_CHIPSETS 16
 #define MAX_IMPLEMENTS 8
 
-/*The chipsets whose C code asks for a plugin (lua_chipset_start).*/
-static const char *const chipset_names[] = {"opti495", NULL};
+/*The chipsets whose C code asks for a plugin (lua_chipset_start). A chipset
+  with no C code of its own (opti802g) is asked for by the hardware MetaPC
+  has for boards with it (model.c), which does not start without the
+  plugin.*/
+static const char *const chipset_names[] = {"opti495", "opti802g", NULL};
 
 typedef struct lua_chipset_t {
         lua_State *L;

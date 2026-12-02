@@ -10,7 +10,8 @@ The plugins that ship with MetaPC are [`plugins/lua/808x.lua`](../plugins/lua/80
 80186/80188, a CPU PCem has no C core for; see [below](#the-80186-and-80188)) and
 [`plugins/lua/k6.lua`](../plugins/lua/k6.lua) (the K6-2+, shipped switched off), and
 [`plugins/lua/opti495.lua`](../plugins/lua/opti495.lua) (the OPTi 82C495 chipset of the AMI 386DX and
-MR 386DX machines, the first chipset plugin).
+MR 386DX machines, the first chipset plugin) and [`plugins/lua/opti802g.lua`](../plugins/lua/opti802g.lua)
+(the OPTi 82C802G, a chipset PCem has no C code for; see [below](#the-opti-82c802g)).
 
 ## Where plugins are loaded from
 
@@ -87,7 +88,10 @@ nowhere (`WRITE_DISABLED`); `state` is one `READ_` value plus one `WRITE_` value
 `size` are multiples of 16 KB. `flushmmucache()` and `flushmmucache_nopc()` make the CPU forget the
 address translations it has cached after the memory map changes. `cpu_cache_int_enabled` and
 `cpu_cache_ext_enabled` switch the CPU's internal and external (board) caches; call
-`cpu_update_waitstates()` after changing them.
+`cpu_update_waitstates()` after changing them. `mem_a20_alt` is the A20 gate the chipset controls
+(bit 1 of port 92h on most chipsets; call `mem_a20_recalc()` after changing it), and
+`softresetx86()` followed by `cpu_set_edx()` resets the CPU, as the keyboard controller does (bit 0
+of port 92h).
 
 ### `api.io`: I/O ports handled by Lua functions (`src/lua/lua-io.c`)
 
@@ -165,7 +169,8 @@ implements = { "opti495" },
 ```
 
 The names are those in `chipset_names` in `src/lua/lua-chipset.c`: the chipsets whose C code asks
-for a plugin when the machine starts (for now `opti495`). When two plugins implement the same
+for a plugin when the machine starts (`opti495`), and the chipsets with no C code at all, which only
+a plugin provides (`opti802g`). When two plugins implement the same
 chipset the first one loaded keeps it.
 
 `init()` gets `api.machine`, `api.board`, `api.mem_state` and `api.io`, and returns the chipset: a
@@ -181,6 +186,22 @@ start goes to the C code. `lua_chipset = 0` in `pcem.cfg` runs every chipset on 
 
 Chipset plugins are called only when the emulated software programs the chipset, a few hundred
 times while the BIOS starts, so being written in Lua does not slow the machine down.
+
+## The OPTi 82C802G
+
+[`plugins/lua/opti802g.lua`](../plugins/lua/opti802g.lua) is a chipset PCem has no C code for: a
+port of 86Box's emulation of the OPTi 82C802G "GREEN PC" (`src/chipset/opti895.c` and
+`src/port_92.c` in 86Box, GPL version 2 or later), with its credits. MetaPC adds no machine for it.
+It is the hardware for the 486 boards with this chipset that the board search finds on The Retro
+Web, such as the IBM PS/ValuePoint 433DX/Sp: the search runs them on "OPTi 82C802G board", a 486 AT
+with this chipset and nothing else, with the board's own BIOS. That hardware is not in the list of
+machines and has no ROM set (`MODEL_BOARD_ONLY` in `model.h`), and it does not start without the
+plugin. The board's built-in video, if it has any, is not emulated: choose a video card.
+
+The plugin does what 86Box's code does, except that the power management raises no SMI (MetaPC
+cannot show SMRAM at another address in SMM, as the chipset does), register 25h does not change
+the ISA bus clock, and the fast reset of port 92h resets the CPU at once. The comments at the start
+of the plugin give the details.
 
 ## The 80186 and 80188
 
@@ -245,14 +266,18 @@ the instruction.
 
 ## Testing a chipset plugin
 
-`tests/chipset` runs 500 random programs of port accesses (with machine resets among them) on the
-OPTi 82C495, once on its C code and once on the plugin, and compares everything the chipset does:
-each value read, each memory state it sets and each change to the caches. It also checks how
-MetaPC deals with broken plugins (`tests/chipset/plugins`). From the build folder:
+`tests/chipset` runs 500 random programs of port accesses (with machine resets among them) on a
+chipset, once on C code and once on the plugin, and compares everything the chipset does: each
+value read, each memory state it sets and each change to the caches. The OPTi 82C495 plugin is
+compared with MetaPC's C code, the OPTi 82C802G plugin with 86Box's, which the test builds
+unchanged from a copy in `tests/chipset/86box` (see its README). It also checks the 82C802G's port
+92h, and how MetaPC deals with broken plugins (`tests/chipset/plugins`). From the build folder:
 
 ```
-tests/test-chipset diff 500                                  # the plugin against the C code
-tests/test-chipset diff 500 --plugin path/to/copy.lua        # another copy of the plugin
+tests/test-chipset diff opti495 500                           # the plugin against the C code
+tests/test-chipset diff opti802g 500                          # the plugin against 86Box's C code
+tests/test-chipset diff opti802g 500 --plugin path/to/copy.lua
+tests/test-chipset port92
 tests/test-chipset load ../tests/chipset/plugins/start-fails.lua --expect c -v
 ```
 

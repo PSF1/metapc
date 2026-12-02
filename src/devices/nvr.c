@@ -497,6 +497,10 @@ void loadnvr() {
                 f = nvrfopen("fic_va503p.nvr", "rb");
                 nvrmask = 127;
                 break;
+        case ROM_OPTI802G:
+                f = nvrfopen("opti802g.nvr", "rb");
+                nvrmask = 127;
+                break;
         case ROM_CBM_SL386SX25:
                 f = nvrfopen("cbm_sl386sx25.nvr", "rb");
                 nvrmask = 127;
@@ -760,6 +764,9 @@ void savenvr() {
                 break;
         case ROM_FIC_VA503P:
                 f = nvrfopen("fic_va503p.nvr", "wb");
+                break;
+        case ROM_OPTI802G:
+                f = nvrfopen("opti802g.nvr", "wb");
                 break;
         case ROM_CBM_SL386SX25:
                 f = nvrfopen("cbm_sl386sx25.nvr", "wb");

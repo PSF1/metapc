@@ -264,6 +264,7 @@ enum {
         ROM_VS440FX,
         ROM_GA686BX,
         ROM_PC5086,
+        ROM_OPTI802G, /* OPTi 82C802G hardware for boards found on The Retro Web (no ROM set) */
 
         ROM_BUILTIN_MAX,
 };

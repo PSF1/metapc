@@ -743,6 +743,10 @@ void ConfigDialog::InitControls() {
            user's own (in the BIOS list). */
         int d = 0;
         for (int c = 0; models[c] != NULL; c++) {
+                /* Chipset hardware for boards found on The Retro Web is not a machine to pick, but
+                   it is the model of a machine made from such a board. */
+                if ((models[c]->flags & MODEL_BOARD_ONLY) && c != model)
+                        continue;
                 bool has_roms = romspresent[models[c]->id] || custom_bios_applies(models[c]->id);
                 cb_model->Append(has_roms ? wxString(models[c]->name) : wxString(models[c]->name) + " (needs ROM files)");
                 modeltolist[c] = d;

@@ -84,6 +84,9 @@
 #include "wd76c10.h"
 #include "xi8088.h"
 #include "zenith.h"
+#ifdef PCEM_LUA
+#include "lua-chipset.h"
+#endif
 
 #include <pcem/devices.h>
 
@@ -134,6 +137,7 @@ void xt_t1200_init();
 void at_sl82c460_init();
 void at_zappa_init();
 void at_pb410a_init();
+void at_opti802g_init();
 void at_pb520r_init();
 void at_pb570_init();
 void compaq_xt_init();
@@ -513,6 +517,19 @@ void at_pb410a_init() {
         at_init();
         acc2168_init();
         acc3221_init();
+}
+
+/*A 486 board with the OPTi 82C802G (such as the IBM PS/ValuePoint
+  433DX/Sp), for boards found on The Retro Web. The chipset has no C code,
+  only the Lua plugin plugins/lua/opti802g.lua (ported from 86Box).*/
+void at_opti802g_init() {
+        at_init();
+#ifdef PCEM_LUA
+        if (lua_chipset_start("opti802g"))
+                return;
+#endif
+        pclog("OPTi 82C802G board: the chipset is the Lua plugin opti802g.lua, which is not loaded or failed: the "
+              "BIOS will not start\n");
 }
 
 void at_sis496_init() {
@@ -1469,6 +1486,18 @@ MODEL m_ibmps2_m70_type4 = {"[486] IBM PS/2 Model 70 (type 4)",
                             2,
                             ps2_model_70_init,
                             NULL};
+#ifdef PCEM_LUA
+MODEL m_opti802g = {"[486] OPTi 82C802G board",
+                    ROM_OPTI802G,
+                    "opti802g",
+                    {{"Intel", cpus_i486}, {"AMD", cpus_Am486}, {"Cyrix", cpus_Cx486}},
+                    MODEL_AT | MODEL_PS2 | MODEL_HAS_IDE | MODEL_BOARD_ONLY,
+                    1,
+                    128,
+                    1,
+                    at_opti802g_init,
+                    NULL};
+#endif
 MODEL m_pb410a = {"[486] Packard Bell PB410A",
                   ROM_PB410A,
                   "pb410a",
@@ -1716,6 +1745,9 @@ void model_init_builtin() {
         pcem_add_model(&m_sis496);
         pcem_add_model(&m_elx_pc425x);
         pcem_add_model(&m_ibmps1_2133);
+#ifdef PCEM_LUA
+        pcem_add_model(&m_opti802g);
+#endif
         pcem_add_model(&m_ibmps2_m70_type4);
         pcem_add_model(&m_pb410a);
 

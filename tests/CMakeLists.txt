@@ -145,9 +145,19 @@ if(PCEM_LUA)
         set_tests_properties(cpu386-lua-k6-vs-c-single PROPERTIES ENVIRONMENT K6_MAXINS=1)
 endif()
 
-# Chipsets as Lua plugins: the OPTi 82C495 plugin (plugins/lua/opti495.lua)
-# against its C code (src/models/opti495.c), and the chipset plugin API.
+# Chipsets as Lua plugins against C code: the OPTi 82C495 plugin
+# (plugins/lua/opti495.lua) against src/models/opti495.c, the OPTi 82C802G
+# plugin (plugins/lua/opti802g.lua) against 86Box's code for it
+# (chipset/86box, see its README.md); and the chipset plugin API.
 if(PCEM_LUA)
+        add_library(test-chipset-86box OBJECT
+                chipset/86box/opti895.c
+                chipset/86box/shim.c
+                )
+        target_include_directories(test-chipset-86box BEFORE PRIVATE
+                ${CMAKE_CURRENT_SOURCE_DIR}/chipset/86box
+                ${CMAKE_CURRENT_SOURCE_DIR}/chipset/86box/include
+                )
         add_executable(test-chipset
                 ${CMAKE_SOURCE_DIR}/src/io.c
                 ${CMAKE_SOURCE_DIR}/src/models/opti495.c
@@ -157,14 +167,20 @@ if(PCEM_LUA)
                 ${CMAKE_SOURCE_DIR}/src/lua/lua-board.c
                 ${CMAKE_SOURCE_DIR}/src/lua/lua-chipset.c
                 chipset/test_chipset.c
+                $<TARGET_OBJECTS:test-chipset-86box>
                 )
         target_compile_options(test-chipset PRIVATE -fno-common)
         target_compile_definitions(test-chipset PRIVATE
                 PCEM_LUA
-                TEST_CHIPSET_PLUGIN="${CMAKE_SOURCE_DIR}/plugins/lua/opti495.lua"
+                TEST_PLUGIN_DIR="${CMAKE_SOURCE_DIR}/plugins/lua"
                 )
         target_link_libraries(test-chipset PRIVATE PkgConfig::LUAJIT)
-        add_test(NAME chipset-opti495-lua-vs-c COMMAND test-chipset diff 500)
+        if(NOT APPLE)
+                target_link_libraries(test-chipset PRIVATE m)
+        endif()
+        add_test(NAME chipset-opti495-lua-vs-c COMMAND test-chipset diff opti495 500)
+        add_test(NAME chipset-opti802g-lua-vs-86box COMMAND test-chipset diff opti802g 500)
+        add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)
         foreach(plugin bad-name future-api no-start)
                 add_test(NAME lua-chipset-api-${plugin}
                         COMMAND test-chipset load ${CMAKE_CURRENT_SOURCE_DIR}/chipset/plugins/${plugin}.lua --expect refused)

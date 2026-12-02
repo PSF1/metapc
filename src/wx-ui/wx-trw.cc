@@ -337,6 +337,9 @@ struct TrwBaseModel {
 static const char *intel_note = "This MetaPC model emulates Intel's own board logic, so BIOSes made for other "
                                 "boards may not start on it.";
 
+static const char *opti802g_note = "MetaPC emulates the chipset (the Lua plugin opti802g.lua), not the rest of the "
+                                    "board: its built-in video, if it has any, is not there, so choose a video card.";
+
 static const TrwBaseModel base_models[] = {
         {"p55t2p4", "Intel 430HX", {"asuspip55t2p4"}, {"430hx"}, "w83877f", 0x20000, NULL},
         {"p55tvp4", "Intel 430VX", {"asuspip55tvp4"}, {"430vx"}, "w83877f", 0x20000, NULL},
@@ -351,6 +354,7 @@ static const TrwBaseModel base_models[] = {
         {"sis496", "SiS 496/497", {}, {"sis496", "85c496"}, NULL, 0x20000, NULL},
         {"ami486", "ALi M1429", {}, {"m1429", "ali1429"}, NULL, 0x10000, NULL},
         {"ami386dx", "OPTi 82C495", {}, {"82c495", "opti495"}, NULL, 0x10000, NULL},
+        {"opti802g", "OPTi 82C802G", {}, {"82c802g", "opti802g"}, NULL, 0x20000, opti802g_note},
         {"dtk386", "C&T NEAT SX", {}, {"neatsx", "cs8281"}, NULL, 0x10000, NULL},
         {"ami286", "C&T NEAT", {}, {"neat", "cs8221"}, NULL, 0x10000, NULL},
         {"kmxc02", "C&T SCAT SX", {}, {"scatsx", "82c836"}, NULL, 0x10000, NULL},

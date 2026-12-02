@@ -21,6 +21,10 @@
 /*Machine has integrated graphics that can be disabled through software*/
 #define MODEL_GFX_DISABLE_SW 0x300
 #define MODEL_GFX_MASK 0x300
+/*Not a machine of its own: the hardware of a chipset, for boards found on
+  The Retro Web, run with the board's own BIOS. Not in the list of machines,
+  and no ROM set.*/
+#define MODEL_BOARD_ONLY 0x400
 
 PCEM_API extern MODEL *models[ROM_MAX];
 
