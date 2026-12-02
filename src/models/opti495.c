@@ -4,6 +4,9 @@
 #include "cpu.h"
 #include "io.h"
 #include "mem.h"
+#ifdef PCEM_LUA
+#include "lua-chipset.h"
+#endif
 
 static uint8_t optiregs[0x10];
 static int optireg;
@@ -14,7 +17,7 @@ static void opti495_write(uint16_t addr, uint8_t val, void *p) {
                 optireg = val;
                 break;
         case 0x24:
-                printf("Writing OPTI reg %02X %02X\n", optireg, val);
+                //                printf("Writing OPTI reg %02X %02X\n", optireg, val);
                 if (optireg >= 0x20 && optireg <= 0x2C) {
                         optiregs[optireg - 0x20] = val;
                         if (optireg == 0x21) {
@@ -44,6 +47,11 @@ static uint8_t opti495_read(uint16_t addr, void *p) {
 }
 
 void opti495_init() {
+#ifdef PCEM_LUA
+        /*plugins/lua/opti495.lua*/
+        if (lua_chipset_start("opti495"))
+                return;
+#endif
         io_sethandler(0x0022, 0x0001, opti495_read, NULL, NULL, opti495_write, NULL, NULL, NULL);
         io_sethandler(0x0024, 0x0001, opti495_read, NULL, NULL, opti495_write, NULL, NULL, NULL);
         optiregs[0x22 - 0x20] = 0x80;

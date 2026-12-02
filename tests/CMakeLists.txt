@@ -144,3 +144,35 @@ if(PCEM_LUA)
                 COMMAND test-386 diff 100 100 --plugin ${CMAKE_SOURCE_DIR}/plugins/lua/k6.lua)
         set_tests_properties(cpu386-lua-k6-vs-c-single PROPERTIES ENVIRONMENT K6_MAXINS=1)
 endif()
+
+# Chipsets as Lua plugins: the OPTi 82C495 plugin (plugins/lua/opti495.lua)
+# against its C code (src/models/opti495.c), and the chipset plugin API.
+if(PCEM_LUA)
+        add_executable(test-chipset
+                ${CMAKE_SOURCE_DIR}/src/io.c
+                ${CMAKE_SOURCE_DIR}/src/models/opti495.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-state.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-machine.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-io.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-board.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-chipset.c
+                chipset/test_chipset.c
+                )
+        target_compile_options(test-chipset PRIVATE -fno-common)
+        target_compile_definitions(test-chipset PRIVATE
+                PCEM_LUA
+                TEST_CHIPSET_PLUGIN="${CMAKE_SOURCE_DIR}/plugins/lua/opti495.lua"
+                )
+        target_link_libraries(test-chipset PRIVATE PkgConfig::LUAJIT)
+        add_test(NAME chipset-opti495-lua-vs-c COMMAND test-chipset diff 500)
+        foreach(plugin bad-name future-api no-start)
+                add_test(NAME lua-chipset-api-${plugin}
+                        COMMAND test-chipset load ${CMAKE_CURRENT_SOURCE_DIR}/chipset/plugins/${plugin}.lua --expect refused)
+        endforeach()
+        foreach(plugin start-fails bad-handler-args)
+                add_test(NAME lua-chipset-api-${plugin}
+                        COMMAND test-chipset load ${CMAKE_CURRENT_SOURCE_DIR}/chipset/plugins/${plugin}.lua --expect c)
+        endforeach()
+        add_test(NAME lua-chipset-api-handler-fails
+                COMMAND test-chipset load ${CMAKE_CURRENT_SOURCE_DIR}/chipset/plugins/handler-fails.lua --expect handler-fails)
+endif()

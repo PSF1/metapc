@@ -13,6 +13,7 @@
 #ifdef PCEM_LUA
 #include "lua-engine.h"
 #include "lua-cpu.h"
+#include "lua-chipset.h"
 #endif
 
 #include "ali1429.h"
@@ -724,6 +725,7 @@ void loadconfig(char *fn) {
         vid_resize = config_get_int(CFG_GLOBAL, NULL, "vid_resize", 0);
 #ifdef PCEM_LUA
         lua_cpu_enabled = config_get_int(CFG_GLOBAL, NULL, "lua_cpu", 1);
+        lua_chipset_enabled = config_get_int(CFG_GLOBAL, NULL, "lua_chipset", 1);
 #endif
         video_force_aspect_ration = config_get_int(CFG_GLOBAL, NULL, "vid_force_aspect_ratio", 0);
         vid_disc_indicator = config_get_int(CFG_GLOBAL, NULL, "vid_disc_indicator", 1);
@@ -979,6 +981,7 @@ void saveconfig(char *fn) {
         config_set_int(CFG_GLOBAL, NULL, "vid_resize", vid_resize);
 #ifdef PCEM_LUA
         config_set_int(CFG_GLOBAL, NULL, "lua_cpu", lua_cpu_enabled);
+        config_set_int(CFG_GLOBAL, NULL, "lua_chipset", lua_chipset_enabled);
 #endif
         config_set_int(CFG_GLOBAL, NULL, "vid_force_aspect_ratio", video_force_aspect_ration);
         config_set_int(CFG_GLOBAL, NULL, "vid_disc_indicator", vid_disc_indicator);

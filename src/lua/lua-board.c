@@ -1,0 +1,90 @@
+/*
+  Plugin API, board part: what a motherboard's chipset controls (see
+  lua-board.h).
+
+    mem_set_mem_state(base, size, state)  where reads and writes of a range
+                                          go: the RAM (INTERNAL), the bus
+                                          (EXTERNAL: ROMs, cards) or nowhere
+                                          (WRITE_DISABLED); base and size in
+                                          multiples of 16 KB
+    flushmmucache(), flushmmucache_nopc() forget the CPU's cached address
+                                          translations after a change of the
+                                          memory map
+    cpu_cache_int_enabled, cpu_cache_ext_enabled
+                                          the CPU's internal and external
+                                          (board) caches on or off; call
+                                          cpu_update_waitstates() after a
+                                          change
+*/
+#include <stddef.h>
+#include <stdint.h>
+
+#include <lua.h>
+
+#include "ibm.h"
+#include "cpu.h"
+#include "mem.h"
+#include "lua-bridge.h"
+#include "lua-board.h"
+
+typedef struct pcem_board_t {
+        void (*mem_set_mem_state)(uint32_t base, uint32_t size, int state);
+        void (*flushmmucache)(void);
+        void (*flushmmucache_nopc)(void);
+        int *cpu_cache_int_enabled, *cpu_cache_ext_enabled;
+        void (*cpu_update_waitstates)(void);
+} pcem_board_t;
+
+static const char board_cdef[] = "typedef struct pcem_board_t {\n"
+                                 "        void (*mem_set_mem_state)(uint32_t base, uint32_t size, int state);\n"
+                                 "        void (*flushmmucache)(void);\n"
+                                 "        void (*flushmmucache_nopc)(void);\n"
+                                 "        int *cpu_cache_int_enabled, *cpu_cache_ext_enabled;\n"
+                                 "        void (*cpu_update_waitstates)(void);\n"
+                                 "} pcem_board_t;\n";
+
+static pcem_board_t board;
+
+static void board_init(void) {
+        board.mem_set_mem_state = mem_set_mem_state;
+        board.flushmmucache = flushmmucache;
+        board.flushmmucache_nopc = flushmmucache_nopc;
+        board.cpu_cache_int_enabled = &cpu_cache_int_enabled;
+        board.cpu_cache_ext_enabled = &cpu_cache_ext_enabled;
+        board.cpu_update_waitstates = cpu_update_waitstates;
+}
+
+static void push_layout(lua_State *L) {
+        lua_newtable(L);
+        LUA_LAYOUT_SIZE(L, pcem_board_t);
+        LUA_LAYOUT_FIELD(L, pcem_board_t, flushmmucache_nopc);
+        LUA_LAYOUT_FIELD(L, pcem_board_t, cpu_cache_ext_enabled);
+        LUA_LAYOUT_FIELD(L, pcem_board_t, cpu_update_waitstates);
+}
+
+void lua_board_push(lua_State *L) {
+        board_init();
+        lua_bridge_push_part(L, "pcem_board_t *", &board, board_cdef, push_layout);
+}
+
+void lua_board_push_mem_states(lua_State *L) {
+        static const struct {
+                const char *name;
+                int value;
+        } states[] = {
+                {"READ_ANY", MEM_READ_ANY},
+                {"READ_INTERNAL", MEM_READ_INTERNAL},
+                {"READ_EXTERNAL", MEM_READ_EXTERNAL},
+                {"WRITE_ANY", MEM_WRITE_ANY},
+                {"WRITE_INTERNAL", MEM_WRITE_INTERNAL},
+                {"WRITE_EXTERNAL", MEM_WRITE_EXTERNAL},
+                {"WRITE_DISABLED", MEM_WRITE_DISABLED},
+        };
+        size_t c;
+
+        lua_newtable(L);
+        for (c = 0; c < sizeof(states) / sizeof(states[0]); c++) {
+                lua_pushinteger(L, states[c].value);
+                lua_setfield(L, -2, states[c].name);
+        }
+}

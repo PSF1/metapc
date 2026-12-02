@@ -8,7 +8,9 @@ while the emulator runs, and gives it direct access to the emulator's state thro
 The plugins that ship with MetaPC are [`plugins/lua/808x.lua`](../plugins/lua/808x.lua) (the
 8088/8086 CPU, the reference example), [`plugins/lua/186.lua`](../plugins/lua/186.lua) (the
 80186/80188, a CPU PCem has no C core for; see [below](#the-80186-and-80188)) and
-[`plugins/lua/k6.lua`](../plugins/lua/k6.lua) (the K6-2+, shipped switched off).
+[`plugins/lua/k6.lua`](../plugins/lua/k6.lua) (the K6-2+, shipped switched off), and
+[`plugins/lua/opti495.lua`](../plugins/lua/opti495.lua) (the OPTi 82C495 chipset of the AMI 386DX and
+MR 386DX machines, the first chipset plugin).
 
 ## Where plugins are loaded from
 
@@ -76,6 +78,34 @@ when it works on the same state as a built-in core, so that the two can take ove
 other at any point: that is what lets a Lua core replace a C core without the rest of the
 emulator noticing. A core that keeps its own state can ignore it.
 
+### `api.board`: what the chipset controls (`src/lua/lua-board.c`)
+
+Given to chipset plugins. `mem_set_mem_state(base, size, state)` says where reads and writes of a
+memory range go: the RAM (`INTERNAL`), the bus, where the ROMs and cards are (`EXTERNAL`), or
+nowhere (`WRITE_DISABLED`); `state` is one `READ_` value plus one `WRITE_` value from the table
+`api.mem_state` (`api.mem_state.READ_INTERNAL + api.mem_state.WRITE_DISABLED`), and `base` and
+`size` are multiples of 16 KB. `flushmmucache()` and `flushmmucache_nopc()` make the CPU forget the
+address translations it has cached after the memory map changes. `cpu_cache_int_enabled` and
+`cpu_cache_ext_enabled` switch the CPU's internal and external (board) caches; call
+`cpu_update_waitstates()` after changing them.
+
+### `api.io`: I/O ports handled by Lua functions (`src/lua/lua-io.c`)
+
+Given to chipset plugins. `api.io.sethandler(base, size, handlers)` makes the ports `base` to
+`base + size - 1` call Lua functions when the emulated software reads or writes them:
+
+```lua
+local h = api.io.sethandler(0x22, 1, {
+        inb = function(port) return value end,    -- any of inb, inw, inl,
+        outb = function(port, value) end,         -- outb, outw, outl
+})
+api.io.removehandler(h)
+```
+
+A read handler that returns no number reads all ones (FFh). Word and doubleword accesses to ports
+with only byte handlers become byte accesses, as for the C handlers. If a handler raises an error,
+the error goes to the log and the plugin's ports do nothing from then on.
+
 ## Kinds of components
 
 ### `cpu`: a CPU core
@@ -125,6 +155,32 @@ If `exec` raises an error the core is dropped and the CPUs it ran go back to the
 cores. A core that shares the C core's state adds the slice's cycles to it before it starts
 (`808x.lua` adds them to `cpu_state._cycles`), so the C core simply finishes the slice.
 `lua_cpu = 0` in `pcem.cfg` runs every CPU on the built-in C cores.
+
+### `chipset`: a motherboard chipset
+
+A chipset plugin stands in for the C code of one or more chipsets:
+
+```lua
+implements = { "opti495" },
+```
+
+The names are those in `chipset_names` in `src/lua/lua-chipset.c`: the chipsets whose C code asks
+for a plugin when the machine starts (for now `opti495`). When two plugins implement the same
+chipset the first one loaded keeps it.
+
+`init()` gets `api.machine`, `api.board`, `api.mem_state` and `api.io`, and returns the chipset: a
+table with a function `start(name)`, or just that function. MetaPC calls `start` every time a
+machine with one of those chipsets starts or is reset, in place of the chipset's C code, with the
+chipset's name. All the ports of the machine before have been taken out by then: `start` sets the
+chipset's ports again and puts the chipset in its state after a reset. Keep the chipset's
+registers in the plugin's own variables (`opti495.lua` keeps them in a Lua table).
+
+If `start` raises an error the chipset is set up by its C code, and stays on it. If a port handler
+raises an error while the machine runs, the plugin's ports do nothing from then on, and the next
+start goes to the C code. `lua_chipset = 0` in `pcem.cfg` runs every chipset on its C code.
+
+Chipset plugins are called only when the emulated software programs the chipset, a few hundred
+times while the BIOS starts, so being written in Lua does not slow the machine down.
 
 ## The 80186 and 80188
 
@@ -186,6 +242,19 @@ tests/test-186 ../tests/cpu186/data --plugin path/to/copy.lua --only 8086/F6 -v
 ``` `diff` reports the first step at which the cores part, and
 `tests/test-808x trace INDEX --core c|lua` prints the state after every step of one program to find
 the instruction.
+
+## Testing a chipset plugin
+
+`tests/chipset` runs 500 random programs of port accesses (with machine resets among them) on the
+OPTi 82C495, once on its C code and once on the plugin, and compares everything the chipset does:
+each value read, each memory state it sets and each change to the caches. It also checks how
+MetaPC deals with broken plugins (`tests/chipset/plugins`). From the build folder:
+
+```
+tests/test-chipset diff 500                                  # the plugin against the C code
+tests/test-chipset diff 500 --plugin path/to/copy.lua        # another copy of the plugin
+tests/test-chipset load ../tests/chipset/plugins/start-fails.lua --expect c -v
+```
 
 ## Writing fast plugin code
 

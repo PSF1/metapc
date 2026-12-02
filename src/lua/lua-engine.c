@@ -27,6 +27,7 @@
 #include "plugin.h"
 #include "lua-engine.h"
 #include "lua-cpu.h"
+#include "lua-chipset.h"
 
 #include <pcem/logging.h>
 
@@ -41,6 +42,7 @@ typedef struct lua_component_kind_t {
 
 static lua_component_kind_t kinds[] = {
         {"cpu", lua_cpu_attach, 1, 0},
+        {"chipset", lua_chipset_attach, 1, 0},
 };
 
 static lua_component_kind_t *find_kind(const char *kind) {
@@ -232,4 +234,5 @@ void lua_engine_load_plugins(void) {
         load_dir(dir);
 #endif
         lua_cpu_report();
+        lua_chipset_report();
 }
