@@ -517,6 +517,21 @@ LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
         return CallNextHookEx(hKeyboardHook, nCode, wParam, lParam);
 }
 
+/*Whether the window the user is typing into is one of MetaPC's. Raw input
+  comes with RIDEV_INPUTSINK, so the keyboard reaches us whatever window has
+  the focus, and infocus is only cleared when our window loses the focus: a
+  window that never had it (opened on the desktop while the user works in
+  another one) would take the keys typed there.*/
+static int foreground_is_ours(void) {
+        HWND fg = GetForegroundWindow();
+        DWORD pid = 0;
+
+        if (!fg)
+                return 0;
+        GetWindowThreadProcessId(fg, &pid);
+        return pid == GetCurrentProcessId();
+}
+
 static void process_raw_input(LPARAM lParam) {
         UINT size;
         RAWINPUT *raw;
@@ -526,6 +541,13 @@ static void process_raw_input(LPARAM lParam) {
         raw = malloc(size);
 
         GetRawInputData((HRAWINPUT)(lParam), RID_INPUT, raw, &size, sizeof(RAWINPUTHEADER));
+
+        /*A key pressed in another program's window is not for the machine (its
+          release still is, so no key stays held down).*/
+        if (raw->header.dwType == RIM_TYPEKEYBOARD && !(raw->data.keyboard.Flags & RI_KEY_BREAK) && !foreground_is_ours()) {
+                free(raw);
+                return;
+        }
 
         if (raw->header.dwType == RIM_TYPEKEYBOARD) {
                 const RAWKEYBOARD rawKB = raw->data.keyboard;
