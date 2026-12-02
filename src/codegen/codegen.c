@@ -622,6 +622,10 @@ generate_call:
                 }
         }
         codegen_mark_code_present(block, cs + old_pc, (op_pc - old_pc) - pc_off);
+        if ((op_table == x86_dynarec_opcodes || op_table == x86_dynarec_opcodes_REPE ||
+             op_table == x86_dynarec_opcodes_REPNE) &&
+            (opcode == 0x6c || opcode == 0x6d || opcode == 0xe4 || opcode == 0xe5 || opcode == 0xec || opcode == 0xed))
+                codegen_block_reads_io = 1; /*IN, INS: see codegen_can_unroll()*/
         //        pclog("%04x:%08x : %02x\n", CS, new_pc, opcode);
         if (recomp_op_table && recomp_op_table[(opcode | op_32) & recomp_opcode_mask]) {
                 uint32_t new_pc =

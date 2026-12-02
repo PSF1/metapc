@@ -91,8 +91,16 @@ static inline void LOAD_IMMEDIATE_FROM_RAM_32(codeblock_t *block, ir_data_t *ir,
 }
 
 int codegen_can_unroll_full(codeblock_t *block, ir_data_t *ir, uint32_t next_pc, uint32_t dest_addr);
+extern int codegen_block_reads_io;
 static inline int codegen_can_unroll(codeblock_t *block, ir_data_t *ir, uint32_t next_pc, uint32_t dest_addr) {
         if (block->flags & CODEBLOCK_BYTE_MASK)
+                return 0;
+
+        /*A loop that reads an I/O port is polling a device: unrolled, it would
+          read the port several times with no emulated time passing between the
+          reads (timers only run between blocks), and miss what the device does.
+          Such as BIOS delays that count the refresh toggles of port 61h bit 4.*/
+        if (codegen_block_reads_io)
                 return 0;
 
         /*Is dest within block?*/

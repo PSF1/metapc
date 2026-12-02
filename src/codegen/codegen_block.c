@@ -549,6 +549,8 @@ static ir_data_t *ir_data;
 
 ir_data_t *codegen_get_ir_data() { return ir_data; }
 
+int codegen_block_reads_io;
+
 void codegen_block_start_recompile(codeblock_t *block) {
         page_t *page = &pages[block->phys >> 12];
 
@@ -582,6 +584,7 @@ void codegen_block_start_recompile(codeblock_t *block) {
 
         codegen_block_ins = 0;
         codegen_block_full_ins = 0;
+        codegen_block_reads_io = 0;
 
         recomp_page = block->phys & ~0xfff;
 
