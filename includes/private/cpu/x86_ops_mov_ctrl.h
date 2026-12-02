@@ -231,7 +231,7 @@ static int opMOV_r_TRx_a16(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_16(fetchdat);
-        cpu_state.regs[cpu_rm].l = 0;
+        cpu_state.regs[cpu_rm].l = cpu_test_reg_read(cpu_reg);
         CLOCK_CYCLES(6);
         PREFETCH_RUN(6, 2, rmdat, 0, 0, 0, 0, 0);
         return 0;
@@ -243,7 +243,7 @@ static int opMOV_r_TRx_a32(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_32(fetchdat);
-        cpu_state.regs[cpu_rm].l = 0;
+        cpu_state.regs[cpu_rm].l = cpu_test_reg_read(cpu_reg);
         CLOCK_CYCLES(6);
         PREFETCH_RUN(6, 2, rmdat, 0, 0, 0, 0, 1);
         return 0;
@@ -256,6 +256,7 @@ static int opMOV_TRx_r_a16(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_16(fetchdat);
+        cpu_test_reg_write(cpu_reg, cpu_state.regs[cpu_rm].l);
         CLOCK_CYCLES(6);
         PREFETCH_RUN(6, 2, rmdat, 0, 0, 0, 0, 0);
         return 0;
@@ -267,6 +268,7 @@ static int opMOV_TRx_r_a32(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_16(fetchdat);
+        cpu_test_reg_write(cpu_reg, cpu_state.regs[cpu_rm].l);
         CLOCK_CYCLES(6);
         PREFETCH_RUN(6, 2, rmdat, 0, 0, 0, 0, 1);
         return 0;

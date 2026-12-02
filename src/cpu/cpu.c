@@ -2078,3 +2078,86 @@ void cpu_set_nonturbo_divider(int divider) {
                 cpu_set_turbo(0);
         }
 }
+
+/*The cache test registers TR3-TR5 of the 486 (Intel486 Microprocessor Family Programmer's
+  Reference Manual, "Cache testing"). TR5 bits 1-0 say what to do: 00, TR3 reaches the dword of
+  the fill buffer (on writes) or of the read buffer (on reads) that bits 3-2 pick; 01, write the
+  fill buffer, with the tag and valid bit of TR4, to the line of set bits 10-4 and way bits 3-2;
+  10, read that line into the read buffer and TR4; 11, flush the cache.
+
+  MetaPC does not model the 486 cache, so this keeps its own copy of the lines for the tests that
+  read them back, and a line written here is also written to RAM at its address. BIOSes use this
+  with the cache disabled (CR0.CD and NW set), where the CPU then sees what a real 486 sees: the
+  IBM PS/ValuePoint BIOS, for one, loads a timing loop into the cache this way and runs it at an
+  address that has no RAM behind it on the real board.
+
+  Other CPUs (the 386 has TR6-TR7 only, Pentium-class CPUs use MSRs) keep ignoring writes, and
+  reads of the TLB test registers TR6-TR7 still give 0.*/
+#define TEST_SETS 128
+#define TEST_WAYS 4
+
+static uint32_t test_tr4, test_tr5;
+static uint32_t test_fill[4], test_read[4];
+static uint32_t test_tag[TEST_SETS][TEST_WAYS];
+static uint8_t test_valid[TEST_SETS][TEST_WAYS];
+static uint32_t test_data[TEST_SETS][TEST_WAYS][4];
+
+static int cpu_has_cache_test_regs() { return cpu_s->cpu_type >= CPU_i486SX && cpu_s->cpu_type <= CPU_Cx5x86; }
+
+void cpu_test_reg_write(int reg, uint32_t val) {
+        int set, way, c;
+
+        if (!cpu_has_cache_test_regs())
+                return;
+        switch (reg) {
+        case 3:
+                test_fill[(test_tr5 >> 2) & 3] = val;
+                break;
+        case 4:
+                test_tr4 = val;
+                break;
+        case 5:
+                test_tr5 = val;
+                set = (val >> 4) & (TEST_SETS - 1);
+                way = (val >> 2) & (TEST_WAYS - 1);
+                switch (val & 3) {
+                case 1: /*cache write*/
+                        test_tag[set][way] = test_tr4 & 0xfffff800;
+                        test_valid[set][way] = (test_tr4 >> 10) & 1;
+                        for (c = 0; c < 4; c++)
+                                test_data[set][way][c] = test_fill[c];
+                        if (test_valid[set][way]) {
+                                uint32_t addr = test_tag[set][way] | (set << 4);
+
+                                for (c = 0; c < 4; c++)
+                                        mem_writel_phys(addr + c * 4, test_fill[c]);
+                        }
+                        break;
+                case 2: /*cache read*/
+                        for (c = 0; c < 4; c++)
+                                test_read[c] = test_data[set][way][c];
+                        test_tr4 = test_tag[set][way] | (test_valid[set][way] << 10);
+                        for (c = 0; c < TEST_WAYS; c++)
+                                test_tr4 |= test_valid[set][c] << (3 + c);
+                        break;
+                case 3: /*flush*/
+                        memset(test_valid, 0, sizeof(test_valid));
+                        break;
+                }
+                break;
+        }
+}
+
+uint32_t cpu_test_reg_read(int reg) {
+        if (!cpu_has_cache_test_regs())
+                return 0;
+        switch (reg) {
+        case 3:
+                return test_read[(test_tr5 >> 2) & 3];
+        case 4:
+                return test_tr4;
+        case 5:
+                return test_tr5;
+        }
+        return 0;
+}

@@ -166,6 +166,8 @@ extern int isa_cycles;
 void cpu_update_waitstates();
 void cpu_set();
 void cpu_set_edx();
+void cpu_test_reg_write(int reg, uint32_t val);
+uint32_t cpu_test_reg_read(int reg);
 void cpu_set_turbo(int turbo);
 int cpu_get_turbo();
 void cpu_set_nonturbo_divider(int divider);
