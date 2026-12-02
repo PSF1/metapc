@@ -56,6 +56,7 @@ set(PCEM_SRC ${PCEM_SRC}
         wx-ui/wx-machinefile.cc
         wx-ui/wx-romprobe.cc
         wx-ui/wx-panels.cc
+        wx-ui/wx-agent.cc
         wx-ui/wx-utils.cc
         wx-ui/wx-display.cc
         wx-ui/wx-app.cc

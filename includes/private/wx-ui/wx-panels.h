@@ -68,6 +68,8 @@ class ActivityLed : public wxWindow {
 
 /* One entry per pane the current configuration has, in default layout order. */
 std::vector<MachinePanel *> wx_create_panels(wxWindow *parent, PanelHost *host);
+/* The Agent panel (wx-agent.cc): a face that shows what an MCP client is doing; NULL when not driven by one. */
+MachinePanel *wx_create_agent_panel(wxWindow *parent, PanelHost *host);
 /* Changes when the configuration's set of panes does (e.g. a floppy drive was added). */
 wxString wx_panels_signature();
 

@@ -226,6 +226,83 @@ Json mcp_initialize_result(const Json &params, const char *instructions) {
         return r;
 }
 
+/* ---- What the agent is doing (for the machine window's Agent panel) ---- */
+
+static std::mutex activity_lock;
+static mcp_activity_t activity;
+static uint32_t error_times[8];
+static int error_next;
+
+static int activity_kind(const std::string &tool) {
+        static const struct {
+                const char *name;
+                int kind;
+        } kinds[] = {{"status", MCP_ACT_STATUS},        {"list_media", MCP_ACT_STATUS},      {"log_tail", MCP_ACT_STATUS},
+                     {"screenshot", MCP_ACT_LOOK},      {"read_text_screen", MCP_ACT_LOOK},  {"wait_for_text", MCP_ACT_WAIT},
+                     {"send_keys", MCP_ACT_TYPE},       {"mouse_move", MCP_ACT_MOUSE},       {"mouse_scroll", MCP_ACT_MOUSE},
+                     {"mouse_click", MCP_ACT_CLICK},    {"mouse_button", MCP_ACT_CLICK},     {"run_for", MCP_ACT_RUN},
+                     {"resume", MCP_ACT_RUN},           {"speed", MCP_ACT_RUN},              {"pause", MCP_ACT_PAUSE},
+                     {"read_memory", MCP_ACT_INSPECT},  {"read_registers", MCP_ACT_INSPECT}, {"read_port", MCP_ACT_INSPECT},
+                     {"read_cmos", MCP_ACT_INSPECT},    {"write_memory", MCP_ACT_POKE},      {"write_port", MCP_ACT_POKE},
+                     {"write_cmos", MCP_ACT_POKE},      {"insert_floppy", MCP_ACT_MEDIA},    {"eject_floppy", MCP_ACT_MEDIA},
+                     {"insert_cdrom", MCP_ACT_MEDIA},   {"eject_cdrom", MCP_ACT_MEDIA},      {"reset", MCP_ACT_RESET},
+                     {"stop", MCP_ACT_STOP}};
+        for (const auto &k : kinds)
+                if (tool == k.name)
+                        return k.kind;
+        return MCP_ACT_STATUS;
+}
+
+/* A short description of the call: the tool and its main argument. */
+static std::string activity_text(const std::string &tool, const Json &args) {
+        std::string s = tool;
+        const char *keys[] = {"text", "keys", "ms", "button", "kind", "path", "address", "port", "value"};
+        for (const char *k : keys) {
+                if (!args.has(k))
+                        continue;
+                std::string v = args[k].is_string() ? args[k].as_string() : args[k].dump();
+                if (v.size() > 60)
+                        v = v.substr(0, 57) + "...";
+                s += std::string(" ") + v;
+                break;
+        }
+        return s;
+}
+
+static void activity_begin(const std::string &tool, const Json &args) {
+        std::lock_guard<std::mutex> guard(activity_lock);
+        activity.calls++;
+        activity.kind = activity_kind(tool);
+        activity.busy = 1;
+        activity.ok = 1;
+        activity.found = 0;
+        activity.started_ms = mcp_now_ms();
+        activity.dx = (int)args["dx"].as_int(0);
+        activity.dy = (int)args["dy"].as_int(0);
+        std::string t = activity_text(tool, args);
+        snprintf(activity.text, sizeof(activity.text), "%s", t.c_str());
+}
+
+static void activity_end(const Json &result) {
+        std::lock_guard<std::mutex> guard(activity_lock);
+        activity.busy = 0;
+        activity.ended_ms = mcp_now_ms();
+        activity.ok = !result["isError"].as_bool(false);
+        activity.found = activity.ok && activity.kind == MCP_ACT_WAIT;
+        if (!activity.ok)
+                error_times[error_next++ % 8] = activity.ended_ms;
+}
+
+void mcp_get_activity(mcp_activity_t *a) {
+        std::lock_guard<std::mutex> guard(activity_lock);
+        *a = activity;
+        a->now_ms = mcp_now_ms();
+        a->recent_errors = 0;
+        for (int i = 0; i < 8 && i < error_next; i++)
+                if (a->now_ms - error_times[i] < 60000)
+                        a->recent_errors++;
+}
+
 /* Handles one message; returns the answer, or "" for a notification. */
 static std::string machine_handle(const std::string &text) {
         Json msg;
@@ -256,7 +333,10 @@ static std::string machine_handle(const std::string &text) {
                                 Json args = msg["params"]["arguments"];
                                 if (!args.is_object())
                                         args = Json::object();
-                                return mcp_rpc_result(id, mcp_machine_tools[i].run(args));
+                                activity_begin(name, args);
+                                Json result = mcp_machine_tools[i].run(args);
+                                activity_end(result);
+                                return mcp_rpc_result(id, result);
                         }
                 }
                 return mcp_rpc_error(id, -32602, "Unknown tool: " + name);

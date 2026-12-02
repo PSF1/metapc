@@ -33,6 +33,11 @@ goes away, a machine it started is stopped cleanly.
   answers as JSON). Only local connections, and requests from web pages of other sites are refused.
 - `--mcp-paused` with either: start paused.
 
+While driven through MCP, the machine window has an **Agent** panel under the controls: a small pixel-art face
+that shows what the agent is doing. It looks at the screen during a screenshot, sticks its tongue out while
+typing, follows the mouse, sweats through long waits, gets dizzy on a reset, frowns at errors and falls asleep
+when the agent goes quiet. Under it, the last tool called and how many calls there have been.
+
 While driven through MCP, error messages that would open a message box only go to the log and stderr, so
 nothing waits for someone to click OK.
 

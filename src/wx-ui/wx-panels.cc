@@ -745,6 +745,8 @@ std::vector<MachinePanel *> wx_create_panels(wxWindow *parent, PanelHost *host) 
         std::vector<MachinePanel *> panels;
         panels.push_back(new MachineInfoPanel(parent, host));
         panels.push_back(new ControlsPanel(parent, host));
+        if (MachinePanel *agent = wx_create_agent_panel(parent, host))
+                panels.push_back(agent);
         for (int i = 0; i < 2; i++)
                 if (fdd_get_type(i) > 0)
                         panels.push_back(new FloppyPanel(parent, host, i));

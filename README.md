@@ -169,6 +169,8 @@ floppies and CDs. It can also look inside: memory, CPU registers, I/O ports, the
 - Waits are in emulated time (`wait_for_text`, `run_for`), and a machine can start paused, so a run
   can be repeated exactly.
 - `stop` shuts the machine down cleanly: the CMOS and the disk images are saved.
+- While an agent drives it, the machine window shows an **Agent** panel: a pixel-art face that reacts to what
+  the agent does (looks at the screen, types, sweats through long waits, gets dizzy on a reset).
 
 See [docs/mcp.md](docs/mcp.md) for setting it up and the list of tools.
 
