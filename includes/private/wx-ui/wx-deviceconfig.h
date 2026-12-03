@@ -3,6 +3,7 @@
 
 #include "wx-utils.h"
 
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -20,6 +21,7 @@ class DeviceConfigDialog : public wxDialog {
                 device_config_t *config;
                 wxCheckBox *check;
                 wxComboBox *combo;
+                wxSlider *slider;
         };
 
         device_t *device;
@@ -30,6 +32,11 @@ class DeviceConfigDialog : public wxDialog {
         int GetNewValue(const Entry &entry);
         void OnOk(wxCommandEvent &event);
 };
+
+/* A slider for a CONFIG_SLIDER setting, with its value shown beside it; calls changed with
+   each new value. */
+wxSizer *device_config_slider(wxWindow *parent, device_config_t *config, int value, wxSlider **slider_out,
+                              std::function<void(int)> changed);
 
 /* Settings of devices changed in a panel but not yet saved, by section and name. */
 class DeviceConfigChanges {

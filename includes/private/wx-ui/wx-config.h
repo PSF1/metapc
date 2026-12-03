@@ -149,6 +149,35 @@ class ConfigDialog : public wxDialog {
         /* ---- tree and settings */
         void BuildTree();
         void AddDrives(const wxTreeItemId &parent);
+        /* The tree's icons, in its image list. */
+        enum TreeIcon {
+                ICON_MACHINE,
+                ICON_BOARD,
+                ICON_VIDEO,
+                ICON_SOUND,
+                ICON_NETWORK,
+                ICON_FLOPPY,
+                ICON_FLOPPY_NONE,
+                ICON_DRIVE,
+                ICON_DRIVE_EMPTY,
+                ICON_CDROM,
+                ICON_FOLDER,
+                ICON_PORT,
+                ICON_MOUSE,
+                ICON_JOYSTICK,
+                ICON_SLOT_ISA8,
+                ICON_SLOT_ISA,
+                ICON_SLOT_EISA,
+                ICON_SLOT_VLB,
+                ICON_SLOT_PCI,
+                ICON_SLOT_AGP,
+                ICON_SLOT_MCA,
+                ICON_COUNT
+        };
+        void CreateTreeIcons();
+        int SlotIcon(int slot) const;
+        static TreeIcon CardIcon(Category cat);
+        wxTreeItemId AddNode(const wxTreeItemId &parent, const wxString &label, TreeIcon icon, NodeKind kind, int index);
         void Select(const wxString &key);
         static wxString Key(NodeKind kind, int index);
         void OnTreeSelection(wxTreeEvent &event);

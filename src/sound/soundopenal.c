@@ -174,7 +174,7 @@ void givealbuffer(int32_t *buf) {
         if (processed >= 1) {
                 int c;
                 ALuint buffer;
-                double gain = pow(10.0, (double)sound_gain / 20.0);
+                double gain = pow(10.0, (double)sound_gain / 20.0) * sound_volume / 100.0;
 
                 alListenerf(AL_GAIN, gain);
 
@@ -237,7 +237,7 @@ void givealbuffer_cd(int16_t *buf) {
 
         if (processed >= 1) {
                 ALuint buffer;
-                double gain = pow(10.0, (double)sound_gain / 20.0);
+                double gain = pow(10.0, (double)sound_gain / 20.0) * sound_volume / 100.0;
 
                 alListenerf(AL_GAIN, gain);
 

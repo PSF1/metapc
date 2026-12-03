@@ -1035,12 +1035,8 @@ static void drivesnd_close(void *p) {
                 ds = NULL;
 }
 
-#define VOLUME_SELECTION                                                                                                         \
-        {                                                                                                                        \
-                {.description = "Off", .value = 0}, {.description = "25%", .value = 25}, {.description = "50%", .value = 50},     \
-                        {.description = "75%", .value = 75}, {.description = "100%", .value = 100},                              \
-                        {.description = "150%", .value = 150}, {.description = "200%", .value = 200},                            \
-        }
+/* 0 (off) to 200 %. */
+#define VOLUME_RANGE {{.description = "%", .value = 0}, {.description = "", .value = 200}}
 
 static device_config_t drivesnd_config[] = {
         {.name = "fdd_525_profile",
@@ -1061,7 +1057,7 @@ static device_config_t drivesnd_config[] = {
                          {.description = "Quiet (late 1990s)", .value = 1},
                  },
          .default_int = 0},
-        {.name = "fdd_volume", .description = "Floppy drive volume", .type = CONFIG_SELECTION, .selection = VOLUME_SELECTION,
+        {.name = "fdd_volume", .description = "Floppy drive volume", .type = CONFIG_SLIDER, .selection = VOLUME_RANGE,
          .default_int = 100},
         {.name = "hdd_profile",
          .description = "Hard disk",
@@ -1075,7 +1071,7 @@ static device_config_t drivesnd_config[] = {
                          {.description = "7200 RPM (late 1990s / 2000s)", .value = HDD_PROF_7200},
                  },
          .default_int = HDD_PROF_AUTO},
-        {.name = "hdd_volume", .description = "Hard disk volume", .type = CONFIG_SELECTION, .selection = VOLUME_SELECTION,
+        {.name = "hdd_volume", .description = "Hard disk volume", .type = CONFIG_SLIDER, .selection = VOLUME_RANGE,
          .default_int = 100},
         {.name = "cd_profile",
          .description = "CD/DVD drive",
@@ -1089,7 +1085,7 @@ static device_config_t drivesnd_config[] = {
                          {.description = "DVD-ROM", .value = CD_PROF_DVD},
                  },
          .default_int = CD_PROF_AUTO},
-        {.name = "cd_volume", .description = "CD/DVD drive volume", .type = CONFIG_SELECTION, .selection = VOLUME_SELECTION,
+        {.name = "cd_volume", .description = "CD/DVD drive volume", .type = CONFIG_SLIDER, .selection = VOLUME_RANGE,
          .default_int = 100},
         {.type = -1}};
 

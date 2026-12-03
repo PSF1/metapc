@@ -7,6 +7,8 @@
 #include <wx/dcbuffer.h>
 #include <wx/display.h>
 #include <wx/graphics.h>
+#include <wx/slider.h>
+#include <wx/statbmp.h>
 
 #include <algorithm>
 #include <climits>
@@ -16,6 +18,7 @@ extern "C" {
 #include "ibm.h"
 #include "config.h"
 #include "sdl2-display.h"
+#include "sound.h"
 }
 
 #ifdef __WXOSX__
@@ -207,6 +210,79 @@ class DriveStatusPanel : public wxPanel {
                         popup.Append(wxID_ANY, DriveDescription(i))->Enable(false);
 
                 PopupMenu(&popup, DISPLAY_DRIVE_ICON_SPACING + i * (IconSize().x + DISPLAY_DRIVE_ICON_SPACING), 0);
+        }
+};
+
+/* ---------------------------------------------------------------- volume */
+
+/* The machine's output volume, in the status bar: a speaker that mutes and unmutes, and a
+   slider. The value is the machine's own (sound_volume, saved with the machine). */
+class VolumeStatusPanel : public wxPanel {
+    public:
+        VolumeStatusPanel(wxWindow *parent) : wxPanel(parent, wxID_ANY), unmuted(sound_volume > 0 ? sound_volume : 100) {
+                speaker_on = wxXmlResource::Get()->LoadBitmap("BITMAP_SOUND");
+                speaker_off = MutedBitmap(speaker_on);
+                wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+                speaker = new wxStaticBitmap(this, wxID_ANY, sound_volume > 0 ? speaker_on : speaker_off);
+                slider = new wxSlider(this, wxID_ANY, sound_volume, 0, 100, wxDefaultPosition, FromDIP(wxSize(90, -1)),
+                                      wxSL_HORIZONTAL);
+                row->Add(speaker, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(3));
+                row->Add(slider, 1, wxALIGN_CENTER_VERTICAL);
+                SetSizer(row);
+                UpdateTip();
+
+                slider->Bind(wxEVT_SLIDER, [this](wxCommandEvent &) { SetVolume(slider->GetValue()); });
+                speaker->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &) {
+                        if (sound_volume > 0) {
+                                unmuted = sound_volume;
+                                SetVolume(0);
+                        } else
+                                SetVolume(unmuted > 0 ? unmuted : 100);
+                        slider->SetValue(sound_volume);
+                });
+        }
+
+        int GetRequiredWidth() { return FromDIP(120); }
+
+        /* Follows a volume set elsewhere (a machine loaded again). */
+        void Sync() {
+                if (slider->GetValue() != sound_volume && !wxGetMouseState().LeftIsDown()) {
+                        slider->SetValue(sound_volume);
+                        SetVolume(sound_volume);
+                }
+        }
+
+    private:
+        wxStaticBitmap *speaker;
+        wxSlider *slider;
+        wxBitmap speaker_on, speaker_off;
+        int unmuted; /* what unmuting goes back to */
+
+        static wxBitmap MutedBitmap(const wxBitmap &on) {
+                if (!on.IsOk())
+                        return on;
+                wxImage image = on.ConvertToImage();
+                if (!image.HasAlpha())
+                        image.InitAlpha();
+                wxBitmap off(image.ConvertToGreyscale());
+                wxMemoryDC dc(off);
+                dc.SetPen(wxPen(wxColour(200, 0, 0), 2));
+                dc.DrawLine(1, off.GetHeight() - 2, off.GetWidth() - 2, 1);
+                dc.SelectObject(wxNullBitmap);
+                return off;
+        }
+
+        void SetVolume(int volume) {
+                sound_volume = volume < 0 ? 0 : (volume > 100 ? 100 : volume);
+                speaker->SetBitmap(sound_volume > 0 ? speaker_on : speaker_off);
+                UpdateTip();
+        }
+
+        void UpdateTip() {
+                wxString tip = sound_volume > 0 ? wxString::Format("Volume: %d%% (click the speaker to mute)", sound_volume)
+                                                : wxString("Muted (click the speaker to turn the sound back on)");
+                speaker->SetToolTip(tip);
+                slider->SetToolTip(tip);
         }
 };
 
@@ -624,10 +700,11 @@ DisplayFrame::DisplayFrame(wxWindow *owner, wxMenuBar *menubar, const char *titl
                         menubar->Append(panels_menu, "&Panels");
         }
 
-        wxStatusBar *status = CreateStatusBar(4);
-        int widths[4] = {-1, DISPLAY_DRIVE_ICON_SPACING, 90, 90};
-        status->SetStatusWidths(4, widths);
+        wxStatusBar *status = CreateStatusBar(5);
         drives = new DriveStatusPanel(status);
+        volume = new VolumeStatusPanel(status);
+        int widths[5] = {-1, DISPLAY_DRIVE_ICON_SPACING, volume->GetRequiredWidth(), 90, 90};
+        status->SetStatusWidths(5, widths);
         status->Bind(wxEVT_SIZE, [this](wxSizeEvent &event) {
                 LayoutStatus();
                 event.Skip();
@@ -859,6 +936,7 @@ bool DisplayFrame::HandlePanelsMenu(int id) {
 void DisplayFrame::UpdatePanels() {
         if (!IsShown())
                 return;
+        volume->Sync();
 
         MachineStatus status;
         char text[4096];
@@ -926,11 +1004,13 @@ void DisplayFrame::LayoutStatus() {
         wxStatusBar *status = GetStatusBar();
         if (!status)
                 return;
-        int widths[4] = {-1, drives->GetRequiredWidth(), 90, 90};
-        status->SetStatusWidths(4, widths);
+        int widths[5] = {-1, drives->GetRequiredWidth(), volume->GetRequiredWidth(), 90, 90};
+        status->SetStatusWidths(5, widths);
         wxRect rect;
         if (status->GetFieldRect(1, rect))
                 drives->SetSize(rect);
+        if (status->GetFieldRect(2, rect))
+                volume->SetSize(rect);
 }
 
 void *DisplayFrame::NativeCanvas() {
@@ -1054,8 +1134,8 @@ void DisplayFrame::SetStatus(const char *message, int speed, int fps) {
         last_speed = speed;
         last_fps = fps;
         SetStatusField(0, message);
-        SetStatusField(2, wxString::Format("Speed: %d%%", speed));
-        SetStatusField(3, wxString::Format("FPS: %d", fps));
+        SetStatusField(3, wxString::Format("Speed: %d%%", speed));
+        SetStatusField(4, wxString::Format("FPS: %d", fps));
 #ifdef __WXOSX__
         wxStatusBar *status = GetStatusBar();
         if (status)

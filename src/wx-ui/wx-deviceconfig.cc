@@ -1,12 +1,44 @@
 #include "wx-deviceconfig.h"
 #include "wx-config.h"
 
+#include <algorithm>
 #include <vector>
+
+#include <wx/slider.h>
 
 extern "C" {
 #include "ibm.h"
 #include "device.h"
 #include "plat-midi.h"
+}
+
+static wxString slider_text(device_config_t *config, int value) {
+        if (value == 0 && config->selection[0].value == 0)
+                return "Off";
+        return wxString::Format("%d%s", value, config->selection[0].description);
+}
+
+wxSizer *device_config_slider(wxWindow *parent, device_config_t *config, int value, wxSlider **slider_out,
+                              std::function<void(int)> changed) {
+        int lo = config->selection[0].value, hi = config->selection[1].value;
+        value = std::max(lo, std::min(hi, value));
+        wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+        wxSlider *slider = new wxSlider(parent, wxID_ANY, value, lo, hi, wxDefaultPosition, parent->FromDIP(wxSize(180, -1)));
+        slider->SetPageSize(std::max(1, (hi - lo) / 8));
+        /* Wide enough for the longest value, so the slider does not move as the text changes. */
+        wxStaticText *label = new wxStaticText(parent, wxID_ANY, slider_text(config, hi));
+        label->SetMinSize(label->GetBestSize());
+        label->SetLabel(slider_text(config, value));
+        row->Add(slider, 1, wxALIGN_CENTER_VERTICAL);
+        row->Add(label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, parent->FromDIP(6));
+        slider->Bind(wxEVT_SLIDER, [slider, label, config, changed](wxCommandEvent &) {
+                int v = slider->GetValue();
+                label->SetLabel(slider_text(config, v));
+                changed(v);
+        });
+        if (slider_out)
+                *slider_out = slider;
+        return row;
 }
 
 DeviceConfigDialog::DeviceConfigDialog(wxWindow *parent, device_t *device) : wxDialog(parent, wxID_ANY, "Device Configuration"),
@@ -23,7 +55,7 @@ DeviceConfigDialog::DeviceConfigDialog(wxWindow *parent, device_t *device) : wxD
         root->Add(sizer, 1, wxEXPAND, 5);
 
         for (device_config_t *config = device->config; config->type != -1; config++) {
-                Entry entry = {config, NULL, NULL};
+                Entry entry = {config, NULL, NULL, NULL};
 
                 switch (config->type) {
                 case CONFIG_BINARY:
@@ -66,6 +98,13 @@ DeviceConfigDialog::DeviceConfigDialog(wxWindow *parent, device_t *device) : wxD
                         break;
                 }
 
+                case CONFIG_SLIDER:
+                        sizer->Add(new wxStaticText(this, wxID_ANY, wxString::Format("%s:", config->description)), 0,
+                                   wxALL | wxALIGN_CENTER_VERTICAL, 5);
+                        sizer->Add(device_config_slider(this, config, GetValue(config), &entry.slider, [](int) {}), 1,
+                                   wxEXPAND | wxALL, 5);
+                        break;
+
                 default:
                         continue;
                 }
@@ -94,6 +133,8 @@ int DeviceConfigDialog::GetValue(device_config_t *config) {
 int DeviceConfigDialog::GetNewValue(const Entry &entry) {
         if (entry.check)
                 return entry.check->GetValue();
+        if (entry.slider)
+                return entry.slider->GetValue();
         int c = entry.combo->GetSelection();
         if (entry.config->type == CONFIG_MIDI)
                 return c;
@@ -170,7 +211,7 @@ bool DeviceConfigPanel::HasSettings(device_t *device) {
         if (!device || !device->config)
                 return false;
         for (device_config_t *config = device->config; config->type != -1; config++)
-                if (config->type == CONFIG_BINARY || config->type == CONFIG_SELECTION ||
+                if (config->type == CONFIG_BINARY || config->type == CONFIG_SELECTION || config->type == CONFIG_SLIDER ||
                     (config->type == CONFIG_MIDI && midi_get_num_devs() > 0))
                         return true;
         return false;
@@ -231,6 +272,13 @@ DeviceConfigPanel::DeviceConfigPanel(wxWindow *parent, device_t *device, DeviceC
                         });
                         break;
                 }
+                case CONFIG_SLIDER:
+                        sizer->Add(new wxStaticText(this, wxID_ANY, wxString::Format("%s:", config->description)), 0,
+                                   wxALIGN_CENTER_VERTICAL);
+                        sizer->Add(device_config_slider(this, config, changes.Get(device, config), NULL,
+                                                        [device, config, &changes](int v) { changes.Set(device, config, v); }),
+                                   1, wxEXPAND);
+                        break;
                 default:
                         break;
                 }

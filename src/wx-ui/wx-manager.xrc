@@ -21,6 +21,20 @@
 	<object class="wxBitmap" name="BITMAP_RUNNING">icons/16x16/control_play_blue.png</object>
 	<object class="wxBitmap" name="BITMAP_EJECT">icons/16x16/control_eject.png</object>
 	<object class="wxBitmap" name="BITMAP_FOLDER">icons/16x16/folder.png</object>
+	<!-- Machine settings tree -->
+	<object class="wxBitmap" name="BITMAP_TREE_MACHINE">icons/16x16/widescreen.png</object>
+	<object class="wxBitmap" name="BITMAP_TREE_FLOPPY">icons/16x16/diskette.png</object>
+	<object class="wxBitmap" name="BITMAP_TREE_DRIVE">icons/16x16/drive.png</object>
+	<object class="wxBitmap" name="BITMAP_TREE_CDROM">icons/16x16/cd.png</object>
+	<object class="wxBitmap" name="BITMAP_TREE_MOUSE">icons/16x16/mouse_pc.png</object>
+	<object class="wxBitmap" name="BITMAP_TREE_JOYSTICK">icons/16x16/joystick.png</object>
+	<object class="wxBitmap" name="BITMAP_TREE_SLOT_ISA8">icons/16x16/slot_isa8.png</object>
+	<object class="wxBitmap" name="BITMAP_TREE_SLOT_ISA">icons/16x16/slot_isa.png</object>
+	<object class="wxBitmap" name="BITMAP_TREE_SLOT_EISA">icons/16x16/slot_eisa.png</object>
+	<object class="wxBitmap" name="BITMAP_TREE_SLOT_VLB">icons/16x16/slot_vlb.png</object>
+	<object class="wxBitmap" name="BITMAP_TREE_SLOT_PCI">icons/16x16/slot_pci.png</object>
+	<object class="wxBitmap" name="BITMAP_TREE_SLOT_AGP">icons/16x16/slot_agp.png</object>
+	<object class="wxBitmap" name="BITMAP_TREE_SLOT_MCA">icons/16x16/slot_mca.png</object>
 	<object class="wxBitmap" name="BITMAP_PLAY24">icons/24x24/play.png</object>
 	<object class="wxBitmap" name="BITMAP_PAUSE24">icons/24x24/pause.png</object>
 	<object class="wxBitmap" name="BITMAP_STOP24">icons/24x24/stop.png</object>

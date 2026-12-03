@@ -10,6 +10,9 @@
 #define CONFIG_BINARY 2
 #define CONFIG_SELECTION 3
 #define CONFIG_MIDI 4
+/* An integer set with a slider: selection[0].value is the lowest value, selection[1].value the
+   highest, and selection[0].description the unit shown after the number (such as "%"). */
+#define CONFIG_SLIDER 5
 
 enum {
         DEVICE_NOT_WORKING = 1, /*Device does not currently work correctly and will be disabled in a release build*/

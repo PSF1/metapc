@@ -13,6 +13,7 @@
 #include "wx-panels.h"
 
 class DriveStatusPanel;
+class VolumeStatusPanel;
 class MonitorPanel;
 
 /* The machine window: the emulated display, shown as a monitor in the centre, surrounded by
@@ -45,6 +46,7 @@ class DisplayFrame : public wxFrame, public PanelHost {
         MonitorPanel *monitor;
         wxPanel *canvas;
         DriveStatusPanel *drives;
+        VolumeStatusPanel *volume;
         std::vector<MachinePanel *> panels;
         wxString panels_signature;
         wxMenu *panels_menu;

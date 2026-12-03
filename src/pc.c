@@ -754,6 +754,9 @@ void loadconfig(char *fn) {
         SSI2001 = config_get_int(CFG_MACHINE, NULL, "ssi2001", 0);
         voodoo_enabled = config_get_int(CFG_MACHINE, NULL, "voodoo", 0);
         drive_sounds_enabled = config_get_int(CFG_MACHINE, NULL, "drive_sounds", 0);
+        sound_volume = config_get_int(CFG_MACHINE, NULL, "volume", 100);
+        if (sound_volume < 0 || sound_volume > 100)
+                sound_volume = 100;
 
         p = (char *)config_get_string(CFG_MACHINE, NULL, "model", "");
         if (p)
@@ -1010,6 +1013,7 @@ void saveconfig(char *fn) {
         config_set_int(CFG_MACHINE, NULL, "ssi2001", SSI2001);
         config_set_int(CFG_MACHINE, NULL, "voodoo", voodoo_enabled);
         config_set_int(CFG_MACHINE, NULL, "drive_sounds", drive_sounds_enabled);
+        config_set_int(CFG_MACHINE, NULL, "volume", sound_volume);
 
         config_set_string(CFG_MACHINE, NULL, "model", model_get_internal_name());
         config_set_string(CFG_MACHINE, NULL, "custom_bios", custom_bios_path);

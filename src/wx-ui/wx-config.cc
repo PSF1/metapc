@@ -11,6 +11,7 @@
 #include <wx/choicdlg.h>
 #include <wx/filename.h>
 #include <wx/hyperlink.h>
+#include <wx/imaglist.h>
 #include <wx/splitter.h>
 #include <wx/statline.h>
 #include <wx/utils.h>
@@ -168,6 +169,7 @@ ConfigDialog::ConfigDialog(wxWindow *parent, const wxString &name, bool is_new, 
                 OnCancel(e);
         });
         tree->Bind(wxEVT_TREE_SEL_CHANGED, &ConfigDialog::OnTreeSelection, this);
+        CreateTreeIcons();
 
         LoadFromConfig();
         BuildTree();
@@ -785,18 +787,80 @@ device_t *ConfigDialog::VideoDevice() const {
 
 wxString ConfigDialog::Key(NodeKind kind, int index) { return wxString::Format("%d:%d", (int)kind, index); }
 
+void ConfigDialog::CreateTreeIcons() {
+        static const char *const names[ICON_COUNT] = {
+                "BITMAP_TREE_MACHINE",   "BITMAP_MOTHERBOARD",   "BITMAP_VIDEO",         "BITMAP_SOUND",
+                "BITMAP_NETWORK",        "BITMAP_TREE_FLOPPY",   "BITMAP_TREE_FLOPPY",   "BITMAP_TREE_DRIVE",
+                "BITMAP_TREE_DRIVE",     "BITMAP_TREE_CDROM",    "BITMAP_FOLDER",        "BITMAP_PORT",
+                "BITMAP_TREE_MOUSE",     "BITMAP_TREE_JOYSTICK", "BITMAP_TREE_SLOT_ISA8", "BITMAP_TREE_SLOT_ISA",
+                "BITMAP_TREE_SLOT_EISA", "BITMAP_TREE_SLOT_VLB", "BITMAP_TREE_SLOT_PCI", "BITMAP_TREE_SLOT_AGP",
+                "BITMAP_TREE_SLOT_MCA"};
+        wxImageList *images = new wxImageList(16, 16, true, ICON_COUNT);
+        for (int i = 0; i < ICON_COUNT; i++) {
+                wxBitmap bitmap = wxXmlResource::Get()->LoadBitmap(names[i]);
+                if (!bitmap.IsOk())
+                        bitmap = wxBitmap(16, 16);
+                /* A drive with nothing in it is shown greyed out. */
+                if (i == ICON_FLOPPY_NONE || i == ICON_DRIVE_EMPTY)
+                        bitmap = bitmap.ConvertToDisabled();
+                images->Add(bitmap);
+        }
+        tree->AssignImageList(images);
+}
+
+/* The slot's icon shows its bus: the newest one it takes, as that is the one it looks like. */
+int ConfigDialog::SlotIcon(int slot) const {
+        int bus = layout.slots[slot];
+        if (bus & BOARD_BUS_PCI)
+                return ICON_SLOT_PCI;
+        if (bus & BOARD_BUS_AGP)
+                return ICON_SLOT_AGP;
+        if (bus & BOARD_BUS_VLB)
+                return ICON_SLOT_VLB;
+        if (bus & BOARD_BUS_EISA)
+                return ICON_SLOT_EISA;
+        if (bus & BOARD_BUS_MCA)
+                return ICON_SLOT_MCA;
+        if (bus & BOARD_BUS_ISA16)
+                return ICON_SLOT_ISA;
+        return ICON_SLOT_ISA8;
+}
+
+ConfigDialog::TreeIcon ConfigDialog::CardIcon(Category cat) {
+        switch (cat) {
+        case CAT_VIDEO:
+        case CAT_VOODOO:
+                return ICON_VIDEO;
+        case CAT_STORAGE:
+                return ICON_DRIVE;
+        case CAT_NETWORK:
+                return ICON_NETWORK;
+        default:
+                return ICON_SOUND;
+        }
+}
+
+wxTreeItemId ConfigDialog::AddNode(const wxTreeItemId &parent, const wxString &label, TreeIcon icon, NodeKind kind, int index) {
+        return tree->AppendItem(parent, label, icon, icon, new Node(kind, index));
+}
+
 void ConfigDialog::AddDrives(const wxTreeItemId &parent) {
         for (int c = 0; c < DriveCount(); c++) {
                 wxString what;
-                if (c == cdrom_channel && !StorageIsMfm())
+                TreeIcon icon = ICON_DRIVE;
+                if (c == cdrom_channel && !StorageIsMfm()) {
                         what = "CD-ROM";
-                else if (c == zip_channel && !StorageIsMfm())
+                        icon = ICON_CDROM;
+                } else if (c == zip_channel && !StorageIsMfm()) {
                         what = "Iomega Zip";
-                else if (!drives[c].fn.empty())
+                        icon = ICON_FLOPPY;
+                } else if (!drives[c].fn.empty())
                         what = wxFileName(drives[c].fn).GetFullName();
-                else
+                else {
                         what = "empty";
-                tree->AppendItem(parent, DriveName(c) + ": " + what, -1, -1, new Node(NODE_DRIVE, c));
+                        icon = ICON_DRIVE_EMPTY;
+                }
+                AddNode(parent, DriveName(c) + ": " + what, icon, NODE_DRIVE, c);
         }
 }
 
@@ -806,9 +870,9 @@ void ConfigDialog::BuildTree() {
         tree->DeleteAllItems();
         wxTreeItemId root = tree->AddRoot("root");
 
-        wxTreeItemId machine = tree->AppendItem(root, "Machine", -1, -1, new Node(NODE_MACHINE, 0));
+        wxTreeItemId machine = AddNode(root, "Machine", ICON_MACHINE, NODE_MACHINE, 0);
         if (model < 0) {
-                tree->AppendItem(machine, "Motherboard (not chosen)", -1, -1, new Node(NODE_BOARD, 0));
+                AddNode(machine, "Motherboard (not chosen)", ICON_BOARD, NODE_BOARD, 0);
                 tree->ExpandAll();
                 tree->Thaw();
                 rebuilding = false;
@@ -816,29 +880,29 @@ void ConfigDialog::BuildTree() {
         }
 
         wxString board_name = from_trw ? limits.board : wxString(models[model]->name);
-        wxTreeItemId board = tree->AppendItem(machine, "Motherboard: " + board_name, -1, -1, new Node(NODE_BOARD, 0));
+        wxTreeItemId board = AddNode(machine, "Motherboard: " + board_name, ICON_BOARD, NODE_BOARD, 0);
 
         if (model_has_fixed_gfx(model) || model_has_optional_gfx(model)) {
                 wxString label = "Video (integrated)";
                 if (gfx != GFX_BUILTIN)
                         label += ": disabled";
-                tree->AppendItem(board, label, -1, -1, new Node(NODE_INT_VIDEO, 0));
+                AddNode(board, label, ICON_VIDEO, NODE_INT_VIDEO, 0);
         }
-        wxTreeItemId floppy = tree->AppendItem(board, "Floppy controller (integrated)", -1, -1, new Node(NODE_INT_FLOPPY, 0));
+        wxTreeItemId floppy = AddNode(board, "Floppy controller (integrated)", ICON_FLOPPY, NODE_INT_FLOPPY, 0);
         for (int c = 0; c < 2; c++)
-                tree->AppendItem(floppy, wxString::Format("Drive %c: %s", 'A' + c, floppy_types[fdd_type[c]]), -1, -1,
-                                 new Node(NODE_FLOPPY, c));
+                AddNode(floppy, wxString::Format("Drive %c: %s", 'A' + c, floppy_types[fdd_type[c]]),
+                        fdd_type[c] ? ICON_FLOPPY : ICON_FLOPPY_NONE, NODE_FLOPPY, c);
         if (models[model]->flags & MODEL_HAS_IDE) {
-                wxTreeItemId ide = tree->AppendItem(board, "IDE controller (integrated)", -1, -1, new Node(NODE_INT_IDE, 0));
+                wxTreeItemId ide = AddNode(board, "IDE controller (integrated)", ICON_DRIVE, NODE_INT_IDE, 0);
                 if (!CardPresent(CAT_STORAGE))
                         AddDrives(ide);
         }
 
         for (int s = 0; s < (int)layout.slots.size(); s++) {
-                wxTreeItemId slot = tree->AppendItem(board, SlotName(s), -1, -1, new Node(NODE_SLOT, s));
+                wxTreeItemId slot = AddNode(board, SlotName(s), (TreeIcon)SlotIcon(s), NODE_SLOT, s);
                 int cat = CardInSlot(s);
                 if (cat >= 0) {
-                        wxTreeItemId card = tree->AppendItem(slot, CurrentCard((Category)cat).name, -1, -1, new Node(NODE_CARD, cat));
+                        wxTreeItemId card = AddNode(slot, CurrentCard((Category)cat).name, CardIcon((Category)cat), NODE_CARD, cat);
                         if (cat == CAT_STORAGE)
                                 AddDrives(card);
                 }
@@ -848,19 +912,18 @@ void ConfigDialog::BuildTree() {
         for (int c = 0; c < CAT_COUNT; c++)
                 unplaced |= CardPresent((Category)c) && slot_of[c] < 0;
         if (unplaced) {
-                wxTreeItemId none = tree->AppendItem(board, "Cards without a slot", -1, -1, new Node(NODE_UNPLACED, 0));
+                wxTreeItemId none = AddNode(board, "Cards without a slot", ICON_FOLDER, NODE_UNPLACED, 0);
                 for (int c = 0; c < CAT_COUNT; c++)
                         if (CardPresent((Category)c) && slot_of[c] < 0) {
-                                wxTreeItemId card =
-                                        tree->AppendItem(none, CurrentCard((Category)c).name, -1, -1, new Node(NODE_CARD, c));
+                                wxTreeItemId card = AddNode(none, CurrentCard((Category)c).name, CardIcon((Category)c), NODE_CARD, c);
                                 if (c == CAT_STORAGE)
                                         AddDrives(card);
                         }
         }
 
-        tree->AppendItem(root, wxString("Port devices: LPT1 ") + lpt_device_get_name(lpt), -1, -1, new Node(NODE_PORTS, 0));
-        tree->AppendItem(root, wxString("Mouse: ") + mouse_get_name(mouse), -1, -1, new Node(NODE_MOUSE, 0));
-        tree->AppendItem(root, wxString("GamePad/Joystick: ") + joystick_get_name(joystick), -1, -1, new Node(NODE_JOYSTICK, 0));
+        AddNode(root, wxString("Port devices: LPT1 ") + lpt_device_get_name(lpt), ICON_PORT, NODE_PORTS, 0);
+        AddNode(root, wxString("Mouse: ") + mouse_get_name(mouse), ICON_MOUSE, NODE_MOUSE, 0);
+        AddNode(root, wxString("GamePad/Joystick: ") + joystick_get_name(joystick), ICON_JOYSTICK, NODE_JOYSTICK, 0);
 
         tree->ExpandAll();
         tree->Thaw();
