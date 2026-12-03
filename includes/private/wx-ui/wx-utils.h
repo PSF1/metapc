@@ -53,6 +53,7 @@ bool wx_filedialog(wxWindow *parent, const wxString &title, const wxString &path
                    const wxString &default_ext, bool open, wxString &result);
 int confirm();
 void wx_fit_dialog(wxDialog *dlg);
+void wx_show_about(wxWindow *parent);
 
 void wx_combobox_clear(wxComboBox *cb);
 void wx_combobox_select(wxComboBox *cb, int index);

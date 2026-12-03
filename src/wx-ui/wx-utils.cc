@@ -9,6 +9,23 @@ int confirm() {
         return 1;
 }
 
+/*The About dialog, from the manager and from the status window.*/
+void wx_show_about(wxWindow *parent) {
+        wxDialog dlg;
+        wxXmlResource::Get()->LoadDialog(&dlg, parent, "AboutDlg");
+        wxString text = dlg.FindWindow("VERSION_TEXT")->GetLabel();
+        text.Replace("PCEM-VERSION-STRING", PCEM_VERSION_STRING);
+        /*TinyCC is credited only in the builds that carry it.*/
+#ifdef PCEM_TINYCC
+        text.Replace("TINYCC-CREDIT\n", "C plugins are compiled with TinyCC (Fabrice Bellard and contributors, LGPL 2.1).\n");
+#else
+        text.Replace("TINYCC-CREDIT\n", "");
+#endif
+        dlg.FindWindow("VERSION_TEXT")->SetLabel(text);
+        dlg.Fit();
+        dlg.ShowModal();
+}
+
 int wx_messagebox(wxWindow *parent, const wxString &message, const wxString &title, int style) {
         return wxMessageBox(message, title, style | wxCENTRE | wxSTAY_ON_TOP, parent);
 }

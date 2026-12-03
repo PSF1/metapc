@@ -310,13 +310,7 @@ void StatusFrame::OnCommand(wxCommandEvent &event) {
                 confirm_on_stop_emulation = 1;
                 wxMessageBox("Confirmation dialogs has been reset.", "MetaPC");
         } else if (event.GetId() == XRCID("IDM_ABOUT")) {
-                wxDialog dlg;
-                wxXmlResource::Get()->LoadDialog(&dlg, this, "AboutDlg");
-                wxString version = dlg.FindWindow("VERSION_TEXT")->GetLabel();
-                version.Replace("PCEM-VERSION-STRING", PCEM_VERSION_STRING);
-                dlg.FindWindow("VERSION_TEXT")->SetLabel(version);
-                dlg.Fit();
-                dlg.ShowModal();
+                wx_show_about(this);
         }
 }
 

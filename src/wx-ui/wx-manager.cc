@@ -817,13 +817,7 @@ void ManagerFrame::OnHostConfig(wxCommandEvent &event) {
 }
 
 void ManagerFrame::OnAbout(wxCommandEvent &event) {
-        wxDialog dlg;
-        wxXmlResource::Get()->LoadDialog(&dlg, this, "AboutDlg");
-        wxString version = dlg.FindWindow("VERSION_TEXT")->GetLabel();
-        version.Replace("PCEM-VERSION-STRING", PCEM_VERSION_STRING);
-        dlg.FindWindow("VERSION_TEXT")->SetLabel(version);
-        dlg.Fit();
-        dlg.ShowModal();
+        wx_show_about(this);
 }
 
 void ManagerFrame::OnContextMenu(wxContextMenuEvent &event) {
