@@ -62,9 +62,10 @@ if(PCEM_LUA AND ZLIB_FOUND)
                 ${CMAKE_SOURCE_DIR}/src/lua/lua-x86.c
                 ${CMAKE_SOURCE_DIR}/src/lua/lua-cpu.c
                 cpu808x/test_stubs.c
+                cpu186/singlestep.c
                 cpu186/test_186.c
                 )
-        target_include_directories(test-186 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x)
+        target_include_directories(test-186 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x ${CMAKE_CURRENT_SOURCE_DIR}/cpu186)
         target_compile_options(test-186 PRIVATE -fno-common)
         target_compile_definitions(test-186 PRIVATE
                 TEST_WITH_LUA
@@ -80,6 +81,38 @@ if(PCEM_LUA AND ZLIB_FOUND)
         add_test(NAME cpu186-scenarios COMMAND test-186 scenarios)
         # Random code with timer interrupts and NMIs: the core never fails.
         add_test(NAME cpu186-fuzz COMMAND test-186 fuzz 50)
+
+        # The NEC V20/V30 core (plugins/lua/nec.lua), on the SingleStepTests
+        # V20 suite (cpunec/data: see cpunec/README.md) and on scenarios,
+        # its 8080 emulation mode among them.
+        add_executable(test-nec
+                ${CMAKE_SOURCE_DIR}/src/cpu/808x.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/x87.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/x87_timings.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/cpu_tables.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-state.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-machine.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-x86.c
+                ${CMAKE_SOURCE_DIR}/src/lua/lua-cpu.c
+                cpu808x/test_stubs.c
+                cpu186/singlestep.c
+                cpunec/test_nec.c
+                )
+        target_include_directories(test-nec PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x ${CMAKE_CURRENT_SOURCE_DIR}/cpu186)
+        target_compile_options(test-nec PRIVATE -fno-common)
+        target_compile_definitions(test-nec PRIVATE
+                TEST_WITH_LUA
+                TEST_NEC_PLUGIN="${CMAKE_SOURCE_DIR}/plugins/lua/nec.lua"
+                )
+        target_link_libraries(test-nec PRIVATE PkgConfig::LUAJIT ZLIB::ZLIB)
+        if(NOT APPLE)
+                target_link_libraries(test-nec PRIVATE m)
+        endif()
+        add_test(NAME cpunec-singlestep
+                COMMAND test-nec ${CMAKE_CURRENT_SOURCE_DIR}/cpunec/data)
+        add_test(NAME cpunec-scenarios COMMAND test-nec scenarios)
+        add_test(NAME cpunec-fuzz COMMAND test-nec fuzz 50)
 endif()
 
 # The 386-and-later core (interpreter and dynarec), with the CPU models

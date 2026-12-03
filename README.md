@@ -175,6 +175,13 @@ port of PCem's C core and runs every XT-class machine (IBM PC/XT, Turbo XT clone
   V20 suites that hold for the 80186). Two limits, also written to the machine's log: its clock
   counts are approximate (from Intel's data sheet), and the chip's integrated peripherals (timers,
   DMA, interrupt controller) are not emulated, as in a PC they would clash with the PC's own.
+- **New CPUs: the NEC V20 and V30** (`plugins/lua/nec.lua`), the chips sold to replace the 8088
+  and 8086. The 8088 machines offer the V20 at 8, 10, 12 and 16 MHz, the 8086 machines the V30.
+  It runs NEC's whole native instruction set (with the 80186 instructions and NEC's own: bit,
+  BCD string and bit field instructions) and the **8080 emulation mode** (BRKEM, CALLN, RETEM), so
+  CP/M-80 emulators that need a V20 work. It passes all 72,000 tests captured from a real V20 (the
+  [SingleStepTests](https://github.com/SingleStepTests/v20) V20 suite), on both chips, and its clock
+  counts were measured from that suite. The 8080 mode is not yet checked against a real chip.
 
 See [docs/lua-plugins.md](docs/lua-plugins.md) for how a component plugin is made.
 
@@ -244,7 +251,7 @@ You will need the following libraries and buildtools (and their dependencies):
 - PCap
 - LibSlirp
 - LuaJIT 2.1 (for the Lua component plugins; build with `-DPCEM_LUA=OFF` to leave them out)
-- zlib (optional: only the 80186/80188 CPU tests use it)
+- zlib (optional: only the 80186/80188 and V20/V30 CPU tests use it)
 - Ninja (Recommended, but you can use a Makefile generator if you prefer)
 
 Open a terminal window, navigate to the MetaPC directory, create a build directory, then enter in that build directory: 
@@ -256,7 +263,7 @@ ninja
 then `./src/pcem` to run on most platforms, and open `./src/MetaPC.app` on macOS
 
 `ctest` runs the unit tests (among them, the 8088/8086 CPU tests for both the C and the Lua core,
-and the 80186/80188 tests, which need zlib).
+and the 80186/80188 and V20/V30 tests, which need zlib).
 
 BIOS ROM images, configuration files, and other data are stored in `~/.pcem` on non-macOS platforms. You can also create a `.pcem` folder with
 the Binary, and run it in a portable mode.

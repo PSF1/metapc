@@ -7,8 +7,9 @@ while the emulator runs, and gives it direct access to the emulator's state thro
 
 The plugins that ship with MetaPC are [`plugins/lua/808x.lua`](../plugins/lua/808x.lua) (the
 8088/8086 CPU, the reference example), [`plugins/lua/186.lua`](../plugins/lua/186.lua) (the
-80186/80188, a CPU PCem has no C core for; see [below](#the-80186-and-80188)) and
-[`plugins/lua/k6.lua`](../plugins/lua/k6.lua) (the K6-2+, shipped switched off), and
+80186/80188, a CPU PCem has no C core for; see [below](#the-80186-and-80188)),
+[`plugins/lua/nec.lua`](../plugins/lua/nec.lua) (the NEC V20/V30, with their 8080 emulation mode;
+see [below](#the-nec-v20-and-v30)) and [`plugins/lua/k6.lua`](../plugins/lua/k6.lua) (the K6-2+, shipped switched off), and
 [`plugins/lua/opti495.lua`](../plugins/lua/opti495.lua) (the OPTi 82C495 chipset of the AMI 386DX and
 MR 386DX machines, the first chipset plugin) and [`plugins/lua/opti802g.lua`](../plugins/lua/opti802g.lua)
 (the OPTi 82C802G, a chipset PCem has no C code for; see [below](#the-opti-82c802g)).
@@ -253,6 +254,40 @@ invalid opcode exception, and so on).
 
 It is tested on tests taken from real chips (see below), not against a C core.
 
+## The NEC V20 and V30
+
+[`plugins/lua/nec.lua`](../plugins/lua/nec.lua) adds the NEC V20 and V30, the chips sold to
+replace the 8088 and the 8086 in a PC. It defines the CPU types `V20` (set up like the 8088: 8-bit
+bus) and `V30` (like the 8086: 16-bit bus), and adds the models `V20/8`, `V20/10`, `V20/12` and
+`V20/16` to the 8088 machines' CPU list and `V30/8` ... `V30/16` to the 8086 machines'.
+
+It runs the V20's native instruction set: the 8086's, the ones the 80186 added, and NEC's own (bit
+instructions TEST1/CLR1/SET1/NOT1, the packed BCD strings ADD4S/SUB4S/CMP4S, ROL4/ROR4, the bit
+fields INS/EXT, the REPC/REPNC prefixes), with the V20's own behaviour where it differs from Intel's:
+no invalid opcode exception, shift counts not masked, no POP CS, D6 runs XLAT, AAD ignores its
+immediate, AAM by 0 sets AH to FFh, MUL leaves ZF alone (CPU detection programs tell a NEC chip by
+it), HLT is left on an interrupt request even with IF clear.
+
+It also runs the **8080 emulation mode**: BRKEM starts 8080 code, which runs with the 8080's
+registers in AL, CX, DX, BX and BP (A, BC, DE, HL, SP), its code in the CS segment and its data and
+stack in the DS segment; CALLN calls a native routine, RETEM goes back to native mode, and
+interrupts run their handlers in native mode and return to emulation. The mode flag (MD) is kept
+write-protected until BRKEM, as NEC documents. A CP/M-80 emulator for the PC that uses the V20 (as
+22NICE or V2080) can run on it.
+
+**Warnings** (the plugin also writes them to the machine's log when it loads):
+
+- **The timings are approximate.** The clock counts are those measured on a real V20 (the cycle
+  counts in the SingleStepTests suite), applied through the prefetch queue and bus model of PCem's
+  8088 core; the V30's are the V20's less what its 16-bit bus saves. The 8080 instructions take
+  the 8080's clock counts.
+- **The 8080 emulation mode is not yet checked against a real chip** (there are no captured tests
+  for it yet). It follows NEC's manuals and the 8080. One open point: the auxiliary carry after
+  8080 subtractions and ANA, and DAA, which are the V20's x86 ones by default (`AC_8080` at the
+  top of `nec.lua` switches to the 8080's, with which the 8080 instruction exerciser passes).
+- Forms the real chip hangs on or runs erratically (BOUND, LES, LDS and far CALL/JMP with a
+  register operand, FE /2-/7, 8F with a reg field other than 0) run in a plausible way instead.
+
 ## Testing a CPU plugin
 
 `tests/cpu808x` runs both cores on 400 generated programs (about two million instructions) and
@@ -282,6 +317,19 @@ tests/test-186 ../tests/cpu186/data              # the tests from real chips
 tests/test-186 scenarios                         # interrupts, HLT, traps, timing sanity
 tests/test-186 fuzz 50                           # random code: the core never fails
 tests/test-186 ../tests/cpu186/data --plugin path/to/copy.lua --only 8086/F6 -v
+```
+
+The NEC V20/V30 core is tested the same way, by `tests/cpunec` (see
+[`tests/cpunec/README.md`](../tests/cpunec/README.md)): 72,000 tests captured from a real V20 (the
+[SingleStepTests](https://github.com/SingleStepTests/v20) V20 suite, every opcode, NEC's own
+among them) on both the V20 and the V30, scenarios (interrupts, HLT, REP prefixes, and the 8080
+emulation mode), random code, and a runner for 8080 CP/M test programs:
+
+```
+tests/test-nec ../tests/cpunec/data              # the tests from a real chip
+tests/test-nec scenarios                         # interrupts, HLT, REP, 8080 emulation mode
+tests/test-nec fuzz 50                           # random code: the core never fails
+tests/test-nec cpm TST8080.COM                   # an 8080 CP/M program, in emulation mode
 ``` `diff` reports the first step at which the cores part, and
 `tests/test-808x trace INDEX --core c|lua` prints the state after every step of one program to find
 the instruction.
