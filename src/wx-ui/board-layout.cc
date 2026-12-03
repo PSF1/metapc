@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const struct {
