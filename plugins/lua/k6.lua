@@ -552,6 +552,90 @@ local function fop_of(base, size)
         return base + ((size == 1) and 0 or ((size == 2) and 1 or 2))
 end
 
+-- Conditions from known flags (see kf in translate()): code for CF and
+-- for the conditions of Jcc/SETcc when the flags operation (fop) is a
+-- constant, as CF() and COND() work them out
+local KEEP = "keep" -- see kf in translate()
+local MINS = "-2147483648"
+local function NOT(e) return "not (" .. e .. ")" end
+-- unsigned a < b for values of width w (0, 1, 2: 8, 16, 32 bits);
+-- 8- and 16-bit values are kept zero-extended
+local function ul(w, a, b)
+        if w == 2 then return format("bxor(%s, %s) < bxor(%s, %s)", a, MINS, b, MINS) end
+        return a .. " < " .. b
+end
+-- CF for the known fop, as CF() in the helpers works it out, or nil
+local function known_cf(fop)
+        if fop == 0 then return "band(fl, 1) ~= 0" end
+        local g, w = FG[fop], (fop - 1) % 3
+        if g == G_ZN then return "false"
+        elseif g == G_ADD then
+                if w == 0 then return "band(f1 + f2, 256) ~= 0" end
+                if w == 1 then return "band(f1 + f2, 65536) ~= 0" end
+                return ul(2, "fres", "f1")
+        elseif g == G_SUB then return ul(w, "f1", "f2")
+        elseif g == G_ADC then
+                return format("(%s) or (fres == f1 and f2 == %d)", ul(w, "fres", "f1"), FMAX[fop])
+        elseif g == G_SBC then
+                return format("(%s) or (f1 == f2 and fres ~= 0)", ul(w, "f1", "f2"))
+        elseif g == G_INC or g == G_DEC then return "band(fl, 1) ~= 0"
+        end
+        return nil
+end
+-- condition cc (as COND()) for the known fop, or nil
+local function known_cond(cc, fop)
+        if not fop or fop == 0 or cc == 10 or cc == 11 then return nil end
+        local g, w, s = FG[fop], (fop - 1) % 3, FSIGN[fop]
+        if not (g == G_ZN or g == G_ADD or g == G_SUB or g == G_INC or g == G_DEC) then return nil end
+        local Z = "fres == 0"
+        local S = (w == 2) and "fres < 0" or format("band(fres, %d) ~= 0", s)
+        if g == G_SUB then
+                -- f1 - f2: the comparisons themselves
+                local x = (w == 0) and 128 or ((w == 1) and 32768 or nil)
+                local a, b = "f1", "f2"
+                if x then a, b = format("bxor(f1, %d)", x), format("bxor(f2, %d)", x) end
+                if cc == 2 then return ul(w, "f1", "f2")
+                elseif cc == 3 then return NOT(ul(w, "f1", "f2"))
+                elseif cc == 6 then return NOT(ul(w, "f2", "f1"))
+                elseif cc == 7 then return ul(w, "f2", "f1")
+                elseif cc == 12 then return a .. " < " .. b
+                elseif cc == 13 then return a .. " >= " .. b
+                elseif cc == 14 then return a .. " <= " .. b
+                elseif cc == 15 then return a .. " > " .. b
+                end
+        end
+        local C, O
+        if g == G_ZN then
+                C, O = "false", "false"
+        elseif g == G_ADD or g == G_INC then
+                C = known_cf(fop)
+                O = format("band(bxor(f1, f2), %d) == 0 and band(bxor(f1, fres), %d) ~= 0", s, s)
+        else -- SUB, DEC
+                C = known_cf(fop)
+                O = format("band(band(bxor(f1, f2), bxor(f1, fres)), %d) ~= 0", s)
+        end
+        if cc == 0 then return O
+        elseif cc == 1 then return NOT(O)
+        elseif cc == 2 then return C
+        elseif cc == 3 then return NOT(C)
+        elseif cc == 4 then return Z
+        elseif cc == 5 then return NOT(Z)
+        elseif cc == 8 then return S
+        elseif cc == 9 then return NOT(S)
+        end
+        local CZ = format("(%s) or (%s)", C, Z)
+        local L_ = (O == "false") and S or format("(%s) ~= (%s)", S, O)
+        if cc == 6 then return CZ
+        elseif cc == 7 then return NOT(CZ)
+        elseif cc == 12 then return L_
+        elseif cc == 13 then return NOT(L_)
+        elseif cc == 14 then return format("(%s) or (%s)", L_, Z)
+        end
+        return NOT(format("(%s) or (%s)", L_, Z))
+end
+-- whether fop is an INC or DEC (CF then stays in the flags word)
+local function is_incdec(fop) return fop ~= nil and fop ~= 0 and (FG[fop] == G_INC or FG[fop] == G_DEC) end
+
 local function init(api)
         if os.getenv("K6_NOJIT") then jit.off() end -- debugging: no JIT compilation
         -- A whole operating system makes far more traces and machine code than
@@ -708,6 +792,30 @@ local function init(api)
 
 
                 local function emit(s) L[#L + 1] = s end
+
+                -- The lazy flags as the translator knows them. Where the
+                -- instruction that last set them is the one just before (in
+                -- straight-line code), their operation (fop) is a constant,
+                -- and a condition can be worked out from the operands directly
+                -- (CMP then JL is f1 < f2) instead of through COND(), whose
+                -- branches on fop make long traces with many exits.
+                -- kf: the fop known in force as the instruction starts, or nil.
+                -- kfo: what the instruction being translated leaves there: a
+                -- fop, KEEP (it does not touch the flags), or nil (unknown).
+                local kf, kfo = nil, nil
+                -- the code for condition cc, now
+                local function cond(cc)
+                        local e = known_cond(cc, kf)
+                        if e then return "(" .. e .. ")" end
+                        return format("COND(%d, fop, fres, f1, f2, fl)", cc)
+                end
+                -- the code for CF, now
+                local function cf_now()
+                        local e = kf and known_cf(kf)
+                        if e then return "(" .. e .. ")" end
+                        return "CF(fop, fres, f1, f2, fl)"
+                end
+
                 local segsites = {} -- lines of L that read the segments again (after C code)
                 local function seg_use(i, check)
                         if check or not segs[i] then segs[i] = check and "check" or (segs[i] or "base") end
@@ -824,8 +932,16 @@ local function init(api)
                                 seg
                 end
 
+                -- Each exit has a link slot of its own (LK[n], see chain()): the
+                -- block it went to last, which it goes to again when that is
+                -- still valid, without looking it up
+                local nlk = 0
+                local function link_slot()
+                        nlk = nlk + 1
+                        return nlk
+                end
                 local function exit_to(pc)
-                        return format("do " .. SYNC_CODE .. " PC[0] = %d return CHAIN(%d, ic, cc) end", pc, pc)
+                        return format("do " .. SYNC_CODE .. " PC[0] = %d return CHAIN(%d, ic, cc, LK, %d) end", pc, pc, link_slot())
                 end
 
                 -- Push and pop, as PUSH_W/PUSH_L/POP_W/POP_L do
@@ -854,6 +970,7 @@ local function init(api)
                 -- tempc first, for ADC/SBB) and code to set the flags.
                 local function alu(op, size, dst, src)
                         local pre, res, flags = "", nil, nil
+                        kfo = fop_of(({ [0] = F_ADD, F_ZN, F_ADC, F_SBC, F_ZN, F_SUB, F_ZN, F_SUB })[op], size)
                         if op == 0 then
                                 res = wrap(size, dst .. " + " .. src)
                                 flags = format("fop, f1, f2, fres = %d, %s, %s, res", fop_of(F_ADD, size), dst, src)
@@ -861,11 +978,11 @@ local function init(api)
                                 res = format("bor(%s, %s)", dst, src)
                                 flags = format("fop, fres = %d, res", fop_of(F_ZN, size))
                         elseif op == 2 then
-                                pre = "local tc = CF(fop, fres, f1, f2, fl) and 1 or 0 "
+                                pre = "local tc = " .. cf_now() .. " and 1 or 0 "
                                 res = wrap(size, dst .. " + " .. src .. " + tc")
                                 flags = format("fop, f1, f2, fres = %d, %s, %s, res", fop_of(F_ADC, size), dst, src)
                         elseif op == 3 then
-                                pre = "local tc = CF(fop, fres, f1, f2, fl) and 1 or 0 "
+                                pre = "local tc = " .. cf_now() .. " and 1 or 0 "
                                 res = wrap(size, dst .. " - (" .. src .. " + tc)")
                                 flags = format("fop, f1, f2, fres = %d, %s, %s, res", fop_of(F_SBC, size), dst, src)
                         elseif op == 4 then
@@ -981,9 +1098,11 @@ local function init(api)
                 local function native(d, pc, nxt)
                         local op, size = d.op, d.o32 and 4 or 2
                         if d.map == 1 and d.rep and not d.lock and (op == 0xa4 or op == 0xa5 or op == 0xaa or op == 0xab) then
+                                kfo = KEEP
                                 return rep_string(d, pc)
                         end
                         if d.map == 1 and not d.rep and not d.lock and (op == 0xa4 or op == 0xa5 or (op >= 0xaa and op <= 0xad)) then
+                                kfo = KEEP
                                 return string_op(d, pc)
                         end
                         if d.lock or d.rep then return false end
@@ -1117,6 +1236,7 @@ local function init(api)
                                 -- TEST r/m, r
                                 if op == 0x84 or op == 0x85 then
                                         local sz = (op == 0x84) and 1 or size
+                                        kfo = fop_of(F_ZN, sz)
                                         if d.mod == 3 then
                                                 emit(format("fop, fres = %d, band(%s, %s)", fop_of(F_ZN, sz), reg_get(sz, d.rm),
                                                         reg_get(sz, d.reg)))
@@ -1129,6 +1249,7 @@ local function init(api)
                                 end
                                 if op == 0xa8 or op == 0xa9 then
                                         local sz = (op == 0xa8) and 1 or size
+                                        kfo = fop_of(F_ZN, sz)
                                         emit(format("fop, fres = %d, band(%s, %d)", fop_of(F_ZN, sz), reg_get(sz, 0),
                                                 imm_value(sz, d.imm)))
                                         return true
@@ -1136,6 +1257,7 @@ local function init(api)
 
                                 -- MOV
                                 if op >= 0x88 and op <= 0x8b then
+                                        kfo = KEEP
                                         local sz = (op == 0x88 or op == 0x8a) and 1 or size
                                         if op <= 0x89 then -- r/m <- r
                                                 if d.mod == 3 then
@@ -1154,6 +1276,7 @@ local function init(api)
                                         emit(code .. " local v " .. mem_read(sz, "a", "v", pc) .. " " .. reg_set(sz, d.reg, "v"))
                                         return true
                                 end
+                                if op >= 0xb0 and op <= 0xbf then kfo = KEEP end
                                 if op >= 0xb0 and op <= 0xb7 then
                                         emit(reg_set(1, op - 0xb0, tostring(band(d.imm, 0xff))))
                                         return true
@@ -1164,6 +1287,7 @@ local function init(api)
                                 end
                                 if op == 0xc6 or op == 0xc7 then
                                         if d.reg ~= 0 then return false end
+                                        kfo = KEEP
                                         local sz = (op == 0xc6) and 1 or size
                                         local v = tostring(imm_value(sz, d.imm))
                                         if d.mod == 3 then
@@ -1185,6 +1309,7 @@ local function init(api)
                                 -- LEA
                                 if op == 0x8d then
                                         if d.mod == 3 then return false end
+                                        kfo = KEEP
                                         -- the address only (masked to 16 bits for a 16-bit
                                         -- register), which C also leaves in eaaddr
                                         local e, seg = ea(d)
@@ -1198,13 +1323,23 @@ local function init(api)
                                         local r, dec = band(op, 7), op >= 0x48
                                         local v = reg_get(size, r)
                                         -- flags_rebuild_c(), then setadd/setsub..nc
-                                        emit(format("if fop ~= 0 then if CF(fop, fres, f1, f2, fl) then fl = bor(fl, 1) else fl = band(fl, -2) end end local res = %s fop, f1, f2, fres = %d, %s, 1, res %s",
-                                                wrap(size, v .. (dec and " - 1" or " + 1")), fop_of(dec and F_DEC or F_INC, size), v,
+                                        local rb = "if fop ~= 0 then if CF(fop, fres, f1, f2, fl) then fl = bor(fl, 1) else fl = band(fl, -2) end end"
+                                        if kf == 0 or is_incdec(kf) then
+                                                rb = "" -- CF is in fl already
+                                        elseif kf and known_cf(kf) then
+                                                rb = format("if %s then fl = bor(fl, 1) else fl = band(fl, -2) end", known_cf(kf))
+                                        end
+                                        kfo = fop_of(dec and F_DEC or F_INC, size)
+                                        emit(format("%s local res = %s fop, f1, f2, fres = %d, %s, 1, res %s", rb,
+                                                wrap(size, v .. (dec and " - 1" or " + 1")), kfo, v,
                                                 reg_set(size, r, "res")))
                                         return true
                                 end
 
                                 -- PUSH/POP r, PUSH imm
+                                if (op >= 0x50 and op <= 0x5f) or op == 0x68 or op == 0x6a or (op >= 0x90 and op <= 0x99) then
+                                        kfo = KEEP
+                                end
                                 if op >= 0x50 and op <= 0x57 then
                                         emit(format("do local v = %s %s end", reg_get(size, op - 0x50), push(size, "v", pc)))
                                         return true
@@ -1262,15 +1397,18 @@ local function init(api)
                                         emit(REBUILD_CODE .. " fl = bxor(fl, 1)")
                                         return true
                                 elseif op == 0xfc then
+                                        kfo = KEEP
                                         emit("fl = band(fl, -1025)")
                                         return true
                                 elseif op == 0xfd then
+                                        kfo = KEEP
                                         emit("fl = bor(fl, 1024)")
                                         return true
                                 end
                         else
                                 -- MOVZX/MOVSX
                                 if op == 0xb6 or op == 0xb7 or op == 0xbe or op == 0xbf then
+                                        kfo = KEEP
                                         local from = band(op, 1) == 0 and 1 or 2
                                         local signed = op >= 0xbe
                                         local function ext(v)
@@ -1290,7 +1428,8 @@ local function init(api)
                                 end
                                 -- SETcc
                                 if op >= 0x90 and op <= 0x9f then
-                                        local v = format("(COND(%d, fop, fres, f1, f2, fl) and 1 or 0)", op - 0x90)
+                                        kfo = KEEP
+                                        local v = format("(%s and 1 or 0)", cond(op - 0x90))
                                         if d.mod == 3 then
                                                 emit(reg_set(1, d.rm, v))
                                                 return true
@@ -1388,7 +1527,8 @@ local function init(api)
                                 cc_, rel = op - 0x80, o32 and d.imm or sx16(band(d.imm, 0xffff))
                         end
                         if cc_ then
-                                emit(format("%s if COND(%d, fop, fres, f1, f2, fl) then %s %s end", COUNT, cc_, JC, go(target(rel))))
+                                kfo = KEEP
+                                emit(format("%s if %s then %s %s end", COUNT, cond(cc_), JC, go(target(rel))))
                                 return true, false
                         end
                         if d.map ~= 1 then return false end
@@ -1396,6 +1536,7 @@ local function init(api)
                         -- the new EIP masked by the operand size
                         if op >= 0xe0 and op <= 0xe3 then
                                 local t = target(sx8(band(d.imm, 0xff)))
+                                kfo = KEEP
                                 local dec, cnt
                                 if d.a32 then
                                         dec, cnt = "RI[1] = tobit(RI[1] - 1)", "RI[1] ~= 0"
@@ -1404,9 +1545,9 @@ local function init(api)
                                 end
                                 local test
                                 if op == 0xe0 then
-                                        test = cnt .. " and not COND(4, fop, fres, f1, f2, fl)"
+                                        test = cnt .. " and not " .. cond(4)
                                 elseif op == 0xe1 then
-                                        test = cnt .. " and COND(4, fop, fres, f1, f2, fl)"
+                                        test = cnt .. " and " .. cond(4)
                                 elseif op == 0xe2 then
                                         test = cnt
                                 else
@@ -1428,7 +1569,7 @@ local function init(api)
                         end
                         if op == 0xc3 then
                                 local size = o32 and 4 or 2
-                                emit("local v " .. pop(size, pc) .. " " .. COUNT .. " " .. JC .. " do " .. SYNC_CODE .. " PC[0] = v return CHAIN(PC[0], ic, cc) end")
+                                emit("local v " .. pop(size, pc) .. " " .. COUNT .. " " .. JC .. " do " .. SYNC_CODE .. " PC[0] = v return CHAIN(PC[0], ic, cc, LK, " .. link_slot() .. ") end")
                                 return true, true
                         end
                         return false
@@ -1487,8 +1628,8 @@ local function init(api)
                                 -- the rest later; not counted as an instruction
                                 emit(format("if ABRT[0] == 0 and PC[0] == %d then return ic - 1, cc, true end", pc))
                         end
-                        emit(format("do local k = AFTERC(fl, %s, %s) if k ~= 0 then if k == 1 then return %s end return CHAIN(PC[0], ic, cc) end end",
-                                nxt and tostring(nxt) or "nil", sti_inline and "false" or "true", fb_return(pc, first)))
+                        emit(format("do local k = AFTERC(fl, %s, %s) if k ~= 0 then if k == 1 then return %s end return CHAIN(PC[0], ic, cc, LK, %d) end end",
+                                nxt and tostring(nxt) or "nil", sti_inline and "false" or "true", fb_return(pc, first), link_slot()))
                         if not nxt then return false end
                         if sti_inline then emit("E.END_AFTER[0] = 0") end
                         return true
@@ -1675,6 +1816,20 @@ local function init(api)
                 X86.timing_block_start()
                 X86.timing_block_cycles[0] = 0
 
+                -- Where control can come from more than the instruction before
+                -- (the entry, jump targets, loop heads): the flags are not known
+                -- there (see kf)
+                local join = { [0] = true }
+                do
+                        local idx = {}
+                        for k, o in ipairs(order) do idx[o] = k end
+                        for _, e in ipairs(edges) do
+                                local u, v = e[1], e[2]
+                                local fall = insts[u].d and v == u + insts[u].d.len and order[idx[u] + 1] == v
+                                if not fall then join[v] = true end
+                        end
+                end
+
                 -- 3. Emit the instructions in address order, each after its label
                 if order[1] ~= 0 then emit("goto " .. label(0)) end
                 for k, o in ipairs(order) do
@@ -1699,6 +1854,8 @@ local function init(api)
                                 emit("do")
                         end
                         local done, final = false, false
+                        if join[o] then kf = nil end
+                        kfo = nil
                         if d then
                                 done, final = branch(d, pc, nxt)
                                 if done then
@@ -1709,6 +1866,8 @@ local function init(api)
                                         done = true
                                 end
                         end
+                        -- the flags as the next instruction finds them (see kf)
+                        if not done then kf = nil elseif kfo ~= KEEP then kf = kfo end
                         local go_on = true
                         local sti_inline = false
                         if not done then
@@ -1816,6 +1975,10 @@ local function AFTERC(fl, nxt, endafter)
         return 0
 end]], SMC, status)
                 end
+                if nlk > 0 then
+                        -- the link slots, made as an array (false: none yet)
+                        src[#src + 1] = "local LK = { " .. string.rep("false, ", nlk) .. "}"
+                end
                 src[#src + 1] = "return function(ic, cc)"
                 src[#src + 1] = concat(decl, "\n")
                 src[#src + 1] = segcode
@@ -1900,10 +2063,26 @@ end]], SMC, status)
         -- Code dropped for writes to it, by physical address: translated
         -- again, it is tracked a byte at a time (CODEBLOCK_BYTE_MASK in the C
         -- dynarec), so writes next to it (a stack, data) leave it alone
+        -- (the number of times, for SMC_INTERP)
         local dirtied = {}
+        -- Code dropped this many times for writes to it is written to as
+        -- often as it runs (Windows 95's display driver makes its blit
+        -- loops on the fly, over and over): it is interpreted (the C
+        -- instruction functions read it as it is now) for its next
+        -- SMC_RUNS runs, rather than translated each time, which costs
+        -- far more; then it is tried again. K6_SMC_INTERP=n sets the number
+        -- of times (the tests use 1).
+        local SMC_INTERP, SMC_RUNS = tonumber(os.getenv("K6_SMC_INTERP") or "") or 6, 2000
 
         local function flush_all()
-                for _, cp in pairs(code_pages) do cp.blocks = {} end
+                -- dead, for the exits linked to them (see chain())
+                for _, t in pairs(blocks) do
+                        for _, b in pairs(t) do b.dead = true end
+                end
+                for _, cp in pairs(code_pages) do
+                        for _, e in ipairs(cp.blocks) do (e.block or e).dead = true end
+                        cp.blocks = {}
+                end
                 blocks = {}
                 code_pages = {}
                 marked = {}
@@ -1938,7 +2117,7 @@ end]], SMC, status)
                                 elseif band(e.mlo, d[0]) ~= 0 or band(e.mhi, d[1]) ~= 0 then
                                         cache_del(b)
                                         b.dead = true
-                                        dirtied[b.phys] = true
+                                        dirtied[b.phys] = (dirtied[b.phys] or 0) + 1
                                         stats.killed = (stats.killed or 0) + 1
                                 else
                                         keep[#keep + 1] = e
@@ -1963,6 +2142,13 @@ end]], SMC, status)
                 local pp = rshift(phys, 12)
                 local tracked = pp < npages()
                 if tracked then check_dirty(pp) end
+                -- code dropped many times for writes to it: interpreted for a while
+                if tracked and dirtied[phys] and dirtied[phys] >= SMC_INTERP then
+                        local b = { interp = true, left = SMC_RUNS, lin = lin, eip = eip, cs = SCS.base, status = status, phys = phys }
+                        cache_put(b)
+                        stats.smc_interp = (stats.smc_interp or 0) + 1
+                        return b
+                end
                 -- code dropped before for writes to it: only the 64-byte region it
                 -- starts in, tracked a byte at a time
                 local bytes = tracked and dirtied[phys] and band(rshift(phys, 6), 63)
@@ -2226,7 +2412,18 @@ end]], SMC, status)
         -- K6_STATS: why chain() went back to the dispatcher
         local why = { time = 0, abrt = 0, irq = 0, other = 0, fault = 0, miss = 0, misses = {} }
         stats.why = why
-        local function chain(eip, ic, cc)
+        -- lk, k: the link slot of the exit (lk[k], see exit_to() in
+        -- translate()): the block this exit went to last. It is run again
+        -- without being looked up when find_block() would give it: the same
+        -- EIP, CS base and CPU status (so the same linear address), not
+        -- dropped, its code not written, and the linear address mapped to
+        -- the same physical one: by the same readlookup2 entry with paging
+        -- on (which is what get_phys() reads; with none there, the lookup
+        -- is made), or the same RAM mask (A20) with it off. Code that runs
+        -- on into the next page is always looked up.
+        local LINK = not NOCACHE and not watch_cs and MAX_INS > 1
+        local chain_rl -- readlookup2 (made after the plugin starts: read on the first lookup)
+        local function chain(eip, ic, cc, lk, k)
                 if CYC[0] - cc <= 0 then
                         if STATS then why.time = why.time + 1 end
                         return ic, cc
@@ -2245,6 +2442,22 @@ end]], SMC, status)
                         return ic, cc
                 end
                 if watch_cs then trail_add(eip) end
+                if lk then
+                        local b = lk[k]
+                        if b and b.eip == eip and b.cs == SCS.base and b.status == band(CUR_STATUS[0], 0xff) and not b.dead then
+                                local ok
+                                if CR0[0] >= 0x80000000 then
+                                        ok = b.rl and chain_rl[b.lpage] == b.rl
+                                else
+                                        ok = b.rmask == RAMMASK[0]
+                                end
+                                if ok and b.pp then
+                                        local dm = b.dm
+                                        if band(dm[0], b.mlo) ~= 0 or band(dm[1], b.mhi) ~= 0 then ok = false end
+                                end
+                                if ok then return b.fn(ic, cc) end
+                        end
+                end
                 local b, fault, written = find_block(eip, true)
                 if fault then -- the fetch faulted: an instruction started
                         if STATS then why.fault = why.fault + 1 end
@@ -2264,12 +2477,24 @@ end]], SMC, status)
                         end
                         return ic, cc
                 end
+                if lk and LINK and not b.pp2 then
+                        -- link the exit to it, with how its address maps now
+                        chain_rl = M.readlookup2[0]
+                        if CR0[0] >= 0x80000000 then
+                                local pg = rshift(b.lin, 12)
+                                local p = chain_rl[pg]
+                                b.lpage, b.rl, b.rmask = pg, (p ~= NOPAGE) and p or nil, nil
+                        else
+                                b.rl, b.rmask = nil, RAMMASK[0]
+                        end
+                        lk[k] = b
+                end
                 return b.fn(ic, cc)
         end
         if MAX_INS > 1 then
                 E.CHAIN = chain
         else
-                E.CHAIN = function(eip, ic, cc) return ic, cc end -- one instruction per block, for the tests
+                E.CHAIN = function(eip, ic, cc, lk, k) return ic, cc end -- one instruction per block, for the tests
         end
 
         local function run_block()
@@ -2309,6 +2534,16 @@ end]], SMC, status)
                 end
                 if b.interp then
                         stats.interp = stats.interp + 1
+                        if b.left then
+                                -- code written as often as it runs (SMC_INTERP): after a
+                                -- while, translated again (dropped twice more and it is
+                                -- interpreted again)
+                                b.left = b.left - 1
+                                if b.left <= 0 then
+                                        cache_del(b)
+                                        dirtied[b.phys] = SMC_INTERP - 2
+                                end
+                        end
                         return interpret_block()
                 end
                 CPU_BLOCK_END[0] = 0
@@ -2372,6 +2607,7 @@ end]], SMC, status)
 
         local PROF, prof_calls = os.getenv("K6_PROF"), 0
         local exec_calls = 0
+        local PROF_TRIGGER, trig_calls, trig_left, trig_v = os.getenv("K6_PROF_TRIGGER"), 0, 0, false
         local JITV_FROM, jitv_calls = tonumber(os.getenv("K6_JITV_FROM") or ""), 0
         local function exec(cycs)
                 if PROF then
@@ -2380,6 +2616,32 @@ end]], SMC, status)
                         local from = tonumber(os.getenv("K6_PROF_FROM") or "0")
                         if prof_calls == from + 1 then require("jit.p").start(PROF, os.getenv("K6_PROF_OUT")) end
                         if prof_calls == from + 1 + tonumber(os.getenv("K6_PROF_N") or "80") then require("jit.p").stop() end
+                end
+                if PROF_TRIGGER then
+                        -- K6_PROF_TRIGGER=<file>: when the file appears (looked for every
+                        -- 50 exec calls), profiles the next K6_PROF_N (80) exec calls
+                        -- with the jit.p mode written in it (or "F") to K6_PROF_OUT,
+                        -- or, if it says "v", logs traces (jit.v) to K6_JITV_OUT; then
+                        -- deletes it: a profile of a running system, on demand
+                        trig_calls = trig_calls + 1
+                        if trig_left > 0 then
+                                trig_left = trig_left - 1
+                                if trig_left == 0 then
+                                        if trig_v then require("jit.v").off() else require("jit.p").stop() end
+                                        os.remove(PROF_TRIGGER)
+                                end
+                        elseif trig_calls % 50 == 0 then
+                                local f = io.open(PROF_TRIGGER)
+                                if f then
+                                        local mode = f:read("*l")
+                                        f:close()
+                                        if not mode or mode == "" then mode = "F" end
+                                        trig_left = tonumber(os.getenv("K6_PROF_N") or "80")
+                                        trig_v = mode == "v"
+                                        if trig_v then require("jit.v").start(os.getenv("K6_JITV_OUT"))
+                                        else require("jit.p").start(mode, os.getenv("K6_PROF_OUT")) end
+                                end
+                        end
                 end
                 if JITV_FROM then
                         -- K6_JITV_FROM=n: jit.v (traces made and aborted) for exec calls n
@@ -2420,8 +2682,26 @@ end]], SMC, status)
                                 for i = 1, math.min(6, #top) do t[i] = format("%s x%d", top[i][1], top[i][2]) end
                                 if #t > 0 then pcem.log("k6:   after C instructions: " .. table.concat(t, "; ")) end
                                 fb_count = {}
-                                pcem.log(format("k6:   %d blocks dropped for writes to their code, %d code pages, %d translated a byte at a time", stats.killed or 0, stats.code_pages or 0, stats.bytes or 0))
-                                stats.killed, stats.bytes = 0, 0
+                                do
+                                        -- the blocks' functions as LuaJIT has them: compiled
+                                        -- (JFUNCF), given up on (IFUNCF) or not yet (FUNCF)
+                                        local ju, bcn = require("jit.util"), require("jit.vmdef").bcnames
+                                        local nb = {}
+                                        for _, t in pairs(blocks) do
+                                                for _, b in pairs(t) do
+                                                        if b.fn then
+                                                                local ins = ju.funcbc(b.fn, 0)
+                                                                local op = ins and bcn:sub(band(ins, 0xff) * 6 + 1, band(ins, 0xff) * 6 + 6):gsub(" ", "") or "?"
+                                                                nb[op] = (nb[op] or 0) + 1
+                                                        end
+                                                end
+                                        end
+                                        local t = {}
+                                        for k, n in pairs(nb) do t[#t + 1] = k .. " " .. n end
+                                        pcem.log("k6:   block functions: " .. concat(t, ", "))
+                                end
+                                pcem.log(format("k6:   %d blocks dropped for writes to their code, %d code pages, %d translated a byte at a time, %d interpreted for writes to them", stats.killed or 0, stats.code_pages or 0, stats.bytes or 0, stats.smc_interp or 0))
+                                stats.killed, stats.bytes, stats.smc_interp = 0, 0, 0
                                 if stats.tcount then
                                         local top = {}
                                         for k, n in pairs(stats.tcount) do if n > 1 then top[#top + 1] = { k, n } end end

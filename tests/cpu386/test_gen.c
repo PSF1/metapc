@@ -371,6 +371,41 @@ static void gen_group1(buf_t *b) {
         }
 }
 
+/* One or two instructions that set the flags, for a condition right after
+   them to read (a translator may work the condition out from the
+   instruction that set them): ALU operations (ADC and SBB read the flags
+   of the one before), CMP and TEST, INC and DEC (which keep CF). */
+static void gen_flags_set(buf_t *b) {
+        switch (rnd_below(5)) {
+        case 0:
+                gen_alu(b);
+                break;
+        case 1:
+                gen_group1(b);
+                break;
+        case 2: /* INC/DEC r, maybe after an ALU operation */
+                if (chance(50))
+                        gen_alu(b);
+                opsize(b);
+                b8(b, (chance(50) ? 0x40 : 0x48) + dst_reg());
+                break;
+        case 3: /* TEST r/m, r */
+                if (chance(50)) {
+                        b8(b, 0x84);
+                        modrm_rm(b, rnd_below(8), 0, 1);
+                } else {
+                        opsize(b);
+                        b8(b, 0x85);
+                        modrm_rm(b, rnd_below(8), 0, 0);
+                }
+                break;
+        default: /* two ALU operations: ADC/SBB read what the first leaves */
+                gen_alu(b);
+                gen_alu(b);
+                break;
+        }
+}
+
 static void gen_mov(buf_t *b) {
         int size;
 
@@ -897,7 +932,9 @@ static void gen_misc(buf_t *b) {
                 opsize(b);
                 b8(b, 0x98 + rnd_below(2));
                 break;
-        case 11: /* SETcc */
+        case 11: /* SETcc, often right after what sets the flags */
+                if (chance(50))
+                        gen_flags_set(b);
                 seg_prefix(b);
                 b8(b, 0x0f);
                 b8(b, 0x90 + rnd_below(16));
@@ -1058,6 +1095,9 @@ static void gen_misc(buf_t *b) {
                         gen_depth--;
                 } else
                         gen_insn(&next, 1);
+                /* a condition often right after what sets the flags */
+                if ((kind == 0 || kind == 1 || kind == 3) && chance(60))
+                        gen_flags_set(b);
                 if (kind == 0) { /* Jcc rel8 */
                         b8(b, 0x70 + rnd_below(16));
                         b8(b, next.len);
