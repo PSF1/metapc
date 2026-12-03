@@ -234,6 +234,9 @@ void ConfigDialog::LoadFromConfig() {
                 layout = BoardLayout{limits.slots, true};
         else
                 layout = board_layout_for_model(models[model]->internal_name, Class());
+        /* On a board with built-in IDE the emulator's "ide" controller is that built-in one, not a card. */
+        if ((models[model]->flags & MODEL_HAS_IDE) && hdd == "ide")
+                hdd = "none";
         if (model_has_fixed_gfx(model))
                 gfx = GFX_BUILTIN;
         else if (gfx == GFX_BUILTIN && !model_has_optional_gfx(model))
@@ -2002,6 +2005,10 @@ void ConfigDialog::Save() {
         bool bios_changed = model != ::model || bios_path != configured_bios || own_roms;
         int new_gfx = gfx == NO_VIDEO ? 0 : gfx;
         wxString new_hdd = hdd.empty() ? wxString("none") : hdd;
+        /* The emulator runs a board's built-in IDE only as the "ide" controller: without a storage card,
+           that is what the board has. */
+        if (new_hdd == "none" && (models[model]->flags & MODEL_HAS_IDE))
+                new_hdd = "ide";
         bool hdd_changed = new_hdd != wxString(hdd_controller_name);
         TrwLimits saved = trw_load_limits();
         bool trw_changed = from_trw != saved.active || (from_trw && limits.url != saved.url);
