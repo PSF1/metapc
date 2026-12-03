@@ -25,9 +25,10 @@
 
   The NEC V20 and V30, the chips sold to replace the 8088 and the 8086 in a
   PC or XT: the plugin adds "V20/8", "V20/10" and the other V20 models to the
-  8088 CPU list and the V30 models to the 8086 one, as two new CPU types (V20,
-  set up like an 8088: 8-bit bus and a 4-byte prefetch queue; V30, set up like
-  an 8086: 16-bit bus and a 6-byte queue).
+  8088 CPU list and the V30 models to the 8086 one (and "V30/8" to the Amstrad
+  PC1512's own list), as two new CPU types (V20, set up like an 8088: 8-bit
+  bus and a 4-byte prefetch queue; V30, set up like an 8086: 16-bit bus and a
+  6-byte queue).
 
   Native mode: the 8086 instructions; the ones the 80186 added (PUSHA, POPA,
   BOUND, PUSH imm, IMUL imm, INS, OUTS, shifts and rotates by an immediate,
@@ -2361,6 +2362,9 @@ return {
                 { table = "8086", like = "8086/10", name = "V30/10", type = "V30" },
                 { table = "8086", like = "8086/12", name = "V30/12", type = "V30" },
                 { table = "8086", like = "8086/16", name = "V30/16", type = "V30" },
+                -- The Amstrad PC1512 has its own list (only its 8086/8): the V30
+                -- goes in its 8086 socket too
+                { table = "pc1512", like = "8086/8", name = "V30/8", type = "V30" },
         },
         init = init,
 }

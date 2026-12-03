@@ -259,7 +259,8 @@ It is tested on tests taken from real chips (see below), not against a C core.
 [`plugins/lua/nec.lua`](../plugins/lua/nec.lua) adds the NEC V20 and V30, the chips sold to
 replace the 8088 and the 8086 in a PC. It defines the CPU types `V20` (set up like the 8088: 8-bit
 bus) and `V30` (like the 8086: 16-bit bus), and adds the models `V20/8`, `V20/10`, `V20/12` and
-`V20/16` to the 8088 machines' CPU list and `V30/8` ... `V30/16` to the 8086 machines'.
+`V20/16` to the 8088 machines' CPU list and `V30/8` ... `V30/16` to the 8086 machines'. The
+Amstrad PC1512, which has a CPU list of its own (only its 8086 at 8 MHz), gets `V30/8`.
 
 It runs the V20's native instruction set: the 8086's, the ones the 80186 added, and NEC's own (bit
 instructions TEST1/CLR1/SET1/NOT1, the packed BCD strings ADD4S/SUB4S/CMP4S, ROL4/ROR4, the bit

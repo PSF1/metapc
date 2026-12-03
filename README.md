@@ -176,7 +176,8 @@ port of PCem's C core and runs every XT-class machine (IBM PC/XT, Turbo XT clone
   counts are approximate (from Intel's data sheet), and the chip's integrated peripherals (timers,
   DMA, interrupt controller) are not emulated, as in a PC they would clash with the PC's own.
 - **New CPUs: the NEC V20 and V30** (`plugins/lua/nec.lua`), the chips sold to replace the 8088
-  and 8086. The 8088 machines offer the V20 at 8, 10, 12 and 16 MHz, the 8086 machines the V30.
+  and 8086. The 8088 machines offer the V20 at 8, 10, 12 and 16 MHz, the 8086 machines the V30
+  (the Amstrad PC1512 at its own 8 MHz).
   It runs NEC's whole native instruction set (with the 80186 instructions and NEC's own: bit,
   BCD string and bit field instructions) and the **8080 emulation mode** (BRKEM, CALLN, RETEM), so
   CP/M-80 emulators that need a V20 work. It passes all 72,000 tests captured from a real V20 (the
