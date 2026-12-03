@@ -256,7 +256,13 @@ return { ult = ult, sx8 = sx8, sx16 = sx16, CF = CF, ZF = ZF, SF = SF, PF = PF, 
 ]==]
 local HELPER_TABLES = { band = band, bor = bor, bxor = bxor, lshift = lshift, rshift = rshift, arshift = arshift,
         FG = FG, FSIGN = FSIGN, FMAX = FMAX, PARITY = PARITY }
-local function load_helpers() return assert(load(HELPERS_SRC, "=k6 flags", "t"))(HELPER_TABLES) end
+-- helper_chunks: every copy loaded, for reenable_jit() (in init)
+local helper_chunks = {}
+local function load_helpers()
+        local chunk = assert(load(HELPERS_SRC, "=k6 flags", "t"))
+        helper_chunks[chunk] = true
+        return chunk(HELPER_TABLES)
+end
 local H = load_helpers()
 -- The translated regions share copies of the helpers, a new one every 32
 -- regions: LuaJIT gives up on a function that keeps failing to compile, and
@@ -2017,7 +2023,7 @@ end]], SMC, status)
                 stats.blocks = stats.blocks + 1
                 -- the next page's dirty_mask, for code that runs on into it
                 local dm2 = uses2 and ffi.cast(u32p, ffi.cast("uint8_t *", M.pages[0]) + rshift(phys2, 12) * PAGE_SIZE + DIRTY_OFF) or NO_DIRTY
-                return chunk(E, dm, mlo, mhi, dm2), mlo, mhi, uses2 and phys2 or nil, lin2
+                return chunk(E, dm, mlo, mhi, dm2), mlo, mhi, uses2 and phys2 or nil, lin2, chunk
         end
 
         -----------------------------------------------------------------
@@ -2159,13 +2165,13 @@ end]], SMC, status)
                         stats.bytes = (stats.bytes or 0) + 1
                 end
                 local t0 = STATS and os.clock()
-                local fn, mlo, mhi, phys2, lin2 = translate(lin, eip, use32, stack32, dm, bytes)
+                local fn, mlo, mhi, phys2, lin2, chunk = translate(lin, eip, use32, stack32, dm, bytes)
                 if not fn and bytes then
                         -- its first instruction runs past the region: by regions then,
                         -- rather than interpreted from now on
                         bytes, dm = nil, page_dirty(pp)
                         stats.bytes = stats.bytes - 1
-                        fn, mlo, mhi, phys2, lin2 = translate(lin, eip, use32, stack32, dm, nil)
+                        fn, mlo, mhi, phys2, lin2, chunk = translate(lin, eip, use32, stack32, dm, nil)
                 end
                 if STATS then
                         stats.ttime = stats.ttime + (os.clock() - t0)
@@ -2183,7 +2189,7 @@ end]], SMC, status)
                         cache_put(b)
                         return b
                 end
-                local b = { fn = fn, lin = lin, eip = eip, cs = SCS.base, status = status, phys = phys, mlo = mlo, mhi = mhi }
+                local b = { fn = fn, chunk = chunk, lin = lin, eip = eip, cs = SCS.base, status = status, phys = phys, mlo = mlo, mhi = mhi }
                 if tracked then
                         local cp = code_pages[pp]
                         if not cp then
@@ -2609,6 +2615,19 @@ end]], SMC, status)
         local exec_calls = 0
         local PROF_TRIGGER, trig_calls, trig_left, trig_v = os.getenv("K6_PROF_TRIGGER"), 0, 0, false
         local JITV_FROM, jitv_calls = tonumber(os.getenv("K6_JITV_FROM") or ""), 0
+        local core_fns -- set below
+        local jit_calls = 0
+        local function reenable_jit(all)
+                for _, f in pairs(core_fns) do jit.on(f) end
+                if all then
+                        for _, t in pairs(blocks) do
+                                for _, b in pairs(t) do
+                                        if b.chunk then jit.on(b.chunk, true) end
+                                end
+                        end
+                        for c in pairs(helper_chunks) do jit.on(c, true) end
+                end
+        end
         local function exec(cycs)
                 if PROF then
                         -- K6_PROF=<jit.p mode>: profiles exec calls K6_PROF_FROM (0) to +K6_PROF_N (80)
@@ -2699,6 +2718,22 @@ end]], SMC, status)
                                         local t = {}
                                         for k, n in pairs(nb) do t[#t + 1] = k .. " " .. n end
                                         pcem.log("k6:   block functions: " .. concat(t, ", "))
+                                        -- the dispatcher's own functions: their entry, and any
+                                        -- loop LuaJIT gave up on (I...) or compiled (J...)
+                                        t = {}
+                                        for name, f in pairs(stats.core_fns or {}) do
+                                                local marks = {}
+                                                for pc = 0, 100000 do
+                                                        local ins = ju.funcbc(f, pc)
+                                                        if not ins then break end
+                                                        local op = bcn:sub(band(ins, 0xff) * 6 + 1, band(ins, 0xff) * 6 + 6):gsub(" ", "")
+                                                        if pc == 0 or op:match("^[IJ]LOOP") or op:match("^[IJ]FORL") or op:match("^[IJ]ITERL") then
+                                                                marks[#marks + 1] = (pc == 0 and "" or pc .. ":") .. op
+                                                        end
+                                                end
+                                                t[#t + 1] = name .. "=" .. concat(marks, "/")
+                                        end
+                                        pcem.log("k6:   core functions: " .. concat(t, " ") .. "\n")
                                 end
                                 pcem.log(format("k6:   %d blocks dropped for writes to their code, %d code pages, %d translated a byte at a time, %d interpreted for writes to them", stats.killed or 0, stats.code_pages or 0, stats.bytes or 0, stats.smc_interp or 0))
                                 stats.killed, stats.bytes, stats.smc_interp = 0, 0, 0
@@ -2714,6 +2749,15 @@ end]], SMC, status)
                                 stats.dispatch, stats.interp, stats.tnew, stats.ttime = 0, 0, 0, 0
                         end
                 end
+                -- LuaJIT gives up for good on code it fails to compile a few
+                -- times (blacklisting), and then aborts every trace that goes
+                -- through it: with chain() or the loop below given up on, no
+                -- block is compiled any more, and the core runs some 10 times
+                -- slower. jit.on() takes a function off that list: the
+                -- dispatcher's functions every 100 calls (1 s of emulated
+                -- time), the blocks and helpers every 1000.
+                jit_calls = jit_calls + 1
+                if jit_calls % 100 == 0 then reenable_jit(jit_calls % 1000 == 0) end
                 local cyc_period = math.floor(cycs / 2000) -- 5 us
                 local hook = TEST_HOOK[0]
                 if hook == nil then hook = false end
@@ -2749,6 +2793,9 @@ end]], SMC, status)
                 end
         end
 
+        core_fns = { chain = chain, find_block = find_block, cache_get = cache_get, run_block = run_block,
+                interpret_block = interpret_block, after_block = after_block, exec = exec, check_dirty = check_dirty }
+        stats.core_fns = core_fns
         return { exec = exec, stats = stats }
 end
 
