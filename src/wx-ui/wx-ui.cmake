@@ -5,6 +5,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-bios.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-common.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-config.h
+        ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/board-layout.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-machineinfo.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-machinefile.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-romprobe.h
@@ -33,7 +34,6 @@ set(PCEM_WX_XRC
         ${CMAKE_CURRENT_SOURCE_DIR}/wx-ui/wx-app.xrc
         ${CMAKE_CURRENT_SOURCE_DIR}/wx-ui/wx-display.xrc
         ${CMAKE_CURRENT_SOURCE_DIR}/wx-ui/wx-status.xrc
-        ${CMAKE_CURRENT_SOURCE_DIR}/wx-ui/wx-config.xrc
         ${CMAKE_CURRENT_SOURCE_DIR}/wx-ui/wx-manager.xrc
         ${CMAKE_CURRENT_SOURCE_DIR}/wx-ui/wx-hdnew.xrc
         ${CMAKE_CURRENT_SOURCE_DIR}/wx-ui/wx-hdsize.xrc
@@ -62,6 +62,7 @@ set(PCEM_SRC ${PCEM_SRC}
         wx-ui/wx-app.cc
         wx-ui/wx-frontend.cc
         wx-ui/wx-config.cc
+        wx-ui/board-layout.cc
         wx-ui/wx-hdgeometry.cc
         wx-ui/wx-hdnew.cc
         wx-ui/wx-hdsize.cc

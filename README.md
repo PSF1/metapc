@@ -19,16 +19,32 @@ The configuration selection dialog is replaced by a machine manager in the style
 - A list of machines with their state (powered off, starting, running) and a details pane that
   summarises each machine's hardware.
 - New, Settings, Start, Stop, Clone, Rename and Delete commands, plus the host network settings.
-- **New** asks for the machine's name and how to set it up: **Classic** (choose the hardware in the
-  configuration dialog) or **By motherboard** (start from a real board, see below). New machines start
-  from default settings, not from those of the machine shown last.
+- **New** and **Settings** open the machine settings (see below), where the machine's name is the
+  first field. New machines start from default settings, not from those of the machine shown last.
 - The manager stays open while machines run. Each machine runs in its own process, so several
   machines can run at once, and a machine that is already running cannot be started twice.
 - **Stop** force-stops a machine that no longer responds, after asking first (its unsaved state is lost).
 
+### Machine Settings, Built Around the Motherboard
+The settings show the machine as a tree, with the settings of the item chosen beside it:
+- **Machine**, holding its **Motherboard**. Under the board are the devices built into it that have
+  settings (video, floppy controller, IDE controller) and its expansion slots, each with the card in
+  it. Port devices, the mouse and the gamepad/joystick, outside the case, sit next to the machine.
+- A new machine has no motherboard: choose one MetaPC emulates, or search a real one on The Retro Web
+  (below).
+- The board sets the slots: their number and type (8 and 16-bit ISA, EISA, VLB, PCI, AGP, MCA) come
+  from the real board, from The Retro Web, or for generic clones a usual layout for that kind of board.
+- Choosing a slot lists the cards that fit it, to put one in or swap it. A card's own item has its
+  settings and moves it to another free slot it fits. A 16-bit ISA card fits an 8-bit slot on an AT
+  board, unless it is known not to work there.
+- MetaPC emulates one card of each kind (video, sound, storage, network, and each add-on card): putting
+  in another asks to take the first one out. Drives are set up under their controller.
+- Where each card sits is saved in the machine's `[Slots]` section; older machines get their cards
+  placed in free slots when first opened.
+
 ### Machines from Real Motherboards
-**New > By motherboard** creates a machine from a motherboard catalogued on
-[The Retro Web](https://theretroweb.com):
+**Search The Retro Web**, in the motherboard's settings, starts a machine from a motherboard
+catalogued on [The Retro Web](https://theretroweb.com):
 - Search by model or part number (without the manufacturer, for example `P55T2P4`).
 - Picking a board shows its chipset, Super I/O and other chips, CPU socket, bus speeds, RAM, slots and
   ports, a gallery of its photos and drawings (each credited to its author, with its licence; click
@@ -43,13 +59,12 @@ The configuration selection dialog is replaced by a machine manager in the style
   halves of BIOSes that come as two chips) and checks its size and start-up code before using it.
   **Custom** takes a BIOS file from your computer instead (an image or a zip, such as those on The
   Retro Web), for boards whose BIOS the site does not have.
-- The configuration dialog then keeps to the board: the model is fixed, and it offers only the CPUs
-  for the board's bus speeds, memory up to the board's maximum, and the video, sound, network and disk
-  cards made for its slots (8 or 16-bit ISA, VLB, PCI). These limits are saved with the machine and
-  still apply in **Settings**.
+- The settings then keep to the board: they offer only the CPUs for the board's bus speeds, memory up
+  to the board's maximum, and the board's own slots for cards. These limits are saved with the machine
+  and still apply in **Settings**.
 
 ### BIOS of Your Choice
-The configuration dialog has a **BIOS** list under the machine model:
+The motherboard's settings have a **BIOS** list:
 - **Default** is the model's own ROM set.
 - Images in your BIOS library (the `bios` folder of the data directory) can be picked for any machine.
   For a machine made from a real board, only images of the size its hardware takes are listed.

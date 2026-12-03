@@ -210,3 +210,12 @@ else()
         target_link_libraries(test-mcp PRIVATE Threads::Threads)
 endif()
 add_test(NAME mcp-json-http COMMAND test-mcp)
+
+# The motherboard slots of the configuration dialog (src/wx-ui/board-layout.cc):
+# slot layouts, which card fits which slot and where a machine's cards go.
+add_executable(test-board
+        ${CMAKE_SOURCE_DIR}/src/wx-ui/board-layout.cc
+        board/test_board.cc
+        )
+target_include_directories(test-board PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/wx-ui)
+add_test(NAME board-layout COMMAND test-board)

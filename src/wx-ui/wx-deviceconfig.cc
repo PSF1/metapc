@@ -128,3 +128,111 @@ void DeviceConfigDialog::Open(wxWindow *parent, device_t *device) {
         DeviceConfigDialog dlg(parent, device);
         dlg.ShowModal();
 }
+
+/* ---------------------------------------------------------------- inline settings */
+
+const char *DeviceConfigChanges::Section(device_t *device, device_config_t *config) {
+        return config->type == CONFIG_MIDI ? NULL : device->name;
+}
+
+std::string DeviceConfigChanges::Key(device_t *device, device_config_t *config) {
+        const char *section = Section(device, config);
+        return std::string(section ? section : "") + "\n" + config->name;
+}
+
+int DeviceConfigChanges::Get(device_t *device, device_config_t *config) const {
+        auto it = values.find(Key(device, config));
+        if (it != values.end())
+                return it->second.value;
+        return wx_config_get_int(CFG_MACHINE, Section(device, config), config->name, config->default_int);
+}
+
+void DeviceConfigChanges::Set(device_t *device, device_config_t *config, int value) {
+        values[Key(device, config)] = {Section(device, config), config->name, value};
+}
+
+bool DeviceConfigChanges::Changed() const {
+        for (const auto &kv : values) {
+                const Value &v = kv.second;
+                /* A setting never saved counts as changed only if it differs from what the device reads. */
+                if (wx_config_get_int(CFG_MACHINE, v.section, v.name.c_str(), v.value) != v.value)
+                        return true;
+        }
+        return false;
+}
+
+void DeviceConfigChanges::Apply() {
+        for (const auto &kv : values)
+                wx_config_set_int(CFG_MACHINE, kv.second.section, kv.second.name.c_str(), kv.second.value);
+}
+
+bool DeviceConfigPanel::HasSettings(device_t *device) {
+        if (!device || !device->config)
+                return false;
+        for (device_config_t *config = device->config; config->type != -1; config++)
+                if (config->type == CONFIG_BINARY || config->type == CONFIG_SELECTION ||
+                    (config->type == CONFIG_MIDI && midi_get_num_devs() > 0))
+                        return true;
+        return false;
+}
+
+DeviceConfigPanel::DeviceConfigPanel(wxWindow *parent, device_t *device, DeviceConfigChanges &changes)
+        : wxPanel(parent, wxID_ANY) {
+        wxFlexGridSizer *sizer = new wxFlexGridSizer(0, 2, FromDIP(4), FromDIP(8));
+        sizer->AddGrowableCol(1);
+        SetSizer(sizer);
+        if (!device || !device->config)
+                return;
+
+        for (device_config_t *config = device->config; config->type != -1; config++) {
+                switch (config->type) {
+                case CONFIG_BINARY: {
+                        wxCheckBox *check = new wxCheckBox(this, wxID_ANY, config->description);
+                        check->SetValue(changes.Get(device, config) != 0);
+                        sizer->AddSpacer(0);
+                        sizer->Add(check, 0, wxALIGN_CENTER_VERTICAL);
+                        check->Bind(wxEVT_CHECKBOX, [device, config, &changes, check](wxCommandEvent &) {
+                                changes.Set(device, config, check->GetValue() ? 1 : 0);
+                        });
+                        break;
+                }
+                case CONFIG_SELECTION:
+                case CONFIG_MIDI: {
+                        int num_midi = midi_get_num_devs();
+                        if (config->type == CONFIG_MIDI && num_midi == 0)
+                                continue;
+                        sizer->Add(new wxStaticText(this, wxID_ANY, wxString::Format("%s:", config->description)), 0,
+                                   wxALIGN_CENTER_VERTICAL);
+                        wxChoice *choice = new wxChoice(this, wxID_ANY);
+                        sizer->Add(choice, 1, wxEXPAND);
+                        int value = changes.Get(device, config);
+                        if (config->type == CONFIG_SELECTION) {
+                                for (int c = 0; config->selection[c].description[0]; c++) {
+                                        choice->Append(config->selection[c].description);
+                                        if (value == config->selection[c].value)
+                                                choice->SetSelection(c);
+                                }
+                        } else {
+                                for (int c = 0; c < num_midi; c++) {
+                                        char s[100];
+                                        midi_get_dev_name(c, s);
+                                        choice->Append(s);
+                                        if (value == c)
+                                                choice->SetSelection(c);
+                                }
+                        }
+                        if (choice->GetSelection() == wxNOT_FOUND && choice->GetCount())
+                                choice->SetSelection(0);
+                        choice->Bind(wxEVT_CHOICE, [device, config, &changes, choice](wxCommandEvent &) {
+                                int c = choice->GetSelection();
+                                if (c < 0)
+                                        return;
+                                changes.Set(device, config, config->type == CONFIG_MIDI ? c : config->selection[c].value);
+                        });
+                        break;
+                }
+                default:
+                        break;
+                }
+        }
+}

@@ -463,15 +463,23 @@ void ManagerFrame::UpdateDetails(bool force) {
 
 /* ---------------------------------------------------------------- commands */
 
+/* What is wrong with a name for a machine, or nothing. current: the machine's name now, which it
+   may keep. */
+wxString ManagerFrame::NameProblem(const wxString &name, const wxString &current) {
+        if (name.empty())
+                return "Enter a name for the machine.";
+        if (name.find_first_of("/<>:\"\\|?*") != wxString::npos)
+                return "The following characters cannot be in the name: /, <, >, :, \", \\, |, ?, *";
+        if (name != current && wxFileExists(ConfigPath(name)))
+                return "A configuration with that name already exists.";
+        return wxString();
+}
+
 bool ManagerFrame::AskName(const wxString &title, wxString &name) {
         while (wx_textentrydialog(this, "Enter name:", title, name, 1, 64, name)) {
-                if (name.find_first_of("/<>:\"\\|?*") != wxString::npos) {
-                        wx_simple_messagebox("Invalid name", "The following characters cannot be in the "
-                                                             "name: /, <, >, :, \", \\, |, ?, *");
-                        continue;
-                }
-                if (wxFileExists(ConfigPath(name))) {
-                        wx_simple_messagebox("Already exists", "A configuration with that name already exists.");
+                wxString problem = NameProblem(name, wxString());
+                if (!problem.empty()) {
+                        wx_messagebox(this, problem, title, wxOK);
                         continue;
                 }
                 return true;
@@ -479,125 +487,21 @@ bool ManagerFrame::AskName(const wxString &title, wxString &name) {
         return false;
 }
 
-/* Asks the new machine's name and how to set it up: the classic configuration dialog, or
-   starting from a real motherboard found on The Retro Web. */
-ManagerFrame::NewMachineMode ManagerFrame::AskNewMachine(wxString &name) {
-        enum { ID_NEW_CLASSIC = wxID_HIGHEST + 4100, ID_NEW_BY_BOARD };
-
-        wxDialog dlg(this, wxID_ANY, "New machine");
-        wxBoxSizer *sizer = new wxBoxSizer(wxVERTICAL);
-        sizer->Add(new wxStaticText(&dlg, wxID_ANY, "Enter name:"), 0, wxLEFT | wxRIGHT | wxTOP, dlg.FromDIP(12));
-        wxTextCtrl *text =
-                new wxTextCtrl(&dlg, wxID_ANY, name, wxDefaultPosition, dlg.FromDIP(wxSize(360, -1)), wxTE_PROCESS_ENTER);
-        text->SetMaxLength(64);
-        sizer->Add(text, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, dlg.FromDIP(12));
-        wxStaticText *hint = new wxStaticText(&dlg, wxID_ANY,
-                                              "Classic: choose the emulated hardware yourself.\n"
-                                              "By motherboard: search a real board on The Retro Web, check whether MetaPC can "
-                                              "emulate it, then choose the rest.");
-        hint->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
-        hint->Wrap(dlg.FromDIP(360));
-        sizer->Add(hint, 0, wxLEFT | wxRIGHT | wxTOP, dlg.FromDIP(12));
-
-        wxBoxSizer *buttons = new wxBoxSizer(wxHORIZONTAL);
-        wxButton *classic = new wxButton(&dlg, ID_NEW_CLASSIC, "Classic");
-        wxButton *by_board = new wxButton(&dlg, ID_NEW_BY_BOARD, "By motherboard");
-        buttons->Add(classic, 0, wxRIGHT, dlg.FromDIP(6));
-        buttons->Add(by_board, 0, wxRIGHT, dlg.FromDIP(6));
-        buttons->Add(new wxButton(&dlg, wxID_CANCEL, "Cancel"), 0);
-        sizer->Add(buttons, 0, wxALIGN_RIGHT | wxALL, dlg.FromDIP(12));
-        dlg.SetSizerAndFit(sizer);
-        dlg.CentreOnParent();
-        classic->SetDefault();
-        text->SetFocus();
-
-        auto choose = [&](int id) {
-                wxString value = text->GetValue().Strip(wxString::both);
-                if (value.empty()) {
-                        wx_messagebox(&dlg, "Enter a name for the machine.", "New machine", wxOK);
-                        return;
-                }
-                if (value.find_first_of("/<>:\"\\|?*") != wxString::npos) {
-                        wx_simple_messagebox("Invalid name", "The following characters cannot be in the "
-                                                             "name: /, <, >, :, \", \\, |, ?, *");
-                        return;
-                }
-                if (wxFileExists(ConfigPath(value))) {
-                        wx_simple_messagebox("Already exists", "A configuration with that name already exists.");
-                        return;
-                }
-                name = value;
-                dlg.EndModal(id);
-        };
-        classic->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { choose(ID_NEW_CLASSIC); });
-        by_board->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { choose(ID_NEW_BY_BOARD); });
-        text->Bind(wxEVT_TEXT_ENTER, [&](wxCommandEvent &) { choose(ID_NEW_CLASSIC); });
-
-        int result = dlg.ShowModal();
-        return result == ID_NEW_CLASSIC ? NEW_CLASSIC : result == ID_NEW_BY_BOARD ? NEW_BY_BOARD : NEW_CANCEL;
-}
-
 /* Loads the default settings, so a new machine starts clean instead of inheriting those of
    the machine shown last. cfg does not exist yet, so every setting takes its default. */
 static void load_default_config(const wxString &cfg) { loadconfig((char *)(const char *)cfg.mb_str()); }
 
-/* Switches the loaded configuration to another model with that model's defaults. */
-static void set_model_defaults(int new_model) {
-        model = new_model;
-        romset = model_getromset();
-        cpu_manufacturer = 0;
-        cpu = 0;
-        fpu_type = fpu_get_type(model, cpu_manufacturer, cpu, "none");
-        /* The same default and minimum loadconfig() applies; AT models count min_ram in MB. */
-        bool in_mb = (models[model]->flags & MODEL_AT) && models[model]->ram_granularity < 128;
-        int min_kb = in_mb ? models[model]->min_ram * 1024 : models[model]->min_ram;
-        mem_size = 4096 < min_kb ? min_kb : 4096;
-}
-
+/* A new machine: its name and hardware, starting from its motherboard, all in the settings. */
 void ManagerFrame::OnNew(wxCommandEvent &event) {
-        wxString name;
-        NewMachineMode mode = AskNewMachine(name);
-        if (mode == NEW_CANCEL)
-                return;
-
-        wxString cfg = ConfigPath(name);
-        wxString roms_folder; /* the new machine's own ROM folder, if it has one */
-        if (mode == NEW_BY_BOARD) {
-                TrwSelection selection;
-                if (!trw_choose_motherboard(this, selection)) {
-                        UpdateDetails(true);
-                        return;
-                }
-                load_default_config(cfg);
-                set_model_defaults(selection.model);
-                custom_bios_set(selection.bios_path.empty() ? NULL : (const char *)selection.bios_path.mb_str(),
-                                models[model]->internal_name);
-                trw_save_attribution(selection.board, models[model]->internal_name);
-                if (!selection.rom_files.empty()) {
-                        /* The ROM files the user chose go into the machine's own ROM folder. */
-                        wxString error;
-                        roms_folder = machine_file_install_roms(name, selection.rom_files, error);
-                        if (roms_folder.empty()) {
-                                wx_messagebox(this, error, "MetaPC", wxOK | wxICON_WARNING);
-                                UpdateDetails(true);
-                                return;
-                        }
-                        snprintf(machine_roms_path, sizeof(machine_roms_path), "%s", (const char *)roms_folder.mb_str());
-                }
-        } else
-                load_default_config(cfg);
-
-        /* Which ROM sets and video cards are there depends on the machine: it may carry ROMs of its own. */
+        load_default_config(ConfigPath(wxString::Format("new-machine-%ld", (long)wxGetLocalTime())));
+        machine_roms_path[0] = 0;
         emulator_check_roms();
         has_been_inited = 0;
-        if (ConfigDialog::Open(this, name)) {
-                saveconfig((char *)(const char *)cfg.mb_str());
+        wxString name;
+        if (ConfigDialog::Open(this, name, true, [this](const wxString &n) { return NameProblem(n, wxString()); })) {
+                saveconfig((char *)(const char *)ConfigPath(name).mb_str());
                 RefreshMachines(true);
                 SelectName(name);
-        } else if (!roms_folder.empty()) {
-                /* No machine was made: its ROM folder goes too. */
-                machine_roms_path[0] = 0;
-                wxFileName::Rmdir(wxFileName(roms_folder).GetPath(), wxPATH_RMDIR_RECURSIVE);
         }
         UpdateDetails(true);
 }
@@ -612,8 +516,14 @@ void ManagerFrame::OnSettings(wxCommandEvent &event) {
         /* Which ROM sets and video cards are there depends on the machine: it may carry ROMs of its own. */
         emulator_check_roms();
         has_been_inited = 0;
-        if (ConfigDialog::Open(this, machines[sel].name))
+        wxString old_name = machines[sel].name, name = old_name;
+        if (ConfigDialog::Open(this, name, false, [this, old_name](const wxString &n) { return NameProblem(n, old_name); })) {
                 saveconfig((char *)(const char *)cfg.mb_str());
+                if (name != old_name)
+                        RenameMachine(old_name, name);
+                RefreshMachines(true);
+                SelectName(name);
+        }
         UpdateDetails(true);
 }
 
@@ -797,12 +707,19 @@ void ManagerFrame::OnRename(wxCommandEvent &event) {
         wxString name = old_name;
         if (!AskName("Rename machine", name))
                 return;
+        RenameMachine(old_name, name);
+        RefreshMachines(true);
+        SelectName(name);
+}
+
+/* Renames a machine's configuration, its NVR files and its own folder. */
+bool ManagerFrame::RenameMachine(const wxString &old_name, const wxString &name) {
         wxString cfg = ConfigPath(old_name);
         std::vector<wxString> nvr = machine_file_nvr(old_name);
         wxString folder = machine_file_folder(cfg);
         if (!wxRenameFile(cfg, ConfigPath(name), false)) {
                 wx_messagebox(this, wxString::Format("Could not rename \"%s\".", old_name), "MetaPC", wxOK | wxICON_ERROR);
-                return;
+                return false;
         }
         cfg = ConfigPath(name);
 
@@ -822,8 +739,7 @@ void ManagerFrame::OnRename(wxCommandEvent &event) {
         if (!failed.empty())
                 wx_messagebox(this, "These files kept their old name (they may be in use):" + failed, "Rename machine",
                               wxOK | wxICON_WARNING);
-        RefreshMachines(true);
-        SelectName(name);
+        return true;
 }
 
 /* Deletes the configuration, the NVR files and the machine's own folder (its imported disks and ROMs).

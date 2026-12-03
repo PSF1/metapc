@@ -2,6 +2,7 @@
 #include "wx-bios.h"
 #include "wx-romprobe.h"
 #include "wx-utils.h"
+#include "board-layout.h"
 
 #include <wx/dcmemory.h>
 #include <wx/dir.h>
@@ -18,6 +19,7 @@
 #endif
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <regex>
 #include <string>
@@ -731,13 +733,16 @@ static wxString cfg_get(const char *name) {
         return v ? wxString::FromUTF8(v) : wxString();
 }
 
-void trw_save_attribution(const TrwBoard &board, const char *model_internal_name) {
-        trw_clear_attribution();
-        cfg_set("board", board.title);
-        cfg_set("url", board.Url());
-        cfg_set("license", "Board data from The Retro Web (" TRW_SITE_URL "), " TRW_LICENSE_NAME " (" TRW_LICENSE_URL
-                           "), adapted by MetaPC into this machine configuration");
-        cfg_set("model", model_internal_name);
+/* What a machine made from a board records about it: its source and licence, and the limits it
+   sets on the machine. */
+static std::vector<std::pair<const char *, wxString>> attribution_values(const TrwBoard &board,
+                                                                         const char *model_internal_name) {
+        std::vector<std::pair<const char *, wxString>> v;
+        v.push_back({"board", board.title});
+        v.push_back({"url", board.Url()});
+        v.push_back({"license", "Board data from The Retro Web (" TRW_SITE_URL "), " TRW_LICENSE_NAME " (" TRW_LICENSE_URL
+                                "), adapted by MetaPC into this machine configuration"});
+        v.push_back({"model", model_internal_name});
 
         wxString fsb;
         for (const wxString &f : board.fsb) {
@@ -745,66 +750,79 @@ void trw_save_attribution(const TrwBoard &board, const char *model_internal_name
                 if (mhz > 0)
                         fsb += (fsb.empty() ? "" : ",") + wxString::FromCDouble(mhz);
         }
-        cfg_set("fsb", fsb);
+        v.push_back({"fsb", fsb});
 
         long max_kb = 0;
         for (const wxString &m : board.max_ram)
                 max_kb = std::max(max_kb, parse_size_kb(m));
-        cfg_set("max_ram_kb", max_kb ? wxString::Format("%ld", max_kb) : wxString());
+        v.push_back({"max_ram_kb", max_kb ? wxString::Format("%ld", max_kb) : wxString()});
 
-        /* Slot types as MetaPC's cards know them; empty when The Retro Web lists none. */
-        wxString slots;
-        auto add = [&slots](const char *type) {
-                if (wxSplit(slots, ',', 0).Index(type) == wxNOT_FOUND)
-                        slots += (slots.empty() ? "" : ",") + wxString(type);
-        };
-        for (const wxString &slot : board.slots) {
-                wxString t = slot.Upper();
-                if (t.Contains("AGP"))
-                        add("agp");
-                if (t.Contains("PCI") && !t.Contains("PCI-E") && !t.Contains("PCIE") && !t.Contains("PCI EXPRESS"))
-                        add("pci");
-                if (t.Contains("VLB") || t.Contains("VESA"))
-                        add("vlb");
-                if (t.Contains("EISA") || t.Contains("16-BIT ISA"))
-                        add("isa16");
-                else if (t.Contains("8-BIT ISA"))
-                        add("isa8");
-        }
-        cfg_set("slots", slots);
+        /* The board's slots, one by one; empty when The Retro Web lists none. */
+        std::vector<std::string> lines;
+        for (const wxString &slot : board.slots)
+                lines.push_back(std::string(slot.utf8_str()));
+        v.push_back({"slot_layout", wxString::FromUTF8(board_layout_to_string(board_layout_from_trw(lines)).c_str())});
+        return v;
 }
 
-TrwLimits trw_load_limits() {
+void trw_save_attribution(const TrwBoard &board, const char *model_internal_name) {
+        trw_clear_attribution();
+        for (const auto &kv : attribution_values(board, model_internal_name))
+                cfg_set(kv.first, kv.second);
+}
+
+static TrwLimits limits_from(const std::function<wxString(const char *)> &get) {
         TrwLimits l;
         l.active = false;
         l.model = -1;
         l.max_ram_kb = 0;
-        l.slots_known = l.isa8 = l.isa16 = l.vlb = l.pci = l.agp = false;
+        l.slots_known = false;
 
-        l.board = cfg_get("board");
-        wxString model_name = cfg_get("model");
+        l.board = get("board");
+        l.url = get("url");
+        wxString model_name = get("model");
         if (l.board.empty() || model_name.empty())
                 return l;
         l.model = find_model(model_name.utf8_str());
         l.active = l.model >= 0;
 
-        for (const wxString &f : wxSplit(cfg_get("fsb"), ',', 0)) {
+        for (const wxString &f : wxSplit(get("fsb"), ',', 0)) {
                 double mhz;
                 if (f.ToCDouble(&mhz) && mhz > 0)
                         l.fsb.push_back(mhz);
         }
-        if (!cfg_get("max_ram_kb").ToLong(&l.max_ram_kb))
+        if (!get("max_ram_kb").ToLong(&l.max_ram_kb))
                 l.max_ram_kb = 0;
-        wxString slots = cfg_get("slots");
-        l.slots_known = !slots.empty();
-        for (const wxString &s : wxSplit(slots, ',', 0)) {
-                l.isa8 |= s == "isa8";
-                l.isa16 |= s == "isa16";
-                l.vlb |= s == "vlb";
-                l.pci |= s == "pci";
-                l.agp |= s == "agp";
+        /* Machines made before MetaPC kept every slot have only the slot types ("isa16,pci"): their
+           board's cached page has the slots, if it is still there. */
+        BoardLayout layout = board_layout_from_string(std::string(get("slot_layout").utf8_str()));
+        if (layout.slots.empty()) {
+                wxString slug = l.url.AfterLast('/');
+                TrwBoard cached;
+                if (safe_slug(slug) && load_board_cache(slug, cached)) {
+                        std::vector<std::string> lines;
+                        for (const wxString &slot : cached.slots)
+                                lines.push_back(std::string(slot.utf8_str()));
+                        layout = board_layout_from_trw(lines);
+                }
         }
+        if (layout.slots.empty())
+                layout = board_layout_from_string(std::string(get("slots").utf8_str()));
+        l.slots = layout.slots;
+        l.slots_known = !layout.slots.empty();
         return l;
+}
+
+TrwLimits trw_load_limits() { return limits_from([](const char *name) { return cfg_get(name); }); }
+
+TrwLimits trw_board_limits(const TrwBoard &board, int model_index) {
+        auto values = attribution_values(board, models[model_index]->internal_name);
+        return limits_from([&values](const char *name) {
+                for (const auto &kv : values)
+                        if (!strcmp(kv.first, name))
+                                return kv.second;
+                return wxString();
+        });
 }
 
 bool trw_cpu_fits(const TrwLimits &limits, const CPU *cpu) {
@@ -826,100 +844,6 @@ bool trw_cpu_fits(const TrwLimits &limits, const CPU *cpu) {
                         if (bus > f * 0.95 && bus < f * 1.05)
                                 return true;
         return false;
-}
-
-/* The buses each card was really made for, by its device name. */
-enum { BUS_ISA8 = 1, BUS_ISA16 = 2, BUS_VLB = 4, BUS_PCI = 8 };
-
-static const struct {
-        const char *device;
-        int buses;
-} card_buses[] = {
-        /* Video */
-        {"ATI Mach64GX", BUS_ISA16 | BUS_VLB | BUS_PCI},
-        {"ATI Mach64VT2", BUS_PCI},
-        {"Cirrus Logic GD5428", BUS_ISA16 | BUS_VLB},
-        {"Cirrus Logic GD5429", BUS_ISA16 | BUS_VLB},
-        {"Cirrus Logic GD5430", BUS_VLB | BUS_PCI},
-        {"Cirrus Logic GD5434", BUS_VLB | BUS_PCI},
-        {"Diamond Stealth 3D 2000 (S3 ViRGE)", BUS_PCI},
-        {"S3 ViRGE/DX", BUS_PCI},
-        {"Matrox Millennium", BUS_PCI},
-        {"Matrox Mystique", BUS_PCI},
-        {"Number 9 9FX (S3 Trio64)", BUS_VLB | BUS_PCI},
-        {"Paradise Bahamas 64 (S3 Vision864)", BUS_VLB | BUS_PCI},
-        {"Phoenix S3 Trio32", BUS_VLB | BUS_PCI},
-        {"Phoenix S3 Trio64", BUS_VLB | BUS_PCI},
-        {"Trident TGUI 9400CXi", BUS_ISA16 | BUS_VLB},
-        {"Trident TGUI 9440", BUS_VLB | BUS_PCI},
-        {"Tseng Labs ET4000/w32p", BUS_VLB | BUS_PCI},
-        {"Tseng Labs ET4000AX", BUS_ISA16},
-        {"Trident TVGA 8900D", BUS_ISA16},
-        {"Trident TVGA 9000B", BUS_ISA16},
-        {"ATI-28800", BUS_ISA16},
-        {"Oak OTI-067", BUS_ISA16},
-        {"VGA", BUS_ISA16},
-        {"MDA", BUS_ISA8},
-        {"CGA", BUS_ISA8},
-        {"EGA", BUS_ISA8},
-        {"Hercules", BUS_ISA8},
-        {"Hercules InColor", BUS_ISA8},
-        {"Colorplus", BUS_ISA8},
-        {"Sigma Color 400", BUS_ISA8},
-        {"Genius VHR", BUS_ISA8},
-        {"Wyse 700", BUS_ISA8},
-        {"Image Manager 1024", BUS_ISA8},
-        {"PGC", BUS_ISA8},
-        {"ATI EGA Wonder 800+", BUS_ISA8},
-        {"ATI-18800", BUS_ISA16}, /* VGA Edge-16 */
-        {"Oak OTI-037", BUS_ISA8},
-        /* Sound */
-        {"Ensoniq AudioPCI (ES1371)", BUS_PCI},
-        {"Sound Blaster 16", BUS_ISA16},
-        {"Sound Blaster AWE32", BUS_ISA16},
-        {"Windows Sound System", BUS_ISA16},
-        {"AdLib Gold", BUS_ISA16},
-        {"Aztech Sound Galaxy Pro 16 AB (Washington)", BUS_ISA16},
-        {"Aztech Sound Galaxy Nova 16 Extra (Clinton)", BUS_ISA16},
-        {"Pro Audio Spectrum 16", BUS_ISA16},
-        {"AdLib", BUS_ISA8},
-        {"Sound Blaster v1.0", BUS_ISA8},
-        {"Sound Blaster v1.5", BUS_ISA8},
-        {"Sound Blaster v2.0", BUS_ISA8},
-        {"Sound Blaster Pro v1", BUS_ISA8},
-        {"Sound Blaster Pro v2", BUS_ISA8},
-        {"Creative Music System / Game Blaster", BUS_ISA8},
-        {"Innovation SSI-2001", BUS_ISA8},
-        {"Mindscape Music Board", BUS_ISA8},
-        /* Network */
-        {"Novell NE2000", BUS_ISA16},
-        {"Realtek RTL8029AS", BUS_PCI},
-};
-
-/* Whether a card made for these buses fits one of the board's slots. An ISA card fits any ISA
-   slot at least as wide, and a VLB slot (an ISA slot with an extra connector). */
-static bool buses_fit(const TrwLimits &l, int buses) {
-        return ((buses & BUS_PCI) && l.pci) || ((buses & BUS_VLB) && l.vlb) ||
-               ((buses & BUS_ISA16) && (l.isa16 || l.vlb)) || ((buses & BUS_ISA8) && (l.isa8 || l.isa16 || l.vlb));
-}
-
-bool trw_device_fits(const TrwLimits &limits, const device_t *device) {
-        if (!limits.active || !limits.slots_known || !device)
-                return true;
-        for (const auto &c : card_buses)
-                if (!strcmp(c.device, device->name))
-                        return buses_fit(limits, c.buses);
-        return trw_bus_fits(limits, device->flags);
-}
-
-bool trw_bus_fits(const TrwLimits &limits, int device_flags) {
-        if (!limits.active || !limits.slots_known)
-                return true;
-        if (device_flags & DEVICE_MCA)
-                return true;
-        if (device_flags & DEVICE_PCI)
-                return buses_fit(limits, BUS_PCI);
-        return buses_fit(limits, (device_flags & DEVICE_AT) ? BUS_ISA16 : BUS_ISA8);
 }
 
 void trw_clear_attribution() { config_free_section(CFG_MACHINE, (char *)TRW_CONFIG_SECTION); }

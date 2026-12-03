@@ -118,24 +118,23 @@ bool trw_choose_motherboard(wxWindow *parent, TrwSelection &selection);
 void trw_save_attribution(const TrwBoard &board, const char *model_internal_name);
 void trw_clear_attribution();
 
-/* The limits a board from The Retro Web sets on its machine, read from the loaded configuration. */
+/* The limits a board from The Retro Web sets on its machine. */
 struct TrwLimits {
         bool active;             /* the machine was created from a board */
         wxString board;          /* the board's name */
+        wxString url;            /* its page on The Retro Web */
         int model;               /* index in models[] the board is emulated with, or -1 */
         std::vector<double> fsb; /* bus speeds in MHz; empty if unknown */
         long max_ram_kb;         /* 0 if unknown */
         bool slots_known;
-        bool isa8, isa16, vlb, pci, agp;
+        std::vector<int> slots; /* BOARD_BUS_* of each expansion slot (board-layout.h) */
 };
 
+/* The limits of the board recorded in the loaded configuration. */
 TrwLimits trw_load_limits();
+/* The limits a board sets on a machine emulated with this model, before it is recorded. */
+TrwLimits trw_board_limits(const TrwBoard &board, int model_index);
 /* Whether the CPU runs at one of the board's bus speeds. */
 bool trw_cpu_fits(const TrwLimits &limits, const struct CPU *cpu);
-/* Whether a card with these device flags (DEVICE_AT, DEVICE_PCI...) fits one of the board's slots. */
-bool trw_bus_fits(const TrwLimits &limits, int device_flags);
-/* Whether a card fits one of the board's slots, by the buses the real card was made for when
-   MetaPC knows them (its device flags alone do not say, e.g., that a card was PCI or VLB only). */
-bool trw_device_fits(const TrwLimits &limits, const struct device_t *device);
 
 #endif /* _WX_TRW_H_ */

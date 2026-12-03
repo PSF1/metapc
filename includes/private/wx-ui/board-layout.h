@@ -1,0 +1,76 @@
+#ifndef _BOARD_LAYOUT_H_
+#define _BOARD_LAYOUT_H_
+
+/* The expansion slots of a motherboard and the cards that go in them. This is plain C++ with no
+   emulator or wxWidgets state, so the unit tests (tests/board) check it on its own: the
+   configuration dialog fills in the boards and cards from the emulator's tables. */
+
+#include <string>
+#include <vector>
+
+/* Slot types, and as a mask, the buses a card was made for. */
+enum {
+        BOARD_BUS_ISA8 = 1,
+        BOARD_BUS_ISA16 = 2,
+        BOARD_BUS_EISA = 4,
+        BOARD_BUS_VLB = 8,
+        BOARD_BUS_PCI = 0x10,
+        BOARD_BUS_AGP = 0x20,
+        BOARD_BUS_MCA = 0x40
+};
+
+/* What the emulator says about a model, for its default slots. */
+struct BoardClass {
+        bool at;  /* has a 16-bit (AT) bus */
+        bool pci;
+        bool mca;
+        bool i486; /* a 486 or later board without PCI: those mostly had VESA local bus slots */
+};
+
+struct BoardLayout {
+        std::vector<int> slots; /* one BOARD_BUS_* per slot, in the order the board numbers them */
+        bool known;             /* the real board's slots, not a guess for its kind of board */
+};
+
+/* Short name of a slot type: "ISA8", "PCI"... */
+const char *board_bus_name(int bus);
+/* The slot type a short name stands for (as board_bus_name gives, in any case), or 0. */
+int board_bus_from_name(const std::string &name);
+/* "ISA16 - Slot 2": slot index counted from 0. */
+std::string board_slot_label(const BoardLayout &layout, int index);
+
+/* The slots of a known emulated model, by its internal name, or a guess for its kind of board. */
+BoardLayout board_layout_for_model(const char *internal_name, const BoardClass &cls);
+/* The slots of a board as The Retro Web lists them ("4x 32-bit PCI", "1x 16-bit ISA"...). Slot types
+   MetaPC has no cards for (PCI Express, CNR...) are left out. known is false if no slot was found. */
+BoardLayout board_layout_from_trw(const std::vector<std::string> &slot_lines);
+/* A layout as stored in a machine's configuration ("isa16,isa16,pci") and back. */
+std::string board_layout_to_string(const BoardLayout &layout);
+BoardLayout board_layout_from_string(const std::string &text);
+
+/* The buses a card was made for, by its device name, if MetaPC knows them; else 0. */
+int board_card_known_buses(const char *device_name);
+/* The buses of a card from what the emulator says about its device: the real card's buses when
+   known, else its device flags (pci, mca, at: a 16-bit ISA card; none: an 8-bit ISA card). */
+int board_card_buses(const char *device_name, bool pci, bool mca, bool at);
+/* Whether a 16-bit ISA card is known not to work in an 8-bit slot. */
+bool board_card_needs_16bit(const char *device_name);
+
+/* Whether a card made for these buses goes in a slot of this type on a board of this class.
+   An ISA card fits any slot that carries the ISA bus (ISA, EISA, VLB); a 16-bit card also fits an
+   8-bit slot of an AT board, unless needs_16bit. */
+bool board_card_fits(int card_buses, bool needs_16bit, int slot_bus, const BoardClass &cls);
+
+/* A card to place: the buses it fits and the slot it was in (-1 if none). */
+struct BoardCard {
+        int buses;
+        bool needs_16bit;
+        int preferred_slot;
+};
+
+/* Gives each card a slot: its preferred one if it fits and is free, else the free slot it fits
+   with the fewest other uses. Cards that fit fewest slots are placed first. Returns the slot of
+   each card, -1 for a card with no free slot left. */
+std::vector<int> board_place_cards(const BoardLayout &layout, const BoardClass &cls, const std::vector<BoardCard> &cards);
+
+#endif /* _BOARD_LAYOUT_H_ */

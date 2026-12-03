@@ -8,22 +8,17 @@
 #include "wx-machinefile.h"
 #include "wx-romprobe.h"
 
-#include <wx/choicebk.h>
-#include <wx/listctrl.h>
-#include <wx/simplebook.h>
-#include <wx/spinctrl.h>
-
-#include <wx/progdlg.h>
 #include <wx/choicdlg.h>
 #include <wx/filename.h>
+#include <wx/hyperlink.h>
+#include <wx/splitter.h>
+#include <wx/statline.h>
 #include <wx/utils.h>
 
 #include <algorithm>
-#include <atomic>
-#include <functional>
+#include <memory>
 #include <random>
 #include <stdio.h>
-#include <thread>
 #include <vector>
 
 extern "C" {
@@ -46,7 +41,10 @@ extern "C" {
 #include "nvr.h"
 #include "scsi_cd.h"
 #include "sound.h"
+#include "sound_cms.h"
 #include "sound_drives.h"
+#include "sound_gus.h"
+#include "sound_ssi2001.h"
 #include "video.h"
 #include "vid_voodoo.h"
 #include "sdl2-emu.h"
@@ -58,10 +56,27 @@ extern "C" {
 #define ftello64 ftello
 #endif
 
-#define PAGE_STORAGE 3
 #define ARRAY_SIZE(a) (int)(sizeof(a) / sizeof((a)[0]))
 
+/* gfx when the machine has no video at all: a board without built-in video, and no card yet. */
+#define NO_VIDEO (-1000)
+
+/* Where each card sits, in the machine's configuration. */
+#define SLOTS_SECTION "Slots"
+
 int has_been_inited = 0;
+
+static const char *floppy_types[] = {"None",       "5.25\" 360k", "5.25\" 1.2M",        "5.25\" 1.2M Dual RPM",
+                                     "3.5\" 720k", "3.5\" 1.44M", "3.5\" 1.44M 3-Mode", "3.5\" 2.88M"};
+static const char *video_speeds[] = {"Default",      "8-bit",        "Slow 16-bit", "Fast 16-bit",
+                                     "Slow VLB/PCI", "Mid  VLB/PCI", "Fast VLB/PCI"};
+static const char *wait_states[] = {"System default", "0 W/S", "1 W/S", "2 W/S", "3 W/S",
+                                    "4 W/S",          "5 W/S", "6 W/S", "7 W/S"};
+
+/* Whether memory of this model is counted in MB (else in KB) where the user sets it. */
+static bool memory_in_mb(int model_index) {
+        return (models[model_index]->flags & MODEL_AT) && models[model_index]->ram_granularity < 128;
+}
 
 int ConfigDialog::MouseValid(int type, int model_index) {
         int flags = models[model_index]->flags;
@@ -108,1001 +123,1615 @@ wxString ConfigDialog::NormalizeMacaddr(const wxString &text, bool *valid) {
         return out;
 }
 
-ConfigDialog::ConfigDialog(wxWindow *parent) {
-        wxXmlResource::Get()->LoadDialog(this, parent, "ConfigureDlg");
+/* ---------------------------------------------------------------- the dialog */
 
-        bios_own_pick_item = bios_own_item = -1;
+ConfigDialog::ConfigDialog(wxWindow *parent, const wxString &name, bool is_new, bool name_fixed, NameCheck check_name)
+        : wxDialog(parent, wxID_ANY, "Machine settings", wxDefaultPosition, wxDefaultSize,
+                   wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
+          is_new(is_new), check_name(check_name), rebuilding(false) {
+        pauseEmulation = 1;
+
+        wxBoxSizer *root = new wxBoxSizer(wxVERTICAL);
+
+        wxBoxSizer *name_row = new wxBoxSizer(wxHORIZONTAL);
+        name_row->Add(new wxStaticText(this, wxID_ANY, "Name:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+        name_ctrl = new wxTextCtrl(this, wxID_ANY, name);
+        name_ctrl->SetMaxLength(64);
+        name_ctrl->Enable(!name_fixed);
+        name_row->Add(name_ctrl, 1, wxEXPAND);
+        root->Add(name_row, 0, wxEXPAND | wxALL, FromDIP(10));
+
+        wxSplitterWindow *split = new wxSplitterWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE | wxSP_3D);
+        tree = new wxTreeCtrl(split, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                              wxTR_HAS_BUTTONS | wxTR_HIDE_ROOT | wxTR_LINES_AT_ROOT | wxTR_SINGLE | wxTR_FULL_ROW_HIGHLIGHT);
+        detail = new wxScrolledWindow(split, wxID_ANY);
+        detail->SetScrollRate(0, FromDIP(10));
+        split->SetMinimumPaneSize(FromDIP(180));
+        split->SplitVertically(tree, detail, FromDIP(300));
+        split->SetSashGravity(0.0);
+        root->Add(split, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
+
+        wxStdDialogButtonSizer *buttons = new wxStdDialogButtonSizer();
+        buttons->AddButton(new wxButton(this, wxID_OK));
+        buttons->AddButton(new wxButton(this, wxID_CANCEL));
+        buttons->Realize();
+        root->Add(buttons, 0, wxEXPAND | wxALL, FromDIP(10));
+        SetSizer(root);
+        SetSize(FromDIP(wxSize(900, 640)));
+        SetMinSize(FromDIP(wxSize(640, 420)));
+        CentreOnParent();
+
+        Bind(wxEVT_BUTTON, &ConfigDialog::OnOk, this, wxID_OK);
+        Bind(wxEVT_BUTTON, &ConfigDialog::OnCancel, this, wxID_CANCEL);
+        Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &) {
+                wxCommandEvent e;
+                OnCancel(e);
+        });
+        tree->Bind(wxEVT_TREE_SEL_CHANGED, &ConfigDialog::OnTreeSelection, this);
+
+        LoadFromConfig();
+        BuildTree();
+        Select(Key(NODE_BOARD, 0));
+        if (is_new)
+                name_ctrl->SetFocus();
+        else
+                tree->SetFocus();
+}
+
+/* ---------------------------------------------------------------- loading */
+
+void ConfigDialog::LoadFromConfig() {
+        limits = trw_load_limits();
+        from_trw = limits.active;
+        model = is_new ? -1 : (from_trw ? limits.model : ::model);
         own_rom_model = -1;
-        romstolist.assign(ROM_MAX, 0);
-        listtomodel.assign(ROM_MAX, 0);
-        romstomodel.assign(ROM_MAX, 0);
-        modeltolist.assign(ROM_MAX, 0);
-        sound_to_list.assign(SOUND_MAX, 0);
-        list_to_sound.assign(SOUND_MAX, 0);
-        mouse_to_list.assign(MOUSE_MAX, 0);
-        list_to_mouse.assign(MOUSE_MAX, 0);
+        use_own_roms = false;
+        bios_path = model >= 0 && custom_bios_applies(models[model]->id) ? wxString(custom_bios_path) : wxString();
+
+        cpu_manu = cpu_manufacturer;
+        cpu_index = cpu;
+        fpu = fpu_type;
+        mem = mem_size;
+        waitstates = cpu_waitstates;
+        dynarec = cpu_use_dynarec;
+        sync = enable_sync;
+        drive_sounds = drive_sounds_enabled;
+        gfx = gfxcard;
+        video_speed_sel = video_speed + 1;
+        voodoo = voodoo_enabled;
+        cms = GAMEBLASTER;
+        gus = GUS;
+        ssi = SSI2001;
+        sound = sound_card_current;
+        hdd = hdd_controller_name[0] ? wxString(hdd_controller_name) : wxString("none");
 #ifdef USE_NETWORKING
-        network_to_list.assign(NETWORK_CARD_MAX, 0);
-        list_to_network.assign(NETWORK_CARD_MAX, 0);
+        net = network_card_current;
+        macaddr = wx_config_get_string(CFG_MACHINE, NULL, "macaddr", "");
+#else
+        net = 0;
 #endif
+        fdd_type[0] = fdd_get_type(0);
+        fdd_type[1] = fdd_get_type(1);
+        for (int c = 0; c < NUM_DRIVES; c++)
+                drives[c] = {hdc[c].spt, hdc[c].hpc, hdc[c].tracks, wxString(ide_fn[c])};
+        cdrom_channel = ::cdrom_channel;
+        zip_channel = ::zip_channel;
+        cd_model = 0;
+        for (int c = 0; c < MAX_CD_MODEL; c++)
+                if (::cd_model && !strncmp(cd_get_model(c), ::cd_model, 40))
+                        cd_model = c;
+        cd_speed = ::cd_speed;
+        lpt = lpt1_current;
+        mouse = mouse_type;
+        joystick = joystick_type;
+        hd_changed = false;
+        for (int c = 0; c < CAT_COUNT; c++)
+                slot_of[c] = -1;
 
-        FindControls();
-        InitControls();
-        BindEvents();
-        wx_fit_dialog(this);
-}
-
-#ifdef USE_NETWORKING
-#endif
-void ConfigDialog::FindControls() {
-        cb_model = Ctrl<wxComboBox>("IDC_COMBO1");
-        cb_bios = Ctrl<wxComboBox>("IDC_COMBO_BIOS");
-        cb_cpu_manu = Ctrl<wxComboBox>("IDC_COMBOCPUM");
-        cb_cpu = Ctrl<wxComboBox>("IDC_COMBO3");
-        cb_fpu = Ctrl<wxComboBox>("IDC_COMBOFPU");
-        cb_waitstates = Ctrl<wxComboBox>("IDC_COMBOWS");
-        chk_dynarec = Ctrl<wxCheckBox>("IDC_CHECKDYNAREC");
-        chk_sync = Ctrl<wxCheckBox>("IDC_CHECKSYNC");
-        spin_mem = Ctrl<wxSpinCtrl>("IDC_MEMSPIN");
-        text_mem_unit = Ctrl<wxStaticText>("IDC_TEXT_MB");
-        cb_video = Ctrl<wxComboBox>("IDC_COMBOVID");
-        cb_video_speed = Ctrl<wxComboBox>("IDC_COMBOSPD");
-        chk_voodoo = Ctrl<wxCheckBox>("IDC_CHECKVOODOO");
-        cb_sound = Ctrl<wxComboBox>("IDC_COMBOSND");
-        chk_gameblaster = Ctrl<wxCheckBox>("IDC_CHECK3");
-        chk_gus = Ctrl<wxCheckBox>("IDC_CHECKGUS");
-        chk_ssi = Ctrl<wxCheckBox>("IDC_CHECKSSI");
-        chk_drive_sounds = Ctrl<wxCheckBox>("IDC_CHECKDRIVESND");
-        btn_drive_sounds_cfg = Ctrl<wxWindow>("IDC_CONFIGUREDRIVESND");
-        cb_hdd = Ctrl<wxComboBox>("IDC_COMBOHDD");
-        cb_fda = Ctrl<wxComboBox>("IDC_COMBODRA");
-        cb_fdb = Ctrl<wxComboBox>("IDC_COMBODRB");
-        cb_cd_model = Ctrl<wxComboBox>("IDC_COMBO_CDMODEL");
-        cb_cd_speed = Ctrl<wxComboBox>("IDC_COMBO_CDSPEED");
-        hd_book = Ctrl<wxChoicebook>("IDC_HDCBOOK");
-        cb_lpt1 = Ctrl<wxComboBox>("IDC_COMBOLPT1");
-        cb_mouse = Ctrl<wxComboBox>("IDC_COMBOMOUSE");
-        cb_joystick = Ctrl<wxComboBox>("IDC_COMBOJOY");
-        for (int c = 0; c < 4; c++)
-                btn_joystick[c] = Ctrl<wxWindow>(wxString::Format("IDC_JOY%i", c + 1));
-        btn_model_cfg = Ctrl<wxWindow>("IDC_CONFIGUREMOD");
-        btn_video_cfg = Ctrl<wxWindow>("IDC_CONFIGUREVID");
-        btn_voodoo_cfg = Ctrl<wxWindow>("IDC_CONFIGUREVOODOO");
-        btn_sound_cfg = Ctrl<wxWindow>("IDC_CONFIGURESND");
-        btn_hdd_cfg = Ctrl<wxWindow>("IDC_CONFIGUREHDD");
-        btn_lpt1_cfg = Ctrl<wxWindow>("IDC_CONFIGURELPT1");
-        cb_netcard = Ctrl<wxComboBox>("IDC_COMBO_NETCARD");
-        btn_netcard_cfg = Ctrl<wxWindow>("IDC_CONFIGURE_NETCARD");
-        text_macaddr = Ctrl<wxWindow>("m_staticTextMacAddr");
-        edit_macaddr = Ctrl<wxTextCtrl>("IDC_EDIT_MACADDR");
-        btn_macaddr_random = Ctrl<wxWindow>("IDC_RANDOM_MACADDR");
-        net_panel = Ctrl<wxWindow>("m_panelnet");
-        page_list = Ctrl<wxListCtrl>("IDC_PAGESELECTION");
-        pages = Ctrl<wxSimplebook>("IDC_NOTEBOOK");
-
-        for (int i = 0; i < NUM_DRIVES; i++) {
-                DriveControls &d = drives[i];
-                d.panel = Ctrl<wxWindow>("IDC_HDPANEL", i);
-                d.type = Ctrl<wxComboBox>("IDC_COMBODRIVETYPE", i);
-                d.new_button = Ctrl<wxWindow>("IDC_NEW", i);
-                d.hostdisk_button = Ctrl<wxWindow>("IDC_HOSTDISK", i);
-                d.file_button = Ctrl<wxWindow>("IDC_FILE", i);
-                d.eject_button = Ctrl<wxWindow>("IDC_EJECT", i);
-                d.fn = Ctrl<wxTextCtrl>("IDC_EDIT_FN", i);
-                d.spt = Ctrl<wxStaticText>("IDC_EDIT_SPT", i);
-                d.hpc = Ctrl<wxStaticText>("IDC_EDIT_HPC", i);
-                d.cyl = Ctrl<wxStaticText>("IDC_EDIT_CYL", i);
-                d.size = Ctrl<wxStaticText>("IDC_TEXT_SIZE", i);
-                for (int j = 0; j < 6; j++)
-                        d.labels[j] = Ctrl<wxWindow>("IDC_HDD_LABEL", i * 10 + j);
-        }
-}
-
-int ConfigDialog::SelectedModel() {
-        int sel = cb_model->GetSelection();
-        return listtomodel[sel >= 0 ? sel : 0];
-}
-
-int ConfigDialog::SelectedIndex(wxComboBox *cb) {
-        int sel = cb->GetSelection();
-        return sel >= 0 ? sel : 0;
-}
-
-char *ConfigDialog::SelectedHdd() {
-        int sel = cb_hdd->GetSelection();
-        return (sel >= 0 && sel < (int)hdd_names.size()) ? hdd_names[sel] : NULL;
-}
-
-bool ConfigDialog::SelectedHddIsMfm() { return SelectedHdd() && hdd_controller_is_mfm(SelectedHdd()); }
-
-bool ConfigDialog::SelectedHddIsIde() { return SelectedHdd() && hdd_controller_is_ide(SelectedHdd()); }
-
-bool ConfigDialog::SelectedHddIsScsi() { return SelectedHdd() && hdd_controller_is_scsi(SelectedHdd()); }
-
-bool ConfigDialog::SelectedHddHasConfig() { return SelectedHdd() && hdd_controller_has_config(SelectedHdd()); }
-
-device_t *ConfigDialog::SelectedHddDevice() { return SelectedHdd() ? hdd_controller_get_device(SelectedHdd()) : NULL; }
-
-int ConfigDialog::SelectedCdModel() {
-        int sel = cb_cd_model->GetSelection();
-        return (sel >= 0 && sel < (int)cd_list_to_model.size()) ? cd_list_to_model[sel] : 0;
-}
-
-void ConfigDialog::RecalcFpuList(int model_index, int manu, int cpu_index, int fpu) {
-        wx_combobox_clear(cb_fpu);
-        int c;
-        for (c = 0;; c++) {
-                const char *name = fpu_get_name_from_index(model_index, manu, cpu_index, c);
-                if (!name)
-                        break;
-                cb_fpu->Append(name);
-                if (!c || fpu_get_type_from_index(model_index, manu, cpu_index, c) == fpu)
-                        cb_fpu->SetSelection(c);
-        }
-        cb_fpu->Enable(c > 1);
-}
-
-void ConfigDialog::RecalcVidList(int model_index, bool force_builtin_video) {
-        int found_card = 0;
-        int cur_gfxcard = gfxcard;
-        int model_romset = model_getromset_from_model(model_index);
-        int model_flags = models[model_index]->flags;
-        int d = 0;
-
-        wx_combobox_clear(cb_video);
-
-        if (model_has_fixed_gfx(model_index)) {
-                cb_video->Append("Built-in video");
-                cb_video->SetSelection(0);
-                cb_video->Enable(false);
-                btn_video_cfg->Enable(video_card_has_config(gfxcard, model_romset));
+        if (model < 0)
                 return;
-        }
-
-        if (model_has_optional_gfx(model_index)) {
-                cb_video->Append("Built-in video");
-                if (gfxcard == GFX_BUILTIN || force_builtin_video) {
-                        cb_video->SetSelection(d);
-                        found_card = 1;
-                        cur_gfxcard = GFX_BUILTIN;
-                }
-                d++;
-        }
-
-        if (cur_gfxcard == GFX_BUILTIN && !model_has_optional_gfx(model_index))
-                cur_gfxcard = 0;
-
-        for (int c = 0;; c++) {
-                char *s = video_card_getname(c);
-                if (!s[0])
-                        break;
-
-                if (!video_card_available(c) || !gfx_present[video_new_to_old(c)])
-                        continue;
-                device_t *dev = video_card_getdevice(c, model_romset);
-                int dev_flags = dev->flags;
-                if (((model_flags & MODEL_PCI) || !(dev_flags & DEVICE_PCI)) && trw_device_fits(limits, dev) &&
-                    ((model_flags & MODEL_MCA) || !(dev_flags & DEVICE_MCA)) &&
-                    (!(model_flags & MODEL_MCA) || (dev_flags & DEVICE_MCA))) {
-                        cb_video->Append(s);
-                        if (video_new_to_old(c) == gfxcard && !found_card) {
-                                cb_video->SetSelection(d);
-                                found_card = 1;
-                        }
-                        d++;
-                }
-        }
-        if (!found_card)
-                wx_combobox_select(cb_video, 0);
-        cb_video->Enable(true);
-
-        btn_video_cfg->Enable(video_card_has_config(video_old_to_new(cur_gfxcard), model_romset));
-        bool voodoo_fits = (model_flags & MODEL_PCI) && trw_bus_fits(limits, DEVICE_PCI);
-        chk_voodoo->Enable(voodoo_fits);
-        btn_voodoo_cfg->Enable(voodoo_fits);
-        if (!voodoo_fits)
-                chk_voodoo->SetValue(false);
+        if (limits.active && limits.slots_known)
+                layout = BoardLayout{limits.slots, true};
+        else
+                layout = board_layout_for_model(models[model]->internal_name, Class());
+        if (model_has_fixed_gfx(model))
+                gfx = GFX_BUILTIN;
+        else if (gfx == GFX_BUILTIN && !model_has_optional_gfx(model))
+                gfx = NO_VIDEO;
+        ClampCpu();
+        LoadSlots();
 }
 
-void ConfigDialog::RecalcSndList(int model_index) {
-        wx_combobox_clear(cb_sound);
+/* The slots the cards were in, then every card gets one. */
+void ConfigDialog::LoadSlots() {
+        for (int c = 0; c < CAT_COUNT; c++) {
+                int slot = wx_config_get_int(CFG_MACHINE, SLOTS_SECTION, CategoryKey((Category)c), 0);
+                slot_of[c] = slot - 1;
+        }
+        PlaceCards();
+}
 
-        int d = 0;
-        for (int c = 0;; c++) {
+/* ---------------------------------------------------------------- board */
+
+BoardClass ConfigDialog::Class() const {
+        BoardClass cls = {false, false, false, false};
+        if (model < 0)
+                return cls;
+        int flags = models[model]->flags;
+        cls.at = (flags & MODEL_AT) != 0;
+        cls.pci = (flags & MODEL_PCI) != 0;
+        cls.mca = (flags & MODEL_MCA) != 0;
+        CPU *cpus = models[model]->cpu[0].cpus;
+        cls.i486 = cpus && cpus[0].cpu_type >= CPU_i486SX;
+        return cls;
+}
+
+bool ConfigDialog::BoardIsAt() const { return model >= 0 && (models[model]->flags & MODEL_AT); }
+
+long ConfigDialog::BiosSize() const {
+        return from_trw && limits.active && model == limits.model ? trw_model_bios_size(model) : 0;
+}
+
+/* The model's maximum memory, lowered to the board's for a machine made from a real board, in KB. */
+int ConfigDialog::MaxMemory() const {
+        int max = models[model]->max_ram;
+        if (memory_in_mb(model))
+                max *= 1024;
+        if (from_trw && limits.active && model == limits.model && limits.max_ram_kb > 0 && limits.max_ram_kb < max)
+                max = limits.max_ram_kb;
+        int min = memory_in_mb(model) ? models[model]->min_ram * 1024 : models[model]->min_ram;
+        return max < min ? min : max;
+}
+
+/* Keeps the CPU, FPU and memory within what the board takes. */
+void ConfigDialog::ClampCpu() {
+        int manus = 0;
+        while (manus < 4 && models[model]->cpu[manus].cpus != NULL)
+                manus++;
+        if (cpu_manu >= manus)
+                cpu_manu = manus - 1;
+        if (cpu_manu < 0)
+                cpu_manu = 0;
+        CPU *cpus = models[model]->cpu[cpu_manu].cpus;
+        int count = 0;
+        while (cpus[count].cpu_type != -1)
+                count++;
+        if (cpu_index >= count)
+                cpu_index = count - 1;
+        if (cpu_index < 0)
+                cpu_index = 0;
+        if (from_trw && !trw_cpu_fits(limits, &cpus[cpu_index])) {
+                for (int c = 0; c < count; c++)
+                        if (trw_cpu_fits(limits, &cpus[c]))
+                                cpu_index = c;
+        }
+        /* The FPU, if the CPU takes it. */
+        bool found = false;
+        for (int c = 0; fpu_get_name_from_index(model, cpu_manu, cpu_index, c); c++)
+                if (fpu_get_type_from_index(model, cpu_manu, cpu_index, c) == fpu)
+                        found = true;
+        if (!found)
+                fpu = fpu_get_type_from_index(model, cpu_manu, cpu_index, 0);
+        int cpu_flags = cpus[cpu_index].cpu_flags;
+        if (cpu_flags & CPU_REQUIRES_DYNAREC)
+                dynarec = true;
+        else if (!(cpu_flags & CPU_SUPPORTS_DYNAREC))
+                dynarec = false;
+
+        int gran = models[model]->ram_granularity * (memory_in_mb(model) ? 1024 : 1);
+        int min = memory_in_mb(model) ? models[model]->min_ram * 1024 : models[model]->min_ram;
+        mem &= ~(gran - 1);
+        if (mem < min)
+                mem = min;
+        if (mem > MaxMemory())
+                mem = MaxMemory();
+}
+
+/* What a new board brings: settings that depend on the board move to what it takes. */
+void ConfigDialog::ApplyModelDefaults(int old_model) {
+        if (old_model < 0) {
+                cpu_manu = 0;
+                cpu_index = 0;
+                fpu = fpu_get_type(model, 0, 0, "none");
+                mem = 4096;
+        }
+        ClampCpu();
+
+        if (model_has_fixed_gfx(model) || model_has_optional_gfx(model))
+                gfx = GFX_BUILTIN;
+        else if (gfx == GFX_BUILTIN || gfx == NO_VIDEO || old_model < 0) {
+                /* A board without video of its own needs a card: a plain one of its time. */
+                gfx = NO_VIDEO;
+                const char *wanted = BoardIsAt() ? "VGA" : "CGA";
+                for (const Card &c : AllCards())
+                        if (c.cat == CAT_VIDEO && c.device && !strcmp(c.device->name, wanted))
+                                gfx = video_new_to_old(c.id);
+        }
+        if (models[model]->flags & MODEL_HAS_IDE) {
+                if (hdd == "ide")
+                        hdd = "none";
+        } else if (old_model < 0 && BoardIsAt())
+                /* AT machines get an IDE controller, so a hard disk can be added (and found by the
+                   BIOS) without first choosing one. */
+                hdd = "ide";
+        if (!MouseValid(mouse_get_type(mouse), model))
+                mouse = 0;
+}
+
+void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
+        int old_model = model;
+        std::vector<wxString> before;
+        for (int c = 0; c < CAT_COUNT; c++)
+                if (CardPresent((Category)c))
+                        before.push_back(CurrentCard((Category)c).name);
+
+        model = new_model;
+        from_trw = trw;
+        if (trw) {
+                trw_board = *board;
+                limits = trw_board_limits(*board, model);
+        } else
+                limits = TrwLimits();
+        if (from_trw && limits.slots_known)
+                layout = BoardLayout{limits.slots, true};
+        else
+                layout = board_layout_for_model(models[model]->internal_name, Class());
+        ApplyModelDefaults(old_model);
+
+        /* Cards the new board cannot take go. */
+        std::vector<Card> all = AllCards();
+        for (int c = 0; c < CAT_COUNT; c++) {
+                if (!CardPresent((Category)c) || (c == CAT_VIDEO && (gfx == GFX_BUILTIN)))
+                        continue;
+                Card cur = CurrentCard((Category)c);
+                bool offered = false;
+                for (const Card &a : all)
+                        offered |= a.cat == cur.cat && a.id == cur.id;
+                if (!offered)
+                        RemoveCard((Category)c);
+        }
+        PlaceCards();
+
+        if (old_model >= 0) {
+                wxString gone;
+                for (const wxString &name : before) {
+                        bool kept = false;
+                        for (int c = 0; c < CAT_COUNT; c++)
+                                if (CardPresent((Category)c) && CurrentCard((Category)c).name == name)
+                                        kept = true;
+                        if (!kept)
+                                gone += "\n" + name;
+                }
+                if (!gone.empty())
+                        wx_messagebox(this, "These cards do not fit the new motherboard and were taken out:" + gone,
+                                      "Machine settings", wxOK | wxICON_INFORMATION);
+        }
+}
+
+void ConfigDialog::ChooseKnownBoard() {
+        wxArrayString names;
+        std::vector<int> list_to_model;
+        int sel = 0;
+        for (int c = 0; models[c] != NULL; c++) {
+                /* Chipset hardware for boards found on The Retro Web is not a board to pick. */
+                if (models[c]->flags & MODEL_BOARD_ONLY)
+                        continue;
+                bool has_roms = romspresent[models[c]->id] || custom_bios_applies(models[c]->id);
+                names.Add(has_roms ? wxString(models[c]->name) : wxString(models[c]->name) + " (needs ROM files)");
+                if (c == model)
+                        sel = (int)list_to_model.size();
+                list_to_model.push_back(c);
+        }
+        wxSingleChoiceDialog dlg(this, "Motherboards MetaPC emulates:", "Choose a motherboard", names);
+        dlg.SetSelection(sel);
+        dlg.SetSize(FromDIP(wxSize(460, 520)));
+        if (dlg.ShowModal() != wxID_OK)
+                return;
+        int new_model = list_to_model[dlg.GetSelection()];
+        if (new_model == model && !from_trw)
+                return;
+        bios_path = custom_bios_applies(models[new_model]->id) ? wxString(custom_bios_path) : wxString();
+        use_own_roms = false;
+        SetBoard(new_model, false, NULL);
+        Refresh(true);
+}
+
+void ConfigDialog::ChooseTrwBoard() {
+        TrwSelection selection;
+        if (!trw_choose_motherboard(this, selection))
+                return;
+        bios_path = selection.bios_path;
+        use_own_roms = !selection.rom_files.empty();
+        if (use_own_roms) {
+                own_rom_files = selection.rom_files;
+                own_rom_model = selection.model;
+        }
+        SetBoard(selection.model, true, &selection.board);
+        Refresh(true);
+}
+
+/* ---------------------------------------------------------------- cards */
+
+const char *ConfigDialog::CategoryKey(Category cat) {
+        static const char *keys[CAT_COUNT] = {"video", "sound", "storage", "network", "cms", "gus", "ssi2001", "voodoo"};
+        return keys[cat];
+}
+
+wxString ConfigDialog::CategoryName(Category cat) {
+        static const char *names[CAT_COUNT] = {"Video",          "Sound",          "Storage controller", "Network",
+                                               "Sound (add-on)", "Sound (add-on)", "Sound (add-on)",     "3D accelerator"};
+        return names[cat];
+}
+
+/* Every card this board can take, in any of its slots or none. */
+std::vector<ConfigDialog::Card> ConfigDialog::AllCards() const {
+        std::vector<Card> cards;
+        if (model < 0)
+                return cards;
+        int model_flags = models[model]->flags;
+        bool at = (model_flags & MODEL_AT) != 0, mca = (model_flags & MODEL_MCA) != 0, pci = (model_flags & MODEL_PCI) != 0;
+        auto add = [&](Category cat, int id, const wxString &name, device_t *dev) {
+                int flags = dev ? dev->flags : 0;
+                /* The emulator's own limits: PCI cards on PCI boards, MCA cards on MCA boards only,
+                   AT cards on AT boards. */
+                if (((flags & DEVICE_PCI) && !pci) || (((flags & DEVICE_MCA) != 0) != mca) || ((flags & DEVICE_AT) && !at))
+                        return;
+                Card c;
+                c.cat = cat;
+                c.id = id;
+                c.name = name;
+                c.device = dev;
+                c.buses = board_card_buses(dev ? dev->name : NULL, (flags & DEVICE_PCI) != 0, (flags & DEVICE_MCA) != 0,
+                                           (flags & DEVICE_AT) != 0);
+                c.needs_16bit = board_card_needs_16bit(dev ? dev->name : NULL);
+                cards.push_back(c);
+        };
+
+        if (!model_has_fixed_gfx(model))
+                for (int c = 0;; c++) {
+                        char *s = video_card_getname(c);
+                        if (!s[0])
+                                break;
+                        if (!video_card_available(c) || !gfx_present[video_new_to_old(c)])
+                                continue;
+                        add(CAT_VIDEO, c, s, video_card_getdevice(c, -1));
+                }
+        for (int c = 1;; c++) {
                 char *s = sound_card_getname(c);
                 if (!s[0])
                         break;
-
-                sound_to_list[c] = d;
-
-                if (sound_card_available(c)) {
-                        device_t *sound_dev = sound_card_getdevice(c);
-
-                        if (!sound_dev || ((sound_dev->flags & DEVICE_MCA) == (models[model_index]->flags & MODEL_MCA) &&
-                                           trw_device_fits(limits, sound_dev))) {
-                                cb_sound->Append(s);
-                                list_to_sound[d] = c;
-                                d++;
-                        }
-                }
+                if (sound_card_available(c))
+                        add(CAT_SOUND, c, s, sound_card_getdevice(c));
         }
-        wx_combobox_select(cb_sound, sound_to_list[sound_card_current]);
-}
-
-void ConfigDialog::RecalcHddList(int model_index, bool use_selected_hdd, bool force_ide) {
-        char old_name[16] = "";
-        int model_flags = models[model_index]->flags;
-
-        if (force_ide)
-                strcpy(old_name, "ide");
-        else if (use_selected_hdd) {
-                if (SelectedHdd())
-                        strncpy(old_name, SelectedHdd(), sizeof(old_name) - 1);
-                else
-                        strcpy(old_name, (model_flags & MODEL_HAS_IDE) ? "none" : "ide");
-        } else if (hdd_controller_name[0])
-                strncpy(old_name, hdd_controller_name, sizeof(old_name) - 1);
-        else
-                /* A new machine: AT machines get an IDE controller, so a hard disk can be added
-                   (and found by the BIOS) without first choosing one. */
-                strcpy(old_name, (model_flags & MODEL_AT) ? "ide" : "none");
-
-        wx_combobox_clear(cb_hdd);
-        hdd_names.clear();
-
-        bool valid = false;
-        for (int c = 0;; c++) {
+        for (int c = 1;; c++) {
                 char *s = hdd_controller_get_name(c);
                 if (!s[0])
                         break;
                 int flags = hdd_controller_get_flags(c);
-                if (c && (((flags & DEVICE_AT) && !(model_flags & MODEL_AT)) ||
-                          (flags & DEVICE_MCA) != (model_flags & MODEL_MCA)))
-                        continue;
-                if (c && (((flags & DEVICE_PS1) && models[model_index]->id != ROM_IBMPS1_2011) ||
-                          (!(flags & DEVICE_PS1) && models[model_index]->id == ROM_IBMPS1_2011)))
+                if (((flags & DEVICE_PS1) != 0) != (models[model]->id == ROM_IBMPS1_2011))
                         continue;
                 if (!hdd_controller_available(c))
                         continue;
-                if (c && !trw_bus_fits(limits, flags))
-                        continue;
-
-                cb_hdd->Append(s);
-                hdd_names.push_back(hdd_controller_get_internal_name(c));
-                if (!strcmp(old_name, hdd_names.back())) {
-                        cb_hdd->SetSelection(hdd_names.size() - 1);
-                        valid = true;
-                }
+                add(CAT_STORAGE, c, s, hdd_controller_get_device(hdd_controller_get_internal_name(c)));
         }
-
-        if (!valid)
-                wx_combobox_select(cb_hdd, 0);
-        cb_hdd->Enable(true);
-        btn_hdd_cfg->Enable(SelectedHddHasConfig());
-
-        while (hd_book->GetPageCount())
-                hd_book->RemovePage(0);
-        for (int c = 0; c < NUM_DRIVES; c++) {
-                drives[c].panel->Reparent(hd_book);
-                hd_book->AddPage(drives[c].panel, "dummy name");
-        }
-
-        int visible;
-        if (SelectedHddIsScsi()) {
-                visible = NUM_DRIVES;
-                for (int c = 0; c < visible; c++)
-                        hd_book->SetPageText(c, wxString::Format("SCSI ID %i (%c:)", c, 'C' + c));
-        } else if (SelectedHddIsIde()) {
-                visible = 4;
-                for (int c = 0; c < visible; c++)
-                        hd_book->SetPageText(c, wxString::Format("Drive %i %s %s (%c:)", c, (c & 2) ? "Secondary" : "Primary",
-                                                                 (c & 1) ? "Slave" : "Master", 'C' + c));
-        } else {
-                visible = 2;
-                for (int c = 0; c < visible; c++)
-                        hd_book->SetPageText(c, wxString::Format("Drive %i %s (%c:)", c, (c & 1) ? "Secondary" : "Primary",
-                                                                 'C' + c));
-        }
-        for (int c = NUM_DRIVES - 1; c >= visible; c--)
-                hd_book->RemovePage(c);
-
-        UpdateDriveAvailability();
-
-        hd_book->InvalidateBestSize();
-        hd_book->GetParent()->Layout();
-}
-
-void ConfigDialog::RecalcCdList(int cur_speed, const char *cur_model) {
-        bool has_interface = SelectedHddIsIde() || SelectedHddIsScsi();
-        int temp_model = -1;
-
-        wx_combobox_clear(cb_cd_model);
-        cd_list_to_model.clear();
-        cb_cd_model->Enable(has_interface);
-        for (int c = 0; c < MAX_CD_MODEL; c++) {
-                int interfaces = cd_get_model_interfaces(c);
-                if (interfaces == CD_MODEL_INTERFACE_ALL || (interfaces == CD_MODEL_INTERFACE_IDE && SelectedHddIsIde()) ||
-                    (interfaces == CD_MODEL_INTERFACE_SCSI && SelectedHddIsScsi())) {
-                        char *model_name = cd_get_model(c);
-                        cb_cd_model->Append(model_name);
-                        cd_list_to_model.push_back(c);
-                        if (cur_model && !strncmp(model_name, cur_model, 40)) {
-                                cb_cd_model->SetSelection(cd_list_to_model.size() - 1);
-                                temp_model = c;
-                        }
-                }
-        }
-        if (temp_model < 0)
-                wx_combobox_select(cb_cd_model, 0);
-
-        wx_combobox_clear(cb_cd_speed);
-        if (temp_model >= 0 && cd_get_model_speed(temp_model) != -1) {
-                cb_cd_speed->Enable(false);
-                cur_speed = cd_get_model_speed(temp_model);
-        } else
-                cb_cd_speed->Enable(has_interface);
-
-        bool found = false;
-        for (int c = 0;; c++) {
-                int speed = cd_get_speed(c);
-                cb_cd_speed->Append(wxString::Format("%iX", speed));
-                if (speed == cur_speed) {
-                        cb_cd_speed->SetSelection(c);
-                        found = true;
-                }
-                if (speed >= MAX_CD_SPEED)
-                        break;
-        }
-        if (!found)
-                wx_combobox_select(cb_cd_speed, 0);
-}
-
-void ConfigDialog::RecalcCdListFromSelection() {
-        RecalcCdList(cd_get_speed(SelectedIndex(cb_cd_speed)), cd_get_model(SelectedCdModel()));
-}
-
-void ConfigDialog::PopulateMouseList(int model_index, int select_type) {
-        wx_combobox_clear(cb_mouse);
-        int d = 0;
-        for (int c = 0;; c++) {
-                char *s = mouse_get_name(c);
-                if (!s)
-                        break;
-                mouse_to_list[c] = d;
-                if (MouseValid(mouse_get_type(c), model_index)) {
-                        cb_mouse->Append(s);
-                        list_to_mouse[d] = c;
-                        d++;
-                }
-        }
-        if (MouseValid(mouse_get_type(select_type), model_index))
-                wx_combobox_select(cb_mouse, mouse_to_list[select_type]);
-        else
-                wx_combobox_select(cb_mouse, 0);
-}
-
-void ConfigDialog::PopulateCpuManufacturers(int model_index, int selection) {
-        wx_combobox_clear(cb_cpu_manu);
-        int c = 0;
-        while (c < 4 && models[model_index]->cpu[c].cpus != NULL) {
-                cb_cpu_manu->Append(models[model_index]->cpu[c].name);
-                c++;
-        }
-        if (selection >= c)
-                selection = c - 1;
-        wx_combobox_select(cb_cpu_manu, selection);
-        cb_cpu_manu->Enable(c > 1);
-}
-
-void ConfigDialog::PopulateCpus(int model_index, int manu, int selection) {
-        wx_combobox_clear(cb_cpu);
-        cpu_list_to_index.clear();
-        CPU *cpus = models[model_index]->cpu[manu].cpus;
-        /* A board from The Retro Web only takes CPUs for its bus speeds; if none fits, all are offered. */
-        for (int pass = 0; pass < 2 && cpu_list_to_index.empty(); pass++)
-                for (int c = 0; cpus[c].cpu_type != -1; c++)
-                        if (pass || trw_cpu_fits(limits, &cpus[c]))
-                                cpu_list_to_index.push_back(c);
-        int list_sel = 0;
-        for (size_t i = 0; i < cpu_list_to_index.size(); i++) {
-                cb_cpu->Append(cpus[cpu_list_to_index[i]].name);
-                if (cpu_list_to_index[i] <= selection)
-                        list_sel = i;
-        }
-        wx_combobox_select(cb_cpu, list_sel);
-        cb_cpu->Enable(true);
-}
-
-void ConfigDialog::UpdateCpuDependent(int model_index, int manu, int cpu_index, int fpu) {
-        RecalcFpuList(model_index, manu, cpu_index, fpu);
-
-        CPU *cpu_info = &models[model_index]->cpu[manu].cpus[cpu_index];
-        int cpu_flags = cpu_info->cpu_flags;
-        bool dynarec = chk_dynarec->GetValue();
-        chk_dynarec->Enable((cpu_flags & CPU_SUPPORTS_DYNAREC) && !(cpu_flags & CPU_REQUIRES_DYNAREC));
-        chk_dynarec->SetValue(((cpu_flags & CPU_SUPPORTS_DYNAREC) && dynarec) || (cpu_flags & CPU_REQUIRES_DYNAREC));
-
-        cb_waitstates->Enable(cpu_info->cpu_type >= CPU_286 && cpu_info->cpu_type <= CPU_386DX);
-}
-
-int ConfigDialog::SelectedFpuType(int model_index, int manu, int cpu_index) {
-        return fpu_get_type_from_index(model_index, manu, cpu_index, SelectedIndex(cb_fpu));
-}
-
-/* Whether the memory spinner counts this model's RAM in MB (else in KB). */
-static bool memory_in_mb(int model_index) {
-        return (models[model_index]->flags & MODEL_AT) && models[model_index]->ram_granularity < 128;
-}
-
-int ConfigDialog::SelectedCpu() {
-        int sel = SelectedIndex(cb_cpu);
-        return (sel >= 0 && sel < (int)cpu_list_to_index.size()) ? cpu_list_to_index[sel] : 0;
-}
-
-/* The model's maximum memory, lowered to the board's for a machine made from a real board,
-   in the spinner's unit (MB or KB). */
-int ConfigDialog::MaxMemory(int model_index) {
-        int max = models[model_index]->max_ram;
-        if (limits.active && model_index == limits.model && limits.max_ram_kb > 0) {
-                long board = memory_in_mb(model_index) ? limits.max_ram_kb / 1024 : limits.max_ram_kb;
-                if (board < max)
-                        max = board;
-                if (max < models[model_index]->min_ram)
-                        max = models[model_index]->min_ram;
-        }
-        return max;
-}
-
-void ConfigDialog::UpdateMemoryUnit(int model_index) { text_mem_unit->SetLabel(memory_in_mb(model_index) ? "MB" : "KB"); }
-
-void ConfigDialog::UpdateJoystickButtons(int type) {
-        for (int c = 0; c < 4; c++)
-                btn_joystick[c]->Enable(joystick_get_max_joysticks(type) >= c + 1);
-}
-
 #ifdef USE_NETWORKING
-void ConfigDialog::RecalcNetList(int model_index) {
-        int model_flags = models[model_index]->flags;
-        bool found_card = false;
-        int d = 0;
-
-        wx_combobox_clear(cb_netcard);
-        for (int c = 0;; c++) {
+        for (int c = 1;; c++) {
                 char *s = network_card_getname(c);
                 if (!s[0])
                         break;
-
-                network_to_list[c] = d;
-
-                device_t *dev = network_card_getdevice(c);
-                if (network_card_available(c) && (!dev || (model_flags & MODEL_PCI) || !(dev->flags & DEVICE_PCI)) &&
-                    (!dev || ((dev->flags & DEVICE_MCA) == (model_flags & MODEL_MCA) && trw_device_fits(limits, dev)))) {
-                        cb_netcard->Append(s);
-                        list_to_network[d] = c;
-                        if (c == network_card_current) {
-                                cb_netcard->SetSelection(d);
-                                found_card = true;
-                        }
-                        d++;
-                }
+                if (network_card_available(c))
+                        add(CAT_NETWORK, c, s, network_card_getdevice(c));
         }
-        if (!found_card)
-                wx_combobox_select(cb_netcard, 0);
-}
-
-int ConfigDialog::SelectedNetworkCard() { return list_to_network[SelectedIndex(cb_netcard)]; }
-
-bool ConfigDialog::SelectedNetworkCardHasDevice() {
-        return cb_netcard->GetSelection() >= 0 && network_card_getdevice(SelectedNetworkCard()) != NULL;
-}
-
-void ConfigDialog::UpdateMacaddrVisibility() {
-        bool show = SelectedNetworkCardHasDevice();
-        text_macaddr->Show(show);
-        edit_macaddr->Show(show);
-        btn_macaddr_random->Show(show);
-        net_panel->Layout();
-}
-
-bool ConfigDialog::ValidateMacaddr() {
-        if (!SelectedNetworkCardHasDevice())
-                return true;
-        bool valid;
-        NormalizeMacaddr(edit_macaddr->GetValue(), &valid);
-        if (!valid)
-                wx_messagebox(this, "Invalid MAC address. Use the form XX:XX:XX:XX:XX:XX, or leave it blank for the default.",
-                              "MetaPC error", wxOK);
-        return valid;
-}
-
 #endif
-/* The size of BIOS image a machine made from a real board takes (0: any size MetaPC loads). */
-long ConfigDialog::BiosSize(int model_index) {
-        return limits.active && model_index == limits.model ? trw_model_bios_size(model_index) : 0;
+        add(CAT_CMS, 0, cms_device.name, &cms_device);
+        add(CAT_GUS, 0, gus_device.name, &gus_device);
+        add(CAT_SSI, 0, ssi2001_device.name, &ssi2001_device);
+        add(CAT_VOODOO, 0, voodoo_device.name, &voodoo_device);
+        return cards;
 }
 
-/* The BIOS image the saved configuration gives this model, or empty for its own ROM set. */
-wxString ConfigDialog::ConfiguredBiosPath(int model_index) {
-        return custom_bios_applies(models[model_index]->id) ? wxString(custom_bios_path) : wxString();
-}
-
-/* The BIOS choices for a model: its own ROM set (the default, when installed), the images in
-   the user's BIOS library, and a file of the user's own, imported into the library. */
-void ConfigDialog::RecalcBiosList(int model_index, const wxString &select_path) {
-        long size = BiosSize(model_index);
-        wx_combobox_clear(cb_bios);
-        bios_list_paths.clear();
-        if (romspresent[models[model_index]->id]) {
-                cb_bios->Append(wxString("Default: the ROM set of ") + models[model_index]->name);
-                bios_list_paths.push_back(wxString());
-        } else if (own_rom_model != model_index || own_rom_files.empty()) {
-                cb_bios->Append("Not installed: choose its ROM files or a BIOS image below");
-                bios_list_paths.push_back(wxString());
+bool ConfigDialog::CardPresent(Category cat) const {
+        switch (cat) {
+        case CAT_VIDEO:
+                return gfx != GFX_BUILTIN && gfx != NO_VIDEO;
+        case CAT_SOUND:
+                return sound != 0;
+        case CAT_STORAGE:
+                return hdd != "none" && !hdd.empty();
+        case CAT_NETWORK:
+                return net != 0;
+        case CAT_CMS:
+                return cms;
+        case CAT_GUS:
+                return gus;
+        case CAT_SSI:
+                return ssi;
+        case CAT_VOODOO:
+                return voodoo;
+        default:
+                return false;
         }
-        std::vector<wxString> files = bios_library_files(size);
-        if (!select_path.empty() && std::find(files.begin(), files.end(), select_path) == files.end())
-                files.insert(files.begin(), select_path);
-        for (const wxString &f : files) {
-                long file_size = custom_bios_file_size(f.mb_str());
-                cb_bios->Append(wxString::Format("%s (%ld KB)", wxFileName(f).GetFullName(), file_size / 1024));
-                bios_list_paths.push_back(f);
-        }
-        bios_own_item = -1;
-        if (own_rom_model == model_index && !own_rom_files.empty()) {
-                bios_own_item = (int)bios_list_paths.size();
-                cb_bios->Append(wxString::Format("Your own ROM files (%d chosen)", (int)own_rom_files.size()));
-                bios_list_paths.push_back(wxString());
-        }
-        bios_custom_item = (int)bios_list_paths.size();
-        cb_bios->Append("Custom: a BIOS file on this computer...");
-        bios_list_paths.push_back(wxString());
-        bios_own_pick_item = (int)bios_list_paths.size();
-        cb_bios->Append("Custom: ROM files on this computer, one per chip...");
-        bios_list_paths.push_back(wxString());
-
-        int sel = 0;
-        for (size_t i = 0; i < (size_t)bios_custom_item; i++)
-                if ((int)i != bios_own_item && !bios_list_paths[i].empty() && bios_list_paths[i] == select_path)
-                        sel = (int)i;
-        if (bios_own_item >= 0 && select_path.empty())
-                sel = bios_own_item;
-        wx_combobox_select(cb_bios, sel);
-        bios_prev_sel = sel;
-        cb_bios->SetToolTip(bios_list_paths[sel].empty() ? wxString() : bios_list_paths[sel]);
 }
 
-wxString ConfigDialog::SelectedBiosPath() {
-        int sel = cb_bios->GetSelection();
-        return sel >= 0 && sel < bios_custom_item ? bios_list_paths[sel] : wxString();
-}
-
-/* Copies the ROM files the user chose into the machine's own ROM folder, which the machine looks in
-   before the shared ones. */
-bool ConfigDialog::InstallOwnRoms() {
-        wxString error;
-        if (machine_roms_path[0] && wxDirExists(wxString(machine_roms_path))) {
-                if (machine_file_copy_roms(wxString(machine_roms_path), own_rom_files, error))
-                        return true;
-        } else {
-                wxString name = !machine_name.empty() ? machine_name : wxString(config_name);
-                if (name.empty())
-                        name = "machine";
-                wxString folder = machine_file_install_roms(name, own_rom_files, error);
-                if (!folder.empty()) {
-                        wx_strlcpy(machine_roms_path, folder, sizeof(machine_roms_path));
+bool ConfigDialog::FindCard(Category cat, int id, Card &card) const {
+        for (const Card &c : AllCards())
+                if (c.cat == cat && c.id == id) {
+                        card = c;
                         return true;
                 }
-        }
-        wx_messagebox(this, error, "MetaPC", wxOK | wxICON_WARNING);
         return false;
 }
 
-void ConfigDialog::OnBiosChanged(wxCommandEvent &event) {
-        int sel = cb_bios->GetSelection();
-        if (sel == bios_own_pick_item) {
-                int model_index = SelectedModel();
-                std::vector<std::pair<wxString, wxString>> files;
-                if (rom_probe_choose_files(this, model_index, files)) {
-                        own_rom_files = files;
-                        own_rom_model = model_index;
-                        RecalcBiosList(model_index, wxString());
-                } else
-                        wx_combobox_select(cb_bios, bios_prev_sel);
-                return;
+/* The card of a kind the machine has. It may be one the board cannot take (from an older
+   configuration): it is still shown, so it can be taken out. */
+ConfigDialog::Card ConfigDialog::CurrentCard(Category cat) const {
+        int id = 0;
+        switch (cat) {
+        case CAT_VIDEO:
+                id = video_old_to_new(gfx);
+                break;
+        case CAT_SOUND:
+                id = sound;
+                break;
+        case CAT_STORAGE:
+                for (int c = 0; hdd_controller_get_name(c)[0]; c++)
+                        if (hdd == hdd_controller_get_internal_name(c))
+                                id = c;
+                break;
+        case CAT_NETWORK:
+                id = net;
+                break;
+        default:
+                break;
         }
-        if (sel == bios_custom_item) {
-                wxString path;
-                int model_index = SelectedModel();
-                if (bios_import_dialog(this, BiosSize(model_index), path))
-                        RecalcBiosList(model_index, path);
-                else
-                        wx_combobox_select(cb_bios, bios_prev_sel);
-                return;
+        Card card;
+        if (FindCard(cat, id, card))
+                return card;
+        card.cat = cat;
+        card.id = id;
+        card.device = NULL;
+        card.buses = 0;
+        card.needs_16bit = false;
+        switch (cat) {
+        case CAT_VIDEO:
+                card.name = video_card_getname(id);
+                break;
+        case CAT_SOUND:
+                card.name = sound_card_getname(id);
+                break;
+        case CAT_STORAGE:
+                card.name = hdd_controller_get_name(id);
+                break;
+#ifdef USE_NETWORKING
+        case CAT_NETWORK:
+                card.name = network_card_getname(id);
+                break;
+#endif
+        default:
+                card.name = CategoryName(cat);
+                break;
         }
-        if (sel >= 0) {
-                bios_prev_sel = sel;
-                cb_bios->SetToolTip(bios_list_paths[sel].empty() ? wxString() : bios_list_paths[sel]);
+        return card;
+}
+
+void ConfigDialog::SetCard(const Card &card) {
+        switch (card.cat) {
+        case CAT_VIDEO:
+                gfx = video_new_to_old(card.id);
+                break;
+        case CAT_SOUND:
+                sound = card.id;
+                break;
+        case CAT_STORAGE:
+                hdd = hdd_controller_get_internal_name(card.id);
+                break;
+        case CAT_NETWORK:
+                net = card.id;
+                break;
+        case CAT_CMS:
+                cms = true;
+                break;
+        case CAT_GUS:
+                gus = true;
+                break;
+        case CAT_SSI:
+                ssi = true;
+                break;
+        case CAT_VOODOO:
+                voodoo = true;
+                break;
+        default:
+                break;
         }
 }
 
-void ConfigDialog::InitControls() {
-        static const char *floppy_types[] = {"None",       "5.25\" 360k", "5.25\" 1.2M",        "5.25\" 1.2M Dual RPM",
-                                             "3.5\" 720k", "3.5\" 1.44M", "3.5\" 1.44M 3-Mode", "3.5\" 2.88M"};
-        static const char *video_speeds[] = {"Default",      "8-bit",        "Slow 16-bit", "Fast 16-bit",
-                                             "Slow VLB/PCI", "Mid  VLB/PCI", "Fast VLB/PCI"};
-        static const char *wait_states[] = {"System default", "0 W/S", "1 W/S", "2 W/S", "3 W/S",
-                                            "4 W/S",          "5 W/S", "6 W/S", "7 W/S"};
+void ConfigDialog::RemoveCard(Category cat) {
+        switch (cat) {
+        case CAT_VIDEO:
+                gfx = model >= 0 && model_has_optional_gfx(model) ? GFX_BUILTIN : NO_VIDEO;
+                break;
+        case CAT_SOUND:
+                sound = 0;
+                break;
+        case CAT_STORAGE:
+                hdd = "none";
+                break;
+        case CAT_NETWORK:
+                net = 0;
+                break;
+        case CAT_CMS:
+                cms = false;
+                break;
+        case CAT_GUS:
+                gus = false;
+                break;
+        case CAT_SSI:
+                ssi = false;
+                break;
+        case CAT_VOODOO:
+                voodoo = false;
+                break;
+        default:
+                break;
+        }
+        slot_of[cat] = -1;
+}
 
-        pauseEmulation = 1;
+bool ConfigDialog::Fits(const Card &card, int slot) const {
+        return slot >= 0 && slot < (int)layout.slots.size() &&
+               board_card_fits(card.buses, card.needs_16bit, layout.slots[slot], Class());
+}
 
-        limits = trw_load_limits();
-        if (limits.active)
-                model = limits.model;
-
-        /* Every machine is listed: one whose ROM files are not installed can be given files of the
-           user's own (in the BIOS list). */
-        int d = 0;
-        for (int c = 0; models[c] != NULL; c++) {
-                /* Chipset hardware for boards found on The Retro Web is not a machine to pick, but
-                   it is the model of a machine made from such a board. */
-                if ((models[c]->flags & MODEL_BOARD_ONLY) && c != model)
+/* Every card the machine has gets a slot: the one it was in if it still fits, else a free one. */
+void ConfigDialog::PlaceCards() {
+        std::vector<BoardCard> cards;
+        std::vector<int> cats;
+        for (int c = 0; c < CAT_COUNT; c++) {
+                if (!CardPresent((Category)c)) {
+                        slot_of[c] = -1;
                         continue;
-                bool has_roms = romspresent[models[c]->id] || custom_bios_applies(models[c]->id);
-                cb_model->Append(has_roms ? wxString(models[c]->name) : wxString(models[c]->name) + " (needs ROM files)");
-                modeltolist[c] = d;
-                listtomodel[d] = c;
-                romstolist[models[c]->id] = d;
-                romstomodel[models[c]->id] = c;
-                d++;
+                }
+                Card card = CurrentCard((Category)c);
+                cards.push_back({card.buses, card.needs_16bit, slot_of[c]});
+                cats.push_back(c);
         }
-        wx_combobox_select(cb_model, modeltolist[model]);
-        model = listtomodel[modeltolist[model]];
-        romset = model_getromset();
-        prev_model = model;
-        if (limits.active && model == limits.model) {
-                /* The board's BIOS only runs on this model's hardware. */
-                cb_model->Enable(false);
-                cb_model->SetToolTip("Fixed by the motherboard this machine was created from: " + limits.board);
-                SetTitle(GetTitle() + " - " + limits.board + " (The Retro Web)");
+        std::vector<int> placed = board_place_cards(layout, Class(), cards);
+        for (size_t i = 0; i < cats.size(); i++)
+                slot_of[cats[i]] = placed[i];
+}
+
+int ConfigDialog::CardInSlot(int slot) const {
+        for (int c = 0; c < CAT_COUNT; c++)
+                if (slot_of[c] == slot && CardPresent((Category)c))
+                        return c;
+        return -1;
+}
+
+wxString ConfigDialog::SlotName(int slot) const { return wxString(board_slot_label(layout, slot)); }
+
+/* Puts a card in a slot. The machine takes one card of each kind: one already in another slot
+   makes way for it. */
+void ConfigDialog::InsertCard(int slot, const Card &card) {
+        if (CardPresent(card.cat)) {
+                Card old = CurrentCard(card.cat);
+                if (old.id != card.id || slot_of[card.cat] != slot) {
+                        wxString where = slot_of[card.cat] >= 0 ? " in " + SlotName(slot_of[card.cat]) : wxString();
+                        if (old.id != card.id &&
+                            wx_messagebox(this,
+                                          wxString::Format("MetaPC emulates one %s card per machine.\n\nTake out %s%s and "
+                                                           "put %s in %s?",
+                                                           CategoryName(card.cat).Lower(), old.name, where, card.name, SlotName(slot)),
+                                          "Machine settings", wxYES_NO | wxICON_QUESTION) != wxYES)
+                                return;
+                }
         }
-
-        int model_index = romstomodel[romset];
-
-        RecalcBiosList(model_index, ConfiguredBiosPath(model_index));
-        RecalcVidList(model_index, false);
-
-        PopulateCpuManufacturers(model_index, cpu_manufacturer);
-        PopulateCpus(model_index, cpu_manufacturer, cpu);
-        chk_dynarec->SetValue(cpu_use_dynarec);
-        UpdateCpuDependent(model_index, cpu_manufacturer, SelectedCpu(), fpu_type);
-
-        RecalcSndList(model_index);
-
-        chk_gameblaster->SetValue(GAMEBLASTER);
-        chk_gus->SetValue(GUS);
-        chk_ssi->SetValue(SSI2001);
-        chk_drive_sounds->SetValue(drive_sounds_enabled);
-        chk_sync->SetValue(enable_sync);
-        chk_voodoo->SetValue(voodoo_enabled);
-
-        for (int c = 0; c < ARRAY_SIZE(video_speeds); c++)
-                cb_video_speed->Append(video_speeds[c]);
-        wx_combobox_select(cb_video_speed, video_speed + 1);
-
-        spin_mem->SetRange(models[model_index]->min_ram, MaxMemory(model_index));
-        spin_mem->SetIncrement(models[model]->ram_granularity);
-        if ((models[model]->flags & MODEL_AT) && models[model]->ram_granularity < 128)
-                spin_mem->SetValue(mem_size / 1024);
-        else
-                spin_mem->SetValue(mem_size);
-
-        btn_model_cfg->Enable(model_getdevice(model) != NULL);
-        btn_sound_cfg->Enable(sound_card_has_config(sound_card_current));
-        btn_lpt1_cfg->Enable(lpt_device_has_config(lpt1_current));
-
-        for (int c = 0; c < ARRAY_SIZE(floppy_types); c++) {
-                cb_fda->Append(floppy_types[c]);
-                cb_fdb->Append(floppy_types[c]);
-        }
-        wx_combobox_select(cb_fda, fdd_get_type(0));
-        wx_combobox_select(cb_fdb, fdd_get_type(1));
-
-        UpdateMemoryUnit(model);
-
-        for (int c = 0; joystick_get_name(c); c++)
-                cb_joystick->Append(joystick_get_name(c));
-        cb_joystick->Enable(true);
-        wx_combobox_select(cb_joystick, joystick_type);
-        UpdateJoystickButtons(joystick_type);
-
-        for (int c = 0; c < ARRAY_SIZE(wait_states); c++)
-                cb_waitstates->Append(wait_states[c]);
-        wx_combobox_select(cb_waitstates, cpu_waitstates);
-
-        PopulateMouseList(model, mouse_type);
-
-        int lpt_selection = 0;
-        for (int c = 0; lpt_device_get_name(c); c++) {
-                cb_lpt1->Append(lpt_device_get_name(c));
-                if (!strcmp(lpt1_device_name, lpt_device_get_internal_name(c)) && lpt1_current == c)
-                        lpt_selection = c;
-        }
-        wx_combobox_select(cb_lpt1, lpt_selection);
-
-        RecalcHddList(model_index, false, false);
-
-        hd_changed = false;
-        new_cdrom_channel = cdrom_channel;
-        new_zip_channel = zip_channel;
-
-        for (int c = 0; c < NUM_DRIVES; c++) {
-                drives[c].type->Append("Hard drive");
-                drives[c].type->Append("CD-ROM");
-                drives[c].type->Append("Iomega Zip");
-        }
-        HdConfInit();
-
-        RecalcCdList(cd_speed, cd_model);
-
-#ifdef USE_NETWORKING
-        RecalcNetList(model_index);
-        btn_netcard_cfg->Enable(network_card_has_config(network_card_current));
-        edit_macaddr->ChangeValue(wx_config_get_string(CFG_MACHINE, NULL, "macaddr", ""));
-        UpdateMacaddrVisibility();
-#endif
-
-        page_list->SetMaxSize(wxSize(250, -1));
-        page_list->SetMinSize(wxSize(250, -1));
+        int other = CardInSlot(slot);
+        if (other >= 0 && other != card.cat)
+                RemoveCard((Category)other);
+        SetCard(card);
+        slot_of[card.cat] = slot;
+        PlaceCards();
+        selected_key = Key(NODE_CARD, card.cat);
+        Refresh(true);
 }
 
-void ConfigDialog::BindEvents() {
-        Bind(wxEVT_BUTTON, &ConfigDialog::OnOk, this, wxID_OK);
-        Bind(wxEVT_BUTTON, &ConfigDialog::OnCancel, this, wxID_CANCEL);
+/* ---------------------------------------------------------------- storage */
 
-        page_list->Bind(wxEVT_LIST_ITEM_SELECTED, &ConfigDialog::OnPageSelected, this);
+bool ConfigDialog::StorageIsMfm() const { return CardPresent(CAT_STORAGE) && hdd_controller_is_mfm((char *)(const char *)hdd.mb_str()); }
 
-        cb_model->Bind(wxEVT_COMBOBOX, &ConfigDialog::OnModelChanged, this);
-        cb_bios->Bind(wxEVT_COMBOBOX, &ConfigDialog::OnBiosChanged, this);
-        cb_cpu_manu->Bind(wxEVT_COMBOBOX, &ConfigDialog::OnCpuManufacturerChanged, this);
-        cb_cpu->Bind(wxEVT_COMBOBOX, &ConfigDialog::OnCpuChanged, this);
-        cb_video->Bind(wxEVT_COMBOBOX, &ConfigDialog::OnVideoChanged, this);
-        cb_sound->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent &) {
-                btn_sound_cfg->Enable(sound_card_has_config(list_to_sound[SelectedIndex(cb_sound)]));
-        });
-        cb_hdd->Bind(wxEVT_COMBOBOX, &ConfigDialog::OnHddChanged, this);
-        cb_cd_model->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent &) { RecalcCdListFromSelection(); });
-        cb_joystick->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent &) { UpdateJoystickButtons(SelectedIndex(cb_joystick)); });
-        cb_lpt1->Bind(wxEVT_COMBOBOX,
-                      [this](wxCommandEvent &) { btn_lpt1_cfg->Enable(lpt_device_has_config(SelectedIndex(cb_lpt1))); });
-
-        btn_model_cfg->Bind(wxEVT_BUTTON,
-                            [this](wxCommandEvent &) { DeviceConfigDialog::Open(this, model_getdevice(SelectedModel())); });
-        btn_video_cfg->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
-                int romset_index = model_getromset_from_model(SelectedModel());
-                DeviceConfigDialog::Open(this, video_card_getdevice(SelectedVideoCard(), romset_index));
-        });
-        btn_voodoo_cfg->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { DeviceConfigDialog::Open(this, &voodoo_device); });
-        btn_drive_sounds_cfg->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { DeviceConfigDialog::Open(this, &drivesnd_device); });
-        btn_sound_cfg->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
-                DeviceConfigDialog::Open(this, sound_card_getdevice(list_to_sound[SelectedIndex(cb_sound)]));
-        });
-        btn_hdd_cfg->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { DeviceConfigDialog::Open(this, SelectedHddDevice()); });
-        btn_lpt1_cfg->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
-                DeviceConfigDialog::Open(this, (device_t *)lpt_get_device(SelectedIndex(cb_lpt1)));
-        });
-        for (int c = 0; c < 4; c++)
-                btn_joystick[c]->Bind(wxEVT_BUTTON,
-                                      [this, c](wxCommandEvent &) {
-                                              JoystickConfigDialog::Open(this, c, SelectedIndex(cb_joystick));
-                                      });
-
-#ifdef USE_NETWORKING
-        cb_netcard->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent &) {
-                btn_netcard_cfg->Enable(network_card_has_config(SelectedNetworkCard()));
-                UpdateMacaddrVisibility();
-        });
-        btn_netcard_cfg->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
-                DeviceConfigDialog::Open(this, network_card_getdevice(SelectedNetworkCard()));
-        });
-        btn_macaddr_random->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
-                std::random_device rd;
-                std::mt19937 gen(rd());
-                std::uniform_int_distribution<int> dist(0, 255);
-                unsigned char mac[6];
-                for (int c = 0; c < 6; c++)
-                        mac[c] = dist(gen);
-                /* Unicast, locally administered: never clashes with a real vendor's address. */
-                mac[0] = (mac[0] & 0xfc) | 0x02;
-                edit_macaddr->ChangeValue(wxString::Format("%02x:%02x:%02x:%02x:%02x:%02x", mac[0], mac[1], mac[2], mac[3],
-                                                           mac[4], mac[5]));
-        });
-#endif
-
-        for (int i = 0; i < NUM_DRIVES; i++) {
-                drives[i].eject_button->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent &) { HdEject(i); });
-                drives[i].new_button->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent &) { HdNew(i); });
-                drives[i].file_button->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent &) { HdFile(i); });
-                drives[i].hostdisk_button->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent &) { HdHostDisk(i); });
-                drives[i].type->Bind(wxEVT_COMBOBOX, [this, i](wxCommandEvent &) { HdDriveType(i); });
-        }
+bool ConfigDialog::StorageIsIde() const {
+        if (CardPresent(CAT_STORAGE))
+                return hdd_controller_is_ide((char *)(const char *)hdd.mb_str()) != 0;
+        return model >= 0 && (models[model]->flags & MODEL_HAS_IDE);
 }
 
-int ConfigDialog::SelectedVideoCard() { return video_card_getid((char *)(const char *)cb_video->GetStringSelection().mb_str()); }
-
-void ConfigDialog::OnPageSelected(wxListEvent &event) {
-        int index = event.GetIndex();
-        if (index >= 0 && index < (int)pages->GetPageCount())
-                pages->SetSelection(index);
-        if (index == PAGE_STORAGE)
-                UpdateHddCdrom();
+bool ConfigDialog::StorageIsScsi() const {
+        return CardPresent(CAT_STORAGE) && hdd_controller_is_scsi((char *)(const char *)hdd.mb_str());
 }
 
-void ConfigDialog::OnModelChanged(wxCommandEvent &event) {
-        int temp_model = SelectedModel();
-        if (temp_model == prev_model)
-                return;
-
-        bool force_ide = (models[temp_model]->flags & MODEL_HAS_IDE) && !(models[prev_model]->flags & MODEL_HAS_IDE);
-        bool force_builtin_video = model_has_optional_gfx(temp_model);
-        int old_model = prev_model;
-        prev_model = temp_model;
-
-        PopulateCpuManufacturers(temp_model, SelectedIndex(cb_cpu_manu));
-        int temp_cpu_m = SelectedIndex(cb_cpu_manu);
-        PopulateCpus(temp_model, temp_cpu_m, SelectedCpu());
-        int temp_cpu = SelectedCpu();
-        UpdateCpuDependent(temp_model, temp_cpu_m, temp_cpu, SelectedFpuType(temp_model, temp_cpu_m, temp_cpu));
-
-        UpdateMemoryUnit(temp_model);
-        RecalcBiosList(temp_model, ConfiguredBiosPath(temp_model));
-
-        int mem = spin_mem->GetValue();
-        /* Keep the amount, not the number: 640 KB must not become 640 MB. */
-        if (!memory_in_mb(old_model) && memory_in_mb(temp_model))
-                mem /= 1024;
-        else if (memory_in_mb(old_model) && !memory_in_mb(temp_model))
-                mem *= 1024;
-        spin_mem->SetRange(models[temp_model]->min_ram, MaxMemory(temp_model));
-        mem &= ~(models[temp_model]->ram_granularity - 1);
-        if (mem < models[temp_model]->min_ram)
-                mem = models[temp_model]->min_ram;
-        else if (mem > MaxMemory(temp_model))
-                mem = MaxMemory(temp_model);
-        spin_mem->SetValue(mem);
-        spin_mem->SetIncrement(models[temp_model]->ram_granularity);
-
-        btn_model_cfg->Enable(model_getdevice(temp_model) != NULL);
-
-        PopulateMouseList(temp_model, list_to_mouse[SelectedIndex(cb_mouse)]);
-
-        RecalcVidList(temp_model, force_builtin_video);
-        RecalcHddList(temp_model, true, force_ide);
-        RecalcCdListFromSelection();
-        RecalcSndList(temp_model);
-#ifdef USE_NETWORKING
-        RecalcNetList(temp_model);
-        UpdateMacaddrVisibility();
-#endif
-        Layout();
+/* Whether the machine has something to attach drives to: a controller card, or built-in IDE. */
+bool ConfigDialog::HasDriveController() const {
+        return CardPresent(CAT_STORAGE) || (model >= 0 && (models[model]->flags & MODEL_HAS_IDE));
 }
 
-void ConfigDialog::OnCpuManufacturerChanged(wxCommandEvent &event) {
-        int temp_model = SelectedModel();
-        int temp_cpu_m = SelectedIndex(cb_cpu_manu);
-        PopulateCpus(temp_model, temp_cpu_m, SelectedCpu());
-        int temp_cpu = SelectedCpu();
-        UpdateCpuDependent(temp_model, temp_cpu_m, temp_cpu, SelectedFpuType(temp_model, temp_cpu_m, temp_cpu));
+int ConfigDialog::DriveCount() const {
+        if (!HasDriveController())
+                return 0;
+        if (StorageIsScsi())
+                return NUM_DRIVES;
+        if (StorageIsIde())
+                return 4;
+        return 2;
 }
 
-void ConfigDialog::OnCpuChanged(wxCommandEvent &event) {
-        int temp_model = SelectedModel();
-        int temp_cpu_m = SelectedIndex(cb_cpu_manu);
-        int temp_cpu = SelectedCpu();
-        UpdateCpuDependent(temp_model, temp_cpu_m, temp_cpu, SelectedFpuType(temp_model, temp_cpu_m, temp_cpu));
+wxString ConfigDialog::DriveName(int c) const {
+        if (StorageIsScsi())
+                return wxString::Format("SCSI ID %i (%c:)", c, 'C' + c);
+        if (StorageIsIde())
+                return wxString::Format("%s %s (%c:)", (c & 2) ? "Secondary" : "Primary", (c & 1) ? "slave" : "master", 'C' + c);
+        return wxString::Format("Drive %i (%c:)", c, 'C' + c);
 }
 
-void ConfigDialog::OnVideoChanged(wxCommandEvent &event) {
-        btn_video_cfg->Enable(video_card_has_config(SelectedVideoCard(), model_getromset_from_model(SelectedModel())));
+device_t *ConfigDialog::VideoDevice() const {
+        if (gfx == NO_VIDEO)
+                return NULL;
+        return video_card_getdevice(gfx == GFX_BUILTIN ? GFX_BUILTIN : video_old_to_new(gfx), model_getromset_from_model(model));
 }
 
-void ConfigDialog::OnHddChanged(wxCommandEvent &event) {
-        HdConfUpdate();
-        RecalcHddList(SelectedModel(), true, false);
-        RecalcCdListFromSelection();
-}
+/* ---------------------------------------------------------------- the tree */
 
-void ConfigDialog::SetDriveGeometry(int drive, const HdGeometryDialog::HdGeometry &g, const wxString &fn) {
-        drives[drive].spt->SetLabel(wxString::Format("%i", g.spt));
-        drives[drive].hpc->SetLabel(wxString::Format("%i", g.hpc));
-        drives[drive].cyl->SetLabel(wxString::Format("%i", g.cyl));
-        drives[drive].fn->ChangeValue(fn);
-        drives[drive].size->SetLabel(HdGeometryDialog::SizeText(g.cyl, g.hpc, g.spt, "mb"));
-}
+wxString ConfigDialog::Key(NodeKind kind, int index) { return wxString::Format("%d:%d", (int)kind, index); }
 
-void ConfigDialog::HdConfInit() {
-        for (int c = 0; c < NUM_DRIVES; c++) {
-                HdGeometryDialog::HdGeometry g = {hdc[c].spt, hdc[c].hpc, hdc[c].tracks, 0};
-                SetDriveGeometry(c, g, ide_fn[c]);
-        }
-        HdConfUpdate();
-}
-
-void ConfigDialog::HdConfUpdate() {
-        bool is_mfm = SelectedHddIsMfm();
-
-        UpdateHddCdrom();
-        for (int i = 0; i < NUM_DRIVES; ++i) {
-                drives[i].labels[0]->Enable(!is_mfm);
-                drives[i].type->Enable(!is_mfm);
-        }
-        btn_hdd_cfg->Enable(SelectedHddHasConfig());
-        UpdateDriveAvailability();
-}
-
-/* Whether the machine has something to attach drives to: a controller, or built-in IDE. */
-bool ConfigDialog::HasDriveController() {
-        char *hdd = SelectedHdd();
-        return (hdd && strcmp(hdd, "none")) || (models[SelectedModel()]->flags & MODEL_HAS_IDE);
-}
-
-/* Drives can only be set up once there is a controller for them. */
-void ConfigDialog::UpdateDriveAvailability() {
-        bool enable = HasDriveController();
-        for (int i = 0; i < NUM_DRIVES; ++i) {
-                drives[i].panel->Enable(enable);
-                drives[i].panel->SetToolTip(enable ? wxString() : wxString("Choose a hard disk controller first."));
-        }
-}
-
-void ConfigDialog::UpdateHddCdrom() {
-        bool is_mfm = SelectedHddIsMfm();
-
-        for (int i = 0; i < NUM_DRIVES; ++i) {
-                DriveControls &d = drives[i];
-                bool removable = !is_mfm && (new_cdrom_channel == i || new_zip_channel == i);
-
-                if (i == new_cdrom_channel)
-                        wx_combobox_select(d.type, 1);
-                else if (i == new_zip_channel)
-                        wx_combobox_select(d.type, 2);
+void ConfigDialog::AddDrives(const wxTreeItemId &parent) {
+        for (int c = 0; c < DriveCount(); c++) {
+                wxString what;
+                if (c == cdrom_channel && !StorageIsMfm())
+                        what = "CD-ROM";
+                else if (c == zip_channel && !StorageIsMfm())
+                        what = "Iomega Zip";
+                else if (!drives[c].fn.empty())
+                        what = wxFileName(drives[c].fn).GetFullName();
                 else
-                        wx_combobox_select(d.type, 0);
-
-                d.fn->Enable(!removable);
-                d.file_button->Enable(!removable);
-                d.eject_button->Enable(!removable);
-                d.new_button->Enable(!removable);
-                d.hostdisk_button->Enable(!removable);
-                d.spt->Enable(!removable);
-                d.hpc->Enable(!removable);
-                d.cyl->Enable(!removable);
-                d.size->Enable(!removable);
-                for (int j = 1; j < 6; ++j)
-                        d.labels[j]->Enable(!removable);
+                        what = "empty";
+                tree->AppendItem(parent, DriveName(c) + ": " + what, -1, -1, new Node(NODE_DRIVE, c));
         }
 }
 
-void ConfigDialog::HdEject(int drive) {
-        ide_fn[drive][0] = 0;
-        drives[drive].spt->SetLabel("0");
-        drives[drive].hpc->SetLabel("0");
-        drives[drive].cyl->SetLabel("0");
-        drives[drive].fn->ChangeValue("");
-        hd_changed = true;
+void ConfigDialog::BuildTree() {
+        rebuilding = true;
+        tree->Freeze();
+        tree->DeleteAllItems();
+        wxTreeItemId root = tree->AddRoot("root");
+
+        wxTreeItemId machine = tree->AppendItem(root, "Machine", -1, -1, new Node(NODE_MACHINE, 0));
+        if (model < 0) {
+                tree->AppendItem(machine, "Motherboard (not chosen)", -1, -1, new Node(NODE_BOARD, 0));
+                tree->ExpandAll();
+                tree->Thaw();
+                rebuilding = false;
+                return;
+        }
+
+        wxString board_name = from_trw ? limits.board : wxString(models[model]->name);
+        wxTreeItemId board = tree->AppendItem(machine, "Motherboard: " + board_name, -1, -1, new Node(NODE_BOARD, 0));
+
+        if (model_has_fixed_gfx(model) || model_has_optional_gfx(model)) {
+                wxString label = "Video (integrated)";
+                if (gfx != GFX_BUILTIN)
+                        label += ": disabled";
+                tree->AppendItem(board, label, -1, -1, new Node(NODE_INT_VIDEO, 0));
+        }
+        wxTreeItemId floppy = tree->AppendItem(board, "Floppy controller (integrated)", -1, -1, new Node(NODE_INT_FLOPPY, 0));
+        for (int c = 0; c < 2; c++)
+                tree->AppendItem(floppy, wxString::Format("Drive %c: %s", 'A' + c, floppy_types[fdd_type[c]]), -1, -1,
+                                 new Node(NODE_FLOPPY, c));
+        if (models[model]->flags & MODEL_HAS_IDE) {
+                wxTreeItemId ide = tree->AppendItem(board, "IDE controller (integrated)", -1, -1, new Node(NODE_INT_IDE, 0));
+                if (!CardPresent(CAT_STORAGE))
+                        AddDrives(ide);
+        }
+
+        for (int s = 0; s < (int)layout.slots.size(); s++) {
+                wxTreeItemId slot = tree->AppendItem(board, SlotName(s), -1, -1, new Node(NODE_SLOT, s));
+                int cat = CardInSlot(s);
+                if (cat >= 0) {
+                        wxTreeItemId card = tree->AppendItem(slot, CurrentCard((Category)cat).name, -1, -1, new Node(NODE_CARD, cat));
+                        if (cat == CAT_STORAGE)
+                                AddDrives(card);
+                }
+        }
+
+        bool unplaced = false;
+        for (int c = 0; c < CAT_COUNT; c++)
+                unplaced |= CardPresent((Category)c) && slot_of[c] < 0;
+        if (unplaced) {
+                wxTreeItemId none = tree->AppendItem(board, "Cards without a slot", -1, -1, new Node(NODE_UNPLACED, 0));
+                for (int c = 0; c < CAT_COUNT; c++)
+                        if (CardPresent((Category)c) && slot_of[c] < 0) {
+                                wxTreeItemId card =
+                                        tree->AppendItem(none, CurrentCard((Category)c).name, -1, -1, new Node(NODE_CARD, c));
+                                if (c == CAT_STORAGE)
+                                        AddDrives(card);
+                        }
+        }
+
+        tree->AppendItem(root, wxString("Port devices: LPT1 ") + lpt_device_get_name(lpt), -1, -1, new Node(NODE_PORTS, 0));
+        tree->AppendItem(root, wxString("Mouse: ") + mouse_get_name(mouse), -1, -1, new Node(NODE_MOUSE, 0));
+        tree->AppendItem(root, wxString("GamePad/Joystick: ") + joystick_get_name(joystick), -1, -1, new Node(NODE_JOYSTICK, 0));
+
+        tree->ExpandAll();
+        tree->Thaw();
+        rebuilding = false;
 }
 
-void ConfigDialog::HdNew(int drive) {
+static bool find_item(wxTreeCtrl *tree, const wxTreeItemId &parent, const wxString &key,
+                      const std::function<wxString(wxTreeItemData *)> &key_of, wxTreeItemId &found) {
+        wxTreeItemIdValue cookie;
+        for (wxTreeItemId item = tree->GetFirstChild(parent, cookie); item.IsOk(); item = tree->GetNextChild(parent, cookie)) {
+                if (key_of(tree->GetItemData(item)) == key) {
+                        found = item;
+                        return true;
+                }
+                if (find_item(tree, item, key, key_of, found))
+                        return true;
+        }
+        return false;
+}
+
+void ConfigDialog::Select(const wxString &key) {
+        wxTreeItemId found;
+        auto key_of = [](wxTreeItemData *d) {
+                Node *n = static_cast<Node *>(d);
+                return n ? Key(n->kind, n->index) : wxString();
+        };
+        if (!find_item(tree, tree->GetRootItem(), key, key_of, found))
+                find_item(tree, tree->GetRootItem(), Key(NODE_BOARD, 0), key_of, found);
+        if (!found.IsOk())
+                return;
+        selected_key.clear();
+        tree->SelectItem(found);
+        tree->EnsureVisible(found);
+        if (selected_key != key_of(tree->GetItemData(found))) {
+                selected_key = key_of(tree->GetItemData(found));
+                ShowDetail();
+        }
+}
+
+void ConfigDialog::OnTreeSelection(wxTreeEvent &event) {
+        if (rebuilding)
+                return;
+        Node *n = static_cast<Node *>(tree->GetItemData(event.GetItem()));
+        if (!n)
+                return;
+        wxString key = Key(n->kind, n->index);
+        if (key == selected_key)
+                return;
+        selected_key = key;
+        /* The settings are rebuilt after the event: a control may be the one that sent it. */
+        CallAfter([this]() { ShowDetail(); });
+}
+
+/* After a change: the tree shows it, and the settings shown are rebuilt if they depend on it. The
+   item selected stays selected, or the one selected_key was set to. */
+void ConfigDialog::Refresh(bool rebuild_detail) {
+        CallAfter([this, rebuild_detail]() {
+                wxString key = selected_key;
+                BuildTree();
+                wxTreeItemId found;
+                auto key_of = [](wxTreeItemData *d) {
+                        Node *n = static_cast<Node *>(d);
+                        return n ? Key(n->kind, n->index) : wxString();
+                };
+                if (!find_item(tree, tree->GetRootItem(), key, key_of, found)) {
+                        Select(Key(NODE_BOARD, 0));
+                        return;
+                }
+                rebuilding = true;
+                tree->SelectItem(found);
+                tree->EnsureVisible(found);
+                rebuilding = false;
+                selected_key = key;
+                if (rebuild_detail)
+                        ShowDetail();
+        });
+}
+
+/* ---------------------------------------------------------------- settings panels */
+
+wxStaticText *ConfigDialog::AddTitle(wxSizer *s, const wxString &title) {
+        wxStaticText *t = new wxStaticText(detail, wxID_ANY, title);
+        t->SetFont(t->GetFont().Bold().Larger());
+        s->Add(t, 0, wxBOTTOM, FromDIP(8));
+        return t;
+}
+
+wxStaticText *ConfigDialog::AddText(wxSizer *s, const wxString &text, bool grey) {
+        wxStaticText *t = new wxStaticText(detail, wxID_ANY, text);
+        if (grey)
+                t->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+        t->Wrap(FromDIP(520));
+        s->Add(t, 0, wxBOTTOM, FromDIP(8));
+        return t;
+}
+
+void ConfigDialog::AddDeviceSettings(wxSizer *s, device_t *device, const wxString &heading) {
+        if (!DeviceConfigPanel::HasSettings(device))
+                return;
+        s->Add(new wxStaticLine(detail), 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(6));
+        wxStaticText *h = new wxStaticText(detail, wxID_ANY, heading);
+        h->SetFont(h->GetFont().Bold());
+        s->Add(h, 0, wxBOTTOM, FromDIP(6));
+        s->Add(new DeviceConfigPanel(detail, device, device_changes), 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+}
+
+void ConfigDialog::ShowDetail() {
+        detail->Freeze();
+        detail->DestroyChildren();
+        wxBoxSizer *outer = new wxBoxSizer(wxVERTICAL);
+        wxBoxSizer *s = new wxBoxSizer(wxVERTICAL);
+        outer->Add(s, 1, wxEXPAND | wxALL, FromDIP(12));
+
+        int kind = -1, index = 0;
+        sscanf(selected_key.mb_str(), "%d:%d", &kind, &index);
+        if (model < 0 && kind != NODE_MACHINE)
+                kind = NODE_BOARD;
+        switch (kind) {
+        case NODE_MACHINE:
+                ShowMachine(s);
+                break;
+        case NODE_BOARD:
+                ShowBoard(s);
+                break;
+        case NODE_INT_VIDEO:
+                ShowIntVideo(s);
+                break;
+        case NODE_INT_FLOPPY:
+                ShowIntFloppy(s);
+                break;
+        case NODE_FLOPPY:
+                ShowFloppy(s, index);
+                break;
+        case NODE_INT_IDE:
+                ShowIntIde(s);
+                break;
+        case NODE_SLOT:
+                ShowSlot(s, index);
+                break;
+        case NODE_CARD:
+                ShowCard(s, (Category)index);
+                break;
+        case NODE_DRIVE:
+                ShowDrive(s, index);
+                break;
+        case NODE_UNPLACED:
+                ShowUnplaced(s);
+                break;
+        case NODE_PORTS:
+                ShowPorts(s);
+                break;
+        case NODE_MOUSE:
+                ShowMouse(s);
+                break;
+        case NODE_JOYSTICK:
+                ShowJoystick(s);
+                break;
+        default:
+                break;
+        }
+        detail->SetSizer(outer, true);
+        detail->FitInside();
+        detail->Layout();
+        detail->Scroll(0, 0);
+        detail->Thaw();
+}
+
+void ConfigDialog::ShowMachine(wxSizer *s) {
+        AddTitle(s, "Machine");
+        if (model < 0) {
+                AddText(s, "A machine is built around its motherboard: choose one first, under Motherboard.");
+                return;
+        }
+        CPU *c = &models[model]->cpu[cpu_manu].cpus[cpu_index];
+        wxString summary = wxString::Format("Motherboard: %s\nCPU: %s %s\nMemory: %s", from_trw ? limits.board : wxString(models[model]->name),
+                                            models[model]->cpu[cpu_manu].name, c->name,
+                                            mem >= 1024 && !(mem % 1024) ? wxString::Format("%d MB", mem / 1024)
+                                                                         : wxString::Format("%d KB", mem));
+        AddText(s, summary);
+        s->Add(new wxStaticLine(detail), 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(6));
+
+        wxCheckBox *sync_box = new wxCheckBox(detail, wxID_ANY, "Synchronize time to host clock");
+        sync_box->SetValue(sync);
+        sync_box->Bind(wxEVT_CHECKBOX, [this, sync_box](wxCommandEvent &) { sync = sync_box->GetValue(); });
+        s->Add(sync_box, 0, wxBOTTOM, FromDIP(8));
+
+        wxCheckBox *sounds = new wxCheckBox(detail, wxID_ANY, "Drive sounds (floppy, hard disk, CD/DVD)");
+        sounds->SetValue(drive_sounds);
+        sounds->Bind(wxEVT_CHECKBOX, [this, sounds](wxCommandEvent &) { drive_sounds = sounds->GetValue(); });
+        s->Add(sounds, 0, wxBOTTOM, FromDIP(8));
+        AddDeviceSettings(s, &drivesnd_device, "Drive sounds");
+}
+
+void ConfigDialog::ShowBoard(wxSizer *s) {
+        AddTitle(s, "Motherboard");
+        wxBoxSizer *choose = new wxBoxSizer(wxHORIZONTAL);
+        wxButton *known = new wxButton(detail, wxID_ANY, model < 0 ? "Choose a motherboard..." : "Change motherboard...");
+        wxButton *trw = new wxButton(detail, wxID_ANY, "Search The Retro Web...");
+        known->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { CallAfter([this]() { ChooseKnownBoard(); }); });
+        trw->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { CallAfter([this]() { ChooseTrwBoard(); }); });
+        choose->Add(known, 0, wxRIGHT, FromDIP(6));
+        choose->Add(trw, 0);
+
+        if (model < 0) {
+                AddText(s, "This machine has no motherboard yet. A machine is built around its motherboard: it sets "
+                           "the CPUs, the memory, what is built in and the expansion slots for cards.\n\n"
+                           "Choose one MetaPC emulates, or search a real board on The Retro Web: MetaPC checks whether "
+                           "it can emulate it.");
+                s->Add(choose, 0, wxTOP, FromDIP(4));
+                return;
+        }
+
+        wxFlexGridSizer *grid = new wxFlexGridSizer(0, 2, FromDIP(6), FromDIP(8));
+        grid->AddGrowableCol(1);
+        auto label = [this, grid](const wxString &text) {
+                grid->Add(new wxStaticText(detail, wxID_ANY, text), 0, wxALIGN_CENTER_VERTICAL);
+        };
+
+        if (from_trw) {
+                AddText(s, limits.board);
+                wxHyperlinkCtrl *link = new wxHyperlinkCtrl(detail, wxID_ANY, "Its page on The Retro Web", limits.url);
+                s->Add(link, 0, wxBOTTOM, FromDIP(4));
+                AddText(s, wxString("Emulated with: ") + models[model]->name, true);
+        } else
+                AddText(s, models[model]->name);
+        s->Add(choose, 0, wxBOTTOM, FromDIP(8));
+
+        wxString slots;
+        std::map<int, int> count;
+        for (int bus : layout.slots)
+                count[bus]++;
+        for (const auto &kv : count)
+                slots += wxString::Format("%s%d x %s", slots.empty() ? "" : ", ", kv.second, board_bus_name(kv.first));
+        if (slots.empty())
+                slots = "none";
+        AddText(s, "Expansion slots: " + slots +
+                           (layout.known ? wxString()
+                                         : wxString("\nThe real board's slots are not known: these are usual for its kind of board.")),
+                true);
+        s->Add(new wxStaticLine(detail), 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(6));
+
+        /* BIOS: the model's own ROM set, an image from the library, or the user's own files. */
+        label("BIOS:");
+        wxChoice *bios = new wxChoice(detail, wxID_ANY);
+        grid->Add(bios, 1, wxEXPAND);
+        std::vector<wxString> paths;
+        int own_item = -1, custom_item, own_pick_item;
+        if (romspresent[models[model]->id]) {
+                bios->Append(wxString("Default: the ROM set of ") + models[model]->name);
+                paths.push_back(wxString());
+        } else if (own_rom_model != model || own_rom_files.empty()) {
+                bios->Append("Not installed: choose its ROM files or a BIOS image below");
+                paths.push_back(wxString());
+        }
+        std::vector<wxString> files = bios_library_files(BiosSize());
+        if (!bios_path.empty() && std::find(files.begin(), files.end(), bios_path) == files.end())
+                files.insert(files.begin(), bios_path);
+        for (const wxString &f : files) {
+                bios->Append(wxString::Format("%s (%ld KB)", wxFileName(f).GetFullName(), custom_bios_file_size(f.mb_str()) / 1024));
+                paths.push_back(f);
+        }
+        if (own_rom_model == model && !own_rom_files.empty()) {
+                own_item = (int)paths.size();
+                bios->Append(wxString::Format("Your own ROM files (%d chosen)", (int)own_rom_files.size()));
+                paths.push_back(wxString());
+        }
+        custom_item = (int)paths.size();
+        bios->Append("Custom: a BIOS file on this computer...");
+        paths.push_back(wxString());
+        own_pick_item = (int)paths.size();
+        bios->Append("Custom: ROM files on this computer, one per chip...");
+        paths.push_back(wxString());
+        int sel = 0;
+        for (int i = 0; i < custom_item; i++)
+                if (i != own_item && !paths[i].empty() && paths[i] == bios_path)
+                        sel = i;
+        if (own_item >= 0 && use_own_roms)
+                sel = own_item;
+        bios->SetSelection(sel);
+        bios->SetToolTip(paths[sel]);
+        bios->Bind(wxEVT_CHOICE, [this, bios, paths, own_item, custom_item, own_pick_item](wxCommandEvent &) {
+                int i = bios->GetSelection();
+                if (i == own_pick_item) {
+                        std::vector<std::pair<wxString, wxString>> chosen;
+                        if (rom_probe_choose_files(this, model, chosen)) {
+                                own_rom_files = chosen;
+                                own_rom_model = model;
+                                use_own_roms = true;
+                                bios_path.clear();
+                        }
+                        Refresh(true);
+                        return;
+                }
+                if (i == custom_item) {
+                        wxString path;
+                        if (bios_import_dialog(this, BiosSize(), path)) {
+                                bios_path = path;
+                                use_own_roms = false;
+                        }
+                        Refresh(true);
+                        return;
+                }
+                use_own_roms = i == own_item;
+                bios_path = i >= 0 && i < custom_item && i != own_item ? paths[i] : wxString();
+                bios->SetToolTip(bios_path);
+        });
+
+        /* CPU */
+        label("CPU type:");
+        wxChoice *manu = new wxChoice(detail, wxID_ANY);
+        grid->Add(manu, 1, wxEXPAND);
+        for (int c = 0; c < 4 && models[model]->cpu[c].cpus != NULL; c++)
+                manu->Append(models[model]->cpu[c].name);
+        manu->SetSelection(cpu_manu);
+        manu->Enable(manu->GetCount() > 1);
+        manu->Bind(wxEVT_CHOICE, [this, manu](wxCommandEvent &) {
+                cpu_manu = manu->GetSelection();
+                ClampCpu();
+                Refresh(true);
+        });
+
+        label("CPU:");
+        wxChoice *cpu_choice = new wxChoice(detail, wxID_ANY);
+        grid->Add(cpu_choice, 1, wxEXPAND);
+        CPU *cpus = models[model]->cpu[cpu_manu].cpus;
+        std::vector<int> cpu_list;
+        /* A board from The Retro Web only takes CPUs for its bus speeds; if none fits, all are offered. */
+        for (int pass = 0; pass < 2 && cpu_list.empty(); pass++)
+                for (int c = 0; cpus[c].cpu_type != -1; c++)
+                        if (pass || !from_trw || trw_cpu_fits(limits, &cpus[c]))
+                                cpu_list.push_back(c);
+        for (size_t i = 0; i < cpu_list.size(); i++) {
+                cpu_choice->Append(cpus[cpu_list[i]].name);
+                if (cpu_list[i] == cpu_index)
+                        cpu_choice->SetSelection(i);
+        }
+        if (cpu_choice->GetSelection() == wxNOT_FOUND) {
+                cpu_choice->SetSelection(0);
+                cpu_index = cpu_list[0];
+        }
+        cpu_choice->Bind(wxEVT_CHOICE, [this, cpu_choice, cpu_list](wxCommandEvent &) {
+                cpu_index = cpu_list[cpu_choice->GetSelection()];
+                ClampCpu();
+                Refresh(true);
+        });
+
+        label("FPU:");
+        wxChoice *fpu_choice = new wxChoice(detail, wxID_ANY);
+        grid->Add(fpu_choice, 1, wxEXPAND);
+        int fpus = 0;
+        for (; fpu_get_name_from_index(model, cpu_manu, cpu_index, fpus); fpus++) {
+                fpu_choice->Append(fpu_get_name_from_index(model, cpu_manu, cpu_index, fpus));
+                if (fpu_get_type_from_index(model, cpu_manu, cpu_index, fpus) == fpu)
+                        fpu_choice->SetSelection(fpus);
+        }
+        if (fpu_choice->GetSelection() == wxNOT_FOUND && fpus)
+                fpu_choice->SetSelection(0);
+        fpu_choice->Enable(fpus > 1);
+        fpu_choice->Bind(wxEVT_CHOICE, [this, fpu_choice](wxCommandEvent &) {
+                fpu = fpu_get_type_from_index(model, cpu_manu, cpu_index, fpu_choice->GetSelection());
+        });
+
+        CPU *cur = &cpus[cpu_index];
+        label("Waitstates:");
+        wxChoice *ws = new wxChoice(detail, wxID_ANY);
+        grid->Add(ws, 1, wxEXPAND);
+        for (int c = 0; c < ARRAY_SIZE(wait_states); c++)
+                ws->Append(wait_states[c]);
+        ws->SetSelection(waitstates >= 0 && waitstates < ARRAY_SIZE(wait_states) ? waitstates : 0);
+        ws->Enable(cur->cpu_type >= CPU_286 && cur->cpu_type <= CPU_386DX);
+        ws->Bind(wxEVT_CHOICE, [this, ws](wxCommandEvent &) { waitstates = ws->GetSelection(); });
+
+        grid->AddSpacer(0);
+        wxCheckBox *dyn = new wxCheckBox(detail, wxID_ANY, "Dynamic recompiler");
+        dyn->SetValue(dynarec);
+        dyn->Enable((cur->cpu_flags & CPU_SUPPORTS_DYNAREC) && !(cur->cpu_flags & CPU_REQUIRES_DYNAREC));
+        dyn->Bind(wxEVT_CHECKBOX, [this, dyn](wxCommandEvent &) { dynarec = dyn->GetValue(); });
+        grid->Add(dyn, 0);
+
+        /* Memory */
+        label("Memory:");
+        wxBoxSizer *mem_row = new wxBoxSizer(wxHORIZONTAL);
+        bool in_mb = memory_in_mb(model);
+        int unit = in_mb ? 1024 : 1;
+        wxSpinCtrl *spin = new wxSpinCtrl(detail, wxID_ANY);
+        spin->SetRange(models[model]->min_ram, MaxMemory() / unit);
+        spin->SetIncrement(models[model]->ram_granularity);
+        spin->SetValue(mem / unit);
+        mem_row->Add(spin, 0);
+        mem_row->Add(new wxStaticText(detail, wxID_ANY, in_mb ? "MB" : "KB"), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
+        grid->Add(mem_row, 0);
+        auto mem_changed = [this, spin, unit]() {
+                mem = spin->GetValue() * unit;
+                int gran = models[model]->ram_granularity * unit;
+                mem &= ~(gran - 1);
+        };
+        spin->Bind(wxEVT_SPINCTRL, [mem_changed](wxSpinEvent &) { mem_changed(); });
+        spin->Bind(wxEVT_TEXT, [mem_changed](wxCommandEvent &) { mem_changed(); });
+
+        s->Add(grid, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        AddDeviceSettings(s, model_getdevice(model), "Board settings");
+}
+
+void ConfigDialog::ShowIntVideo(wxSizer *s) {
+        AddTitle(s, "Video (integrated)");
+        if (model_has_fixed_gfx(model)) {
+                AddText(s, "This board's video is built in and is always used.");
+        } else {
+                AddText(s, "This board has video built in. It can be turned off to use a video card in a slot instead.");
+                wxCheckBox *use = new wxCheckBox(detail, wxID_ANY, "Use the built-in video");
+                use->SetValue(gfx == GFX_BUILTIN);
+                s->Add(use, 0, wxBOTTOM, FromDIP(8));
+                use->Bind(wxEVT_CHECKBOX, [this, use](wxCommandEvent &) {
+                        if (use->GetValue()) {
+                                if (CardPresent(CAT_VIDEO)) {
+                                        Card card = CurrentCard(CAT_VIDEO);
+                                        if (wx_messagebox(this,
+                                                          "MetaPC emulates one video adapter per machine.\n\nTake out " + card.name + "?",
+                                                          "Machine settings", wxYES_NO | wxICON_QUESTION) != wxYES) {
+                                                use->SetValue(false);
+                                                return;
+                                        }
+                                }
+                                slot_of[CAT_VIDEO] = -1;
+                                gfx = GFX_BUILTIN;
+                        } else
+                                gfx = NO_VIDEO;
+                        Refresh(true);
+                });
+                if (gfx != GFX_BUILTIN)
+                        AddText(s, CardPresent(CAT_VIDEO) ? "The video card " + CurrentCard(CAT_VIDEO).name + " is used instead."
+                                                          : wxString("Put a video card in a slot: the machine has no video now."),
+                                true);
+        }
+        if (gfx == GFX_BUILTIN)
+                AddDeviceSettings(s, VideoDevice());
+}
+
+void ConfigDialog::ShowIntFloppy(wxSizer *s) {
+        AddTitle(s, "Floppy controller (integrated)");
+        AddText(s, "Two floppy drives, A: and B:. Choose each drive under this item.");
+}
+
+void ConfigDialog::ShowFloppy(wxSizer *s, int drive) {
+        AddTitle(s, wxString::Format("Floppy drive %c:", 'A' + drive));
+        wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+        row->Add(new wxStaticText(detail, wxID_ANY, "Type:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+        wxChoice *type = new wxChoice(detail, wxID_ANY);
+        for (int c = 0; c < ARRAY_SIZE(floppy_types); c++)
+                type->Append(floppy_types[c]);
+        type->SetSelection(fdd_type[drive]);
+        type->Bind(wxEVT_CHOICE, [this, type, drive](wxCommandEvent &) {
+                fdd_type[drive] = type->GetSelection();
+                Refresh(false);
+        });
+        row->Add(type, 1);
+        s->Add(row, 0, wxEXPAND);
+}
+
+void ConfigDialog::ShowIntIde(wxSizer *s) {
+        AddTitle(s, "IDE controller (integrated)");
+        AddText(s, "Primary and secondary channels, a master and a slave drive on each: up to four hard disks, "
+                   "CD-ROM or Zip drives.");
+        if (CardPresent(CAT_STORAGE))
+                AddText(s, "While the storage card " + CurrentCard(CAT_STORAGE).name +
+                                   " is in the machine, the drives are set up under it.",
+                        true);
+}
+
+void ConfigDialog::ShowSlot(wxSizer *s, int slot) {
+        AddTitle(s, SlotName(slot));
+        int bus = layout.slots[slot];
+        wxString takes;
+        switch (bus) {
+        case BOARD_BUS_ISA8:
+                takes = BoardIsAt() ? "8-bit ISA cards, and 16-bit cards that can run 8 bits wide." : "8-bit ISA cards.";
+                break;
+        case BOARD_BUS_ISA16:
+                takes = "8-bit and 16-bit ISA cards.";
+                break;
+        case BOARD_BUS_EISA:
+                takes = "EISA cards, and 8-bit and 16-bit ISA cards.";
+                break;
+        case BOARD_BUS_VLB:
+                takes = "VESA local bus cards, and 8-bit and 16-bit ISA cards.";
+                break;
+        case BOARD_BUS_PCI:
+                takes = "PCI cards.";
+                break;
+        case BOARD_BUS_AGP:
+                takes = "AGP cards. MetaPC emulates none yet.";
+                break;
+        case BOARD_BUS_MCA:
+                takes = "Micro Channel cards.";
+                break;
+        }
+        AddText(s, "Takes " + takes, true);
+
+        int in = CardInSlot(slot);
+        if (in >= 0) {
+                wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+                wxStaticText *t = new wxStaticText(detail, wxID_ANY, "Card in this slot: " + CurrentCard((Category)in).name);
+                t->SetFont(t->GetFont().Bold());
+                row->Add(t, 1, wxALIGN_CENTER_VERTICAL);
+                wxButton *remove = new wxButton(detail, wxID_ANY, "Take out");
+                remove->Bind(wxEVT_BUTTON, [this, in](wxCommandEvent &) {
+                        RemoveCard((Category)in);
+                        Refresh(true);
+                });
+                row->Add(remove, 0, wxLEFT, FromDIP(8));
+                s->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        } else
+                AddText(s, "This slot is empty.");
+
+        s->Add(new wxStaticLine(detail), 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(6));
+        wxStaticText *h = new wxStaticText(detail, wxID_ANY, in >= 0 ? "Put another card in this slot:" : "Put a card in this slot:");
+        h->SetFont(h->GetFont().Bold());
+        s->Add(h, 0, wxBOTTOM, FromDIP(6));
+
+        std::vector<Card> fitting;
+        for (const Card &c : AllCards())
+                if (Fits(c, slot))
+                        fitting.push_back(c);
+        std::stable_sort(fitting.begin(), fitting.end(), [](const Card &a, const Card &b) {
+                return a.cat != b.cat ? a.cat < b.cat : a.name.CmpNoCase(b.name) < 0;
+        });
+
+        wxChoice *kind = new wxChoice(detail, wxID_ANY);
+        std::vector<int> kinds;
+        kind->Append("All kinds");
+        kinds.push_back(-1);
+        for (int c = 0; c < CAT_COUNT; c++) {
+                wxString name = CategoryName((Category)c);
+                bool any = false;
+                for (const Card &f : fitting)
+                        any |= f.cat == c;
+                if (any && kind->FindString(name) == wxNOT_FOUND) {
+                        kind->Append(name);
+                        kinds.push_back(c);
+                }
+        }
+        kind->SetSelection(0);
+        s->Add(kind, 0, wxBOTTOM, FromDIP(6));
+
+        wxListBox *list = new wxListBox(detail, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(-1, 220)));
+        s->Add(list, 0, wxEXPAND | wxBOTTOM, FromDIP(6));
+        auto shown = std::make_shared<std::vector<Card>>();
+        auto fill = [this, kind, list, fitting, shown, kinds]() {
+                list->Clear();
+                shown->clear();
+                int k = kinds[kind->GetSelection() < 0 ? 0 : kind->GetSelection()];
+                wxString kname = k >= 0 ? CategoryName((Category)k) : wxString();
+                for (const Card &c : fitting) {
+                        if (k >= 0 && CategoryName(c.cat) != kname)
+                                continue;
+                        wxString text = CategoryName(c.cat) + ": " + c.name;
+                        if (CardPresent(c.cat) && CurrentCard(c.cat).id == c.id)
+                                text += slot_of[c.cat] >= 0 ? "   (in " + SlotName(slot_of[c.cat]) + ")" : wxString("   (in the machine)");
+                        list->Append(text);
+                        shown->push_back(c);
+                }
+        };
+        fill();
+        kind->Bind(wxEVT_CHOICE, [fill](wxCommandEvent &) { fill(); });
+
+        wxButton *put = new wxButton(detail, wxID_ANY, "Put in this slot");
+        put->Enable(false);
+        s->Add(put, 0, wxALIGN_RIGHT);
+        list->Bind(wxEVT_LISTBOX, [put, list](wxCommandEvent &) { put->Enable(list->GetSelection() != wxNOT_FOUND); });
+        auto do_put = [this, list, shown, slot]() {
+                int i = list->GetSelection();
+                if (i == wxNOT_FOUND || i >= (int)shown->size())
+                        return;
+                Card c = (*shown)[i];
+                CallAfter([this, slot, c]() { InsertCard(slot, c); });
+        };
+        put->Bind(wxEVT_BUTTON, [do_put](wxCommandEvent &) { do_put(); });
+        list->Bind(wxEVT_LISTBOX_DCLICK, [do_put](wxCommandEvent &) { do_put(); });
+}
+
+void ConfigDialog::ShowCard(wxSizer *s, Category cat) {
+        Card card = CurrentCard(cat);
+        AddTitle(s, card.name);
+        wxString buses;
+        for (int bus = BOARD_BUS_ISA8; bus <= BOARD_BUS_MCA; bus <<= 1)
+                if (card.buses & bus)
+                        buses += wxString(buses.empty() ? "" : " / ") + board_bus_name(bus);
+        AddText(s, CategoryName(cat) + (buses.empty() ? wxString() : " card for " + buses + " slots"), true);
+
+        /* The slot: the card can move to another free slot it fits. */
+        wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+        row->Add(new wxStaticText(detail, wxID_ANY, "Slot:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+        wxChoice *slot = new wxChoice(detail, wxID_ANY);
+        std::vector<int> slots;
+        if (slot_of[cat] < 0) {
+                slot->Append("None: no free slot fits it");
+                slots.push_back(-1);
+        }
+        for (int i = 0; i < (int)layout.slots.size(); i++) {
+                int other = CardInSlot(i);
+                if (i != slot_of[cat] && (other >= 0 || !Fits(card, i)))
+                        continue;
+                slot->Append(SlotName(i));
+                slots.push_back(i);
+        }
+        for (size_t i = 0; i < slots.size(); i++)
+                if (slots[i] == slot_of[cat])
+                        slot->SetSelection(i);
+        slot->Bind(wxEVT_CHOICE, [this, slot, slots, cat](wxCommandEvent &) {
+                int to = slots[slot->GetSelection()];
+                if (to < 0)
+                        return;
+                slot_of[cat] = to;
+                Refresh(false);
+        });
+        row->Add(slot, 1, wxRIGHT, FromDIP(8));
+        wxButton *remove = new wxButton(detail, wxID_ANY, "Take out");
+        remove->Bind(wxEVT_BUTTON, [this, cat](wxCommandEvent &) {
+                int was = slot_of[cat];
+                RemoveCard(cat);
+                selected_key = was >= 0 ? Key(NODE_SLOT, was) : Key(NODE_BOARD, 0);
+                Refresh(true);
+        });
+        row->Add(remove, 0);
+        s->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        if (slot_of[cat] < 0)
+                AddText(s, "This card has no slot: the board has no free slot it fits. MetaPC still emulates it; take "
+                           "out another card to make room, or take this one out.",
+                        true);
+        if (!card.device && cat != CAT_CMS && cat != CAT_GUS && cat != CAT_SSI && cat != CAT_VOODOO)
+                AddText(s, "This board cannot take this card: take it out.", true);
+
+        if (cat == CAT_VIDEO) {
+                wxBoxSizer *speed_row = new wxBoxSizer(wxHORIZONTAL);
+                speed_row->Add(new wxStaticText(detail, wxID_ANY, "Speed:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+                wxChoice *speed = new wxChoice(detail, wxID_ANY);
+                for (int c = 0; c < ARRAY_SIZE(video_speeds); c++)
+                        speed->Append(video_speeds[c]);
+                speed->SetSelection(video_speed_sel >= 0 && video_speed_sel < ARRAY_SIZE(video_speeds) ? video_speed_sel : 0);
+                speed->Bind(wxEVT_CHOICE, [this, speed](wxCommandEvent &) { video_speed_sel = speed->GetSelection(); });
+                speed_row->Add(speed, 1);
+                s->Add(speed_row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+                AddDeviceSettings(s, VideoDevice());
+                return;
+        }
+#ifdef USE_NETWORKING
+        if (cat == CAT_NETWORK) {
+                wxBoxSizer *mac_row = new wxBoxSizer(wxHORIZONTAL);
+                mac_row->Add(new wxStaticText(detail, wxID_ANY, "MAC address:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+                wxTextCtrl *mac = new wxTextCtrl(detail, wxID_ANY, macaddr);
+                mac->SetHint("default");
+                mac->Bind(wxEVT_TEXT, [this, mac](wxCommandEvent &) { macaddr = mac->GetValue(); });
+                mac_row->Add(mac, 1, wxRIGHT, FromDIP(8));
+                wxButton *random = new wxButton(detail, wxID_ANY, "Random");
+                random->Bind(wxEVT_BUTTON, [this, mac](wxCommandEvent &) {
+                        std::random_device rd;
+                        std::mt19937 gen(rd());
+                        std::uniform_int_distribution<int> dist(0, 255);
+                        unsigned char m[6];
+                        for (int c = 0; c < 6; c++)
+                                m[c] = dist(gen);
+                        /* Unicast, locally administered: never clashes with a real vendor's address. */
+                        m[0] = (m[0] & 0xfc) | 0x02;
+                        mac->SetValue(wxString::Format("%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]));
+                });
+                mac_row->Add(random, 0);
+                s->Add(mac_row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        }
+#endif
+        if (cat == CAT_STORAGE)
+                AddText(s, "Its drives are listed under it.", true);
+        AddDeviceSettings(s, card.device);
+}
+
+void ConfigDialog::ShowUnplaced(wxSizer *s) {
+        AddTitle(s, "Cards without a slot");
+        AddText(s, "The board has no free slot these cards fit. MetaPC still emulates them, as before; take out cards "
+                   "to make room, or take these out.");
+}
+
+void ConfigDialog::ShowDrive(wxSizer *s, int drive) {
+        AddTitle(s, DriveName(drive));
+        bool mfm = StorageIsMfm();
+        int type = (!mfm && drive == cdrom_channel) ? 1 : (!mfm && drive == zip_channel) ? 2 : 0;
+
+        wxFlexGridSizer *grid = new wxFlexGridSizer(0, 2, FromDIP(6), FromDIP(8));
+        grid->AddGrowableCol(1);
+        grid->Add(new wxStaticText(detail, wxID_ANY, "Type:"), 0, wxALIGN_CENTER_VERTICAL);
+        wxChoice *type_choice = new wxChoice(detail, wxID_ANY);
+        type_choice->Append("Hard disk");
+        type_choice->Append("CD-ROM");
+        type_choice->Append("Iomega Zip");
+        type_choice->SetSelection(type);
+        type_choice->Enable(!mfm);
+        type_choice->Bind(wxEVT_CHOICE, [this, type_choice, drive](wxCommandEvent &) {
+                switch (type_choice->GetSelection()) {
+                case 0:
+                        if (cdrom_channel == drive)
+                                cdrom_channel = -1;
+                        if (zip_channel == drive)
+                                zip_channel = -1;
+                        break;
+                case 1:
+                        cdrom_channel = drive;
+                        if (zip_channel == drive)
+                                zip_channel = -1;
+                        break;
+                case 2:
+                        zip_channel = drive;
+                        if (cdrom_channel == drive)
+                                cdrom_channel = -1;
+                        break;
+                }
+                Refresh(true);
+        });
+        grid->Add(type_choice, 1, wxEXPAND);
+
+        if (type == 1) {
+                /* One CD-ROM drive per machine: its model and speed. */
+                grid->Add(new wxStaticText(detail, wxID_ANY, "Model:"), 0, wxALIGN_CENTER_VERTICAL);
+                wxChoice *cd = new wxChoice(detail, wxID_ANY);
+                std::vector<int> cd_list;
+                for (int c = 0; c < MAX_CD_MODEL; c++) {
+                        int interfaces = cd_get_model_interfaces(c);
+                        if (interfaces == CD_MODEL_INTERFACE_ALL || (interfaces == CD_MODEL_INTERFACE_IDE && StorageIsIde()) ||
+                            (interfaces == CD_MODEL_INTERFACE_SCSI && StorageIsScsi())) {
+                                cd->Append(cd_get_model(c));
+                                if (c == cd_model)
+                                        cd->SetSelection(cd_list.size());
+                                cd_list.push_back(c);
+                        }
+                }
+                if (cd->GetSelection() == wxNOT_FOUND && !cd_list.empty()) {
+                        cd->SetSelection(0);
+                        cd_model = cd_list[0];
+                }
+                cd->Bind(wxEVT_CHOICE, [this, cd, cd_list](wxCommandEvent &) {
+                        cd_model = cd_list[cd->GetSelection()];
+                        Refresh(true);
+                });
+                grid->Add(cd, 1, wxEXPAND);
+
+                grid->Add(new wxStaticText(detail, wxID_ANY, "Speed:"), 0, wxALIGN_CENTER_VERTICAL);
+                wxChoice *speed = new wxChoice(detail, wxID_ANY);
+                int fixed = cd_get_model_speed(cd_model);
+                std::vector<int> speeds;
+                for (int c = 0;; c++) {
+                        int v = cd_get_speed(c);
+                        speed->Append(wxString::Format("%iX", v));
+                        if (v == (fixed != -1 ? fixed : cd_speed))
+                                speed->SetSelection(c);
+                        speeds.push_back(v);
+                        if (v >= MAX_CD_SPEED)
+                                break;
+                }
+                if (speed->GetSelection() == wxNOT_FOUND)
+                        speed->SetSelection(0);
+                speed->Enable(fixed == -1);
+                speed->Bind(wxEVT_CHOICE, [this, speed, speeds](wxCommandEvent &) { cd_speed = speeds[speed->GetSelection()]; });
+                grid->Add(speed, 1, wxEXPAND);
+                s->Add(grid, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+                AddText(s, "The disc goes in from the machine's window, while it runs.", true);
+                return;
+        }
+        if (type == 2) {
+                s->Add(grid, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+                AddText(s, "The disk goes in from the machine's window, while it runs.", true);
+                return;
+        }
+
+        grid->Add(new wxStaticText(detail, wxID_ANY, "File:"), 0, wxALIGN_CENTER_VERTICAL);
+        wxTextCtrl *fn = new wxTextCtrl(detail, wxID_ANY, drives[drive].fn, wxDefaultPosition, wxDefaultSize, wxTE_READONLY);
+        grid->Add(fn, 1, wxEXPAND);
+        grid->AddSpacer(0);
+        wxBoxSizer *buttons = new wxBoxSizer(wxHORIZONTAL);
+        wxButton *create = new wxButton(detail, wxID_ANY, "New...");
+        wxButton *file = new wxButton(detail, wxID_ANY, "File...");
+        wxButton *host = new wxButton(detail, wxID_ANY, "CompactFlash...");
+        wxButton *eject = new wxButton(detail, wxID_ANY, "Eject");
+        create->Bind(wxEVT_BUTTON, [this, drive](wxCommandEvent &) { CallAfter([this, drive]() { DriveNew(drive); }); });
+        file->Bind(wxEVT_BUTTON, [this, drive](wxCommandEvent &) { CallAfter([this, drive]() { DriveFile(drive); }); });
+        host->Bind(wxEVT_BUTTON, [this, drive](wxCommandEvent &) { CallAfter([this, drive]() { DriveHostDisk(drive); }); });
+        eject->Bind(wxEVT_BUTTON, [this, drive](wxCommandEvent &) {
+                drives[drive] = {0, 0, 0, wxString()};
+                hd_changed = true;
+                Refresh(true);
+        });
+        buttons->Add(create, 0, wxRIGHT, FromDIP(4));
+        buttons->Add(file, 0, wxRIGHT, FromDIP(4));
+        buttons->Add(host, 0, wxRIGHT, FromDIP(4));
+        buttons->Add(eject, 0);
+        grid->Add(buttons, 0);
+        s->Add(grid, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        const Drive &d = drives[drive];
+        if (!d.fn.empty())
+                AddText(s,
+                        wxString::Format("Cylinders: %d   Heads: %d   Sectors: %d   Size: %s", d.cyl, d.hpc, d.spt,
+                                         HdGeometryDialog::SizeText(d.cyl, d.hpc, d.spt, "mb")),
+                        true);
+}
+
+void ConfigDialog::ShowPorts(wxSizer *s) {
+        AddTitle(s, "Port devices");
+        wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+        row->Add(new wxStaticText(detail, wxID_ANY, "LPT1:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+        wxChoice *dev = new wxChoice(detail, wxID_ANY);
+        for (int c = 0; lpt_device_get_name(c); c++)
+                dev->Append(lpt_device_get_name(c));
+        dev->SetSelection(lpt);
+        dev->Bind(wxEVT_CHOICE, [this, dev](wxCommandEvent &) {
+                lpt = dev->GetSelection();
+                Refresh(true);
+        });
+        row->Add(dev, 1);
+        s->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        AddDeviceSettings(s, (device_t *)lpt_get_device(lpt));
+}
+
+void ConfigDialog::ShowMouse(wxSizer *s) {
+        AddTitle(s, "Mouse device");
+        wxChoice *choice = new wxChoice(detail, wxID_ANY);
+        std::vector<int> list;
+        for (int c = 0; mouse_get_name(c); c++)
+                if (MouseValid(mouse_get_type(c), model)) {
+                        choice->Append(mouse_get_name(c));
+                        if (c == mouse)
+                                choice->SetSelection(list.size());
+                        list.push_back(c);
+                }
+        if (choice->GetSelection() == wxNOT_FOUND)
+                choice->SetSelection(0);
+        choice->Bind(wxEVT_CHOICE, [this, choice, list](wxCommandEvent &) {
+                mouse = list[choice->GetSelection()];
+                Refresh(false);
+        });
+        s->Add(choice, 0, wxEXPAND);
+}
+
+void ConfigDialog::ShowJoystick(wxSizer *s) {
+        AddTitle(s, "GamePad/Joystick");
+        wxChoice *choice = new wxChoice(detail, wxID_ANY);
+        for (int c = 0; joystick_get_name(c); c++)
+                choice->Append(joystick_get_name(c));
+        choice->SetSelection(joystick);
+        s->Add(choice, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        wxBoxSizer *buttons = new wxBoxSizer(wxHORIZONTAL);
+        for (int c = 0; c < 4; c++) {
+                wxButton *b = new wxButton(detail, wxID_ANY, wxString::Format("Joystick %d...", c + 1));
+                b->Enable(joystick_get_max_joysticks(joystick) >= c + 1);
+                b->Bind(wxEVT_BUTTON, [this, c](wxCommandEvent &) { JoystickConfigDialog::Open(this, c, joystick); });
+                buttons->Add(b, 0, wxRIGHT, FromDIP(4));
+        }
+        s->Add(buttons, 0);
+        choice->Bind(wxEVT_CHOICE, [this, choice](wxCommandEvent &) {
+                joystick = choice->GetSelection();
+                Refresh(true);
+        });
+}
+
+/* ---------------------------------------------------------------- drives */
+
+void ConfigDialog::DriveNew(int drive) {
         HdNewDialog dlg(this);
         if (dlg.ShowModal() == wxID_OK) {
-                SetDriveGeometry(drive, dlg.geometry, dlg.name);
+                drives[drive] = {dlg.geometry.spt, dlg.geometry.hpc, dlg.geometry.cyl, dlg.name};
                 hd_changed = true;
+                Refresh(true);
         }
 }
 
 void ConfigDialog::CheckHdType(off_t sz, HdGeometryDialog::HdGeometry &g) {
         g.type = 0;
 
-        if (SelectedHddIsMfm()) {
+        if (StorageIsMfm()) {
                 for (int c = 0; c < NUM_HD_TYPES; c++) {
                         const HdGeometryDialog::HdType &t = HdGeometryDialog::hd_types[c];
                         if ((off_t)t.cylinders * t.heads * 17 * 512 == sz) {
@@ -1141,7 +1770,7 @@ void ConfigDialog::CheckHdType(off_t sz, HdGeometryDialog::HdGeometry &g) {
         }
 }
 
-void ConfigDialog::HdFile(int drive) {
+void ConfigDialog::DriveFile(int drive) {
         wxString file;
         if (!wx_getfile(this,
                         "Hard disk image (*.img;*.vhd)|*.img;*.vhd|RAM disk image (*.rdimg;*.rdvhd)|*.rdimg;*.rdvhd|All files "
@@ -1197,20 +1826,18 @@ void ConfigDialog::HdFile(int drive) {
 
         HdSizeDialog dlg(this, g);
         if (dlg.ShowModal() == wxID_OK) {
-                SetDriveGeometry(drive, g, file);
+                drives[drive] = {g.spt, g.hpc, g.cyl, file};
                 hd_changed = true;
+                Refresh(true);
         }
 }
 
-/* Uses a removable disk of this computer, such as a CompactFlash card in a USB
-   reader, as the hard disk. The geometry is the one the card reports, so the
-   same values work in the BIOS of a real machine. */
-void ConfigDialog::HdHostDisk(int drive) {
-        if (SelectedHddIsMfm()) {
-                wx_messagebox(this,
-                              "A CompactFlash card needs an IDE or SCSI hard disk controller.\n\n"
-                              "Choose one under \"HDD\" first.",
-                              "MetaPC", wxOK);
+/* Uses a removable disk of this computer, such as a CompactFlash card in a USB reader, as the hard
+   disk. The geometry is the one the card reports, so the same values work in the BIOS of a real
+   machine. */
+void ConfigDialog::DriveHostDisk(int drive) {
+        if (StorageIsMfm()) {
+                wx_messagebox(this, "A CompactFlash card needs an IDE or SCSI hard disk controller.", "MetaPC", wxOK);
                 return;
         }
 
@@ -1256,133 +1883,188 @@ void ConfigDialog::HdHostDisk(int drive) {
         HdGeometryDialog::HdGeometry g = {d.spt, d.hpc, d.cyl, 0};
         if (!HdGeometryDialog::ValidateGeometry(this, g))
                 return;
-        SetDriveGeometry(drive, g, wxString::FromUTF8(d.path));
+        drives[drive] = {d.spt, d.hpc, d.cyl, wxString::FromUTF8(d.path)};
         hd_changed = true;
+        Refresh(true);
 }
 
-void ConfigDialog::HdDriveType(int drive) {
-        switch (drives[drive].type->GetSelection()) {
-        case 0:
-                if (new_cdrom_channel == drive)
-                        new_cdrom_channel = -1;
-                if (new_zip_channel == drive)
-                        new_zip_channel = -1;
-                break;
-        case 1:
-                new_cdrom_channel = drive;
-                if (new_zip_channel == drive)
-                        new_zip_channel = -1;
-                break;
-        case 2:
-                new_zip_channel = drive;
-                if (new_cdrom_channel == drive)
-                        new_cdrom_channel = -1;
-                break;
+/* ---------------------------------------------------------------- saving */
+
+/* Copies the ROM files the user chose into the machine's own ROM folder, which the machine looks in
+   before the shared ones. */
+bool ConfigDialog::InstallOwnRoms(const wxString &machine_name) {
+        wxString error;
+        if (machine_roms_path[0] && wxDirExists(wxString(machine_roms_path))) {
+                if (machine_file_copy_roms(wxString(machine_roms_path), own_rom_files, error))
+                        return true;
+        } else {
+                wxString name = !machine_name.empty() ? machine_name : wxString(config_name);
+                if (name.empty())
+                        name = "machine";
+                wxString folder = machine_file_install_roms(name, own_rom_files, error);
+                if (!folder.empty()) {
+                        wx_strlcpy(machine_roms_path, folder, sizeof(machine_roms_path));
+                        return true;
+                }
         }
-        UpdateHddCdrom();
+        wx_messagebox(this, error, "MetaPC", wxOK | wxICON_WARNING);
+        return false;
+}
+
+/* What must be right before the machine can be saved. */
+bool ConfigDialog::Validate() {
+        if (check_name) {
+                wxString error = check_name(name_ctrl->GetValue().Strip(wxString::both));
+                if (!error.empty()) {
+                        wx_messagebox(this, error, "Machine settings", wxOK | wxICON_INFORMATION);
+                        name_ctrl->SetFocus();
+                        return false;
+                }
+        }
+        if (model < 0) {
+                wx_messagebox(this, "Choose the machine's motherboard first.", "Machine settings", wxOK | wxICON_INFORMATION);
+                Select(Key(NODE_BOARD, 0));
+                return false;
+        }
+#ifdef USE_NETWORKING
+        if (CardPresent(CAT_NETWORK)) {
+                bool valid;
+                NormalizeMacaddr(macaddr, &valid);
+                if (!valid) {
+                        wx_messagebox(this, "Invalid MAC address. Use the form XX:XX:XX:XX:XX:XX, or leave it blank for the default.",
+                                      "MetaPC error", wxOK);
+                        Select(Key(NODE_CARD, CAT_NETWORK));
+                        return false;
+                }
+        }
+#endif
+        if (gfx == NO_VIDEO) {
+                wx_messagebox(this, "The machine has no video: put a video card in a slot.", "Machine settings",
+                              wxOK | wxICON_INFORMATION);
+                return false;
+        }
+        /* Hard disks without a controller are invisible to the BIOS, which may then hang waiting for
+           them: offer a controller card in a free slot. */
+        if (!HasDriveController()) {
+                bool has_disk = false;
+                for (int c = 0; c < NUM_DRIVES; c++)
+                        if (c != cdrom_channel && c != zip_channel && !drives[c].fn.empty())
+                                has_disk = true;
+                if (has_disk) {
+                        const char *suggested = BoardIsAt() ? "ide" : "xtide";
+                        int slot = -1;
+                        Card card;
+                        bool found = false;
+                        for (const Card &c : AllCards())
+                                if (c.cat == CAT_STORAGE && !strcmp(hdd_controller_get_internal_name(c.id), suggested)) {
+                                        card = c;
+                                        found = true;
+                                }
+                        for (int i = 0; found && i < (int)layout.slots.size() && slot < 0; i++)
+                                if (CardInSlot(i) < 0 && Fits(card, i))
+                                        slot = i;
+                        if (found && slot >= 0) {
+                                int answer = wx_messagebox(this,
+                                                           wxString::Format("This machine has a hard disk but no hard disk "
+                                                                            "controller, so its BIOS cannot see the disk and may "
+                                                                            "hang looking for it.\n\nPut a %s card in %s?",
+                                                                            card.name, SlotName(slot)),
+                                                           "MetaPC", wxYES_NO | wxCANCEL | wxICON_QUESTION);
+                                if (answer == wxCANCEL)
+                                        return false;
+                                if (answer == wxYES) {
+                                        SetCard(card);
+                                        slot_of[CAT_STORAGE] = slot;
+                                }
+                        }
+                }
+        }
+        /* A machine starts only with its BIOS: its ROM set, a BIOS image or ROM files of the user's own. */
+        if (!romspresent[models[model]->id] && bios_path.empty() && !(use_own_roms && own_rom_model == model)) {
+                wx_messagebox(this,
+                              wxString("The ROM files of ") + models[model]->name +
+                                      " are not installed. Choose its ROM files, or a BIOS image, under Motherboard.",
+                              "MetaPC", wxOK | wxICON_INFORMATION);
+                Select(Key(NODE_BOARD, 0));
+                return false;
+        }
+        return true;
 }
 
 void ConfigDialog::Save() {
-        int temp_model = SelectedModel();
-
-        int mem = spin_mem->GetValue();
-        mem &= ~(models[temp_model]->ram_granularity - 1);
-        if (mem < models[temp_model]->min_ram)
-                mem = models[temp_model]->min_ram;
-        else if (mem > MaxMemory(temp_model))
-                mem = MaxMemory(temp_model);
-        if ((models[temp_model]->flags & MODEL_AT) && models[temp_model]->ram_granularity < 128)
-                mem *= 1024;
-
-        int gfx = video_new_to_old(SelectedVideoCard());
-        int temp_cpu_m = SelectedIndex(cb_cpu_manu);
-        int temp_cpu = SelectedCpu();
-        int temp_fpu = SelectedFpuType(temp_model, temp_cpu_m, temp_cpu);
-        int temp_gameblaster = chk_gameblaster->GetValue();
-        int temp_gus = chk_gus->GetValue();
-        int temp_ssi2001 = chk_ssi->GetValue();
-        int temp_drive_sounds = chk_drive_sounds->GetValue();
-        enable_sync = chk_sync->GetValue();
-        int temp_voodoo = chk_voodoo->GetValue();
-        int temp_sound_card_current = list_to_sound[SelectedIndex(cb_sound)];
-        int temp_dynarec = chk_dynarec->GetValue();
-        int temp_fda_type = SelectedIndex(cb_fda);
-        int temp_fdb_type = SelectedIndex(cb_fdb);
-        int temp_joystick_type = SelectedIndex(cb_joystick);
-        int temp_mouse_type = list_to_mouse[SelectedIndex(cb_mouse)];
-        int temp_lpt1_device = SelectedIndex(cb_lpt1);
-        char *temp_hdd = SelectedHdd();
-        bool hdd_changed = temp_hdd && strncmp(temp_hdd, hdd_controller_name, sizeof(hdd_controller_name) - 1);
-        wxString temp_bios = SelectedBiosPath();
-        bool own_roms = bios_own_item >= 0 && cb_bios->GetSelection() == bios_own_item && own_rom_model == temp_model;
-        bool bios_changed = temp_model != model || temp_bios != ConfiguredBiosPath(temp_model) || own_roms;
-
+        bool own_roms = use_own_roms && own_rom_model == model;
+        wxString configured_bios = custom_bios_applies(models[model]->id) ? wxString(custom_bios_path) : wxString();
+        bool bios_changed = model != ::model || bios_path != configured_bios || own_roms;
+        int new_gfx = gfx == NO_VIDEO ? 0 : gfx;
+        wxString new_hdd = hdd.empty() ? wxString("none") : hdd;
+        bool hdd_changed = new_hdd != wxString(hdd_controller_name);
+        TrwLimits saved = trw_load_limits();
+        bool trw_changed = from_trw != saved.active || (from_trw && limits.url != saved.url);
 #ifdef USE_NETWORKING
-        int temp_network_card = SelectedNetworkCard();
         bool mac_valid;
-        wxString temp_macaddr = NormalizeMacaddr(edit_macaddr->GetValue(), &mac_valid);
-        bool macaddr_changed = temp_macaddr != wxString(wx_config_get_string(CFG_MACHINE, NULL, "macaddr", ""));
+        wxString new_macaddr = NormalizeMacaddr(macaddr, &mac_valid);
+        bool macaddr_changed = new_macaddr != wxString(wx_config_get_string(CFG_MACHINE, NULL, "macaddr", ""));
 #endif
+        bool drives_changed = hd_changed;
+        for (int c = 0; c < NUM_DRIVES; c++)
+                drives_changed |= drives[c].fn != wxString(ide_fn[c]) || drives[c].spt != hdc[c].spt ||
+                                  drives[c].hpc != hdc[c].hpc || drives[c].cyl != hdc[c].tracks;
 
-        if (temp_model != model || gfx != gfxcard || mem != mem_size || temp_fpu != fpu_type || temp_gameblaster != GAMEBLASTER ||
-            temp_gus != GUS || temp_ssi2001 != SSI2001 || temp_drive_sounds != drive_sounds_enabled ||
-            temp_sound_card_current != sound_card_current ||
-            temp_voodoo != voodoo_enabled || temp_dynarec != cpu_use_dynarec || temp_fda_type != fdd_get_type(0) ||
-            temp_fdb_type != fdd_get_type(1) || temp_mouse_type != mouse_type || hdd_changed || hd_changed ||
-            cdrom_channel != new_cdrom_channel || zip_channel != new_zip_channel || lpt1_current != temp_lpt1_device ||
-            bios_changed
+        if (model != ::model || new_gfx != gfxcard || mem != mem_size || fpu != fpu_type || cms != (bool)GAMEBLASTER ||
+            gus != (bool)GUS || ssi != (bool)SSI2001 || drive_sounds != (bool)drive_sounds_enabled || sound != sound_card_current ||
+            voodoo != (bool)voodoo_enabled || dynarec != (bool)cpu_use_dynarec || fdd_type[0] != fdd_get_type(0) ||
+            fdd_type[1] != fdd_get_type(1) || mouse != mouse_type || hdd_changed || drives_changed ||
+            cdrom_channel != ::cdrom_channel || zip_channel != ::zip_channel || lpt != lpt1_current || bios_changed ||
+            trw_changed || device_changes.Changed()
 #ifdef USE_NETWORKING
-            || temp_network_card != network_card_current || macaddr_changed
+            || net != network_card_current || macaddr_changed
 #endif
         ) {
                 if (has_been_inited && !confirm())
                         return;
 
                 savenvr();
-                if (own_roms && !InstallOwnRoms())
+                if (own_roms && !InstallOwnRoms(name_ctrl->GetValue().Strip(wxString::both)))
                         return;
-                model = temp_model;
+                ::model = model;
                 romset = model_getromset();
                 if (bios_changed)
-                        custom_bios_set(temp_bios.empty() ? NULL : (const char *)temp_bios.mb_str(),
-                                        models[model]->internal_name);
-                gfxcard = gfx;
+                        custom_bios_set(bios_path.empty() ? NULL : (const char *)bios_path.mb_str(), models[model]->internal_name);
+                if (from_trw && trw_changed)
+                        trw_save_attribution(trw_board, models[model]->internal_name);
+                else if (!from_trw)
+                        trw_clear_attribution();
+                gfxcard = new_gfx;
                 mem_size = mem;
-                cpu_manufacturer = temp_cpu_m;
-                cpu = temp_cpu;
-                fpu_type = temp_fpu;
-                GAMEBLASTER = temp_gameblaster;
-                GUS = temp_gus;
-                SSI2001 = temp_ssi2001;
-                drive_sounds_enabled = temp_drive_sounds;
-                sound_card_current = temp_sound_card_current;
-                lpt1_current = temp_lpt1_device;
-                voodoo_enabled = temp_voodoo;
-                cpu_use_dynarec = temp_dynarec;
-                mouse_type = temp_mouse_type;
-                strcpy(lpt1_device_name, lpt_device_get_internal_name(temp_lpt1_device));
+                cpu_manufacturer = cpu_manu;
+                cpu = cpu_index;
+                fpu_type = fpu;
+                GAMEBLASTER = cms;
+                GUS = gus;
+                SSI2001 = ssi;
+                drive_sounds_enabled = drive_sounds;
+                sound_card_current = sound;
+                lpt1_current = lpt;
+                voodoo_enabled = voodoo;
+                cpu_use_dynarec = dynarec;
+                mouse_type = mouse;
+                strcpy(lpt1_device_name, lpt_device_get_internal_name(lpt));
 #ifdef USE_NETWORKING
-                network_card_current = temp_network_card;
-                wx_config_set_string(CFG_MACHINE, NULL, "macaddr", temp_macaddr.mb_str());
+                network_card_current = net;
+                wx_config_set_string(CFG_MACHINE, NULL, "macaddr", new_macaddr.mb_str());
 #endif
-
-                fdd_set_type(0, temp_fda_type);
-                fdd_set_type(1, temp_fdb_type);
-
-                if (temp_hdd)
-                        strncpy(hdd_controller_name, temp_hdd, sizeof(hdd_controller_name) - 1);
-                else
-                        strcpy(hdd_controller_name, "none");
-
+                fdd_set_type(0, fdd_type[0]);
+                fdd_set_type(1, fdd_type[1]);
+                wx_strlcpy(hdd_controller_name, new_hdd, sizeof(hdd_controller_name));
                 for (int c = 0; c < NUM_DRIVES; c++) {
-                        hdc[c].spt = HdGeometryDialog::ParseInt(drives[c].spt->GetLabel());
-                        hdc[c].hpc = HdGeometryDialog::ParseInt(drives[c].hpc->GetLabel());
-                        hdc[c].tracks = HdGeometryDialog::ParseInt(drives[c].cyl->GetLabel());
-                        wx_strlcpy(ide_fn[c], drives[c].fn->GetValue(), sizeof(ide_fn[c]));
+                        hdc[c].spt = drives[c].spt;
+                        hdc[c].hpc = drives[c].hpc;
+                        hdc[c].tracks = drives[c].cyl;
+                        wx_strlcpy(ide_fn[c], drives[c].fn, sizeof(ide_fn[c]));
                 }
-
-                cdrom_channel = new_cdrom_channel;
-                zip_channel = new_zip_channel;
+                ::cdrom_channel = cdrom_channel;
+                ::zip_channel = zip_channel;
+                device_changes.Apply();
 
                 if (has_been_inited) {
                         mem_alloc();
@@ -1391,73 +2073,39 @@ void ConfigDialog::Save() {
                 }
         }
 
-        video_speed = SelectedIndex(cb_video_speed) - 1;
+        /* Where each card sits. */
+        wx_config_free_section(CFG_MACHINE, SLOTS_SECTION);
+        for (int c = 0; c < CAT_COUNT; c++)
+                if (CardPresent((Category)c) && slot_of[c] >= 0)
+                        wx_config_set_int(CFG_MACHINE, SLOTS_SECTION, CategoryKey((Category)c), slot_of[c] + 1);
 
-        cpu_manufacturer = temp_cpu_m;
-        cpu = temp_cpu;
+        video_speed = video_speed_sel - 1;
+        enable_sync = sync;
+
+        cpu_manufacturer = cpu_manu;
+        cpu = cpu_index;
         cpu_set();
 
-        cpu_waitstates = SelectedIndex(cb_waitstates);
+        cpu_waitstates = waitstates;
         cpu_update_waitstates();
 
-        cd_speed = cd_get_speed(SelectedIndex(cb_cd_speed));
-        cd_set_speed(cd_speed);
-
-        cd_model = cd_get_model(SelectedCdModel());
-        cd_set_model(cd_model);
+        ::cd_speed = cd_speed;
+        cd_set_speed(::cd_speed);
+        ::cd_model = cd_get_model(cd_model);
+        cd_set_model(::cd_model);
 
         if (has_been_inited)
                 saveconfig(NULL);
 
         speedchanged();
 
-        joystick_type = temp_joystick_type;
+        joystick_type = joystick;
         gameport_update_joystick_type();
 }
 
 void ConfigDialog::OnOk(wxCommandEvent &event) {
-#ifdef USE_NETWORKING
-        if (!ValidateMacaddr())
+        if (!Validate())
                 return;
-#endif
-        /* Hard disks without a controller are invisible to the BIOS, which may then hang
-           waiting for them; models with built-in IDE need none. */
-        int temp_model = SelectedModel();
-        char *temp_hdd = SelectedHdd();
-        if (!(models[temp_model]->flags & MODEL_HAS_IDE) && (!temp_hdd || !strcmp(temp_hdd, "none"))) {
-                bool has_disk = false;
-                for (int c = 0; c < NUM_DRIVES; c++)
-                        if (c != new_cdrom_channel && c != new_zip_channel && !drives[c].fn->GetValue().empty())
-                                has_disk = true;
-                const char *suggested = (models[temp_model]->flags & MODEL_AT) ? "ide" : "xtide";
-                int index = -1;
-                for (size_t i = 0; i < hdd_names.size(); i++)
-                        if (!strcmp(hdd_names[i], suggested))
-                                index = (int)i;
-                if (has_disk && index >= 0) {
-                        int answer = wx_messagebox(this,
-                                                   wxString::Format("This machine has a hard disk but no hard disk controller, "
-                                                                    "so its BIOS cannot see the disk and may hang looking for "
-                                                                    "it.\n\nUse the %s controller?",
-                                                                    cb_hdd->GetString(index)),
-                                                   "MetaPC", wxYES_NO | wxCANCEL | wxICON_QUESTION);
-                        if (answer == wxCANCEL)
-                                return;
-                        if (answer == wxYES) {
-                                cb_hdd->SetSelection(index);
-                                HdConfUpdate();
-                        }
-                }
-        }
-        /* A machine starts only with its BIOS: its ROM set, a BIOS image or ROM files of the user's own. */
-        bool own_roms = bios_own_item >= 0 && cb_bios->GetSelection() == bios_own_item && own_rom_model == temp_model;
-        if (!romspresent[models[temp_model]->id] && SelectedBiosPath().empty() && !own_roms) {
-                wx_messagebox(this,
-                              wxString("The ROM files of ") + models[temp_model]->name +
-                                      " are not installed. Choose its ROM files, or a BIOS image, in the BIOS list.",
-                              "MetaPC", wxOK | wxICON_INFORMATION);
-                return;
-        }
         Save();
         pauseEmulation = 0;
         EndModal(wxID_OK);
@@ -1468,8 +2116,15 @@ void ConfigDialog::OnCancel(wxCommandEvent &event) {
         EndModal(wxID_CANCEL);
 }
 
-bool ConfigDialog::Open(wxWindow *parent, const wxString &machine_name) {
-        ConfigDialog dlg(parent);
-        dlg.machine_name = machine_name;
+bool ConfigDialog::Open(wxWindow *parent, wxString &name, bool is_new, NameCheck check_name) {
+        ConfigDialog dlg(parent, name, is_new, false, check_name);
+        if (dlg.ShowModal() != wxID_OK)
+                return false;
+        name = dlg.name_ctrl->GetValue().Strip(wxString::both);
+        return true;
+}
+
+bool ConfigDialog::Open(wxWindow *parent) {
+        ConfigDialog dlg(parent, wxString(config_name), false, true, NameCheck());
         return dlg.ShowModal() == wxID_OK;
 }

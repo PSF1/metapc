@@ -3,6 +3,8 @@
 
 #include "wx-utils.h"
 
+#include <map>
+#include <string>
 #include <vector>
 
 struct device_t;
@@ -27,6 +29,37 @@ class DeviceConfigDialog : public wxDialog {
         int GetValue(device_config_t *config);
         int GetNewValue(const Entry &entry);
         void OnOk(wxCommandEvent &event);
+};
+
+/* Settings of devices changed in a panel but not yet saved, by section and name. */
+class DeviceConfigChanges {
+    public:
+        /* The value a setting has: the changed one, else the saved one. */
+        int Get(device_t *device, device_config_t *config) const;
+        void Set(device_t *device, device_config_t *config, int value);
+        /* Whether any setting differs from the saved one. */
+        bool Changed() const;
+        /* Writes the changes to the loaded configuration. */
+        void Apply();
+
+    private:
+        struct Value {
+                const char *section; /* NULL for a global setting (MIDI device) */
+                std::string name;
+                int value;
+        };
+        std::map<std::string, Value> values;
+
+        static const char *Section(device_t *device, device_config_t *config);
+        static std::string Key(device_t *device, device_config_t *config);
+};
+
+/* The settings of a device, in a panel of their own: changes go to a DeviceConfigChanges. */
+class DeviceConfigPanel : public wxPanel {
+    public:
+        DeviceConfigPanel(wxWindow *parent, device_t *device, DeviceConfigChanges &changes);
+        /* Whether the device has settings to show. */
+        static bool HasSettings(device_t *device);
 };
 
 #endif /* _PCEM_WX_DEVICECONFIG_H_ */
