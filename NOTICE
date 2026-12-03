@@ -70,6 +70,10 @@ Licensed under the MIT License
 
 Slirp
 =====
+MetaPC links with libslirp (https://gitlab.freedesktop.org/slirp/libslirp)
+for its user-mode networking; the copy of Slirp that PCem carried in its
+source tree was removed. libslirp keeps Slirp's copyright notice:
+
 Slirp was written by Danny Gasparovski.
 Copyright (c), 1995,1996 All Rights Reserved.
 
@@ -131,6 +135,32 @@ RSA Data Security, Inc.
 
 Please read the top of each source file for the details on the various
 copyrights.
+
+Nuked OPL3
+==========
+Copyright (C) 2013-2020 Nuke.YKT
+
+src/dosbox/nukedopl.cpp, the OPL3 emulator. Licensed under the GNU Lesser
+General Public License 2.1 or (at your option) any later version.
+
+FDI2RAW
+=======
+Copyright (c) 2001 by Toni Wilen
+FDI 2.0 support Copyright (c) 2003-2004 by Toni Wilen and Vincent Joguin
+FDI format created by Vincent "ApH" Joguin
+Changes by Thomas Harte, 2001
+
+src/fdi2raw.c, the FDI floppy image converter. Licensed under the GNU General
+Public License 2.0 or (at your option) any later version.
+
+Bochs NE2000
+============
+Copyright (C) 2002 MandrakeSoft S.A.
+NE2000 code by Peter Grehan
+
+src/networking/ne2000.c, from ne2k.cc of the Bochs emulator. Licensed under
+the GNU Lesser General Public License 2.0 or (at your option) any later
+version.
 
 LuaJIT
 ======
