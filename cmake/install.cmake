@@ -5,6 +5,20 @@ if(PCEM_LUA)
         # Lua component plugins ship as plain files, so they can be read and copied.
         install(DIRECTORY ${CMAKE_SOURCE_DIR}/plugins/lua/ DESTINATION ${PCEM_PLUGIN_DIR}/lua FILES_MATCHING PATTERN "*.lua")
 endif()
+if(PCEM_TINYCC)
+        # C component plugins ship as source, compiled when a machine needs them.
+        install(DIRECTORY ${CMAKE_SOURCE_DIR}/plugins/c/ DESTINATION ${PCEM_PLUGIN_DIR}/c)
+        # The plugin SDK: MetaPC's headers, which the plugins are compiled against.
+        install(DIRECTORY ${CMAKE_SOURCE_DIR}/includes/private/ DESTINATION ${PCEM_PLUGIN_DIR}/c/include/private)
+        install(DIRECTORY ${CMAKE_SOURCE_DIR}/includes/public/ DESTINATION ${PCEM_PLUGIN_DIR}/c/include/public)
+        # TinyCC's own headers and run-time library (its "lib path").
+        if(${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
+                install(DIRECTORY ${TINYCC_RUNTIME_DIR}/include ${TINYCC_RUNTIME_DIR}/lib DESTINATION ${PCEM_PLUGIN_DIR}/c/tcc)
+                install(FILES ${TINYCC_LIBRARY} DESTINATION ${PCEM_BIN_DIR})
+        else()
+                install(DIRECTORY ${TINYCC_RUNTIME_DIR}/ DESTINATION ${PCEM_PLUGIN_DIR}/c/tcc)
+        endif()
+endif()
 install(FILES ${CMAKE_SOURCE_DIR}/docs/roms.txt DESTINATION ${PCEM_SHARE_DIR}/roms/430vx)
 install(FILES ${CMAKE_SOURCE_DIR}/docs/roms.txt DESTINATION ${PCEM_SHARE_DIR}/roms/acer386)
 install(FILES ${CMAKE_SOURCE_DIR}/docs/roms.txt DESTINATION ${PCEM_SHARE_DIR}/roms/ami286)

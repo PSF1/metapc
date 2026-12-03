@@ -26,6 +26,9 @@
 #ifdef TEST_WITH_LUA
 #include "lua-cpu.h"
 #endif
+#ifdef TEST_WITH_TINYCC
+#include "c-plugins.h"
+#endif
 
 void exec386_dynarec(int cycs);
 void exec386(int cycs);
@@ -176,7 +179,36 @@ static void exec_lua(int cycs) {
 }
 #endif
 
+#ifdef TEST_WITH_TINYCC
+static void exec_c(int cycs) {
+        if (!c_cpu_ready()) {
+                fprintf(stderr, "no C plugin core runs this CPU, or it did not compile\n");
+                exit(1);
+        }
+        c_cpu_exec(cycs);
+}
+
+/* Load the C plugin in dir (--cplugin, or TEST_386_CPLUGIN), with the SDK
+   and TinyCC's files of this build. */
+static void load_c_plugin(const char *dir) {
+        test_verbose = 1; /* show why loading fails, if it does */
+        c_plugins_set_sdk_dir(TEST_C_PLUGIN_SDK);
+        c_plugins_set_tcc_dir(TEST_C_PLUGIN_TCC);
+        if (!dir || c_plugins_load_dir(dir)) {
+                fprintf(stderr, "cannot load the C plugin (give its directory with --cplugin DIR)\n");
+                exit(2);
+        }
+        test_verbose = getenv("TEST_VERBOSE") != NULL;
+}
+#endif
+
 static exec_fn_t core_by_name(const char *name) {
+#ifdef TEST_WITH_TINYCC
+        if (!strcmp(name, "c")) {
+                cpu_use_dynarec = 1;
+                return exec_c;
+        }
+#endif
 #ifdef TEST_WITH_LUA
         if (!strcmp(name, "lua")) {
                 cpu_use_dynarec = 1;
@@ -218,7 +250,12 @@ static void usage(void) {
                         "       test-386 hash WORKLOAD [--core dynarec|interp|lua] [--cpu NAME] [--slices N]\n"
                         "       test-386 diff FIRST COUNT [--budget INSTRUCTIONS]\n"
                         "       test-386 trace SEED [--budget INSTRUCTIONS]\n"
-                        "--plugin FILE (or TEST_386_PLUGIN) gives the Lua core.\n"
+                        "       test-386 cdiff-run SEED FILE [--core dynarec|c] [--slices N]\n"
+                        "       test-386 cdiff-compare FILE1 FILE2\n"
+                        "--plugin FILE (or TEST_386_PLUGIN) gives the Lua core; --core c runs the C\n"
+                        "plugin in --cplugin DIR (or TEST_386_CPLUGIN). cdiff-run runs one random\n"
+                        "program and writes the state after every slice to FILE; cdiff-compare compares\n"
+                        "two runs (the C plugin's core against the C dynarec, see test_cdiff.c).\n"
                         "WORKLOAD is int, branch or string. diff runs random programs FIRST..FIRST+COUNT-1\n"
                         "on the Lua core and on the C interpreter and compares them after every block the\n"
                         "Lua core runs; trace prints the instructions of one program on both.\n");
@@ -282,6 +319,15 @@ int main(int argc, char **argv) {
                         return test_trace(seed, atoi(arg(argc, argv, "--budget", "20000")));
                 }
         }
+#endif
+#ifdef TEST_WITH_TINYCC
+        if (!strcmp(arg(argc, argv, "--core", "dynarec"), "c"))
+                load_c_plugin(arg(argc, argv, "--cplugin", getenv("TEST_386_CPLUGIN")));
+        if (!strcmp(argv[1], "cdiff-run") && argc >= 4)
+                return test_cdiff_run(atoi(argv[2]), atoi(arg(argc, argv, "--slices", "300")),
+                                      !strcmp(arg(argc, argv, "--core", "dynarec"), "c"), argv[3]);
+        if (!strcmp(argv[1], "cdiff-compare") && argc >= 4)
+                return test_cdiff_compare(argv[2], argv[3]);
 #endif
         exec = core_by_name(arg(argc, argv, "--core", "dynarec"));
         test_boot(entry_of(argv[2]));

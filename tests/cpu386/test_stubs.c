@@ -40,17 +40,33 @@ int pic_intpending;
 uint32_t timer_target;
 
 static uint32_t io_count;
+static uint64_t io_hash; /* of the port accesses since test_io_reset() */
 
-void test_io_reset(void) { io_count = 0; }
+static void io_event(int kind, uint32_t port, uint32_t val) {
+        uint32_t words[3] = {(uint32_t)kind, port, val};
+        const uint8_t *b = (const uint8_t *)words;
+        int c;
+
+        for (c = 0; c < (int)sizeof(words); c++)
+                io_hash = (io_hash ^ b[c]) * 0x100000001b3ull;
+        test_hash_event(kind, port, val);
+}
+
+void test_io_reset(void) {
+        io_count = 0;
+        io_hash = 0xcbf29ce484222325ull;
+}
+
+uint64_t test_io_hash(void) { return io_hash; }
 
 uint8_t inb(uint16_t port) {
         uint8_t v = (uint8_t)((port * 0x9e3779b1u + io_count++ * 0x85ebca6bu) >> 13);
-        test_hash_event('i', port, v);
+        io_event('i', port, v);
         return v;
 }
 uint16_t inw(uint16_t port) { return inb(port) | (inb(port + 1) << 8); }
 uint32_t inl(uint16_t port) { return inw(port) | ((uint32_t)inw(port + 2) << 16); }
-void outb(uint16_t port, uint8_t val) { test_hash_event('o', port, val); }
+void outb(uint16_t port, uint8_t val) { io_event('o', port, val); }
 void outw(uint16_t port, uint16_t val) {
         outb(port, val & 0xff);
         outb(port + 1, val >> 8);

@@ -1,0 +1,38 @@
+/*
+  The table of what MetaPC gives C plugins (the list is c-exports.h), with
+  each entry's address in this build.
+*/
+#include <fenv.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ibm.h"
+#include "cpu.h"
+#include "x86.h"
+#include "x86_ops.h"
+#include "x87.h"
+#include "x87_timings.h"
+#include "386_common.h"
+#include "mem.h"
+#include "codegen.h"
+#include "codegen_allocator.h"
+#include "io.h"
+#include "nmi.h"
+#include "pic.h"
+#include "timer.h"
+
+#include "c-exports-table.h"
+
+const c_export_t c_exports[] = {
+#define C_PLUGIN_FUNC(n) {#n, (void *)&n, C_EXPORT_FUNC},
+#define C_PLUGIN_DATA(n) {#n, (void *)&n, C_EXPORT_DATA},
+#define C_PLUGIN_TABLE(n) {#n, (void *)n, C_EXPORT_TABLE},
+#define C_PLUGIN_TABLE_PTR(n) {#n, (void *)&n, C_EXPORT_TABLE_PTR},
+#include "c-exports.h"
+#undef C_PLUGIN_FUNC
+#undef C_PLUGIN_DATA
+#undef C_PLUGIN_TABLE
+#undef C_PLUGIN_TABLE_PTR
+        {NULL, NULL, 0}};

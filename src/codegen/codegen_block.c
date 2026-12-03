@@ -253,6 +253,8 @@ void codegen_close() {
 #endif
 }
 
+void (*codegen_reset_hook)(void);
+
 void codegen_reset() {
         int c;
 
@@ -275,6 +277,8 @@ void codegen_reset() {
                 codeblock[c].pc = BLOCK_PC_INVALID;
                 block_free_list_add(&codeblock[c]);
         }
+        if (codegen_reset_hook)
+                codegen_reset_hook();
 }
 
 void dump_block() {

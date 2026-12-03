@@ -24,5 +24,6 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/includes/private/video)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/includes/private/sdl2)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/includes/private/lua)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/includes/private/mcp)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/includes/private/cplugin)
 
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/includes/public)

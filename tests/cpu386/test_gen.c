@@ -66,6 +66,9 @@ static uint32_t rnd(void) {
         return rng;
 }
 static uint32_t rnd_below(uint32_t n) { return rnd() % n; }
+
+/* Leave out what the C dynarec gets wrong (test_cdiff.c) */
+int test_gen_cdiff;
 static int chance(int percent) { return (int)rnd_below(100) < percent; }
 
 typedef struct buf_t {
@@ -962,14 +965,26 @@ static void gen_misc(buf_t *b) {
                 break;
         case 14: /* SHLD SHRD */
         {
-                int o = (chance(50) ? 0xa4 : 0xac) + rnd_below(2);
+                int o = (chance(50) ? 0xa4 : 0xac) + rnd_below(2), size, at;
                 seg_prefix(b);
-                opsize(b);
+                size = opsize(b);
                 b8(b, 0x0f);
+                at = b->len;
                 b8(b, o);
                 modrm_rm(b, rnd_below(8), 1, 0);
-                if (!(o & 1))
+                if (!(o & 1)) {
                         b8(b, rnd_below(32));
+                        /* The C dynarec's 16-bit SHLD/SHRD m16,imm8
+                           (ropSHLD_16_imm(), ropSHRD_16_imm()) shift a 32-bit
+                           register into a 16-bit one, which its x86-64 backend
+                           does not emit: the result is what the host register
+                           held (issue #3). For test_cdiff.c, the CL form instead, with the
+                           same random numbers drawn. */
+                        if (test_gen_cdiff && size == 2 && (b->p[at + 1] & 0xc0) != 0xc0) {
+                                b->p[at] |= 1;
+                                b->len--;
+                        }
+                }
                 break;
         }
         case 15: /* flag instructions */

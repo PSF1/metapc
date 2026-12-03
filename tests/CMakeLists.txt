@@ -162,6 +162,24 @@ if(PCEM_LUA)
         target_compile_definitions(test-386 PRIVATE TEST_WITH_LUA)
         target_link_libraries(test-386 PRIVATE PkgConfig::LUAJIT)
 endif()
+if(PCEM_TINYCC)
+        # C plugins (src/cplugin): the K6-2 plugin against the C dynarec.
+        target_sources(test-386 PRIVATE
+                ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
+                ${CMAKE_SOURCE_DIR}/src/cplugin/c-exports.c
+                cpu386/test_cdiff.c
+                )
+        if(NOT PCEM_LUA)
+                target_sources(test-386 PRIVATE ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c)
+        endif()
+        target_include_directories(test-386 PRIVATE ${TINYCC_INCLUDE_DIR})
+        target_compile_definitions(test-386 PRIVATE
+                TEST_WITH_TINYCC
+                TEST_C_PLUGIN_SDK="${CMAKE_SOURCE_DIR}/includes"
+                TEST_C_PLUGIN_TCC="${TINYCC_RUNTIME_DIR}"
+                )
+        target_link_libraries(test-386 PRIVATE ${TINYCC_LIBRARY})
+endif()
 # The programs boot and run on both C cores.
 add_test(NAME cpu386-c-dynarec COMMAND test-386 hash int --core dynarec --slices 2)
 add_test(NAME cpu386-c-interpreter COMMAND test-386 hash int --core interp --slices 2)

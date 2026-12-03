@@ -76,6 +76,9 @@ endif()
 option(PCEM_LUA "Build MetaPC with Lua component plugins (needs LuaJIT)" ON)
 message("Lua Component Plugins: ${PCEM_LUA}")
 
+option(PCEM_TINYCC "Build MetaPC with C component plugins, compiled at run time by TinyCC (needs libtcc, see TINYCC_ROOT)" OFF)
+message("C Component Plugins (TinyCC): ${PCEM_TINYCC}")
+
 option(PCEM_BUILD_TESTS "Build the MetaPC unit tests (run them with ctest)" ON)
 message("Unit Tests: ${PCEM_BUILD_TESTS}")
 
@@ -195,6 +198,23 @@ find_package(OpenGL REQUIRED)
 if(PCEM_LUA)
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(LUAJIT REQUIRED IMPORTED_TARGET luajit)
+endif()
+
+if(PCEM_TINYCC)
+        # TinyCC is not packaged everywhere: TINYCC_ROOT is where it was installed
+        # (tools/build-tinycc.sh). On Windows its files sit in that directory
+        # (libtcc.dll, libtcc/libtcc.h, include/, lib/); elsewhere in the usual
+        # prefix layout (include/libtcc.h, lib/libtcc.a, lib/tcc/).
+        set(TINYCC_ROOT "" CACHE PATH "Where TinyCC is installed")
+        find_path(TINYCC_INCLUDE_DIR libtcc.h HINTS ${TINYCC_ROOT}/libtcc ${TINYCC_ROOT}/include REQUIRED)
+        if(${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
+                find_file(TINYCC_LIBRARY libtcc.dll HINTS ${TINYCC_ROOT} REQUIRED NO_DEFAULT_PATH)
+                set(TINYCC_RUNTIME_DIR ${TINYCC_ROOT})
+        else()
+                find_library(TINYCC_LIBRARY NAMES libtcc.a tcc HINTS ${TINYCC_ROOT}/lib REQUIRED)
+                set(TINYCC_RUNTIME_DIR ${TINYCC_ROOT}/lib/tcc)
+        endif()
+        message("       libtcc: ${TINYCC_LIBRARY}")
 endif()
 
 add_subdirectory(src)

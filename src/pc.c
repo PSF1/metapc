@@ -72,6 +72,9 @@
 #include "logging-internal.h"
 #include "plugin.h"
 #include "viewer.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 #include "sound_drives.h"
 
 #ifdef USE_NETWORKING
@@ -293,6 +296,9 @@ void initpc(int argc, char *argv[]) {
         load_plugins();
 #ifdef PCEM_LUA
         lua_engine_load_plugins();
+#endif
+#ifdef PCEM_TINYCC
+        c_plugins_load();
 #endif
         /*The CPU tables are complete now: check the CPU again.*/
         plugins_loaded = 1;
@@ -534,7 +540,7 @@ static void _set_window_title(void *s) {
 }
 #endif
 
-/*Run the CPU for one slice, on its Lua core when it has one.*/
+/*Run the CPU for one slice, on its Lua or C plugin core when it has one.*/
 static void cpu_exec_slice(int cycles_to_run) {
 #ifdef PCEM_LUA
         if (lua_cpu_ready()) {
@@ -544,6 +550,12 @@ static void cpu_exec_slice(int cycles_to_run) {
                   slice's cycles to the shared state, so the built-in core
                   carries on from there with no more.*/
                 cycles_to_run = 0;
+        }
+#endif
+#ifdef PCEM_TINYCC
+        if (c_cpu_ready()) {
+                c_cpu_exec(cycles_to_run);
+                return;
         }
 #endif
         if (is386) {

@@ -1,0 +1,636 @@
+/*
+  C component plugins, compiled with TinyCC (libtcc) when first needed.
+
+  A plugin is a directory with a manifest, plugin.ini, and C source files:
+
+    name = k6                 the plugin's name
+    kind = cpu                what it is (only "cpu" for now)
+    api = 1                   the C_PLUGIN_API_VERSION it was written for
+    enabled = 1               0 leaves it out (MetaPC uses its built-in code)
+    description = ...
+    implements = K6-2, K6-2+  (cpu) the CPU types it runs instead of the C
+                              core (names as in cpu_plugins.c)
+
+  Every .c file in the directory and its subdirectories is compiled, in name
+  order, with every directory of the plugin on the include path ahead of the
+  plugin SDK: MetaPC's own headers, so the plugin sees MetaPC's structures as
+  MetaPC's code does. A header the plugin has a copy of is the plugin's
+  (looked up first); the others are MetaPC's.
+
+  Linking: what c-exports.h lists is MetaPC's. Functions are linked to
+  MetaPC's (tcc_add_symbol). Variables are reached through a pointer: each
+  NAME is a macro, (*metapc_host_NAME), and this file fills the pointer in
+  once the plugin is in memory. (On Windows x64, TinyCC turns a symbol given
+  with tcc_add_symbol into a DLL import, which a variable can only be reached
+  through when declared dllimport; a pointer works everywhere, and the
+  headers stay plain C: "extern cpu_state_t cpu_state;" becomes the
+  declaration of the pointer.) So a plugin must not use the name of a listed
+  variable for anything else.
+
+  CPU plugins define:
+
+    void metapc_cpu_exec(int cycles)  run the CPU for that many cycles, as
+                                      exec386_dynarec() does (required)
+    int metapc_cpu_init(void)         after loading; non-zero refuses the
+                                      plugin (optional)
+    void metapc_cpu_reset(void)       the CPU was reset, or the core is about
+                                      to run again after other cores ran:
+                                      forget translated code (optional)
+
+  and may have their own copies of MetaPC's opcode tables (ops_386,
+  dynarec_ops_386, ...): while the plugin runs, the table pointers
+  (x86_opcodes, ...) that point at a table of MetaPC's point at the plugin's
+  table of the same name instead.
+
+  A plugin that fails to compile or link is dropped with the reasons in the
+  log, and its CPUs run on the built-in C cores.
+*/
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stddef.h>
+#include <ctype.h>
+#include <time.h>
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <dirent.h>
+#include <sys/stat.h>
+#endif
+
+#include "libtcc.h"
+
+#include "ibm.h"
+#include "cpu.h"
+#include "x86.h"
+#include "mem.h"
+#include "codegen.h"
+#include "cpu_plugins.h"
+#include "c-exports-table.h"
+#include "c-plugins.h"
+
+#define MAX_PLUGINS 32
+#define MAX_TYPES 64
+#define MAX_FILES 512
+#define MAX_TABLES 128
+#define MAX_LOGGED_MESSAGES 40
+
+typedef struct c_plugin_t {
+        char name[64];
+        char dir[1024];
+        char kind[16];
+        char description[256];
+        int api;
+        int enabled;
+        int types[MAX_TYPES];
+        int type_count;
+
+        int state; /*0: not compiled yet, 1: ready, -1: failed*/
+        TCCState *tcc;
+        int messages;
+        void (*exec)(int cycs);
+        void (*reset)(void);
+        struct {
+                void *host, *own;
+        } tables[MAX_TABLES];
+        int table_count;
+} c_plugin_t;
+
+static c_plugin_t plugins[MAX_PLUGINS];
+static int plugin_count;
+static int type_plugin[MAX_TYPES]; /*plugin + 1 that runs each CPU type, 0 for none*/
+
+static char sdk_dir[1024];
+static char tcc_dir[1024];
+
+void c_plugins_set_sdk_dir(const char *dir) { snprintf(sdk_dir, sizeof(sdk_dir), "%s", dir); }
+void c_plugins_set_tcc_dir(const char *dir) { snprintf(tcc_dir, sizeof(tcc_dir), "%s", dir); }
+
+/* ---- Files ---- */
+
+typedef struct name_list_t {
+        char *names[MAX_FILES];
+        int count;
+} name_list_t;
+
+static void list_add(name_list_t *l, const char *s) {
+        if (l->count < MAX_FILES)
+                l->names[l->count++] = strdup(s);
+}
+
+static void list_free(name_list_t *l) {
+        int c;
+
+        for (c = 0; c < l->count; c++)
+                free(l->names[c]);
+        l->count = 0;
+}
+
+static int name_compare(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+static int ends_with(const char *s, const char *end) {
+        size_t ls = strlen(s), le = strlen(end);
+        return ls >= le && !strcmp(s + ls - le, end);
+}
+
+/*The entries of dir (names only), split into files and directories, sorted.*/
+static void read_dir(const char *dir, name_list_t *files, name_list_t *dirs) {
+#if defined(_WIN32)
+        WIN32_FIND_DATAA fd;
+        HANDLE h;
+        char pattern[1100];
+
+        snprintf(pattern, sizeof(pattern), "%s\\*", dir);
+        h = FindFirstFileA(pattern, &fd);
+        if (h == INVALID_HANDLE_VALUE)
+                return;
+        do {
+                if (fd.cFileName[0] == '.')
+                        continue;
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                        list_add(dirs, fd.cFileName);
+                else
+                        list_add(files, fd.cFileName);
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+#else
+        DIR *d = opendir(dir);
+        struct dirent *e;
+
+        if (!d)
+                return;
+        while ((e = readdir(d)) != NULL) {
+                char full[1100];
+                struct stat st;
+
+                if (e->d_name[0] == '.')
+                        continue;
+                snprintf(full, sizeof(full), "%s/%s", dir, e->d_name);
+                if (stat(full, &st))
+                        continue;
+                if (S_ISDIR(st.st_mode))
+                        list_add(dirs, e->d_name);
+                else
+                        list_add(files, e->d_name);
+        }
+        closedir(d);
+#endif
+        qsort(files->names, files->count, sizeof(char *), name_compare);
+        qsort(dirs->names, dirs->count, sizeof(char *), name_compare);
+}
+
+/*Every directory under dir (dir first) and every .c file under it, in name
+  order.*/
+static void walk(const char *dir, name_list_t *all_dirs, name_list_t *c_files) {
+        name_list_t files = {{0}, 0}, dirs = {{0}, 0};
+        char full[1100];
+        int c;
+
+        list_add(all_dirs, dir);
+        read_dir(dir, &files, &dirs);
+        for (c = 0; c < files.count; c++) {
+                if (ends_with(files.names[c], ".c")) {
+                        snprintf(full, sizeof(full), "%s/%s", dir, files.names[c]);
+                        list_add(c_files, full);
+                }
+        }
+        for (c = 0; c < dirs.count; c++) {
+                snprintf(full, sizeof(full), "%s/%s", dir, dirs.names[c]);
+                walk(full, all_dirs, c_files);
+        }
+        list_free(&files);
+        list_free(&dirs);
+}
+
+/* ---- Manifests ---- */
+
+static char *trim(char *s) {
+        char *e;
+
+        while (isspace((unsigned char)*s))
+                s++;
+        e = s + strlen(s);
+        while (e > s && isspace((unsigned char)e[-1]))
+                *--e = 0;
+        return s;
+}
+
+static int read_implements(c_plugin_t *p, char *list) {
+        char *t = strtok(list, ",");
+
+        while (t) {
+                char *name = trim(t);
+                int type = cpu_type_from_name(name);
+
+                if (name[0]) {
+                        if (type < 0 || type >= MAX_TYPES || p->type_count >= MAX_TYPES) {
+                                pclog("C plugin %s: unknown CPU type '%s'\n", p->dir, name);
+                                return -1;
+                        }
+                        p->types[p->type_count++] = type;
+                }
+                t = strtok(NULL, ",");
+        }
+        return 0;
+}
+
+static int read_manifest(c_plugin_t *p) {
+        char path[1100], line[1024];
+        FILE *f;
+        int n = 0;
+
+        snprintf(path, sizeof(path), "%s/plugin.ini", p->dir);
+        f = fopen(path, "rt");
+        if (!f)
+                return -1;
+        p->api = 1;
+        p->enabled = 1;
+        while (fgets(line, sizeof(line), f)) {
+                char *eq, *key, *value;
+
+                n++;
+                key = trim(line);
+                if (!key[0] || key[0] == '#' || key[0] == ';')
+                        continue;
+                eq = strchr(key, '=');
+                if (!eq) {
+                        pclog("C plugin %s: line %d of plugin.ini is not key = value\n", p->dir, n);
+                        fclose(f);
+                        return -1;
+                }
+                *eq = 0;
+                value = trim(eq + 1);
+                key = trim(key);
+                if (!strcmp(key, "name"))
+                        snprintf(p->name, sizeof(p->name), "%s", value);
+                else if (!strcmp(key, "kind"))
+                        snprintf(p->kind, sizeof(p->kind), "%s", value);
+                else if (!strcmp(key, "description"))
+                        snprintf(p->description, sizeof(p->description), "%s", value);
+                else if (!strcmp(key, "api"))
+                        p->api = atoi(value);
+                else if (!strcmp(key, "enabled"))
+                        p->enabled = atoi(value) != 0;
+                else if (!strcmp(key, "implements")) {
+                        if (read_implements(p, value)) {
+                                fclose(f);
+                                return -1;
+                        }
+                } else
+                        pclog("C plugin %s: plugin.ini: unknown key '%s' left out\n", p->dir, key);
+        }
+        fclose(f);
+        if (!p->name[0] || strcmp(p->kind, "cpu")) {
+                pclog("C plugin %s: plugin.ini needs a name, and kind = cpu\n", p->dir);
+                return -1;
+        }
+        if (p->api > C_PLUGIN_API_VERSION) {
+                pclog("C plugin %s: needs version %d of the plugin API, this MetaPC has version %d\n", p->name, p->api,
+                      C_PLUGIN_API_VERSION);
+                return -1;
+        }
+        return 0;
+}
+
+/*Add the plugin in dir. force: load it even if its manifest says enabled = 0.
+  Returns 0, 1 if it is left out (disabled, or a plugin of the same name came
+  first), or -1.*/
+static int add_plugin(const char *dir, int force) {
+        c_plugin_t *p;
+        int c;
+
+        if (plugin_count >= MAX_PLUGINS) {
+                pclog("C plugin %s: too many C plugins\n", dir);
+                return -1;
+        }
+        p = &plugins[plugin_count];
+        memset(p, 0, sizeof(*p));
+        snprintf(p->dir, sizeof(p->dir), "%s", dir);
+        if (read_manifest(p))
+                return -1;
+        for (c = 0; c < plugin_count; c++) {
+                if (!strcmp(plugins[c].name, p->name)) {
+                        pclog("C plugin %s: replaced by the %s found earlier (%s)\n", dir, p->name, plugins[c].dir);
+                        return 1;
+                }
+        }
+        if (!p->enabled && !force) {
+                pclog("C plugin %s: disabled in its plugin.ini\n", p->name);
+                return 1;
+        }
+        plugin_count++;
+        for (c = 0; c < p->type_count; c++) {
+                if (type_plugin[p->types[c]])
+                        pclog("C plugin %s: CPU type %s already runs on C core %s, not taking it\n", p->name,
+                              cpu_type_name(p->types[c]), plugins[type_plugin[p->types[c]] - 1].name);
+                else
+                        type_plugin[p->types[c]] = plugin_count;
+        }
+        return 0;
+}
+
+int c_plugins_load_dir(const char *dir) { return add_plugin(dir, 1) < 0 ? -1 : 0; }
+
+/*Called by c-plugins-find.c for each plugin directory it finds.*/
+void c_plugins_found(const char *dir) { add_plugin(dir, 0); }
+
+/* ---- Compiling ---- */
+
+static void tcc_message(void *opaque, const char *msg) {
+        c_plugin_t *p = opaque;
+
+        if (p->messages++ < MAX_LOGGED_MESSAGES)
+                pclog("C plugin %s: %s\n", p->name, msg);
+        else if (p->messages == MAX_LOGGED_MESSAGES + 1)
+                pclog("C plugin %s: more messages left out\n", p->name);
+}
+
+/*Sizes the plugin must agree on with MetaPC: if a header the plugin compiled
+  against differs from MetaPC's (a stale SDK, a copy of a header that changed
+  a structure), the plugin would read the wrong fields.*/
+#define LAYOUT_CHECK                                                                                                             \
+        "#include <stddef.h>\n"                                                                                                  \
+        "#include \"ibm.h\"\n"                                                                                                   \
+        "#include \"cpu.h\"\n"                                                                                                   \
+        "#include \"x86.h\"\n"                                                                                                   \
+        "#include \"mem.h\"\n"                                                                                                   \
+        "const unsigned metapc_layout[] = {sizeof(cpu_state_t), offsetof(cpu_state_t, ST), offsetof(cpu_state_t, MM),\n"       \
+        "        sizeof(x86seg), sizeof(page_t), offsetof(page_t, dirty_mask), sizeof(CPU)};\n"
+
+static const unsigned host_layout[] = {sizeof(cpu_state_t), offsetof(cpu_state_t, ST), offsetof(cpu_state_t, MM),
+                                       sizeof(x86seg),      sizeof(page_t),              offsetof(page_t, dirty_mask),
+                                       sizeof(CPU)};
+
+static void add_sdk_paths(TCCState *s) {
+        name_list_t files = {{0}, 0}, dirs = {{0}, 0};
+        char path[1100];
+        int c;
+
+        snprintf(path, sizeof(path), "%s/private", sdk_dir);
+        tcc_add_include_path(s, path);
+        read_dir(path, &files, &dirs);
+        for (c = 0; c < dirs.count; c++) {
+                snprintf(path, sizeof(path), "%s/private/%s", sdk_dir, dirs.names[c]);
+                tcc_add_include_path(s, path);
+        }
+        snprintf(path, sizeof(path), "%s/public", sdk_dir);
+        tcc_add_include_path(s, path);
+        list_free(&files);
+        list_free(&dirs);
+}
+
+static void define_host_build(TCCState *s) {
+        char v[16];
+
+        /*What MetaPC's own build defines that its headers look at.*/
+#ifdef RELEASE_BUILD
+        tcc_define_symbol(s, "RELEASE_BUILD", NULL);
+#endif
+#ifdef PCEM_LUA
+        tcc_define_symbol(s, "PCEM_LUA", NULL);
+#endif
+#ifdef PLUGIN_ENGINE
+        tcc_define_symbol(s, "PLUGIN_ENGINE", NULL);
+#endif
+#ifdef _FILE_OFFSET_BITS
+        tcc_define_symbol(s, "_FILE_OFFSET_BITS", "64");
+#endif
+#if defined(_WIN32)
+        /*MinGW gcc defines these, TinyCC only _WIN32 and _WIN64; the dynarec's
+          x86-64 backend picks the calling convention with #if WIN64.*/
+        tcc_define_symbol(s, "WIN32", "1");
+#endif
+#if defined(_WIN64)
+        tcc_define_symbol(s, "WIN64", "1");
+#endif
+        snprintf(v, sizeof(v), "%d", C_PLUGIN_API_VERSION);
+        tcc_define_symbol(s, "METAPC_C_PLUGIN", v);
+}
+
+static int compile(c_plugin_t *p) {
+        name_list_t dirs = {{0}, 0}, files = {{0}, 0};
+        const c_export_t *e;
+        char *glue;
+        size_t glue_size = 1;
+        const unsigned *layout;
+        int (*init)(void);
+        int c, ok = 0;
+        clock_t t0 = clock();
+
+        if (!sdk_dir[0] || !tcc_dir[0]) {
+                pclog("C plugin %s: the plugin SDK or TinyCC's files were not found next to MetaPC\n", p->name);
+                return -1;
+        }
+        p->tcc = tcc_new();
+        if (!p->tcc) {
+                pclog("C plugin %s: TinyCC could not start\n", p->name);
+                return -1;
+        }
+        tcc_set_error_func(p->tcc, p, tcc_message);
+        tcc_set_lib_path(p->tcc, tcc_dir);
+        tcc_set_output_type(p->tcc, TCC_OUTPUT_MEMORY);
+
+        walk(p->dir, &dirs, &files);
+        for (c = 0; c < dirs.count; c++)
+                tcc_add_include_path(p->tcc, dirs.names[c]);
+        add_sdk_paths(p->tcc);
+        define_host_build(p->tcc);
+
+        /*The pointers to MetaPC's variables, on their own (the headers declare
+          them with their real types once the macros are in), then a macro for
+          each one.*/
+        for (e = c_exports; e->name; e++)
+                if (e->kind == C_EXPORT_DATA || e->kind == C_EXPORT_TABLE_PTR)
+                        glue_size += strlen(e->name) + 32;
+        glue = malloc(glue_size);
+        glue[0] = 0;
+        for (e = c_exports; e->name; e++) {
+                if (e->kind == C_EXPORT_DATA || e->kind == C_EXPORT_TABLE_PTR) {
+                        strcat(glue, "void *metapc_host_");
+                        strcat(glue, e->name);
+                        strcat(glue, ";\n");
+                }
+        }
+        if (tcc_compile_string(p->tcc, glue) < 0) {
+                pclog("C plugin %s: the pointers to MetaPC's variables do not compile\n", p->name);
+                goto out;
+        }
+        for (e = c_exports; e->name; e++) {
+                if (e->kind == C_EXPORT_DATA || e->kind == C_EXPORT_TABLE_PTR) {
+                        char macro[128];
+
+                        snprintf(macro, sizeof(macro), "(*metapc_host_%s)", e->name);
+                        tcc_define_symbol(p->tcc, e->name, macro);
+                }
+        }
+        if (tcc_compile_string(p->tcc, LAYOUT_CHECK) < 0) {
+                pclog("C plugin %s: the plugin SDK does not compile\n", p->name);
+                goto out;
+        }
+        for (c = 0; c < files.count; c++) {
+                if (tcc_add_file(p->tcc, files.names[c]) < 0) {
+                        pclog("C plugin %s: %s does not compile\n", p->name, files.names[c]);
+                        goto out;
+                }
+        }
+        for (e = c_exports; e->name; e++)
+                if (e->kind == C_EXPORT_FUNC)
+                        tcc_add_symbol(p->tcc, e->name, e->addr);
+        if (tcc_relocate(p->tcc) < 0) {
+                pclog("C plugin %s: does not link\n", p->name);
+                goto out;
+        }
+
+        layout = tcc_get_symbol(p->tcc, "metapc_layout");
+        if (!layout || memcmp(layout, host_layout, sizeof(host_layout))) {
+                pclog("C plugin %s: it sees MetaPC's structures laid out differently from MetaPC (an old plugin SDK, or a "
+                      "copy of a header that differs)\n",
+                      p->name);
+                goto out;
+        }
+        for (e = c_exports; e->name; e++) {
+                if (e->kind == C_EXPORT_DATA || e->kind == C_EXPORT_TABLE_PTR) {
+                        char name[128];
+                        void **ptr;
+
+                        snprintf(name, sizeof(name), "metapc_host_%s", e->name);
+                        ptr = tcc_get_symbol(p->tcc, name);
+                        *ptr = e->addr;
+                } else if (e->kind == C_EXPORT_TABLE) {
+                        void *own = tcc_get_symbol(p->tcc, e->name);
+
+                        if (own && p->table_count < MAX_TABLES) {
+                                p->tables[p->table_count].host = e->addr;
+                                p->tables[p->table_count].own = own;
+                                p->table_count++;
+                        }
+                }
+        }
+        p->exec = (void (*)(int))tcc_get_symbol(p->tcc, "metapc_cpu_exec");
+        p->reset = (void (*)(void))tcc_get_symbol(p->tcc, "metapc_cpu_reset");
+        init = (int (*)(void))tcc_get_symbol(p->tcc, "metapc_cpu_init");
+        if (!p->exec) {
+                pclog("C plugin %s: no metapc_cpu_exec()\n", p->name);
+                goto out;
+        }
+        if (init && init()) {
+                pclog("C plugin %s: metapc_cpu_init() refused to start\n", p->name);
+                goto out;
+        }
+        ok = 1;
+        pclog("C plugin %s: %d files compiled with TinyCC in %.0f ms, %d opcode tables of its own\n", p->name, files.count,
+              (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC, p->table_count);
+out:
+        free(glue);
+        list_free(&dirs);
+        list_free(&files);
+        if (!ok) {
+                tcc_delete(p->tcc);
+                p->tcc = NULL;
+                return -1;
+        }
+        return 0;
+}
+
+/* ---- CPU cores ---- */
+
+static CPU *selected_for;
+static c_plugin_t *selected;
+static c_plugin_t *running; /*the core whose tables are in, or NULL*/
+
+/*Point the table pointers at the plugin's tables (in = 1) or back at
+  MetaPC's (in = 0).*/
+static void swap_tables(c_plugin_t *p, int in) {
+        const c_export_t *e;
+        int c;
+
+        for (e = c_exports; e->name; e++) {
+                void **ptr;
+
+                if (e->kind != C_EXPORT_TABLE_PTR)
+                        continue;
+                ptr = e->addr;
+                for (c = 0; c < p->table_count; c++) {
+                        if (*ptr == (in ? p->tables[c].host : p->tables[c].own)) {
+                                *ptr = in ? p->tables[c].own : p->tables[c].host;
+                                break;
+                        }
+                }
+        }
+}
+
+/*MetaPC reset the CPU (codegen_reset()): the core forgets its translations too.*/
+static void reset_hook(void) {
+        if (running && running->reset)
+                running->reset();
+}
+
+static void stop_running(void) {
+        if (running) {
+                swap_tables(running, 0);
+                running = NULL;
+                codegen_reset_hook = NULL;
+        }
+}
+
+void c_cpu_release(void) {
+        stop_running();
+        selected_for = NULL;
+}
+
+int c_cpu_ready(void) {
+        if (!cpu_s) {
+                stop_running();
+                return 0;
+        }
+        if (cpu_s != selected_for) {
+                int type = cpu_s->cpu_type;
+
+                selected_for = cpu_s;
+                selected = (type >= 0 && type < MAX_TYPES && type_plugin[type]) ? &plugins[type_plugin[type] - 1] : NULL;
+        }
+        if (selected && !selected->state)
+                selected->state = compile(selected) ? -1 : 1;
+        if (!selected || selected->state < 0) {
+                stop_running();
+                return 0;
+        }
+        if (running != selected) {
+                stop_running();
+                running = selected;
+                codegen_reset_hook = reset_hook;
+                /*Pages may have changed while other cores ran.*/
+                if (running->reset)
+                        running->reset();
+        }
+        return 1;
+}
+
+void c_cpu_exec(int cycs) {
+        /*cpu_set() points the table pointers at MetaPC's tables again whenever
+          it sets the CPU up.*/
+        swap_tables(running, 1);
+        running->exec(cycs);
+}
+
+const char *c_cpu_name(void) { return c_cpu_ready() ? running->name : NULL; }
+
+void c_cpu_report(void) {
+        int c, t;
+
+        for (c = 0; c < plugin_count; c++) {
+                char list[512] = "";
+
+                for (t = 0; t < MAX_TYPES; t++) {
+                        if (type_plugin[t] == c + 1) {
+                                strncat(list, " ", sizeof(list) - strlen(list) - 1);
+                                strncat(list, cpu_type_name(t), sizeof(list) - strlen(list) - 1);
+                        }
+                }
+                pclog("C CPU core %s (%s) runs:%s\n", plugins[c].name, plugins[c].dir, list[0] ? list : " nothing");
+        }
+        if (!plugin_count)
+                pclog("No C CPU cores loaded\n");
+}

@@ -275,6 +275,9 @@ static inline void codegen_mark_code_present(codeblock_t *block, uint32_t start_
 void codegen_init();
 void codegen_close();
 void codegen_reset();
+/*Called at the end of codegen_reset() when set: a CPU core of a C plugin
+  (src/cplugin) that runs instead of this dynarec resets its own.*/
+extern void (*codegen_reset_hook)(void);
 void codegen_block_init(uint32_t phys_addr);
 void codegen_block_remove();
 void codegen_block_start_recompile(codeblock_t *block);

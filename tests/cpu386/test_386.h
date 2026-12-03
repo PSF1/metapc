@@ -37,10 +37,20 @@ int test_gen_v86(uint32_t seed);
 int test_gen_pm16(uint32_t seed);
 void test_boot_v86(void);
 uint32_t test_gen_program(uint8_t *ram, uint32_t seed, int chunks);
+/* Set: leave out what the C dynarec gets wrong (see test_gen.c), for
+   test_cdiff.c */
+extern int test_gen_cdiff;
 
 /* Interrupts a test raises (test_stubs.c) */
 extern int test_irq_vector, test_irq_taken;
 extern int (*test_irq_refuse)(void);
+
+/* The port accesses since test_io_reset(), as a hash (test_stubs.c) */
+uint64_t test_io_hash(void);
+
+/* A C plugin's core against the C dynarec (test_cdiff.c). */
+int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out);
+int test_cdiff_compare(const char *name_a, const char *name_b);
 
 /* Lua core against the C interpreter (test_diff.c). */
 int test_diff(int first, int count, int budget);
