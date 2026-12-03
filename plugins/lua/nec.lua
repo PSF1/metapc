@@ -89,27 +89,18 @@
   - Daniel Balsom, "Exploring the NEC V20 CPU" (MartyPC blog, 2024): REPC,
     REPNC, HLT, the undefined opcodes.
     https://martypc.blogspot.com/2024/05/exploring-nec-v20-cpu.html
-  - Daniel Balsom, V20/V30 microcode disassembly (x86_microcode, v20): which
-    instructions the 8080 mode has. https://github.com/dbalsom/x86_microcode
 
   For the 8080 emulation mode:
 
-  - NEC V20/V30 user's manual (datasheets.chipdb.org, NEC section): the 8080
-    register and flag correspondence, BRKEM, CALLN, RETEM, and the MD flag.
-  - Intel, "8080 Microcomputer Systems User's Manual" (September 1975): the
-    8080 instruction set, its flags (the auxiliary carry, DAA) and the clock
-    states used for the 8080 instructions here.
-  - The VCFed forum thread on running CP/M-80 programs on a V20 (22NICE,
-    V2080): how PC software uses the mode. https://forum.vcfed.org/
-  - Wikipedia, "NEC V20" (the mode's history and use) and "Half-carry flag"
-    (the 8080's AC after subtractions).
+  - NEC's manual and data sheet above (both at datasheets.chipdb.org): the
+    8080 register and flag correspondence, BRKEM, CALLN, RETEM, the MD flag.
   - Test programs for 8080 CP/M (not part of MetaPC; tests/test-nec runs them
     with "cpm", see tests/cpunec/README.md): Microcosm Associates' TST8080
-    (1980), Ian Bartholomew's 8080PRE and 8080EXM (8080 version of Frank
-    Cringle's Z80 instruction exerciser) and SuperSoft Associates' CPUTEST,
-    as gathered in https://github.com/superzazu/8080 (cpu_tests). TST8080 and
-    8080PRE pass with either AC_8080 setting; CPUTEST and all 25 groups of
-    8080EXM pass with AC_8080 = true.
+    (1980), 8080PRE and 8080EXM by Ian Bartholomew (2009, the 8080 version
+    of Frank D. Cringle's Z80 instruction exerciser, GPL v2) and SuperSoft
+    Associates' CPUTEST, as gathered in https://github.com/superzazu/8080
+    (cpu_tests). TST8080 and 8080PRE pass with either AC_8080 setting;
+    CPUTEST and all 25 groups of 8080EXM pass with AC_8080 = true.
 
   ---------------------------------------------------------------------------
 
