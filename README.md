@@ -181,7 +181,11 @@ port of PCem's C core and runs every XT-class machine (IBM PC/XT, Turbo XT clone
   BCD string and bit field instructions) and the **8080 emulation mode** (BRKEM, CALLN, RETEM), so
   CP/M-80 emulators that need a V20 work. It passes all 72,000 tests captured from a real V20 (the
   [SingleStepTests](https://github.com/SingleStepTests/v20) V20 suite), on both chips, and its clock
-  counts were measured from that suite. The 8080 mode is not yet checked against a real chip.
+  counts were measured from that suite. The 8080 mode passes the classic 8080 test programs for
+  CP/M (TST8080, 8080PRE, SuperSoft CPUTEST and the 8080EXM instruction exerciser) with the 8080's
+  own auxiliary carry and DAA (`AC_8080 = true` in `nec.lua`); by default it uses the V20's x86
+  ones, since no tests from a real V20 in 8080 mode exist yet to say which the chip does. Its
+  sources are listed in the plugin's header.
 
 See [docs/lua-plugins.md](docs/lua-plugins.md) for how a component plugin is made.
 
