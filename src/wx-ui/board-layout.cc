@@ -387,6 +387,14 @@ bool board_card_fits(int card_buses, bool needs_16bit, int slot_bus, const Board
         return false;
 }
 
+int board_card_bus_in_slot(int card_buses, int slot_bus) {
+        if (card_buses & slot_bus)
+                return slot_bus;
+        if (slot_bus == BOARD_BUS_ISA8)
+                return BOARD_BUS_ISA8;
+        return (card_buses & BOARD_BUS_ISA16) ? BOARD_BUS_ISA16 : BOARD_BUS_ISA8;
+}
+
 std::vector<int> board_place_cards(const BoardLayout &layout, const BoardClass &cls, const std::vector<BoardCard> &cards) {
         int nslots = (int)layout.slots.size();
         std::vector<int> result(cards.size(), -1);

@@ -37,10 +37,15 @@ The settings show the machine as a tree, with the settings of the item chosen be
 - Choosing a slot lists the cards that fit it, to put one in or swap it. A card's own item has its
   settings and moves it to another free slot it fits. A 16-bit ISA card fits an 8-bit slot on an AT
   board, unless it is known not to work there.
+- Cards sold for more than one bus (a Cirrus Logic GD5430 in VLB and PCI versions, a Mach64 GX in ISA,
+  VLB and PCI ones) work as the version for their slot: in a PCI slot the card is a PCI device; in a
+  VLB slot, even on a PCI board, it is the VLB card, unseen on the PCI bus; in an ISA slot it reports
+  ISA and runs at ISA speed.
 - MetaPC emulates one card of each kind (video, sound, storage, network, and each add-on card): putting
   in another asks to take the first one out. Drives are set up under their controller.
-- Where each card sits is saved in the machine's `[Slots]` section; older machines get their cards
-  placed in free slots when first opened.
+- Where each card sits, and the bus of its slot (`video_bus = vlb`...), is saved in the machine's
+  `[Slots]` section; older machines get their cards placed in free slots when first opened, and until
+  then keep the bus MetaPC gave cards before (PCI on a PCI board, else VLB with a 486, else ISA).
 
 ### Machines from Real Motherboards
 **Search The Retro Web**, in the motherboard's settings, starts a machine from a motherboard

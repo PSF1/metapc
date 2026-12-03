@@ -2,6 +2,7 @@
 // SR7.0 = "true packed-pixel memory addressing"
 #include <stdlib.h>
 #include "ibm.h"
+#include "card_bus.h"
 #include "cpu.h"
 #include "device.h"
 #include "io.h"
@@ -34,6 +35,7 @@ enum { CL_TYPE_AVGA2 = 0, CL_TYPE_GD5426, CL_TYPE_GD5428, CL_TYPE_GD5429, CL_TYP
 #define CL_GD543X_SYSTEM_BUS_ISA 7
 
 typedef struct gd5429_t {
+        int is_pci, is_vlb; /*the bus of its slot*/
         mem_mapping_t mmio_mapping;
         mem_mapping_t linear_mapping;
 
@@ -417,19 +419,19 @@ uint8_t gd5429_in(uint16_t addr, void *p) {
                                 if (gd5429->type == CL_TYPE_GD5426 || gd5429->type == CL_TYPE_GD5428) {
                                         if (MCA)
                                                 temp |= (CL_GD5428_SYSTEM_BUS_MCA << 3);
-                                        else if (has_vlb)
+                                        else if (gd5429->is_vlb)
                                                 temp |= (CL_GD5428_SYSTEM_BUS_VESA << 3);
                                         else
                                                 temp |= (CL_GD5428_SYSTEM_BUS_ISA << 3);
                                 } else if (gd5429->type == CL_TYPE_GD5429) {
-                                        if (has_vlb)
+                                        if (gd5429->is_vlb)
                                                 temp |= (CL_GD5429_SYSTEM_BUS_VESA << 3);
                                         else
                                                 temp |= (CL_GD5429_SYSTEM_BUS_ISA << 3);
                                 } else {
-                                        if (PCI)
+                                        if (gd5429->is_pci)
                                                 temp |= (CL_GD543X_SYSTEM_BUS_PCI << 3);
-                                        else if (has_vlb)
+                                        else if (gd5429->is_vlb)
                                                 temp |= (CL_GD543X_SYSTEM_BUS_VESA << 3);
                                         else
                                                 temp |= (CL_GD543X_SYSTEM_BUS_ISA << 3);
@@ -549,13 +551,13 @@ void gd5429_recalc_mapping(gd5429_t *gd5429) {
         } else {
                 uint32_t base, size;
 
-                if (gd5429->type <= CL_TYPE_GD5429 || (!PCI && !has_vlb)) {
+                if (gd5429->type <= CL_TYPE_GD5429 || (!gd5429->is_pci && !gd5429->is_vlb)) {
                         base = (svga->seqregs[7] & 0xf0) << 16;
                         if (svga->gdcreg[0xb] & 0x20)
                                 size = 1 * 1024 * 1024;
                         else
                                 size = 2 * 1024 * 1024;
-                } else if (PCI) {
+                } else if (gd5429->is_pci) {
                         base = gd5429->lfb_base;
                         size = 4 * 1024 * 1024;
                 } else /*VLB*/
@@ -1981,6 +1983,8 @@ static void *cl_init(int type, char *fn, int pci_card, uint32_t force_vram_size)
                 gd5429->vram_mask = (vram_size << 20) - 1;
 
         gd5429->type = type;
+        gd5429->is_pci = card_bus_is_pci(CARD_KIND_VIDEO);
+        gd5429->is_vlb = card_bus_is_vlb(CARD_KIND_VIDEO);
 
         if (fn)
                 rom_init(&gd5429->bios_rom, fn, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
@@ -2019,7 +2023,7 @@ static void *cl_init(int type, char *fn, int pci_card, uint32_t force_vram_size)
         svga->seqregs[0x1d] = 0x30;
         svga->seqregs[0x1e] = 0x33;
 
-        if (PCI && type >= CL_TYPE_GD5430) {
+        if (gd5429->is_pci && type >= CL_TYPE_GD5430) {
                 if (pci_card != -1) {
                         pci_add_specific(pci_card, cl_pci_read, cl_pci_write, gd5429);
                         gd5429->card = pci_card;

@@ -87,6 +87,16 @@ static void test_card_buses() {
         CHECK(!board_card_needs_16bit("XTIDE"));
 }
 
+static void test_bus_in_slot() {
+        CHECK(board_card_bus_in_slot(BOARD_BUS_VLB | BOARD_BUS_PCI, BOARD_BUS_PCI) == BOARD_BUS_PCI);
+        CHECK(board_card_bus_in_slot(BOARD_BUS_VLB | BOARD_BUS_PCI, BOARD_BUS_VLB) == BOARD_BUS_VLB);
+        CHECK(board_card_bus_in_slot(BOARD_BUS_ISA16 | BOARD_BUS_VLB | BOARD_BUS_PCI, BOARD_BUS_ISA16) == BOARD_BUS_ISA16);
+        CHECK(board_card_bus_in_slot(BOARD_BUS_ISA16, BOARD_BUS_VLB) == BOARD_BUS_ISA16);
+        CHECK(board_card_bus_in_slot(BOARD_BUS_ISA16, BOARD_BUS_EISA) == BOARD_BUS_ISA16);
+        CHECK(board_card_bus_in_slot(BOARD_BUS_ISA8, BOARD_BUS_ISA16) == BOARD_BUS_ISA8);
+        CHECK(board_card_bus_in_slot(BOARD_BUS_ISA16, BOARD_BUS_ISA8) == BOARD_BUS_ISA8);
+}
+
 static void test_placement() {
         /* 8-bit cards take the 8-bit slots, leaving the 16-bit ones free. */
         BoardLayout at = board_layout_from_string("isa16,isa16,isa8");
@@ -127,6 +137,7 @@ int main() {
         test_models();
         test_fits();
         test_card_buses();
+        test_bus_in_slot();
         test_placement();
         if (failures) {
                 printf("%d check(s) failed\n", failures);

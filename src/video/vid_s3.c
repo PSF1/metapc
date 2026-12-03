@@ -1,6 +1,7 @@
 /*S3 emulation*/
 #include <stdlib.h>
 #include "ibm.h"
+#include "card_bus.h"
 #include "device.h"
 #include "io.h"
 #include "mem.h"
@@ -44,6 +45,7 @@ typedef struct {
 } fifo_entry_t;
 
 typedef struct s3_t {
+        int is_pci; /*in a PCI slot, not a VLB one*/
         mem_mapping_t linear_mapping;
         mem_mapping_t mmio_mapping;
 
@@ -159,6 +161,8 @@ static void s3_wait_fifo_idle(s3_t *s3) {
 }
 
 static void s3_update_irqs(s3_t *s3) {
+        if (!s3->is_pci)
+                return;
         if (s3->subsys_cntl & s3->subsys_stat & INT_MASK)
                 pci_set_irq(s3->card, PCI_INTA);
         else
@@ -2885,8 +2889,9 @@ static void *s3_init(char *bios_fn, int chip) {
                 vram_size = 512 << 10;
         s3->vram_mask = vram_size - 1;
 
+        s3->is_pci = card_bus_is_pci(CARD_KIND_VIDEO);
         rom_init(&s3->bios_rom, bios_fn, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
-        if (PCI)
+        if (s3->is_pci)
                 mem_mapping_disable(&s3->bios_rom.mapping);
 
         mem_mapping_add(&s3->linear_mapping, 0, 0, svga_read_linear, svga_readw_linear, svga_readl_linear, svga_write_linear,
@@ -2923,7 +2928,7 @@ static void *s3_init(char *bios_fn, int chip) {
                 break;
         }
 
-        if (PCI)
+        if (s3->is_pci)
                 svga->crtc[0x36] = 2 | (3 << 2) | (1 << 4) | (vram_sizes[vram] << 5);
         else
                 svga->crtc[0x36] = 1 | (3 << 2) | (1 << 4) | (vram_sizes[vram] << 5);
@@ -2933,7 +2938,8 @@ static void *s3_init(char *bios_fn, int chip) {
 
         s3_io_set(s3);
 
-        s3->card = pci_add(s3_pci_read, s3_pci_write, s3);
+        if (s3->is_pci)
+                s3->card = pci_add(s3_pci_read, s3_pci_write, s3);
 
         s3->pci_regs[0x04] = 7;
 

@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <math.h>
 #include "ibm.h"
+#include "card_bus.h"
 #include "device.h"
 #include "mem.h"
 #include "video.h"
@@ -595,6 +596,9 @@ int video_speed = 0;
 int video_timing[7][4] = {{VIDEO_ISA, 8, 16, 32}, {VIDEO_ISA, 6, 8, 16}, {VIDEO_ISA, 3, 3, 6},
                           {VIDEO_BUS, 4, 8, 16},  {VIDEO_BUS, 4, 5, 10}, {VIDEO_BUS, 3, 3, 4}};
 
+/* An SVGA card on the ISA bus, as the fastest ISA cards MetaPC emulates (ATI-28800, AVGA2). */
+static video_timings_t timing_isa_svga = {VIDEO_ISA, 3, 3, 6, 5, 5, 10};
+
 void video_updatetiming() {
         if (video_speed == -1) {
                 video_timings_t *timing;
@@ -707,6 +711,13 @@ void video_updatetiming() {
                 case ROM_CBM_SL386SX25:
                         timing = &timing_avga2;
                         break;
+                }
+
+                /* A local bus card in an ISA slot (a version sold for both) runs at ISA speed. */
+                if (timing == &video_cards[new_gfxcard]->timing && timing->type == VIDEO_BUS) {
+                        int bus = card_bus(CARD_KIND_VIDEO);
+                        if (bus == CARD_BUS_ISA8 || bus == CARD_BUS_ISA16 || bus == CARD_BUS_EISA)
+                                timing = &timing_isa_svga;
                 }
 
                 if (timing->type == VIDEO_ISA) {

@@ -79,7 +79,15 @@ typedef struct mcp_mem_op_t {
 } mcp_mem_op_t;
 void mcp_emu_mem_op(void *op);  /* mcp_mem_op_t, physical addresses */
 void mcp_emu_cmos_op(void *op); /* mcp_mem_op_t, offsets 0..127 */
-void mcp_emu_port_op(void *op); /* mcp_mem_op_t, I/O ports: len bytes from the same port */
+/* I/O ports: count accesses of width bits (8, 16 or 32) to the same port, as inb/inw/inl or outb/outw/outl. */
+typedef struct mcp_port_op_t {
+        uint16_t port;
+        int width;
+        uint32_t count;
+        uint32_t *vals;
+        int write;
+} mcp_port_op_t;
+void mcp_emu_port_op(void *op); /* mcp_port_op_t */
 int mcp_cmos_fix_checksum(void); /* the AT checksum over 0x10-0x2D, at 0x2E-0x2F; on the emu thread */
 
 /* Media. */

@@ -1,6 +1,7 @@
 /*ATI Mach64 emulation*/
 #include <stdlib.h>
 #include "ibm.h"
+#include "card_bus.h"
 #include "device.h"
 #include "io.h"
 #include "mem.h"
@@ -47,6 +48,7 @@ typedef struct {
 enum { MACH64_GX = 0, MACH64_VT2 };
 
 typedef struct mach64_t {
+        int is_pci; /*in a PCI slot, not a VLB or ISA one*/
         mem_mapping_t linear_mapping;
         mem_mapping_t mmio_mapping;
         mem_mapping_t mmio_linear_mapping;
@@ -507,6 +509,8 @@ void mach64_updatemapping(mach64_t *mach64) {
 }
 
 static void mach64_update_irqs(mach64_t *mach64) {
+        if (!mach64->is_pci)
+                return;
         if ((mach64->crtc_int_cntl & 0xaa0024) & ((mach64->crtc_int_cntl << 1) & 0xaa0024))
                 pci_set_irq(mach64->card, PCI_INTA);
         else
@@ -4097,9 +4101,10 @@ void mach64_pci_write(int func, int addr, uint8_t val, void *p) {
         }
 }
 
-static void *mach64_common_init() {
+static void *mach64_common_init(int is_pci) {
         mach64_t *mach64 = malloc(sizeof(mach64_t));
         memset(mach64, 0, sizeof(mach64_t));
+        mach64->is_pci = is_pci;
 
         mach64->vram_size = device_get_config_int("memory");
         mach64->vram_mask = (mach64->vram_size << 20) - 1;
@@ -4107,7 +4112,7 @@ static void *mach64_common_init() {
         svga_init(&mach64->svga, mach64, mach64->vram_size << 20, mach64_recalctimings, mach64_in, mach64_out,
                   mach64_hwcursor_draw, mach64_overlay_draw);
 
-        if (PCI)
+        if (mach64->is_pci)
                 mem_mapping_disable(&mach64->bios_rom.mapping);
 
         mem_mapping_add(&mach64->linear_mapping, 0, 0, mach64_read_linear, mach64_readw_linear, mach64_readl_linear, mach64_write_linear,
@@ -4122,7 +4127,8 @@ static void *mach64_common_init() {
 
         mach64_io_set(mach64);
 
-        mach64->card = pci_add(mach64_pci_read, mach64_pci_write, mach64);
+        if (mach64->is_pci)
+                mach64->card = pci_add(mach64_pci_read, mach64_pci_write, mach64);
 
         mach64->pci_regs[PCI_REG_COMMAND] = 3;
         mach64->pci_regs[0x30] = 0x00;
@@ -4143,17 +4149,17 @@ static void *mach64_common_init() {
 }
 
 static void *mach64gx_init() {
-        mach64_t *mach64 = mach64_common_init();
+        mach64_t *mach64 = mach64_common_init(card_bus_is_pci(CARD_KIND_VIDEO));
 
         mach64->type = MACH64_GX;
         mach64->pci_id = (int)'X' | ((int)'G' << 8);
         mach64->config_chip_id = 0x020000d7;
         mach64->dac_cntl = 5 << 16;                 /*ATI 68860 RAMDAC*/
         mach64->config_stat0 = (5 << 9) | (3 << 3); /*ATI-68860, 256Kx16 DRAM*/
-        if (PCI)
+        if (mach64->is_pci)
                 mach64->config_stat0 |= 0; /*PCI, 256Kx16 DRAM*/
         else
-                mach64->config_stat0 |= 1; /*VLB, 256Kx16 DRAM*/
+                mach64->config_stat0 |= 1; /*VLB (also given in an ISA slot), 256Kx16 DRAM*/
 
         ati_eeprom_load(&mach64->eeprom, "mach64.nvr", 1);
 
@@ -4162,7 +4168,7 @@ static void *mach64gx_init() {
         return mach64;
 }
 static void *mach64vt2_init() {
-        mach64_t *mach64 = mach64_common_init();
+        mach64_t *mach64 = mach64_common_init(PCI); /*PCI only*/
         svga_t *svga = &mach64->svga;
 
         mach64->type = MACH64_VT2;
@@ -4170,7 +4176,7 @@ static void *mach64vt2_init() {
         mach64->config_chip_id = 0x40005654;
         mach64->dac_cntl = 1 << 16; /*Internal 24-bit DAC*/
         mach64->config_stat0 = 4;
-        mach64->use_block_decoded_io = PCI ? 4 : 0;
+        mach64->use_block_decoded_io = mach64->is_pci ? 4 : 0;
 
         ati_eeprom_load(&mach64->eeprom, "mach64vt.nvr", 1);
 

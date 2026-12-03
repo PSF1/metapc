@@ -61,6 +61,10 @@ bool board_card_needs_16bit(const char *device_name);
    8-bit slot of an AT board, unless needs_16bit. */
 bool board_card_fits(int card_buses, bool needs_16bit, int slot_bus, const BoardClass &cls);
 
+/* The bus a card works on in a slot it fits: the slot's own if the card was made for it, else ISA
+   (an ISA card in a VLB or EISA slot, a 16-bit card in an 8-bit slot). */
+int board_card_bus_in_slot(int card_buses, int slot_bus);
+
 /* A card to place: the buses it fits and the slot it was in (-1 if none). */
 struct BoardCard {
         int buses;

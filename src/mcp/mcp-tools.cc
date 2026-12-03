@@ -819,36 +819,73 @@ static Json tool_write_memory(const Json &args) {
         return mcp_text_result(strf("Wrote %u byte(s) at %08X.", (unsigned)bytes.size(), addr));
 }
 
+/* The width of a port access: 8 (default), 16 or 32 bits. */
+static bool parse_port_width(const Json &args, int &width) {
+        width = (int)args["width"].as_int(8);
+        return width == 8 || width == 16 || width == 32;
+}
+
 static Json tool_read_port(const Json &args) {
         uint32_t port;
+        int width;
         if (!parse_address(args["port"], port) || port > 0xffff)
                 return mcp_error_result("port must be 0 to 0xFFFF.");
+        if (!parse_port_width(args, width))
+                return mcp_error_result("width must be 8, 16 or 32.");
         int64_t count = args["count"].as_int(1);
         if (count < 1 || count > 4096)
                 return mcp_error_result("count must be 1 to 4096.");
-        std::vector<uint8_t> buf(count);
-        mcp_mem_op_t op = {port, (uint32_t)count, buf.data(), 0};
+        std::vector<uint32_t> vals(count);
+        mcp_port_op_t op = {(uint16_t)port, width, (uint32_t)count, vals.data(), 0};
         std::string err = emu_call(mcp_emu_port_op, &op);
         if (!err.empty())
                 return mcp_error_result(err);
         std::string out = strf("Port %04X:", port);
-        for (uint8_t b : buf)
-                out += strf(" %02X", b);
+        for (uint32_t v : vals)
+                out += strf(" %0*X", width / 4, v);
         return mcp_text_result(out);
 }
 
 static Json tool_write_port(const Json &args) {
         uint32_t port;
-        std::vector<uint8_t> bytes;
+        int width;
+        std::vector<uint32_t> vals;
         if (!parse_address(args["port"], port) || port > 0xffff)
                 return mcp_error_result("port must be 0 to 0xFFFF.");
-        if (!parse_bytes(args["bytes"], bytes) || bytes.empty())
-                return mcp_error_result("bytes must be hex (\"0A\") or an array of numbers.");
-        mcp_mem_op_t op = {port, (uint32_t)bytes.size(), bytes.data(), 1};
+        if (!parse_port_width(args, width))
+                return mcp_error_result("width must be 8, 16 or 32.");
+        const Json &values = args["values"];
+        if (!values.is_null()) {
+                /* Values of the access width: one, or an array; numbers or strings as port takes them ("0x80000800"). */
+                uint64_t limit = width == 32 ? 0xffffffffull : (1ull << width) - 1;
+                auto add = [&](const Json &v) {
+                        uint32_t x;
+                        if (!parse_address(v, x) || (v.is_number() && (v.as_int() < 0 || (uint64_t)v.as_int() > limit)) || x > limit)
+                                return false;
+                        vals.push_back(x);
+                        return true;
+                };
+                if (values.is_array()) {
+                        for (size_t k = 0; k < values.size(); k++)
+                                if (!add(values[k]))
+                                        return mcp_error_result(strf("values must fit in %d bits.", width));
+                } else if (!add(values))
+                        return mcp_error_result(strf("values must fit in %d bits.", width));
+        } else {
+                if (width != 8)
+                        return mcp_error_result("For 16 or 32-bit writes give values, not bytes.");
+                std::vector<uint8_t> bytes;
+                if (!parse_bytes(args["bytes"], bytes))
+                        return mcp_error_result("bytes must be hex (\"0A\") or an array of numbers.");
+                vals.assign(bytes.begin(), bytes.end());
+        }
+        if (vals.empty())
+                return mcp_error_result("Give bytes or values to write.");
+        mcp_port_op_t op = {(uint16_t)port, width, (uint32_t)vals.size(), vals.data(), 1};
         std::string err = emu_call(mcp_emu_port_op, &op);
         if (!err.empty())
                 return mcp_error_result(err);
-        return mcp_text_result(strf("Wrote %u byte(s) to port %04X.", (unsigned)bytes.size(), port));
+        return mcp_text_result(strf("Wrote %u %d-bit value(s) to port %04X.", (unsigned)vals.size(), width, port));
 }
 
 static Json tool_read_cmos(const Json &args) {
@@ -1028,14 +1065,19 @@ const McpTool mcp_machine_tools[] = {
          "\"array\"],\"description\":\"Hex (\\\"90 90 CC\\\") or an array of numbers.\"}},\"required\":[\"address\",\"bytes\"]}",
          tool_write_memory},
         {"read_port",
-         "Reads an I/O port (8 bits), as the CPU would: count reads in a row. Beware: reading some ports changes the device "
-         "(a UART's data register, the keyboard controller's output).",
+         "Reads an I/O port as the CPU would (IN), 8, 16 or 32 bits wide: count reads in a row. Beware: reading some ports "
+         "changes the device (a UART's data register, the keyboard controller's output).",
          "{\"type\":\"object\",\"properties\":{\"port\":{\"type\":[\"integer\",\"string\"],\"description\":\"0x3F8, "
-         "3F8h or a number.\"},\"count\":{\"type\":\"integer\"}},\"required\":[\"port\"]}",
+         "3F8h or a number.\"},\"width\":{\"type\":\"integer\",\"enum\":[8,16,32],\"description\":\"Bits per access, "
+         "default 8. PCI configuration (0xCF8) needs 32.\"},\"count\":{\"type\":\"integer\"}},\"required\":[\"port\"]}",
          tool_read_port},
-        {"write_port", "Writes bytes to an I/O port (8 bits each), as the CPU would.",
+        {"write_port",
+         "Writes to an I/O port as the CPU would (OUT): bytes (8 bits each), or values of width bits (8, 16 or 32) such as "
+         "0x80001000 to 0xCF8 with width 32.",
          "{\"type\":\"object\",\"properties\":{\"port\":{\"type\":[\"integer\",\"string\"]},\"bytes\":{\"type\":[\"string\","
-         "\"array\"]}},\"required\":[\"port\",\"bytes\"]}",
+         "\"array\"],\"description\":\"8-bit writes: hex (\\\"0A0B\\\") or an array of numbers.\"},\"width\":{\"type\":\"integer\","
+         "\"enum\":[8,16,32]},\"values\":{\"type\":[\"integer\",\"string\",\"array\"],\"description\":\"One value or an array, "
+         "numbers or strings (\\\"0x80001000\\\"), each width bits.\"}},\"required\":[\"port\"]}",
          tool_write_port},
         {"read_cmos", "The 128 bytes of CMOS (NVR) memory, and whether the standard AT checksum matches.", NO_ARGS, tool_read_cmos},
         {"write_cmos",

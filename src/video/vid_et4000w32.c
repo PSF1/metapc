@@ -5,6 +5,7 @@
 */
 #include <stdlib.h>
 #include "ibm.h"
+#include "card_bus.h"
 #include "device.h"
 #include "io.h"
 #include "mem.h"
@@ -280,7 +281,7 @@ uint8_t et4000w32p_in(uint16_t addr, void *p) {
                 if (et4000->index == 0xec)
                         return (et4000->regs[0xec] & 0xf) | 0x60; /*ET4000/W32p rev D*/
                 if (et4000->index == 0xef) {
-                        if (PCI && et4000->is_pci)
+                        if (et4000->is_pci)
                                 return et4000->regs[0xef] | 0xe0; /*PCI*/
                         else
                                 return et4000->regs[0xef] | 0x60; /*VESA local bus*/
@@ -1349,7 +1350,7 @@ void *et4000w32p_init() {
         vram_size = device_get_config_int("memory");
 
         et4000->interleaved = (vram_size == 2) ? 1 : 0;
-        et4000->is_pci = 1;
+        et4000->is_pci = card_bus_is_pci(CARD_KIND_VIDEO);
 
         svga_init(&et4000->svga, et4000, vram_size << 20, et4000w32p_recalctimings, et4000w32p_in, et4000w32p_out,
                   et4000w32p_hwcursor_draw, NULL);
@@ -1364,7 +1365,7 @@ void *et4000w32p_init() {
         if (et4000->bios_rom.rom[offset + 7] != 0x32)
                 et4000->is_pci = 0;
 
-        if (PCI && et4000->is_pci)
+        if (et4000->is_pci)
                 mem_mapping_disable(&et4000->bios_rom.mapping);
 
         mem_mapping_add(&et4000->linear_mapping, 0, 0, svga_read_linear, svga_readw_linear, svga_readl_linear, svga_write_linear,
@@ -1374,7 +1375,7 @@ void *et4000w32p_init() {
 
         et4000w32p_io_set(et4000);
 
-        if (PCI && et4000->is_pci)
+        if (et4000->is_pci)
                 pci_add(et4000w32p_pci_read, et4000w32p_pci_write, et4000);
 
         et4000->pci_regs[0x04] = 7;

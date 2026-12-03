@@ -1,6 +1,7 @@
 /*Trident TGUI9400CXi & TGUI9440 emulation*/
 #include <stdlib.h>
 #include "ibm.h"
+#include "card_bus.h"
 #include "device.h"
 #include "io.h"
 #include "mem.h"
@@ -76,6 +77,7 @@ typedef struct {
 } fifo_entry_t;
 
 typedef struct tgui_t {
+        int is_pci; /*in a PCI slot, not a VLB one*/
         mem_mapping_t linear_mapping;
         mem_mapping_t accel_mapping;
 
@@ -290,7 +292,7 @@ void tgui_out(uint16_t addr, uint8_t val, void *p) {
                 switch (svga->crtcreg) {
                 case 0x21:
                         if (old != val) {
-                                if (!PCI) {
+                                if (!tgui->is_pci) {
                                         tgui->linear_base = ((val & 0xf) | ((val >> 2) & 0x30)) << 20;
                                         tgui->linear_size = (val & 0x10) ? 0x200000 : 0x100000;
                                         tgui->svga.decode_mask = (val & 0x10) ? 0x1fffff : 0xfffff;
@@ -745,6 +747,7 @@ static void *tgui_init(char *bios_fn, int type, int mem_size) {
         tgui->vram_mask = tgui->vram_size - 1;
 
         tgui->type = type;
+        tgui->is_pci = type >= TGUI_9440 && card_bus_is_pci(CARD_KIND_VIDEO);
 
         rom_init(&tgui->bios_rom, bios_fn, 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
 
@@ -760,7 +763,7 @@ static void *tgui_init(char *bios_fn, int type, int mem_size) {
         if (tgui->type >= TGUI_9440)
                 io_sethandler(0x43c8, 0x0002, tgui_in, NULL, NULL, tgui_out, NULL, NULL, tgui);
 
-        if (tgui->type >= TGUI_9440)
+        if (tgui->is_pci)
                 pci_add(tgui_pci_read, tgui_pci_write, tgui);
 
         tgui->wake_fifo_thread = thread_create_event();

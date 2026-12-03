@@ -330,13 +330,24 @@ void mcp_emu_mem_op(void *p) {
 }
 
 void mcp_emu_port_op(void *p) {
-        mcp_mem_op_t *op = (mcp_mem_op_t *)p;
+        mcp_port_op_t *op = (mcp_port_op_t *)p;
         uint32_t i;
-        for (i = 0; i < op->len; i++) {
-                if (op->write)
-                        outb(op->addr, op->buf[i]);
-                else
-                        op->buf[i] = inb(op->addr);
+        for (i = 0; i < op->count; i++) {
+                if (op->write) {
+                        if (op->width == 32)
+                                outl(op->port, op->vals[i]);
+                        else if (op->width == 16)
+                                outw(op->port, (uint16_t)op->vals[i]);
+                        else
+                                outb(op->port, (uint8_t)op->vals[i]);
+                } else {
+                        if (op->width == 32)
+                                op->vals[i] = inl(op->port);
+                        else if (op->width == 16)
+                                op->vals[i] = inw(op->port);
+                        else
+                                op->vals[i] = inb(op->port);
+                }
         }
 }
 

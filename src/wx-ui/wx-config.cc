@@ -1446,6 +1446,11 @@ void ConfigDialog::ShowCard(wxSizer *s, Category cat) {
                 if (card.buses & bus)
                         buses += wxString(buses.empty() ? "" : " / ") + board_bus_name(bus);
         AddText(s, CategoryName(cat) + (buses.empty() ? wxString() : " card for " + buses + " slots"), true);
+        bool several = card.buses && (card.buses & (card.buses - 1));
+        if (several && slot_of[cat] >= 0)
+                AddText(s, wxString::Format("Sold for several buses: MetaPC emulates its %s version, for this slot.",
+                                            board_bus_name(board_card_bus_in_slot(card.buses, layout.slots[slot_of[cat]]))),
+                        true);
 
         /* The slot: the card can move to another free slot it fits. */
         wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
@@ -2005,6 +2010,20 @@ void ConfigDialog::Save() {
         wxString new_macaddr = NormalizeMacaddr(macaddr, &mac_valid);
         bool macaddr_changed = new_macaddr != wxString(wx_config_get_string(CFG_MACHINE, NULL, "macaddr", ""));
 #endif
+        /* The bus of each card's slot, which picks the version emulated of cards sold for several. */
+        std::map<wxString, wxString> buses;
+        for (int c = 0; c < CAT_COUNT; c++)
+                if (CardPresent((Category)c) && slot_of[c] >= 0)
+                        buses[wxString(CategoryKey((Category)c)) + "_bus"] =
+                                wxString(board_bus_name(board_card_bus_in_slot(CurrentCard((Category)c).buses,
+                                                                               layout.slots[slot_of[c]])))
+                                        .Lower();
+        bool buses_changed = false;
+        for (int c = 0; c < CAT_COUNT; c++) {
+                wxString key = wxString(CategoryKey((Category)c)) + "_bus";
+                wxString saved = wx_config_get_string(CFG_MACHINE, SLOTS_SECTION, key.mb_str(), "");
+                buses_changed |= saved != (buses.count(key) ? buses[key] : wxString());
+        }
         bool drives_changed = hd_changed;
         for (int c = 0; c < NUM_DRIVES; c++)
                 drives_changed |= drives[c].fn != wxString(ide_fn[c]) || drives[c].spt != hdc[c].spt ||
@@ -2015,7 +2034,7 @@ void ConfigDialog::Save() {
             voodoo != (bool)voodoo_enabled || dynarec != (bool)cpu_use_dynarec || fdd_type[0] != fdd_get_type(0) ||
             fdd_type[1] != fdd_get_type(1) || mouse != mouse_type || hdd_changed || drives_changed ||
             cdrom_channel != ::cdrom_channel || zip_channel != ::zip_channel || lpt != lpt1_current || bios_changed ||
-            trw_changed || device_changes.Changed()
+            trw_changed || buses_changed || device_changes.Changed()
 #ifdef USE_NETWORKING
             || net != network_card_current || macaddr_changed
 #endif
@@ -2078,6 +2097,8 @@ void ConfigDialog::Save() {
         for (int c = 0; c < CAT_COUNT; c++)
                 if (CardPresent((Category)c) && slot_of[c] >= 0)
                         wx_config_set_int(CFG_MACHINE, SLOTS_SECTION, CategoryKey((Category)c), slot_of[c] + 1);
+        for (const auto &kv : buses)
+                wx_config_set_string(CFG_MACHINE, SLOTS_SECTION, kv.first.mb_str(), kv.second.mb_str());
 
         video_speed = video_speed_sel - 1;
         enable_sync = sync;
