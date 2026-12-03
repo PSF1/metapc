@@ -1,0 +1,130 @@
+# Builds and runs tests/wasmtime-smoke/smoke.c against the prebuilt wasmtime
+# C API on every platform MetaPC is released for, with the same toolchains
+# as build.yml. It answers one question before wasm plugins are designed:
+# does wasmtime work everywhere we ship? Runs only when the test or this
+# file changes, or by hand.
+name: wasmtime smoke test
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'tests/wasmtime-smoke/**'
+      - '.github/workflows/wasmtime-smoke.yml'
+  workflow_dispatch:
+
+env:
+  WASMTIME_VERSION: v51.0.0
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    name: Linux ${{ matrix.arch }} (Ubuntu 20.04)
+    runs-on: ${{ matrix.runner }}
+    # Same glibc baseline (2.31) as the AppImage.
+    container: ubuntu:20.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential curl ca-certificates xz-utils
+      - uses: actions/checkout@v4
+      - name: Fetch wasmtime
+        run: |
+          curl -fsSL "https://github.com/bytecodealliance/wasmtime/releases/download/${WASMTIME_VERSION}/wasmtime-${WASMTIME_VERSION}-${{ matrix.arch }}-linux-c-api.tar.xz" | tar -xJ
+          mv wasmtime-*-c-api wasmtime
+      - name: Build
+        run: |
+          gcc -O2 -std=c11 -Iwasmtime/include tests/wasmtime-smoke/smoke.c \
+            -Lwasmtime/lib -lwasmtime -Wl,-rpath,'$ORIGIN/wasmtime/lib' -o smoke
+      - name: Run
+        run: ./smoke
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            msystem: UCRT64
+            package: x86_64-mingw
+          - arch: arm64
+            runner: windows-11-arm
+            msystem: CLANGARM64
+            # No MinGW build for ARM64: link the MSVC DLL through its
+            # import library (plain C ABI, so clang can use it).
+            package: aarch64-windows
+    name: Windows ${{ matrix.arch }} (MSYS2 ${{ matrix.msystem }})
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          release: false
+          update: false
+          pacboy: >-
+            toolchain:p
+          install: >-
+            unzip
+      - name: Fetch wasmtime
+        run: |
+          curl -fsSL -o wasmtime.zip "https://github.com/bytecodealliance/wasmtime/releases/download/${WASMTIME_VERSION}/wasmtime-${WASMTIME_VERSION}-${{ matrix.package }}-c-api.zip"
+          unzip -q wasmtime.zip
+          mv wasmtime-*-c-api wasmtime
+      - name: Build
+        run: |
+          if [ -f wasmtime/lib/libwasmtime.dll.a ]; then
+            IMPLIB=wasmtime/lib/libwasmtime.dll.a
+          else
+            IMPLIB=wasmtime/lib/wasmtime.dll.lib
+          fi
+          cc -O2 -std=c11 -Iwasmtime/include tests/wasmtime-smoke/smoke.c "$IMPLIB" -o smoke.exe
+          cp wasmtime/lib/wasmtime.dll .
+      - name: Run
+        run: ./smoke.exe
+
+  macos:
+    name: macOS arm64
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch wasmtime
+        run: |
+          curl -fsSL "https://github.com/bytecodealliance/wasmtime/releases/download/${WASMTIME_VERSION}/wasmtime-${WASMTIME_VERSION}-aarch64-macos-c-api.tar.xz" | tar -xJ
+          mv wasmtime-*-c-api wasmtime
+      - name: Build
+        run: |
+          cc -O2 -std=c11 -Iwasmtime/include tests/wasmtime-smoke/smoke.c \
+            -Lwasmtime/lib -lwasmtime -Wl,-rpath,@executable_path/wasmtime/lib -o smoke
+      - name: Run
+        run: ./smoke
+      # Signed as cmake/macos-bundle.cmake signs the app: ad-hoc (the CI
+      # build), then with the hardened runtime and the app's entitlements
+      # (allow-jit), as a build with a real identity is signed.
+      - name: Run ad-hoc signed
+        run: |
+          codesign --force -s - smoke
+          ./smoke
+      - name: Run with hardened runtime
+        run: |
+          codesign --force -s - --options runtime --entitlements cmake/macos/PCem.entitlements smoke
+          codesign --force -s - --options runtime wasmtime/lib/libwasmtime.dylib
+          ./smoke
