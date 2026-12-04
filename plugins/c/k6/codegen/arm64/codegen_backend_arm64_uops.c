@@ -545,7 +545,10 @@ static int codegen_FTST(codeblock_t *block, uop_t *uop) {
         int dest_size = IREG_GET_SIZE(uop->dest_reg_a_real), src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
 
         if (REG_IS_W(dest_size) && REG_IS_D(src_size_a)) {
-                host_arm64_FSUB_D(block, REG_V_TEMP, REG_V_TEMP, REG_V_TEMP);
+                /* +0.0 to compare with: EOR, not V_TEMP - V_TEMP, which is NaN
+                   when V_TEMP (V0, where C code returns a double) holds an
+                   infinity or a NaN, and FTST would then be unordered (MetaPC) */
+                host_arm64_EOR_REG_V(block, REG_V_TEMP, REG_V_TEMP, REG_V_TEMP);
                 host_arm64_MOVZ_IMM(block, dest_reg, 0);
                 host_arm64_FCMP_D(block, src_reg_a, REG_V_TEMP);
                 host_arm64_ORR_IMM(block, REG_TEMP, dest_reg, C3);
