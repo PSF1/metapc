@@ -9,6 +9,7 @@
 #include <string.h>
 #if !defined(_WIN32)
 #include <sys/mman.h>
+#include <unistd.h>
 #endif
 #if defined(__APPLE__) && defined(__aarch64__)
 #include <pthread.h>
@@ -31,13 +32,19 @@
 
 #include "c-exports-table.h"
 
+#if defined(__aarch64__) || defined(_M_ARM64)
+static void c_export_clear_cache(void *start, void *end) { __builtin___clear_cache((char *)start, (char *)end); }
+#endif
+
 const c_export_t c_exports[] = {
 #define C_PLUGIN_FUNC(n) {#n, (void *)&n, C_EXPORT_FUNC},
+#define C_PLUGIN_FUNC_AS(n, host) {#n, (void *)&host, C_EXPORT_FUNC},
 #define C_PLUGIN_DATA(n) {#n, (void *)&n, C_EXPORT_DATA},
 #define C_PLUGIN_TABLE(n) {#n, (void *)n, C_EXPORT_TABLE},
 #define C_PLUGIN_TABLE_PTR(n) {#n, (void *)&n, C_EXPORT_TABLE_PTR},
 #include "c-exports.h"
 #undef C_PLUGIN_FUNC
+#undef C_PLUGIN_FUNC_AS
 #undef C_PLUGIN_DATA
 #undef C_PLUGIN_TABLE
 #undef C_PLUGIN_TABLE_PTR

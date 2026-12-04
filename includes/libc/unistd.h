@@ -13,4 +13,12 @@
 
 #include <stddef.h>
 
+#if defined(__APPLE__)
+#define _SC_PAGESIZE 29
+#else
+#define _SC_PAGESIZE 30
+#endif
+#define _SC_PAGE_SIZE _SC_PAGESIZE
+long sysconf(int name);
+
 #endif

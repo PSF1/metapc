@@ -527,6 +527,12 @@ static int compile(c_plugin_t *p) {
                         goto out;
                 }
         }
+        /*MetaPC's functions before TinyCC's run-time library, so that the
+          library does not bring in its own copy of one (__clear_cache on
+          Linux arm64) to clash with MetaPC's.*/
+        for (e = c_exports; e->name; e++)
+                if (e->kind == C_EXPORT_FUNC)
+                        tcc_add_symbol(p->tcc, e->name, e->addr);
 #if !defined(_WIN32)
         {
                 char path[1100];
@@ -538,9 +544,6 @@ static int compile(c_plugin_t *p) {
                 }
         }
 #endif
-        for (e = c_exports; e->name; e++)
-                if (e->kind == C_EXPORT_FUNC)
-                        tcc_add_symbol(p->tcc, e->name, e->addr);
         if (tcc_relocate(p->tcc) < 0) {
                 pclog("C plugin %s: does not link\n", p->name);
                 goto out;

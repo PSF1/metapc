@@ -1,0 +1,155 @@
+# The K6-2 C plugin (plugins/c/k6) against the C dynarec on many random
+# programs (tools/cdiff-suite.sh, tests/cpu386/test_cdiff.c), on the hosts
+# the plugin runs on. Started by hand (Actions > C plugin diff > Run
+# workflow): it takes long, and the ARM hosts are where it matters, as the
+# plugin's arm64 backend can only be checked there.
+name: C plugin diff
+
+on:
+  workflow_dispatch:
+    inputs:
+      first:
+        description: 'First seed'
+        required: false
+        default: '1'
+        type: string
+      count:
+        description: 'Number of seeds'
+        required: false
+        default: '200'
+        type: string
+      slices:
+        description: 'Slices of emulated time per run'
+        required: false
+        default: '300'
+        type: string
+
+env:
+  FIRST: ${{ inputs.first }}
+  COUNT: ${{ inputs.count }}
+  SLICES: ${{ inputs.slices }}
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+          - arch: x86_64
+            runner: ubuntu-latest
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libwxgtk3.2-dev wx-common libsdl2-dev libopenal-dev libpcap-dev libslirp-dev \
+            libcurl4-openssl-dev libasound2-dev libgl1-mesa-dev libglu1-mesa-dev
+
+      - name: Cache TinyCC
+        id: tcccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tinycc
+          key: tinycc-${{ hashFiles('tools/build-tinycc.sh') }}-noble-${{ matrix.arch }}
+
+      - name: Build TinyCC
+        if: steps.tcccache.outputs.cache-hit != 'true'
+        run: sh tools/build-tinycc.sh "$RUNNER_TEMP/tinycc" "$RUNNER_TEMP/tinycc-src"
+
+      - name: Build test-386
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPCEM_LUA=OFF \
+            -DPCEM_TINYCC=ON "-DTINYCC_ROOT=$RUNNER_TEMP/tinycc"
+          ninja -C build test-386
+
+      - name: Diff
+        run: sh tools/cdiff-suite.sh build/tests/test-386 plugins/c/k6 "$FIRST" "$COUNT" "$SLICES"
+
+  windows:
+    name: Windows arm64
+    runs-on: windows-11-arm
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANGARM64
+          release: false
+          update: false
+          pacboy: >-
+            toolchain:p
+            SDL2:p
+            openal:p
+            wxwidgets3.2-msw:p
+            cmake:p
+            libslirp:p
+            libpcap:p
+            ninja:p
+          install: >-
+            git
+            make
+
+      - name: Cache TinyCC
+        id: tcccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tinycc
+          key: tinycc-${{ hashFiles('tools/build-tinycc.sh') }}-CLANGARM64
+
+      - name: Build TinyCC
+        if: steps.tcccache.outputs.cache-hit != 'true'
+        run: |
+          TEMP_DIR="$(cygpath -m '${{ runner.temp }}')"
+          sh tools/build-tinycc.sh "$TEMP_DIR/tinycc" "$TEMP_DIR/tinycc-src"
+
+      - name: Build test-386
+        run: |
+          cmake -S . -B build -G Ninja -DMSYS=TRUE -DCMAKE_BUILD_TYPE=Release -DPCEM_LUA=OFF \
+            -DPCEM_TINYCC=ON "-DTINYCC_ROOT=$(cygpath -m '${{ runner.temp }}')/tinycc"
+          ninja -C build test-386
+
+      - name: Diff
+        run: sh tools/cdiff-suite.sh build/tests/test-386.exe plugins/c/k6 "$FIRST" "$COUNT" "$SLICES"
+
+  macos:
+    name: macOS arm64
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install packages
+        run: brew install cmake libslirp ninja pkgconf sdl2-compat wxwidgets
+
+      - name: Cache TinyCC
+        id: tcccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tinycc
+          key: tinycc-${{ hashFiles('tools/build-tinycc.sh') }}-macos-arm64
+
+      - name: Build TinyCC
+        if: steps.tcccache.outputs.cache-hit != 'true'
+        run: sh tools/build-tinycc.sh "$RUNNER_TEMP/tinycc" "$RUNNER_TEMP/tinycc-src"
+
+      - name: Build test-386
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPCEM_LUA=OFF \
+            -DPCEM_TINYCC=ON "-DTINYCC_ROOT=$RUNNER_TEMP/tinycc"
+          ninja -C build test-386
+
+      - name: Diff
+        run: sh tools/cdiff-suite.sh build/tests/test-386 plugins/c/k6 "$FIRST" "$COUNT" "$SLICES"

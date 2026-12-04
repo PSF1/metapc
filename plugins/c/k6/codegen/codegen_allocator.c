@@ -25,6 +25,13 @@
 #include "codegen.h"
 #include "codegen_allocator.h"
 
+#if defined __aarch64__
+/*gcc and clang know __clear_cache without a declaration, TinyCC does not.
+  MetaPC gives it (src/cplugin/c-exports.c): TinyCC's run-time library has
+  it on Linux only.*/
+void __clear_cache(void *start, void *end);
+#endif
+
 typedef struct mem_block_t {
         uint32_t offset; /*Offset into mem_block_alloc*/
         uint32_t next;

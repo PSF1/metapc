@@ -8,6 +8,8 @@
   This file is an X-macro list, included by c-exports.c. The entries:
 
     C_PLUGIN_FUNC(name)   a function
+    C_PLUGIN_FUNC_AS(name, host)  a function the plugin calls by name, which
+                          is MetaPC's function host
     C_PLUGIN_DATA(name)   a variable
     C_PLUGIN_TABLE(name)  an opcode table a plugin may have a copy of: when a
                           plugin defines a table of the same name, the table
@@ -69,9 +71,17 @@ C_PLUGIN_FUNC(fesetround)
 C_PLUGIN_FUNC(mmap)
 C_PLUGIN_FUNC(munmap)
 C_PLUGIN_FUNC(mprotect)
+C_PLUGIN_FUNC(sysconf)
 #endif
 #if defined(__APPLE__) && defined(__aarch64__)
 C_PLUGIN_FUNC(pthread_jit_write_protect_np)
+#endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+/* Making code just written visible to the processor: gcc and clang build it
+   in (__builtin___clear_cache), TinyCC's run-time library has it on Linux
+   only. C_PLUGIN_FUNC_AS(name, host): the plugin calls name, MetaPC's
+   function host runs. */
+C_PLUGIN_FUNC_AS(__clear_cache, c_export_clear_cache)
 #endif
 
 /* ---- Logging and errors ---- */

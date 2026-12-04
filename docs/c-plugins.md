@@ -48,13 +48,23 @@ development tools), so plugins are compiled with `-nostdinc -nostdlib`
 against the SDK's own, `includes/libc`: they declare only the C library
 functions MetaPC gives plugins (the first part of
 `includes/private/cplugin/c-exports.h`), with the constants that differ
-between hosts (`fenv.h`, `sys/mman.h`). TinyCC's run-time library
-(`libtcc1.a`) is linked in after the plugin's files. A plugin that needs
+between hosts (`fenv.h`, `sys/mman.h`, `unistd.h`). TinyCC's run-time
+library (`libtcc1.a`) is linked in after the plugin's files and MetaPC's
+functions, so it never brings in a copy of one of those. A plugin that needs
 another C library function needs it added to both places.
 
-Windows x64 is where the plugins have been run so far. The K6-2 plugin
-carries the dynarec's x86-64 backend only, so its `plugin.ini` says
-`hosts = x86_64`, and on ARM hosts the K6-2 runs on the built-in core.
+TinyCC has no `__builtin___clear_cache`, and its run-time library has
+`__clear_cache` on Linux only, so on arm64 hosts MetaPC gives plugins
+`__clear_cache` too (it makes code a plugin has just written visible to the
+processor). A plugin declares it itself, as gcc and clang know it without a
+declaration.
+
+The K6-2 plugin carries the dynarec's x86-64 and arm64 backends (each file
+is compiled only on its host), so its `plugin.ini` says
+`hosts = x86_64, arm64`. On arm64 it is checked on GitHub's runners only:
+the "C plugin diff" workflow (`.github/workflows/cdiff.yml`, started by hand)
+runs `tools/cdiff-suite.sh` on Linux aarch64, Windows arm64 and macOS arm64,
+and on Linux x86_64 for comparison.
 
 ## Where plugins are found
 
@@ -75,7 +85,7 @@ api = 1
 enabled = 1
 description = ...
 implements = K6-2, K6-2+
-hosts = x86_64
+hosts = x86_64, arm64
 ```
 
 `implements` lists the CPU types the plugin runs in place of the built-in

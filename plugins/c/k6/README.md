@@ -13,7 +13,7 @@ A copy of PCem's 386-and-later dynamic recompiler:
 - `cpu/386_dynarec.c`, `cpu/386_dynarec_ops.c`: `src/cpu/` in MetaPC
 - `cpu/*.h`: the instruction headers (`includes/private/cpu/386_ops.h`,
   `x86_ops*.h`, `x87_ops*.h`)
-- `codegen/`, `codegen/x86-64/`: `src/codegen/` and
+- `codegen/`, `codegen/x86-64/`, `codegen/arm64/`: `src/codegen/` and
   `includes/private/codegen/` (without the timing models, which stay
   MetaPC's)
 
@@ -48,11 +48,19 @@ The changes are only the ones a plugin needs:
 - **`#include <stdlib.h>`** in `codegen_backend_x86-64.c` and
   `codegen_allocator.c`. gcc knows `malloc` and `rand` without it. TinyCC
   would take `malloc` to return an `int` and cut the pointer to 32 bits.
+- **`__clear_cache`** is declared in `codegen_allocator.c` (arm64): gcc and
+  clang know it without a declaration, TinyCC does not. MetaPC gives it.
+- **macOS arm64**: `metapc_cpu_init()` in `k6.c` makes the code memory
+  writable around `codegen_init()`, which writes the backend's routines
+  there, as MetaPC's `pc_init()` does for the built-in core.
 - **`k6.c`** holds what MetaPC calls (`metapc_cpu_init`, `metapc_cpu_exec`,
   `metapc_cpu_reset`) and the plugin's own `ins`, `rmdat` and `tempc`.
 
 The timing model (`codegen_timing_k6.c`) is still MetaPC's: `cpu_set()`
 picks it, as for the built-in core.
 
-Only the x86-64 backend is here, so `plugin.ini` says `hosts = x86_64`: on
-other hosts MetaPC leaves the plugin out, and those run the built-in core.
+The x86-64 and arm64 backends are here, and each file is compiled only on
+its host, so `plugin.ini` says `hosts = x86_64, arm64`: on other hosts
+MetaPC leaves the plugin out, and those run the built-in core. The arm64
+backend is checked on GitHub's ARM runners with the "C plugin diff" workflow
+(`.github/workflows/cdiff.yml`), which runs `tools/cdiff-suite.sh`.

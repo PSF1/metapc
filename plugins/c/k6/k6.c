@@ -4,7 +4,7 @@
 
   The rest of the plugin is a copy of PCem's 386-and-later dynamic
   recompiler: cpu/386_dynarec.c, cpu/386_dynarec_ops.c and the instruction
-  headers, codegen/ and its x86-64 backend.
+  headers, codegen/ and its x86-64 and arm64 backends.
 
   Original code (PCem, https://pcem-emulator.co.uk/):
     Copyright (C) 2007-2020 Sarah Walker and Contributors
@@ -16,11 +16,14 @@
   Licensed under the GNU General Public License, version 2 (see COPYING).
 */
 #include <stdint.h>
+#if defined(__APPLE__) && defined(__aarch64__)
+#include <pthread.h>
+#endif
 #include "ibm.h"
 #include "codegen.h"
 
-#if !defined(__x86_64__) && !defined(_M_X64)
-#error The K6-2 C plugin has the dynarec's x86-64 backend only
+#if !defined(__x86_64__) && !defined(_M_X64) && !defined(__aarch64__) && !defined(_M_ARM64)
+#error The K6-2 C plugin has the dynarec's x86-64 and arm64 backends only
 #endif
 
 void exec386_dynarec(int cycs);
@@ -34,7 +37,16 @@ uint32_t rmdat;
 int tempc;
 
 int metapc_cpu_init(void) {
+        /*codegen_init() writes the backend's routines into the code memory:
+          on macOS arm64 that memory is writable only after this call, as in
+          pc_init() for the built-in core.*/
+#if defined(__APPLE__) && defined(__aarch64__)
+        pthread_jit_write_protect_np(0);
+#endif
         codegen_init();
+#if defined(__APPLE__) && defined(__aarch64__)
+        pthread_jit_write_protect_np(1);
+#endif
         codegen_reset();
         return 0;
 }
