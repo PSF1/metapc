@@ -214,6 +214,13 @@ if(PCEM_TINYCC)
                 find_library(TINYCC_LIBRARY NAMES libtcc.a tcc HINTS ${TINYCC_ROOT}/lib REQUIRED)
                 set(TINYCC_RUNTIME_DIR ${TINYCC_ROOT}/lib/tcc)
         endif()
+        # libtcc.a uses dlopen/dlsym and pthread mutexes (separate libraries on
+        # older glibc).
+        set(TINYCC_LIBRARIES ${TINYCC_LIBRARY})
+        if(NOT ${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
+                find_package(Threads REQUIRED)
+                set(TINYCC_LIBRARIES ${TINYCC_LIBRARIES} ${CMAKE_DL_LIBS} Threads::Threads)
+        endif()
         message("       libtcc: ${TINYCC_LIBRARY}")
 endif()
 

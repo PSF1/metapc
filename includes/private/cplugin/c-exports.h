@@ -61,7 +61,18 @@ C_PLUGIN_FUNC(pow)
 C_PLUGIN_FUNC(sin)
 C_PLUGIN_FUNC(sqrt)
 C_PLUGIN_FUNC(tan)
+C_PLUGIN_FUNC(fabs)
 C_PLUGIN_FUNC(fesetround)
+#if !defined(_WIN32)
+/* Executable memory for a dynamic recompiler (VirtualAlloc on Windows comes
+   from TinyCC's kernel32.def) */
+C_PLUGIN_FUNC(mmap)
+C_PLUGIN_FUNC(munmap)
+C_PLUGIN_FUNC(mprotect)
+#endif
+#if defined(__APPLE__) && defined(__aarch64__)
+C_PLUGIN_FUNC(pthread_jit_write_protect_np)
+#endif
 
 /* ---- Logging and errors ---- */
 C_PLUGIN_FUNC(pclog)

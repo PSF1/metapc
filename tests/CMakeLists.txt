@@ -178,7 +178,7 @@ if(PCEM_TINYCC)
                 TEST_C_PLUGIN_SDK="${CMAKE_SOURCE_DIR}/includes"
                 TEST_C_PLUGIN_TCC="${TINYCC_RUNTIME_DIR}"
                 )
-        target_link_libraries(test-386 PRIVATE ${TINYCC_LIBRARY})
+        target_link_libraries(test-386 PRIVATE ${TINYCC_LIBRARIES})
         if(${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
                 # libtcc.dll next to test-386, so that the tests can start it.
                 add_custom_command(TARGET test-386 POST_BUILD

@@ -11,6 +11,8 @@ if(PCEM_TINYCC)
         # The plugin SDK: MetaPC's headers, which the plugins are compiled against.
         install(DIRECTORY ${CMAKE_SOURCE_DIR}/includes/private/ DESTINATION ${PCEM_PLUGIN_DIR}/c/include/private)
         install(DIRECTORY ${CMAKE_SOURCE_DIR}/includes/public/ DESTINATION ${PCEM_PLUGIN_DIR}/c/include/public)
+        # The C library headers plugins use on Linux and macOS (TinyCC's own on Windows).
+        install(DIRECTORY ${CMAKE_SOURCE_DIR}/includes/libc/ DESTINATION ${PCEM_PLUGIN_DIR}/c/include/libc)
         # TinyCC's own headers and run-time library (its "lib path").
         if(${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
                 install(DIRECTORY ${TINYCC_RUNTIME_DIR}/include ${TINYCC_RUNTIME_DIR}/lib DESTINATION ${PCEM_PLUGIN_DIR}/c/tcc)

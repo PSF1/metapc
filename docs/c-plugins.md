@@ -16,14 +16,15 @@ of the 386 dynamic recompiler.
 
 ## Building
 
-C plugins need libtcc. TinyCC is not packaged for MSYS2, so build it once
-with `tools/build-tinycc.sh <prefix>`, which builds the commit used
-(`79ba990` of the `mob` branch) and installs it in `<prefix>`.
+C plugins need libtcc. TinyCC is not packaged for MSYS2 (nor, at the commit
+used, anywhere else), so build it once with `tools/build-tinycc.sh <prefix>`,
+which builds the commit used (`79ba990` of the `mob` branch) and installs it
+in `<prefix>`.
 
 Then configure MetaPC with `-DPCEM_TINYCC=ON -DTINYCC_ROOT=<prefix>`. The
 option is off by default. Without it, MetaPC has no C plugins and every CPU
-runs on the built-in cores. The Windows x64 release builds have it on; the
-other packages do not (see below).
+runs on the built-in cores. Every release package (`.github/workflows/build.yml`)
+is built with it.
 
 The install step puts these next to the plugins (`bin/plugins/c` on Windows,
 `share/pcem/plugins/c` elsewhere):
@@ -32,16 +33,28 @@ The install step puts these next to the plugins (`bin/plugins/c` on Windows,
 |---|---|
 | `<name>/` | each plugin |
 | `include/private`, `include/public` | the plugin SDK: MetaPC's headers, as the build used them |
+| `include/libc` | the C library headers plugins use on Linux and macOS |
 | `tcc/` | TinyCC's own headers and run-time library |
 
-On Windows, `libtcc.dll` goes next to `pcem.exe`.
+On Windows, `libtcc.dll` goes next to `pcem.exe`. On Linux and macOS libtcc is
+linked into MetaPC. In the macOS app the same tree is in
+`MetaPC.app/Contents/Resources/plugins/c`.
 
-Only Windows x64 has been tried, and only its package (CI, `.github/workflows/build.yml`)
-is built with C plugins. The K6-2 plugin carries the dynarec's x86-64
-backend only, so on other hosts it does not compile, and the K6-2 runs on the
-built-in core. On Linux, TinyCC compiles against the system's C headers
-(`/usr/include`), which a machine without development packages lacks, so the
-Linux x86_64 AppImage is left without C plugins for now.
+### The C library
+
+On Windows, plugins see TinyCC's own C library headers (MinGW's). On Linux
+and macOS the system's headers are often not installed (they come with the
+development tools), so plugins are compiled with `-nostdinc -nostdlib`
+against the SDK's own, `includes/libc`: they declare only the C library
+functions MetaPC gives plugins (the first part of
+`includes/private/cplugin/c-exports.h`), with the constants that differ
+between hosts (`fenv.h`, `sys/mman.h`). TinyCC's run-time library
+(`libtcc1.a`) is linked in after the plugin's files. A plugin that needs
+another C library function needs it added to both places.
+
+Windows x64 is where the plugins have been run so far. The K6-2 plugin
+carries the dynarec's x86-64 backend only, so its `plugin.ini` says
+`hosts = x86_64`, and on ARM hosts the K6-2 runs on the built-in core.
 
 ## Where plugins are found
 
@@ -62,11 +75,14 @@ api = 1
 enabled = 1
 description = ...
 implements = K6-2, K6-2+
+hosts = x86_64
 ```
 
 `implements` lists the CPU types the plugin runs in place of the built-in
 core, by the names in `src/cpu/cpu_plugins.c`. Set `enabled = 0` to leave the
-plugin out.
+plugin out. `hosts` lists the host processors the plugin runs on (`x86_64`,
+`arm64`); on any other it is left out. Without it, the plugin is tried on
+every host.
 
 Every `.c` file in the directory and its subdirectories is compiled, in name
 order. Every directory of the plugin is on the include path, ahead of the

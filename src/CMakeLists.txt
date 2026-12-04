@@ -152,6 +152,20 @@ if(${CMAKE_SYSTEM_NAME} STREQUAL "Darwin")
                 endif()
         endforeach()
 
+        if(PCEM_TINYCC)
+                # The C plugins, their SDK and TinyCC's run-time files go in the
+                # bundle as plain files (as cmake/install.cmake lays them out),
+                # before the bundle is signed.
+                set(PCEM_BUNDLE_CPLUGINS "$<TARGET_BUNDLE_DIR:pcem>/Contents/Resources/plugins/c")
+                add_custom_command(TARGET pcem POST_BUILD
+                        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/plugins/c ${PCEM_BUNDLE_CPLUGINS}
+                        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/includes/private ${PCEM_BUNDLE_CPLUGINS}/include/private
+                        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/includes/public ${PCEM_BUNDLE_CPLUGINS}/include/public
+                        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/includes/libc ${PCEM_BUNDLE_CPLUGINS}/include/libc
+                        COMMAND ${CMAKE_COMMAND} -E copy_directory ${TINYCC_RUNTIME_DIR} ${PCEM_BUNDLE_CPLUGINS}/tcc
+                        VERBATIM)
+        endif()
+
         add_custom_command(TARGET pcem POST_BUILD
                 COMMAND ${CMAKE_COMMAND} "-DAPP=$<TARGET_BUNDLE_DIR:pcem>" "-DLIB_DIRS=${PCEM_BUNDLE_LIB_DIRS}"
                         "-DSDL3_LIBRARY=${PCEM_SDL3_LIBRARY}"

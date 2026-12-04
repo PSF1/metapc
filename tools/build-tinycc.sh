@@ -25,6 +25,13 @@ rm -rf "$WORK"
 git clone "$TINYCC_URL" "$WORK"
 cd "$WORK"
 git checkout "$TINYCC_COMMIT"
-./configure --prefix="$PREFIX"
+# -fPIC: MetaPC links libtcc.a into a position-independent executable.
+# MSYS2 CLANGARM64 has clang and no gcc.
+CC_ARG=
+command -v gcc > /dev/null 2>&1 || CC_ARG=--cc=clang
+case "$(uname -s)" in
+MINGW* | MSYS* | CYGWIN*) ./configure --prefix="$PREFIX" $CC_ARG ;;
+*) ./configure --prefix="$PREFIX" $CC_ARG --extra-cflags="-O2 -fPIC" ;;
+esac
 make -j"$(nproc 2>/dev/null || echo 2)"
 make install

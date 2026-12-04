@@ -10,12 +10,18 @@
     description = ...
     implements = K6-2, K6-2+  (cpu) the CPU types it runs instead of the C
                               core (names as in cpu_plugins.c)
+    hosts = x86_64            the host processors it runs on (x86_64, arm64);
+                              left out, any. On another host it is left out,
+                              and its CPUs run on the built-in C cores.
 
   Every .c file in the directory and its subdirectories is compiled, in name
   order, with every directory of the plugin on the include path ahead of the
   plugin SDK: MetaPC's own headers, so the plugin sees MetaPC's structures as
   MetaPC's code does. A header the plugin has a copy of is the plugin's
-  (looked up first); the others are MetaPC's.
+  (looked up first); the others are MetaPC's. The C library headers are
+  TinyCC's on Windows; on Linux and macOS they are the SDK's own (libc/),
+  which declare only what c-exports.h lists, as the system's may not be
+  installed.
 
   Linking: what c-exports.h lists is MetaPC's. Functions are linked to
   MetaPC's (tcc_add_symbol). Variables are reached through a pointer: each
@@ -84,6 +90,7 @@ typedef struct c_plugin_t {
         char description[256];
         int api;
         int enabled;
+        int other_host; /*hosts = leaves this host out*/
         int types[MAX_TYPES];
         int type_count;
 
@@ -236,6 +243,30 @@ static int read_implements(c_plugin_t *p, char *list) {
         return 0;
 }
 
+#if defined(__x86_64__) || defined(_M_X64)
+#define HOST_NAME "x86_64"
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#define HOST_NAME "arm64"
+#elif defined(__i386__) || defined(_M_IX86)
+#define HOST_NAME "i386"
+#else
+#define HOST_NAME "other"
+#endif
+
+/*Whether this host is in the list of hosts = (aarch64 is a name for arm64).*/
+static int read_hosts(char *list) {
+        char *t = strtok(list, ",");
+
+        while (t) {
+                char *name = trim(t);
+
+                if (!strcmp(name, HOST_NAME) || (!strcmp(name, "aarch64") && !strcmp(HOST_NAME, "arm64")))
+                        return 1;
+                t = strtok(NULL, ",");
+        }
+        return 0;
+}
+
 static int read_manifest(c_plugin_t *p) {
         char path[1100], line[1024];
         FILE *f;
@@ -273,6 +304,8 @@ static int read_manifest(c_plugin_t *p) {
                         p->api = atoi(value);
                 else if (!strcmp(key, "enabled"))
                         p->enabled = atoi(value) != 0;
+                else if (!strcmp(key, "hosts"))
+                        p->other_host = !read_hosts(value);
                 else if (!strcmp(key, "implements")) {
                         if (read_implements(p, value)) {
                                 fclose(f);
@@ -318,6 +351,10 @@ static int add_plugin(const char *dir, int force) {
         }
         if (!p->enabled && !force) {
                 pclog("C plugin %s: disabled in its plugin.ini\n", p->name);
+                return 1;
+        }
+        if (p->other_host) {
+                pclog("C plugin %s: not for this host (%s), see hosts in its plugin.ini\n", p->name, HOST_NAME);
                 return 1;
         }
         plugin_count++;
@@ -430,6 +467,21 @@ static int compile(c_plugin_t *p) {
         }
         tcc_set_error_func(p->tcc, p, tcc_message);
         tcc_set_lib_path(p->tcc, tcc_dir);
+#if !defined(_WIN32)
+        /*Not the system's headers and C library, which may not be installed:
+          the SDK's own headers, TinyCC's (stddef.h, stdarg.h, ...), and its
+          run-time library, added after the plugin's files. MetaPC gives the
+          C library functions (c-exports.h).*/
+        tcc_set_options(p->tcc, "-nostdinc -nostdlib");
+        {
+                char path[1100];
+
+                snprintf(path, sizeof(path), "%s/libc", sdk_dir);
+                tcc_add_sysinclude_path(p->tcc, path);
+                snprintf(path, sizeof(path), "%s/include", tcc_dir);
+                tcc_add_sysinclude_path(p->tcc, path);
+        }
+#endif
         tcc_set_output_type(p->tcc, TCC_OUTPUT_MEMORY);
 
         walk(p->dir, &dirs, &files);
@@ -475,6 +527,17 @@ static int compile(c_plugin_t *p) {
                         goto out;
                 }
         }
+#if !defined(_WIN32)
+        {
+                char path[1100];
+
+                snprintf(path, sizeof(path), "%s/libtcc1.a", tcc_dir);
+                if (tcc_add_file(p->tcc, path) < 0) {
+                        pclog("C plugin %s: TinyCC's run-time library %s is missing\n", p->name, path);
+                        goto out;
+                }
+        }
+#endif
         for (e = c_exports; e->name; e++)
                 if (e->kind == C_EXPORT_FUNC)
                         tcc_add_symbol(p->tcc, e->name, e->addr);

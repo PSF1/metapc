@@ -54,5 +54,5 @@ The changes are only the ones a plugin needs:
 The timing model (`codegen_timing_k6.c`) is still MetaPC's: `cpu_set()`
 picks it, as for the built-in core.
 
-Only the x86-64 backend is here, so the plugin refuses to compile on other
-hosts, and those run the built-in core.
+Only the x86-64 backend is here, so `plugin.ini` says `hosts = x86_64`: on
+other hosts MetaPC leaves the plugin out, and those run the built-in core.
