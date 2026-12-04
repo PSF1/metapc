@@ -32,10 +32,11 @@
   slice it crashed in; two runs that crash in the same slice after matching
   up to there are a match. Whether a C core crashes on such a program can
   depend on the host's addresses (a broken block pointer the C dynarec
-  writes through, in exec_recompiler(), faults or not): when only the
-  reference crashes, after matching up to there, it has no result for the
+  writes through, in exec_recompiler(), faults or not): when the
+  reference crashes, after matching up to there, and the other run goes
+  on (to crash later or not at all), the reference has no result for the
   rest to be compared with, so that is "undefined" (3), not a difference.
-  When only the second run crashes, that is a difference.
+  When the second run crashes first, that is a difference.
   A run that spends TEST_CDIFF_HANG seconds (default 10; a whole run takes
   about a second) in one slice hangs, and counts as a crash in that slice
   ("hang" in place of the signal). On ARM a division by zero in the C core
@@ -586,7 +587,7 @@ int test_cdiff_compare(const char *name_a, const char *name_b) {
                 }
                 return 1;
         }
-        if (ha.crashed >= 0 && hb.crashed < 0) {
+        if (ha.crashed >= 0 && (hb.crashed < 0 || hb.crashed > ha.crashed)) {
                 printf("seed %u: %d slices match, then the reference crashes (%s) and the other run goes on: "
                        "the reference has no result there, not compared further\n",
                        ha.seed, n, how(ha.signal, buf_a));
