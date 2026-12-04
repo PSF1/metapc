@@ -109,9 +109,14 @@ while [ "$seed" -le "$last" ]; do
                         slice=$(sed -n 's/.*differs after slice \([0-9]*\).*/\1/p' "$WORK/cmp")
                         if [ -n "$slice" ]; then
                                 rm -f "$WORK/dynarec" "$WORK/plugin"
+                                # as many slices as a run takes, to get further
+                                # in single blocks
                                 export TEST_CDIFF_FINE=$slice
+                                saved=$SLICES
+                                SLICES=4000
                                 run "C dynarec" "$WORK/dynarec" --core dynarec
                                 run plugin "$WORK/plugin" --core c --cplugin "$PLUGIN"
+                                SLICES=$saved
                                 unset TEST_CDIFF_FINE
                                 echo "  in single blocks from slice $slice:"
                                 "$TEST386" cdiff-compare "$WORK/dynarec" "$WORK/plugin" 2>&1 | sed 's/^/    /'

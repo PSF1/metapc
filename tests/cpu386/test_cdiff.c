@@ -94,7 +94,15 @@ typedef struct snap_t {
         uint64_t io;
         uint8_t stack[0x1000];
         uint8_t code[16]; /* at CS:EIP, the linear address taken as physical */
+        /* Not compared, only shown when two runs differ: the core's block
+           counts so far (new, run recompiled, flushes, evicted), to see
+           whether the two cores took the same paths (on x86 the C ops and
+           the recompiled code agree even where they do not on ARM, as the
+           generic C x87 compare, which does not see unordered). */
+        int blocks[4];
 } snap_t;
+
+#define SNAP_COMPARED offsetof(snap_t, blocks)
 
 static const struct {
         const char *name;
@@ -179,6 +187,10 @@ static void take(snap_t *s) {
         memcpy(s->stack, &ram[0x9e000 - 0x1000], 0x1000);
         for (i = 0; i < 16; i++)
                 s->code[i] = ram[(cpu_state.seg_cs.base + cpu_state.pc + i) % (mem_size * 1024)];
+        s->blocks[0] = cpu_new_blocks;
+        s->blocks[1] = cpu_recomp_blocks;
+        s->blocks[2] = cpu_recomp_flushes;
+        s->blocks[3] = cpu_recomp_evicted;
         /* TEST_CDIFF_WATCH=ADDR (hex): the 4 KB page at ADDR instead of the
            stack, to find the slice that writes what differs in RAM */
         if (getenv("TEST_CDIFF_WATCH"))
@@ -365,8 +377,8 @@ static void catch_crashes(void) {
         signal(SIGILL, crash_handler);
         AddVectoredExceptionHandler(1, crash_veh);
 #else
-        /* SIGBUS: macOS reports some bad accesses with it */
-        static const int sigs[] = {SIGSEGV, SIGFPE, SIGILL, SIGBUS};
+        /* SIGBUS: macOS reports some bad accesses with it; SIGABRT: abort() */
+        static const int sigs[] = {SIGSEGV, SIGFPE, SIGILL, SIGBUS, SIGABRT};
         static char alt[1 << 16];
         stack_t alt_stack;
         struct sigaction sa;
@@ -503,7 +515,7 @@ static int differ_in_nans_only(const snap_t *a, const snap_t *b) {
                             is_nan32(t.cpu.MM[c].l[l]))
                                 t.cpu.MM[c].l[l] = a->cpu.MM[c].l[l];
         }
-        return !memcmp(a, &t, sizeof(t));
+        return !memcmp(a, &t, SNAP_COMPARED);
 }
 
 /* How a run crashed, for the messages: its signal, or "hang". */
@@ -527,7 +539,7 @@ int test_cdiff_compare(const char *name_a, const char *name_b) {
         read_run(name_b, &hb, &sb, &rb);
         n = ha.slices < hb.slices ? ha.slices : hb.slices;
         for (c = 0; c < n; c++) {
-                if (!memcmp(&sa[c], &sb[c], sizeof(snap_t)))
+                if (!memcmp(&sa[c], &sb[c], SNAP_COMPARED))
                         continue;
                 if (differ_in_nans_only(&sa[c], &sb[c])) {
                         /* what follows may depend on the NaN's bits */
@@ -550,6 +562,9 @@ int test_cdiff_compare(const char *name_a, const char *name_b) {
                 printf("  second: CS:EIP=%04x:%08x EAX=%08x ESP=%08x FLAGS=%04x tsc=%llu\n", sb[c].cpu.seg_cs.seg,
                        sb[c].cpu.pc, sb[c].cpu.regs[0].l, sb[c].cpu.regs[4].l, sb[c].cpu.flags,
                        (unsigned long long)sb[c].tsc);
+                printf("  blocks so far (new, run recompiled, flushes, evicted): first %d %d %d %d, second %d %d %d %d\n",
+                       sa[c].blocks[0], sa[c].blocks[1], sa[c].blocks[2], sa[c].blocks[3], sb[c].blocks[0],
+                       sb[c].blocks[1], sb[c].blocks[2], sb[c].blocks[3]);
                 {
                         const uint8_t *a = (const uint8_t *)&sa[c], *b = (const uint8_t *)&sb[c];
                         int shown = 0;
