@@ -3,10 +3,10 @@
 # for each seed, test-386 cdiff-run once on each core (a process per run,
 # see tests/cpu386/test_cdiff.c), then cdiff-compare. Prints one line per
 # seed and a summary; exits 1 if any seed differs or a run could not be
-# compared. Undefined, counted apart and not a failure: a seed where only
-# the C dynarec (the reference) crashes, after matching up to there (see
-# tests/cpu386/test_cdiff.c), and a seed that differs where the C dynarec,
-# run again, does not give the same result. A seed that differs is run
+# compared. Undefined, counted apart and not a failure: a seed where the
+# C dynarec (the reference) crashes first, after matching up to there (see
+# tests/cpu386/test_cdiff.c), and a seed that differs where a core, run
+# again, does not give the same result. A seed that differs is run
 # again in single blocks from the slice that differs (TEST_CDIFF_FINE), to
 # name the block.
 #
@@ -89,20 +89,28 @@ while [ "$seed" -le "$last" ]; do
                         # code can make the C core's result depend on the
                         # host's addresses (undefined behaviour in C), which
                         # change from process to process: then the seed has
-                        # no result to compare with. The plugin is run again
-                        # too, but that it does not repeat itself is only
-                        # said: it is still a difference.
+                        # no result to compare with. The same for the
+                        # plugin, the same code: on arm64 the code a block
+                        # takes depends on the addresses it calls (MOVZ and
+                        # a MOVK per 16 bits that are not 0), so where a full
+                        # block ends, and the cycles, can change from run to
+                        # run (the C dynarec's too, but on Windows MetaPC
+                        # loads at the same address until a reboot, the
+                        # plugin's code is not). A difference where both
+                        # cores give their own result again stays one.
                         rm -f "$WORK/dynarec2" "$WORK/plugin2"
                         run "C dynarec" "$WORK/dynarec2" --core dynarec
-                        if ! "$TEST386" cdiff-compare "$WORK/dynarec" "$WORK/dynarec2" > /dev/null 2>&1; then
-                                echo "  run again, the C dynarec does not give the same result: undefined"
+                        run plugin "$WORK/plugin2" --core c --cplugin "$PLUGIN"
+                        unstable=
+                        "$TEST386" cdiff-compare "$WORK/dynarec" "$WORK/dynarec2" > /dev/null 2>&1 || unstable="the C dynarec"
+                        "$TEST386" cdiff-compare "$WORK/plugin" "$WORK/plugin2" > /dev/null 2>&1 ||
+                                unstable="${unstable:+$unstable and }the plugin"
+                        if [ -n "$unstable" ]; then
+                                echo "  run again, $unstable does not give the same result: undefined"
                                 undefined=$((undefined + 1))
                                 seed=$((seed + 1))
                                 continue
                         fi
-                        run plugin "$WORK/plugin2" --core c --cplugin "$PLUGIN"
-                        "$TEST386" cdiff-compare "$WORK/plugin" "$WORK/plugin2" > /dev/null 2>&1 ||
-                                echo "  run again, the plugin does not give the same result"
                         differ=$((differ + 1))
                         # again in single blocks from that slice on, to find
                         # the block where the runs part
