@@ -17,16 +17,13 @@ of the 386 dynamic recompiler.
 ## Building
 
 C plugins need libtcc. TinyCC is not packaged for MSYS2, so build it once
-(the commit used is `79ba990` of the `mob` branch):
-
-```sh
-git clone https://repo.or.cz/tinycc.git && cd tinycc
-./configure --prefix=/opt/tinycc && make && make install
-```
+with `tools/build-tinycc.sh <prefix>`, which builds the commit used
+(`79ba990` of the `mob` branch) and installs it in `<prefix>`.
 
 Then configure MetaPC with `-DPCEM_TINYCC=ON -DTINYCC_ROOT=<prefix>`. The
 option is off by default. Without it, MetaPC has no C plugins and every CPU
-runs on the built-in cores.
+runs on the built-in cores. The Windows x64 release builds have it on; the
+other packages do not (see below).
 
 The install step puts these next to the plugins (`bin/plugins/c` on Windows,
 `share/pcem/plugins/c` elsewhere):
@@ -39,9 +36,12 @@ The install step puts these next to the plugins (`bin/plugins/c` on Windows,
 
 On Windows, `libtcc.dll` goes next to `pcem.exe`.
 
-Only Windows x64 has been tried. The K6-2 plugin carries the dynarec's x86-64
+Only Windows x64 has been tried, and only its package (CI, `.github/workflows/build.yml`)
+is built with C plugins. The K6-2 plugin carries the dynarec's x86-64
 backend only, so on other hosts it does not compile, and the K6-2 runs on the
-built-in core.
+built-in core. On Linux, TinyCC compiles against the system's C headers
+(`/usr/include`), which a machine without development packages lacks, so the
+Linux x86_64 AppImage is left without C plugins for now.
 
 ## Where plugins are found
 

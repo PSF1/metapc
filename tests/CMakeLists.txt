@@ -179,10 +179,21 @@ if(PCEM_TINYCC)
                 TEST_C_PLUGIN_TCC="${TINYCC_RUNTIME_DIR}"
                 )
         target_link_libraries(test-386 PRIVATE ${TINYCC_LIBRARY})
+        if(${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
+                # libtcc.dll next to test-386, so that the tests can start it.
+                add_custom_command(TARGET test-386 POST_BUILD
+                        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TINYCC_LIBRARY} $<TARGET_FILE_DIR:test-386>)
+        endif()
 endif()
 # The programs boot and run on both C cores.
 add_test(NAME cpu386-c-dynarec COMMAND test-386 hash int --core dynarec --slices 2)
 add_test(NAME cpu386-c-interpreter COMMAND test-386 hash int --core interp --slices 2)
+# The K6-2 C plugin (plugins/c/k6) compiles and runs the same programs. It
+# carries the dynarec's x86-64 backend only.
+if(PCEM_TINYCC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        add_test(NAME cpu386-c-plugin-k6
+                COMMAND test-386 hash int --core c --slices 2 --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
+endif()
 # The K6-2+ Lua core (plugins/lua/k6.lua, installed with enabled = false:
 # the tests load it directly, enabled or not) against the C interpreter, on
 # random programs, compared after every block it runs.

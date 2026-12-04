@@ -184,6 +184,9 @@ jobs:
           - arch: x64
             runner: windows-latest
             msystem: UCRT64
+            # C plugins (plugins/c): the K6-2 one carries an x86-64 backend
+            # only, so they are built for x64 alone.
+            tinycc: true
           - arch: arm64
             runner: windows-11-arm
             msystem: CLANGARM64
@@ -218,10 +221,32 @@ jobs:
             luajit:p
           install: >-
             zip
+            git
+            make
+
+      # TinyCC is not packaged in MSYS2: tools/build-tinycc.sh builds the
+      # commit it names, so the cache key follows that script.
+      - name: Cache TinyCC
+        if: matrix.tinycc
+        id: tcccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tinycc
+          key: tinycc-${{ hashFiles('tools/build-tinycc.sh') }}-${{ matrix.msystem }}
+
+      - name: Build TinyCC
+        if: matrix.tinycc && steps.tcccache.outputs.cache-hit != 'true'
+        run: |
+          TEMP_DIR="$(cygpath -m '${{ runner.temp }}')"
+          sh tools/build-tinycc.sh "$TEMP_DIR/tinycc" "$TEMP_DIR/tinycc-src"
 
       - name: Configure
         run: |
-          cmake -S . -B build -G Ninja -DMSYS=TRUE \
+          EXTRA_ARGS=()
+          if [ "${{ matrix.tinycc }}" = "true" ]; then
+            EXTRA_ARGS+=(-DPCEM_TINYCC=ON "-DTINYCC_ROOT=$(cygpath -m '${{ runner.temp }}')/tinycc")
+          fi
+          cmake -S . -B build -G Ninja -DMSYS=TRUE "${EXTRA_ARGS[@]}" \
             -DCMAKE_INSTALL_PREFIX="$(pwd)/dist" \
             -DCMAKE_BUILD_TYPE=Release \
             -DPCEM_VERSION_STRING="$VERSION build ${GITHUB_SHA::8}"
