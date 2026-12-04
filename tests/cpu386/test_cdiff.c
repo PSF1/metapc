@@ -60,6 +60,9 @@
 #include <string.h>
 #include <signal.h>
 #include <unistd.h>
+#ifndef _WIN32
+#include <fcntl.h>
+#endif
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -198,19 +201,63 @@ static int slice_length(void) {
         }
 }
 
-static void write_run(int with_ram) {
-        FILE *f = fopen(out_name, "wb");
+/* The system's own calls, no stdio: this runs in the crash handler too,
+   where the C core may have broken the heap. */
+#ifdef _WIN32
+typedef HANDLE out_file_t;
 
-        if (!f) {
-                printf("cannot write %s\n", out_name);
+static out_file_t out_open(void) {
+        HANDLE h = CreateFileA(out_name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
+        if (h == INVALID_HANDLE_VALUE)
                 _exit(2);
+        return h;
+}
+
+static int out_write(out_file_t f, const void *p, unsigned n) {
+        DWORD w;
+
+        return WriteFile(f, p, n, &w, NULL) ? (int)w : -1;
+}
+
+static void out_close(out_file_t f) { CloseHandle(f); }
+#else
+typedef int out_file_t;
+
+static out_file_t out_open(void) {
+        int fd = open(out_name, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+        if (fd < 0)
+                _exit(2);
+        return fd;
+}
+
+static int out_write(out_file_t f, const void *p, unsigned n) { return write(f, p, n); }
+static void out_close(out_file_t f) { close(f); }
+#endif
+
+static void write_all(out_file_t f, const void *p, size_t n) {
+        const char *b = p;
+
+        while (n) {
+                int w = out_write(f, b, n > 0x40000000 ? 0x40000000 : (unsigned)n);
+
+                if (w <= 0)
+                        _exit(2);
+                b += w;
+                n -= w;
         }
+}
+
+static void write_run(int with_ram) {
+        out_file_t f = out_open();
+
         header.ram_size = with_ram ? mem_size * 1024 : 0;
-        fwrite(&header, sizeof(header), 1, f);
-        fwrite(snaps, sizeof(snap_t), header.slices, f);
+        write_all(f, &header, sizeof(header));
+        write_all(f, snaps, sizeof(snap_t) * header.slices);
         if (with_ram)
-                fwrite(ram, 1, header.ram_size, f);
-        fclose(f);
+                write_all(f, ram, header.ram_size);
+        out_close(f);
 }
 
 static void crash_handler(int sig) {
@@ -260,7 +307,13 @@ static void watchdog(int sig) {
 }
 
 static void start_watchdog(void) {
-        signal(SIGALRM, watchdog);
+        struct sigaction sa;
+
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = watchdog;
+        sa.sa_flags = SA_ONSTACK | SA_RESTART;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGALRM, &sa, NULL);
         alarm(1);
 }
 static void stop_watchdog(void) { alarm(0); }
@@ -293,6 +346,39 @@ static LONG WINAPI crash_veh(EXCEPTION_POINTERS *e) {
         return EXCEPTION_CONTINUE_SEARCH;
 }
 #endif
+
+/* A crash can be a stack overflow: the handler then needs a stack of its
+   own, or the run dies before it writes anything (exit code 139 on Linux
+   and macOS, 127 from the MSYS2 shell on Windows). */
+static void catch_crashes(void) {
+#ifdef _WIN32
+        ULONG guarantee = 1 << 16;
+
+        SetThreadStackGuarantee(&guarantee);
+        signal(SIGSEGV, crash_handler);
+        signal(SIGFPE, crash_handler);
+        signal(SIGILL, crash_handler);
+        AddVectoredExceptionHandler(1, crash_veh);
+#else
+        /* SIGBUS: macOS reports some bad accesses with it */
+        static const int sigs[] = {SIGSEGV, SIGFPE, SIGILL, SIGBUS};
+        static char alt[1 << 16];
+        stack_t ss;
+        struct sigaction sa;
+        size_t i;
+
+        ss.ss_sp = alt;
+        ss.ss_size = sizeof(alt);
+        ss.ss_flags = 0;
+        sigaltstack(&ss, NULL);
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = crash_handler;
+        sa.sa_flags = SA_ONSTACK;
+        sigemptyset(&sa.sa_mask);
+        for (i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
+                sigaction(sigs[i], &sa, NULL);
+#endif
+}
 
 int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out) {
         int c;
@@ -327,16 +413,7 @@ int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out) {
         if (!rng)
                 rng = 1;
 
-        signal(SIGSEGV, crash_handler);
-        signal(SIGFPE, crash_handler);
-        signal(SIGILL, crash_handler);
-#ifdef SIGBUS
-        /* macOS reports some bad accesses as SIGBUS */
-        signal(SIGBUS, crash_handler);
-#endif
-#ifdef _WIN32
-        AddVectoredExceptionHandler(1, crash_veh);
-#endif
+        catch_crashes();
         test_fatal_hook = fatal_crash;
         hang_limit = getenv("TEST_CDIFF_HANG") ? atoi(getenv("TEST_CDIFF_HANG")) : 10;
         if (hang_limit < 1)

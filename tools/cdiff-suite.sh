@@ -3,10 +3,12 @@
 # for each seed, test-386 cdiff-run once on each core (a process per run,
 # see tests/cpu386/test_cdiff.c), then cdiff-compare. Prints one line per
 # seed and a summary; exits 1 if any seed differs or a run could not be
-# compared. A seed where only the C dynarec (the reference) crashes, after
-# matching up to there, is counted apart and is not a failure (see
-# tests/cpu386/test_cdiff.c). A seed that differs is run again in single
-# blocks from the slice that differs (TEST_CDIFF_FINE), to name the block.
+# compared. Undefined, counted apart and not a failure: a seed where only
+# the C dynarec (the reference) crashes, after matching up to there (see
+# tests/cpu386/test_cdiff.c), and a seed that differs where the C dynarec,
+# run again, does not give the same result. A seed that differs is run
+# again in single blocks from the slice that differs (TEST_CDIFF_FINE), to
+# name the block.
 #
 #   tools/cdiff-suite.sh TEST386 PLUGIN_DIR [FIRST_SEED] [COUNT] [SLICES]
 #
@@ -83,6 +85,24 @@ while [ "$seed" -le "$last" ]; do
                 case $rc in
                 0) match=$((match + 1)) ;;
                 1)
+                        # Does the reference give its result again? Random
+                        # code can make the C core's result depend on the
+                        # host's addresses (undefined behaviour in C), which
+                        # change from process to process: then the seed has
+                        # no result to compare with. The plugin is run again
+                        # too, but that it does not repeat itself is only
+                        # said: it is still a difference.
+                        rm -f "$WORK/dynarec2" "$WORK/plugin2"
+                        run "C dynarec" "$WORK/dynarec2" --core dynarec
+                        if ! "$TEST386" cdiff-compare "$WORK/dynarec" "$WORK/dynarec2" > /dev/null 2>&1; then
+                                echo "  run again, the C dynarec does not give the same result: undefined"
+                                undefined=$((undefined + 1))
+                                seed=$((seed + 1))
+                                continue
+                        fi
+                        run plugin "$WORK/plugin2" --core c --cplugin "$PLUGIN"
+                        "$TEST386" cdiff-compare "$WORK/plugin" "$WORK/plugin2" > /dev/null 2>&1 ||
+                                echo "  run again, the plugin does not give the same result"
                         differ=$((differ + 1))
                         # again in single blocks from that slice on, to find
                         # the block where the runs part
@@ -104,5 +124,5 @@ while [ "$seed" -le "$last" ]; do
         seed=$((seed + 1))
 done
 
-echo "seeds $FIRST-$last, $SLICES slices: $match match, $differ differ, $failed could not be compared, $undefined only the reference crashed"
+echo "seeds $FIRST-$last, $SLICES slices: $match match, $differ differ, $failed could not be compared, $undefined undefined"
 [ "$differ" -eq 0 ] && [ "$failed" -eq 0 ]
