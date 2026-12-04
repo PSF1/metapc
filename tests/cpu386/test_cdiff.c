@@ -90,6 +90,7 @@ typedef struct snap_t {
         uint32_t cur_status;
         uint64_t io;
         uint8_t stack[0x1000];
+        uint8_t code[16]; /* at CS:EIP, the linear address taken as physical */
 } snap_t;
 
 static const struct {
@@ -109,6 +110,7 @@ static const struct {
         {"cpu_cur_status", offsetof(snap_t, cur_status), 4},
         {"port accesses", offsetof(snap_t, io), 8},
         {"stack", offsetof(snap_t, stack), 0x1000},
+        {"code at CS:EIP", offsetof(snap_t, code), 16},
 };
 
 /* The file: this header, the slices' snapshots, then the RAM (if the run
@@ -138,6 +140,8 @@ static uint32_t rng_next(void) {
 }
 
 static void take(snap_t *s) {
+        int i;
+
         memset(s, 0, sizeof(*s));
         s->cpu = cpu_state;
         /* The host's MXCSR as the dynarec saved it: its exception flags (bits
@@ -170,6 +174,8 @@ static void take(snap_t *s) {
         s->cur_status = cpu_cur_status;
         s->io = test_io_hash();
         memcpy(s->stack, &ram[0x9e000 - 0x1000], 0x1000);
+        for (i = 0; i < 16; i++)
+                s->code[i] = ram[(cpu_state.seg_cs.base + cpu_state.pc + i) % (mem_size * 1024)];
         /* TEST_CDIFF_WATCH=ADDR (hex): the 4 KB page at ADDR instead of the
            stack, to find the slice that writes what differs in RAM */
         if (getenv("TEST_CDIFF_WATCH"))
@@ -324,6 +330,10 @@ int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out) {
         signal(SIGSEGV, crash_handler);
         signal(SIGFPE, crash_handler);
         signal(SIGILL, crash_handler);
+#ifdef SIGBUS
+        /* macOS reports some bad accesses as SIGBUS */
+        signal(SIGBUS, crash_handler);
+#endif
 #ifdef _WIN32
         AddVectoredExceptionHandler(1, crash_veh);
 #endif
@@ -446,6 +456,12 @@ int test_cdiff_compare(const char *name_a, const char *name_b) {
                 if (c > 0)
                         printf("  before it: CS base %08x EIP %08x, %d-bit\n", sa[c - 1].cpu.seg_cs.base, sa[c - 1].cpu.pc,
                                (sa[c - 1].cur_status & CPU_STATUS_USE32) ? 32 : 16);
+                if (c > 0) {
+                        printf("  code there:");
+                        for (o = 0; o < 16; o++)
+                                printf(" %02x", sa[c - 1].code[o]);
+                        printf("\n");
+                }
                 printf("  first: CS:EIP=%04x:%08x EAX=%08x ESP=%08x FLAGS=%04x tsc=%llu\n", sa[c].cpu.seg_cs.seg,
                        sa[c].cpu.pc, sa[c].cpu.regs[0].l, sa[c].cpu.regs[4].l, sa[c].cpu.flags,
                        (unsigned long long)sa[c].tsc);

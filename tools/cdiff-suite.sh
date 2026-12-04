@@ -5,7 +5,8 @@
 # seed and a summary; exits 1 if any seed differs or a run could not be
 # compared. A seed where only the C dynarec (the reference) crashes, after
 # matching up to there, is counted apart and is not a failure (see
-# tests/cpu386/test_cdiff.c).
+# tests/cpu386/test_cdiff.c). A seed that differs is run again in single
+# blocks from the slice that differs (TEST_CDIFF_FINE), to name the block.
 #
 #   tools/cdiff-suite.sh TEST386 PLUGIN_DIR [FIRST_SEED] [COUNT] [SLICES]
 #
@@ -76,10 +77,26 @@ while [ "$seed" -le "$last" ]; do
                 sed 's/^/  /' "$WORK/log"
                 failed=$((failed + 1))
         else
-                "$TEST386" cdiff-compare "$WORK/dynarec" "$WORK/plugin"
-                case $? in
+                "$TEST386" cdiff-compare "$WORK/dynarec" "$WORK/plugin" > "$WORK/cmp"
+                rc=$?
+                cat "$WORK/cmp"
+                case $rc in
                 0) match=$((match + 1)) ;;
-                1) differ=$((differ + 1)) ;;
+                1)
+                        differ=$((differ + 1))
+                        # again in single blocks from that slice on, to find
+                        # the block where the runs part
+                        slice=$(sed -n 's/.*differs after slice \([0-9]*\).*/\1/p' "$WORK/cmp")
+                        if [ -n "$slice" ]; then
+                                rm -f "$WORK/dynarec" "$WORK/plugin"
+                                export TEST_CDIFF_FINE=$slice
+                                run "C dynarec" "$WORK/dynarec" --core dynarec
+                                run plugin "$WORK/plugin" --core c --cplugin "$PLUGIN"
+                                unset TEST_CDIFF_FINE
+                                echo "  in single blocks from slice $slice:"
+                                "$TEST386" cdiff-compare "$WORK/dynarec" "$WORK/plugin" 2>&1 | sed 's/^/    /'
+                        fi
+                        ;;
                 3) undefined=$((undefined + 1)) ;;
                 *) failed=$((failed + 1)) ;;
                 esac
