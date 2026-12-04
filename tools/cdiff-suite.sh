@@ -12,8 +12,10 @@
 # TEST386 is the test-386 program (built with -DPCEM_TINYCC=ON), PLUGIN_DIR
 # the plugin (plugins/c/k6). Defaults: seeds 1-200, 300 slices.
 #
-# A run gets CDIFF_TIMEOUT seconds (default 300; one takes about a second):
-# a run that hangs is reported with its seed and core, and the suite goes on.
+# A run that hangs in a slice ends itself after 10 s (TEST_CDIFF_HANG, see
+# tests/cpu386/test_cdiff.c) and counts as a crash. In case that fails, a run
+# gets CDIFF_TIMEOUT seconds (default 120; one takes about a second): a run
+# that goes over is reported with its seed and core, and the suite goes on.
 #
 # Copyright (C) 2026 Pedro A. Pelaez
 # Licensed under the GNU General Public License, version 2 (see COPYING).
@@ -25,7 +27,7 @@ FIRST=${3:-1}
 COUNT=${4:-200}
 SLICES=${5:-300}
 
-TIMEOUT=${CDIFF_TIMEOUT:-300}
+TIMEOUT=${CDIFF_TIMEOUT:-120}
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -44,12 +46,17 @@ limited() {
         fi
 }
 
-# One run; says so when it ran out of time.
+# One run; says how it ended when that was not normal (0) or a crash (3).
 run() {
         core=$1
         shift
         limited "$TEST386" cdiff-run "$seed" "$@" --slices "$SLICES" >> "$WORK/log" 2>&1
-        [ $? -eq 124 ] && echo "seed $seed: the $core run did not end in ${TIMEOUT} s" >> "$WORK/log"
+        rc=$?
+        case $rc in
+        0 | 3) ;;
+        124) echo "seed $seed: the $core run did not end in ${TIMEOUT} s" >> "$WORK/log" ;;
+        *) echo "seed $seed: the $core run ended with exit code $rc" >> "$WORK/log" ;;
+        esac
 }
 
 match=0

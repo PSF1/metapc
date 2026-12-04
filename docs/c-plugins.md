@@ -146,6 +146,8 @@ compiler messages included), and runs its CPUs on the built-in cores.
   run is a process of its own, because the C cores keep state between runs
   in static variables. A run that crashes (random code can crash the C core
   itself) writes what it has: both crashing in the same slice is a match.
+  A run that spends 10 s in one slice hangs and counts as a crash there (on
+  ARM a division by zero does not trap, so such code can loop for ever).
   The test leaves out what the C dynarec does not define: 16-bit SHLD/SHRD
   m16,imm8 (issue #3) and NaNs (3DNow! with NaN operands, whose result
   depends on the C compiler). See `tests/cpu386/test_cdiff.c`.

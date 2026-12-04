@@ -36,6 +36,11 @@
   reference crashes, after matching up to there, it has no result for the
   rest to be compared with, so that is "undefined" (3), not a difference.
   When only the second run crashes, that is a difference.
+  A run that spends TEST_CDIFF_HANG seconds (default 10; a whole run takes
+  about a second) in one slice hangs, and counts as a crash in that slice
+  ("hang" in place of the signal). On ARM a division by zero in the C core
+  does not trap (x86 raises SIGFPE), so random code that crashes the C core
+  on x86 can loop for ever there.
 
   Left out, as the C dynarec's result is not defined there:
   - 16-bit SHLD/SHRD m16,imm8 (the generator makes them the CL form, see
@@ -72,6 +77,8 @@ void exec386_dynarec(int cycs);
 extern int cpu_use_dynarec;
 
 #define MAX_SLICES 4000
+/* the "signal" of a run that hung */
+#define HANG_SIGNAL 1000
 #define NO_DMA 0xffffffffu
 
 /* What is compared after each slice. */
@@ -213,6 +220,46 @@ static void crash_handler(int sig) {
    host's addresses, so it counts as a crash too (signal 0). */
 static void fatal_crash(void) { crash_handler(0); }
 
+/* The hang watchdog: once a second, whether the run is still in the same
+   slice; after hang_limit seconds in one, the run hung. */
+static int hang_limit;
+static int watched_slice = -1;
+static int watched_seconds;
+
+static void watch_tick(void) {
+        if (current_slice != watched_slice) {
+                watched_slice = current_slice;
+                watched_seconds = 0;
+        } else if (++watched_seconds >= hang_limit)
+                crash_handler(HANG_SIGNAL);
+}
+
+#ifdef _WIN32
+static DWORD WINAPI watchdog(LPVOID unused) {
+        (void)unused;
+        for (;;) {
+                Sleep(1000);
+                watch_tick();
+        }
+        return 0;
+}
+
+static void start_watchdog(void) { CreateThread(NULL, 0, watchdog, NULL, 0, NULL); }
+static void stop_watchdog(void) { hang_limit = 1 << 30; }
+#else
+static void watchdog(int sig) {
+        (void)sig;
+        watch_tick();
+        alarm(1);
+}
+
+static void start_watchdog(void) {
+        signal(SIGALRM, watchdog);
+        alarm(1);
+}
+static void stop_watchdog(void) { alarm(0); }
+#endif
+
 #ifdef _WIN32
 static LONG WINAPI crash_veh(EXCEPTION_POINTERS *e) {
         switch (e->ExceptionRecord->ExceptionCode) {
@@ -281,6 +328,10 @@ int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out) {
         AddVectoredExceptionHandler(1, crash_veh);
 #endif
         test_fatal_hook = fatal_crash;
+        hang_limit = getenv("TEST_CDIFF_HANG") ? atoi(getenv("TEST_CDIFF_HANG")) : 10;
+        if (hang_limit < 1)
+                hang_limit = 1;
+        start_watchdog();
         for (c = 0; c < slices; c++) {
                 /* TEST_CDIFF_FINE=N: from slice N on, single blocks and no
                    interrupts or DMA, to find the block where two runs part */
@@ -310,6 +361,7 @@ int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out) {
                         mem_writeb_phys(addr, rng_next() & 0xff);
                 }
         }
+        stop_watchdog();
         write_run(1);
         return 0;
 }
@@ -362,6 +414,14 @@ static int differ_in_nans_only(const snap_t *a, const snap_t *b) {
         return !memcmp(a, &t, sizeof(t));
 }
 
+/* How a run crashed, for the messages: its signal, or "hang". */
+static const char *how(int sig, char *buf) {
+        if (sig == HANG_SIGNAL)
+                return "hang";
+        sprintf(buf, "signal %d", sig);
+        return buf;
+}
+
 /* Returns 0 if the runs match, 1 if not. */
 int test_cdiff_compare(const char *name_a, const char *name_b) {
         run_header_t ha, hb;
@@ -369,6 +429,7 @@ int test_cdiff_compare(const char *name_a, const char *name_b) {
         uint8_t *ra, *rb;
         int c, n;
         size_t p, o;
+        char buf_a[24], buf_b[24];
 
         read_run(name_a, &ha, &sa, &ra);
         read_run(name_b, &hb, &sb, &rb);
@@ -406,26 +467,27 @@ int test_cdiff_compare(const char *name_a, const char *name_b) {
                 return 1;
         }
         if (ha.crashed >= 0 && hb.crashed < 0) {
-                printf("seed %u: %d slices match, then the reference crashes (signal %d) and the other run goes on: "
+                printf("seed %u: %d slices match, then the reference crashes (%s) and the other run goes on: "
                        "the reference has no result there, not compared further\n",
-                       ha.seed, n, ha.signal);
+                       ha.seed, n, how(ha.signal, buf_a));
                 return 3;
         }
         if (ha.crashed != hb.crashed) {
                 printf("seed %u: the first run %s, the second %s\n", ha.seed, ha.crashed >= 0 ? "crashed" : "did not crash",
                        hb.crashed >= 0 ? "crashed" : "did not crash");
                 if (ha.crashed >= 0)
-                        printf("  first: in slice %d (signal %d)\n", ha.crashed, ha.signal);
+                        printf("  first: in slice %d (%s)\n", ha.crashed, how(ha.signal, buf_a));
                 if (hb.crashed >= 0)
-                        printf("  second: in slice %d (signal %d)\n", hb.crashed, hb.signal);
+                        printf("  second: in slice %d (%s)\n", hb.crashed, how(hb.signal, buf_b));
                 return 1;
         }
         if (ha.crashed >= 0) {
                 /* Not the signal: when random code crashes the C dynarec, how
                    it crashes can change from run to run of the C dynarec
-                   itself (SIGFPE in one, SIGSEGV in the next). */
-                printf("seed %u: %d slices match, then both crash in the same slice (signals %d, %d)\n", ha.seed, n,
-                       ha.signal, hb.signal);
+                   itself (SIGFPE in one, SIGSEGV in the next), or one hangs
+                   where the other crashes. */
+                printf("seed %u: %d slices match, then both crash in the same slice (%s, %s)\n", ha.seed, n,
+                       how(ha.signal, buf_a), how(hb.signal, buf_b));
                 return 0;
         }
         if (ha.ram_size != hb.ram_size) {
