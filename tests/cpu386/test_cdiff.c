@@ -25,9 +25,10 @@
   interpreter's prefetch state), which changes the cycle counts of the next
   run, so two runs in one process do not start alike.
 
-  Crashes: random code can crash the C core itself (see test_diff.c). A run
-  that crashes writes what it has, with the slice it crashed in; two runs
-  that crash in the same slice after matching up to there are a match.
+  Crashes: random code can crash the C core itself (see test_diff.c), with
+  a signal or in fatal(). A run that crashes writes what it has, with the
+  slice it crashed in; two runs that crash in the same slice after matching
+  up to there are a match.
 
   Left out, as the C dynarec's result is not defined there:
   - 16-bit SHLD/SHRD m16,imm8 (the generator makes them the CL form, see
@@ -133,6 +134,16 @@ static void take(snap_t *s) {
 #if defined i386 || defined __i386 || defined __i386__ || defined _X86_ || defined __amd64__
         s->cpu.trunc_fp_control &= ~0x3f;
 #endif
+        /* ea_seg is a host pointer, mostly to one of cpu_state's segments.
+           Each run is a process of its own, and with ASLR cpu_state is at
+           another address in each one (on Linux, not on Windows, where
+           the executable loads at the same address until a reboot): keep
+           its offset into cpu_state, or 1 for anywhere else. */
+        if (cpu_state.ea_seg) {
+                uintptr_t at = (uintptr_t)cpu_state.ea_seg - (uintptr_t)&cpu_state;
+
+                s->cpu.ea_seg = (x86seg *)(at < sizeof(cpu_state) ? at : 1);
+        }
         s->cr2 = cr2;
         s->cr3 = cr3;
         s->cr4 = cr4;
@@ -189,6 +200,11 @@ static void crash_handler(int sig) {
         write_run(0);
         _exit(3);
 }
+
+/* fatal() in the core (a block list it finds broken, ...): random code that
+   crashes the C dynarec can end in fatal() or in a signal, depending on the
+   host's addresses, so it counts as a crash too (signal 0). */
+static void fatal_crash(void) { crash_handler(0); }
 
 #ifdef _WIN32
 static LONG WINAPI crash_veh(EXCEPTION_POINTERS *e) {
@@ -257,6 +273,7 @@ int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out) {
 #ifdef _WIN32
         AddVectoredExceptionHandler(1, crash_veh);
 #endif
+        test_fatal_hook = fatal_crash;
         for (c = 0; c < slices; c++) {
                 /* TEST_CDIFF_FINE=N: from slice N on, single blocks and no
                    interrupts or DMA, to find the block where two runs part */

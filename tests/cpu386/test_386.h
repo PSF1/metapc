@@ -44,6 +44,9 @@ extern int test_gen_cdiff;
 /* Interrupts a test raises (test_stubs.c) */
 extern int test_irq_vector, test_irq_taken;
 extern int (*test_irq_refuse)(void);
+/* Called by fatal() before it exits, when set (test_cdiff.c: a fatal() is a
+   crash of the core, as a signal is) */
+extern void (*test_fatal_hook)(void);
 
 /* The port accesses since test_io_reset(), as a hash (test_stubs.c) */
 uint64_t test_io_hash(void);

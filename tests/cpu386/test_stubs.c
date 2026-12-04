@@ -125,10 +125,14 @@ void error(const char *format, ...) {
         va_end(ap);
 }
 
+void (*test_fatal_hook)(void);
+
 void fatal(const char *format, ...) {
         va_list ap;
         va_start(ap, format);
         vfprintf(stderr, format, ap);
         va_end(ap);
+        if (test_fatal_hook)
+                test_fatal_hook();
         exit(2);
 }
