@@ -28,6 +28,11 @@ on:
         required: false
         default: ''
         type: string
+      debug_addr:
+        description: 'With debug_seed, on the C dynarec: show every write to the host code at this address (hex) and every time it is run'
+        required: false
+        default: ''
+        type: string
 
 env:
   FIRST: ${{ inputs.first }}
@@ -48,6 +53,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       DEBUG_SEED: ${{ inputs.debug_seed }}
+      DEBUG_ADDR: ${{ inputs.debug_addr }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -97,6 +103,42 @@ jobs:
               -ex 'p mem_block_alloc' -ex 'p block_current' \
               --args build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $core --slices "$SLICES" || true
           done
+          # gdb turns off address randomisation, so the C dynarec puts its
+          # code at the same host addresses as in the run above: watch the
+          # two words before DEBUG_ADDR and the two from it (who writes them,
+          # old and new value), and stop at DEBUG_ADDR each time it runs.
+          if [ -n "$DEBUG_ADDR" ]; then
+            a=$((DEBUG_ADDR))
+            cat > "$RUNNER_TEMP/watch.gdb" <<EOT
+          set pagination off
+          handle SIGALRM nostop noprint pass
+          break codegen_backend_init
+          run
+          finish
+          watch -l *(long *)$((a - 8))
+          commands
+          bt 4
+          continue
+          end
+          watch -l *(long *)$a
+          commands
+          bt 4
+          continue
+          end
+          hbreak *$a
+          commands
+          printf "run at %lx: x16 = %lx, x30 = %lx\n", \$pc, \$x16, \$x30
+          continue
+          end
+          continue
+          bt
+          info registers pc x16 x30
+          EOT
+            echo "=== seed $DEBUG_SEED, --core dynarec, writes to and runs of $DEBUG_ADDR"
+            TEST_CDIFF_HANG=3600 gdb -batch -x "$RUNNER_TEMP/watch.gdb" \r
+              --args build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" --core dynarec --slices "$SLICES" 2>&1 |
+              tail -n 600 || true
+          fi
 
   windows:
     name: Windows arm64
