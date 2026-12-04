@@ -540,6 +540,17 @@ static void _set_window_title(void *s) {
 }
 #endif
 
+/*The board the window title names: the real board picked on The Retro Web, when the machine was made
+  from one and still uses the model it was mapped to, or else the emulated model.*/
+static const char *title_board_name() {
+        char *board = config_get_string(CFG_MACHINE, "The Retro Web", "board", NULL);
+        char *board_model = config_get_string(CFG_MACHINE, "The Retro Web", "model", NULL);
+
+        if (board && board[0] && board_model && !strcmp(board_model, model_get_internal_name()))
+                return board;
+        return model_getname();
+}
+
 /*Run the CPU for one slice, on its Lua or C plugin core when it has one.*/
 static void cpu_exec_slice(int cycles_to_run) {
 #ifdef PCEM_LUA
@@ -570,7 +581,7 @@ static void cpu_exec_slice(int cycles_to_run) {
 }
 
 void runpc() {
-        char s[200];
+        char s[1024];
         int done = 0;
         int cycles_to_run = cpu_get_speed() / 100;
 
@@ -630,7 +641,7 @@ void runpc() {
         }
         if (win_title_update) {
                 win_title_update = 0;
-                sprintf(s, "MetaPC " PCEM_VERSION_STRING " - %s - %s - %s", config_name, model_getname(),
+                snprintf(s, sizeof(s), "MetaPC " PCEM_VERSION_STRING " - %s - %s - %s", config_name, title_board_name(),
                         models[model]->cpu[cpu_manufacturer].cpus[cpu].name);
 #ifdef __APPLE__
                 // Needed due to modifying the UI on the non-main thread is a big no-no.
