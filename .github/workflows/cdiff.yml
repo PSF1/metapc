@@ -23,6 +23,11 @@ on:
         required: false
         default: '300'
         type: string
+      debug_seed:
+        description: 'Debug one seed instead (Linux only): run it under gdb on both cores'
+        required: false
+        default: ''
+        type: string
 
 env:
   FIRST: ${{ inputs.first }}
@@ -41,6 +46,8 @@ jobs:
             runner: ubuntu-latest
     name: Linux ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
+    env:
+      DEBUG_SEED: ${{ inputs.debug_seed }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -49,7 +56,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config \
+            build-essential cmake ninja-build pkg-config gdb \
             libgtk-3-dev libwxgtk3.2-dev wx-common libsdl2-dev libopenal-dev libpcap-dev libslirp-dev \
             libcurl4-openssl-dev libasound2-dev libgl1-mesa-dev libglu1-mesa-dev
 
@@ -66,15 +73,32 @@ jobs:
 
       - name: Build test-386
         run: |
+          # with debug information when debugging a seed, the same code
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPCEM_LUA=OFF \
-            -DPCEM_TINYCC=ON "-DTINYCC_ROOT=$RUNNER_TEMP/tinycc"
+            -DPCEM_TINYCC=ON "-DTINYCC_ROOT=$RUNNER_TEMP/tinycc" \
+            "-DCMAKE_C_FLAGS=${DEBUG_SEED:+-g}"
           ninja -C build test-386
 
       - name: Diff
+        if: inputs.debug_seed == ''
         run: sh tools/cdiff-suite.sh build/tests/test-386 plugins/c/k6 "$FIRST" "$COUNT" "$SLICES"
+
+      # Where a C core crashes on that seed: gdb stops at the signal, before
+      # test-386's crash handler. The plugin's code has no symbols (TinyCC
+      # compiles it in memory), but the registers and the code are there.
+      - name: Debug seed
+        if: inputs.debug_seed != ''
+        run: |
+          for core in "--core dynarec" "--core c --cplugin plugins/c/k6"; do
+            echo "=== seed $DEBUG_SEED, $core"
+            gdb -batch -ex 'handle SIGALRM nostop noprint pass' -ex run -ex bt -ex 'info registers' \
+              -ex 'x/16i $pc-32' -ex 'info symbol $pc' \
+              --args build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $core --slices "$SLICES" || true
+          done
 
   windows:
     name: Windows arm64
+    if: inputs.debug_seed == ''
     runs-on: windows-11-arm
     defaults:
       run:
@@ -126,6 +150,7 @@ jobs:
 
   macos:
     name: macOS arm64
+    if: inputs.debug_seed == ''
     runs-on: macos-latest
     steps:
       - name: Check out repository
