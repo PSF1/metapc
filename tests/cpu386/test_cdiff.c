@@ -18,7 +18,9 @@
   After some slices it raises an interrupt request or writes a random byte
   near EIP as DMA would (mem_writeb_phys()), chosen from the seed, so both
   cores get the same ones as long as they behave the same.
-  "cdiff-compare FILE1 FILE2" compares two such runs.
+  "cdiff-compare FILE1 FILE2" compares two such runs, FILE1 the reference
+  (the C dynarec): 0 if they match, 1 if they differ, 3 if the reference
+  crashed where the other run went on (see below).
 
   Each run is a process of its own: the C cores keep state between runs in
   static variables (the K6 timing model's pipeline timestamps, the
@@ -28,7 +30,12 @@
   Crashes: random code can crash the C core itself (see test_diff.c), with
   a signal or in fatal(). A run that crashes writes what it has, with the
   slice it crashed in; two runs that crash in the same slice after matching
-  up to there are a match.
+  up to there are a match. Whether a C core crashes on such a program can
+  depend on the host's addresses (a broken block pointer the C dynarec
+  writes through, in exec_recompiler(), faults or not): when only the
+  reference crashes, after matching up to there, it has no result for the
+  rest to be compared with, so that is "undefined" (3), not a difference.
+  When only the second run crashes, that is a difference.
 
   Left out, as the C dynarec's result is not defined there:
   - 16-bit SHLD/SHRD m16,imm8 (the generator makes them the CL form, see
@@ -397,6 +404,12 @@ int test_cdiff_compare(const char *name_a, const char *name_b) {
                                         }
                 }
                 return 1;
+        }
+        if (ha.crashed >= 0 && hb.crashed < 0) {
+                printf("seed %u: %d slices match, then the reference crashes (signal %d) and the other run goes on: "
+                       "the reference has no result there, not compared further\n",
+                       ha.seed, n, ha.signal);
+                return 3;
         }
         if (ha.crashed != hb.crashed) {
                 printf("seed %u: the first run %s, the second %s\n", ha.seed, ha.crashed >= 0 ? "crashed" : "did not crash",
