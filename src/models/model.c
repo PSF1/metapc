@@ -71,6 +71,8 @@
 #include "sound_sn76489.h"
 #include "superxt.h"
 #include "sst39sf010.h"
+#include "board_parts.h"
+#include "fdc37c669.h"
 #include "tandy_eeprom.h"
 #include "tandy_rom.h"
 #include "um8669f.h"
@@ -669,8 +671,14 @@ void at_mvp3_init() {
         pci_slot(10);
         mvp3_init();
         vt82c586b_init(7, 8, 9, 10, 0);
-        w83877tf_init(0x250, 0x89);
-        device_add(&sst_39sf010_device);
+        if (!strcmp(board_part_current(BOARD_PART_SUPERIO), "fdc37c669"))
+                fdc37c669_init();
+        else
+                w83877tf_init(0x250, 0x89);
+        if (!strcmp(board_part_current(BOARD_PART_FLASH), "at29c010a"))
+                device_add(&at29c010a_device);
+        else
+                device_add(&sst_39sf010_device);
 }
 
 void at_vs440fx_init() {

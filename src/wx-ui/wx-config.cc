@@ -34,6 +34,7 @@ extern "C" {
 #include "hdd_hostdisk.h"
 #include "lpt.h"
 #include "model.h"
+#include "board_parts.h"
 #include "mouse.h"
 #include "mem.h"
 #include "mem_bios.h"
@@ -195,6 +196,8 @@ void ConfigDialog::LoadFromConfig() {
         fpu = fpu_type;
         mem = mem_size;
         waitstates = cpu_waitstates;
+        for (int k = 0; k < BOARD_PART_KINDS; k++)
+                board_parts[k] = board_part_chosen[k];
         dynarec = cpu_use_dynarec;
         sync = enable_sync;
         drive_sounds = drive_sounds_enabled;
@@ -377,6 +380,9 @@ void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
                 limits = trw_board_limits(*board, model);
         } else
                 limits = TrwLimits();
+        /* A new board has its own chips, except those the real board from The Retro Web has instead. */
+        for (int k = 0; k < BOARD_PART_KINDS; k++)
+                board_parts[k] = trw ? trw_board_part(*board, model, k) : wxString();
         if (from_trw && limits.slots_known)
                 layout = BoardLayout{limits.slots, true};
         else
@@ -1296,6 +1302,32 @@ void ConfigDialog::ShowBoard(wxSizer *s) {
         ws->Enable(cur->cpu_type >= CPU_286 && cur->cpu_type <= CPU_386DX);
         ws->Bind(wxEVT_CHOICE, [this, ws](wxCommandEvent &) { waitstates = ws->GetSelection(); });
 
+        /* Chips the board can have in place of its own, for the BIOS of a real board that had them. */
+        static const char *part_labels[BOARD_PART_KINDS] = {"Super I/O:", "BIOS flash chip:"};
+        static const char *part_tips[BOARD_PART_KINDS] = {
+                "The chip with the floppy controller and the serial and parallel ports. A BIOS only sets up "
+                "the one its board had: with another, it finds no floppy drive, serial or parallel ports.",
+                "The chip the BIOS is stored in. A BIOS that does not know it says \"Unknown Flash Type\" and "
+                "cannot save its Plug and Play (ESCD) and DMI data: choose the one its board had."};
+        const char *model_name = models[model]->internal_name;
+        for (int k = 0; k < BOARD_PART_KINDS; k++) {
+                int n = board_part_count(model_name, k);
+                if (!n)
+                        continue;
+                label(part_labels[k]);
+                wxChoice *part = new wxChoice(detail, wxID_ANY);
+                grid->Add(part, 1, wxEXPAND);
+                for (int i = 0; i < n; i++)
+                        part->Append(wxString(board_part_get(model_name, k, i)->name) +
+                                     (i ? wxString() : wxString(" (") + models[model]->name + "'s own)"));
+                part->SetSelection(board_part_find(model_name, k, board_parts[k].mb_str()));
+                part->SetToolTip(part_tips[k]);
+                part->Bind(wxEVT_CHOICE, [this, part, model_name, k](wxCommandEvent &) {
+                        int i = part->GetSelection();
+                        board_parts[k] = i > 0 ? wxString(board_part_get(model_name, k, i)->internal_name) : wxString();
+                });
+        }
+
         grid->AddSpacer(0);
         wxCheckBox *dyn = new wxCheckBox(detail, wxID_ANY, "Dynamic recompiler");
         dyn->SetValue(dynarec);
@@ -2094,6 +2126,9 @@ void ConfigDialog::Save() {
                 wxString saved = wx_config_get_string(CFG_MACHINE, SLOTS_SECTION, key.mb_str(), "");
                 buses_changed |= saved != (buses.count(key) ? buses[key] : wxString());
         }
+        bool parts_changed = false;
+        for (int k = 0; k < BOARD_PART_KINDS; k++)
+                parts_changed |= board_parts[k] != wxString(board_part_chosen[k]);
         bool drives_changed = hd_changed;
         for (int c = 0; c < NUM_DRIVES; c++)
                 drives_changed |= drives[c].fn != wxString(ide_fn[c]) || drives[c].spt != hdc[c].spt ||
@@ -2104,7 +2139,7 @@ void ConfigDialog::Save() {
             voodoo != (bool)voodoo_enabled || dynarec != (bool)cpu_use_dynarec || fdd_type[0] != fdd_get_type(0) ||
             fdd_type[1] != fdd_get_type(1) || mouse != mouse_type || hdd_changed || drives_changed ||
             cdrom_channel != ::cdrom_channel || zip_channel != ::zip_channel || lpt != lpt1_current || bios_changed ||
-            trw_changed || buses_changed || device_changes.Changed()
+            trw_changed || buses_changed || parts_changed || device_changes.Changed()
 #ifdef USE_NETWORKING
             || net != network_card_current || macaddr_changed
 #endif
@@ -2153,6 +2188,8 @@ void ConfigDialog::Save() {
                 }
                 ::cdrom_channel = cdrom_channel;
                 ::zip_channel = zip_channel;
+                for (int k = 0; k < BOARD_PART_KINDS; k++)
+                        board_part_set(k, board_parts[k].mb_str());
                 device_changes.Apply();
 
                 if (has_been_inited) {

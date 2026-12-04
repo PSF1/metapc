@@ -6,12 +6,14 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/models/acer386sx.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/ali1429.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/amstrad.h
+        ${CMAKE_SOURCE_DIR}/includes/private/models/board_parts.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/cbm_io.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/cmd640.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/compaq.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/cs8230.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/dells200.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/dma.h
+        ${CMAKE_SOURCE_DIR}/includes/private/models/fdc37c669.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/grid.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/headland.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/i430fx.h
@@ -64,12 +66,14 @@ set(PCEM_SRC ${PCEM_SRC}
         models/acer386sx.c
         models/ali1429.c
         models/amstrad.c
+        models/board_parts.c
         models/cbm_io.c
         models/cmd640.c
         models/compaq.c
         models/cs8230.c
         models/dells200.c
         models/dma.c
+        models/fdc37c669.c
         models/grid.c
         models/headland.c
         models/i430fx.c

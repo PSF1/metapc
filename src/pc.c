@@ -44,6 +44,7 @@
 #include "keyboard_at.h"
 #include "lpt.h"
 #include "model.h"
+#include "board_parts.h"
 #include "mouse.h"
 #include "nvr.h"
 #include "pic.h"
@@ -799,6 +800,8 @@ void loadconfig(char *fn) {
         config_check_cpu();
         cpu_use_dynarec = config_get_int(CFG_MACHINE, NULL, "cpu_use_dynarec", 0);
         cpu_waitstates = config_get_int(CFG_MACHINE, NULL, "cpu_waitstates", 0);
+        for (c = 0; c < BOARD_PART_KINDS; c++)
+                board_part_set(c, config_get_string(CFG_MACHINE, NULL, (char *)board_part_config_key(c), ""));
 
         p = (char *)config_get_string(CFG_MACHINE, NULL, "gfxcard", "");
         if (p)
@@ -1048,6 +1051,8 @@ void saveconfig(char *fn) {
         config_set_string(CFG_MACHINE, NULL, "fpu", (char *)fpu_get_internal_name(model, cpu_manufacturer, cpu, fpu_type));
         config_set_int(CFG_MACHINE, NULL, "cpu_use_dynarec", cpu_use_dynarec);
         config_set_int(CFG_MACHINE, NULL, "cpu_waitstates", cpu_waitstates);
+        for (c = 0; c < BOARD_PART_KINDS; c++)
+                config_set_string(CFG_MACHINE, NULL, (char *)board_part_config_key(c), board_part_chosen[c]);
 
         config_set_string(CFG_MACHINE, NULL, "gfxcard", video_get_internal_name(video_old_to_new(gfxcard)));
         config_set_int(CFG_MACHINE, NULL, "video_speed", video_speed);

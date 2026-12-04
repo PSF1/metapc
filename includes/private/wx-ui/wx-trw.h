@@ -134,6 +134,9 @@ struct TrwLimits {
 TrwLimits trw_load_limits();
 /* The limits a board sets on a machine emulated with this model, before it is recorded. */
 TrwLimits trw_board_limits(const TrwBoard &board, int model_index);
+/* The chip of a kind (BOARD_PART_*) the model has in place of its own because the board has
+   it (internal name), or an empty string for the model's own. */
+wxString trw_board_part(const TrwBoard &board, int model_index, int kind);
 /* Whether the CPU runs at one of the board's bus speeds. */
 bool trw_cpu_fits(const TrwLimits &limits, const struct CPU *cpu);
 

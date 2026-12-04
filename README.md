@@ -67,6 +67,10 @@ catalogued on [The Retro Web](https://theretroweb.com):
 - The settings then keep to the board: they offer only the CPUs for the board's bus speeds, memory up
   to the board's maximum, and the board's own slots for cards. These limits are saved with the machine
   and still apply in **Settings**.
+- Some MetaPC models can swap a chip for the one the real board has, as the board's BIOS only works
+  with its own: the **Super I/O** (on the FIC VA-503+: Winbond W83877TF or SMSC FDC37C669) is set
+  from The Retro Web's data, and the **BIOS flash chip** (SST 39SF010 or Atmel AT29C010A) is chosen in
+  the motherboard's settings. A BIOS that says "Unknown Flash Type" needs the other flash chip.
 
 ### BIOS of Your Choice
 The motherboard's settings have a **BIOS** list:

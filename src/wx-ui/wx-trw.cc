@@ -31,6 +31,7 @@ extern "C" {
 #include "device.h"
 #include "mem_bios.h"
 #include "model.h"
+#include "board_parts.h"
 #include "paths.h"
 }
 
@@ -429,6 +430,17 @@ static bool chips_contain(const std::vector<wxString> &chips, const char *part) 
         return false;
 }
 
+wxString trw_board_part(const TrwBoard &board, int model_index, int kind) {
+        if (model_index < 0 || kind != BOARD_PART_SUPERIO) /* The Retro Web does not list flash chips */
+                return wxString();
+        const char *model = models[model_index]->internal_name;
+        std::vector<wxString> chips = board_superio(board);
+        for (int i = 1; i < board_part_count(model, kind); i++)
+                if (chips_contain(chips, board_part_get(model, kind, i)->internal_name))
+                        return board_part_get(model, kind, i)->internal_name;
+        return wxString();
+}
+
 int trw_hardware_count() { return (int)(sizeof(base_models) / sizeof(base_models[0])); }
 
 wxString trw_hardware_label(int index) {
@@ -522,7 +534,7 @@ TrwCheck trw_check_board(const TrwBoard &board, int forced) {
                                 "hardware of \"" + model_name + "\" (experimental).";
                 check.good.push_back(check.summary);
                 if (base->superio) {
-                        if (chips_contain(superio, base->superio))
+                        if (chips_contain(superio, base->superio) || !trw_board_part(board, check.model, BOARD_PART_SUPERIO).empty())
                                 check.good.push_back("Its Super I/O (" + join(superio) + ") is emulated too.");
                         else
                                 check.warnings.push_back(

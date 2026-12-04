@@ -90,6 +90,8 @@ class ConfigDialog : public wxDialog {
         std::vector<std::pair<wxString, wxString>> own_rom_files;
         bool use_own_roms;
         int cpu_manu, cpu_index, fpu, mem, waitstates; /* mem in KB */
+        /* Chips swapped on the board, by BOARD_PART_* kind: internal names, empty for the model's own. */
+        wxString board_parts[2];
         bool dynarec, sync, drive_sounds;
         int gfx; /* old video numbering, GFX_BUILTIN, or NO_VIDEO */
         int video_speed_sel;
