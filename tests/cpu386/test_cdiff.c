@@ -323,9 +323,13 @@ static void stop_watchdog(void) { alarm(0); }
 static LONG WINAPI crash_veh(EXCEPTION_POINTERS *e) {
         switch (e->ExceptionRecord->ExceptionCode) {
         case EXCEPTION_ACCESS_VIOLATION:
-                crash_handler(SIGSEGV);
-                break;
         case EXCEPTION_STACK_OVERFLOW:
+        /* on arm64 a jump to an address that is not a multiple of 4 */
+        case EXCEPTION_DATATYPE_MISALIGNMENT:
+        case EXCEPTION_IN_PAGE_ERROR:
+        case EXCEPTION_ARRAY_BOUNDS_EXCEEDED:
+        case EXCEPTION_NONCONTINUABLE_EXCEPTION:
+        case EXCEPTION_INVALID_DISPOSITION:
                 crash_handler(SIGSEGV);
                 break;
         case EXCEPTION_INT_DIVIDE_BY_ZERO:
@@ -340,6 +344,7 @@ static LONG WINAPI crash_veh(EXCEPTION_POINTERS *e) {
                 crash_handler(SIGFPE);
                 break;
         case EXCEPTION_ILLEGAL_INSTRUCTION:
+        case EXCEPTION_PRIV_INSTRUCTION:
                 crash_handler(SIGILL);
                 break;
         }
