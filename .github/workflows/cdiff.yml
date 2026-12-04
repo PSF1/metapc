@@ -29,9 +29,14 @@ on:
         default: ''
         type: string
       debug_addr:
-        description: 'With debug_seed, on the C dynarec on Linux aarch64: show every write to the host code at this address (hex) and every time it is run'
+        description: 'With debug_seed, on Linux aarch64 and macOS: show each time the host code at this address (hex) runs (on Linux also who writes it)'
         required: false
         default: ''
+        type: string
+      debug_core:
+        description: 'With debug_addr, the core to watch: dynarec or plugin'
+        required: false
+        default: 'dynarec'
         type: string
 
 env:
@@ -54,6 +59,7 @@ jobs:
     env:
       DEBUG_SEED: ${{ inputs.debug_seed }}
       DEBUG_ADDR: ${{ inputs.debug_addr }}
+      DEBUG_CORE: ${{ inputs.debug_core }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -111,6 +117,8 @@ jobs:
           # old and new value), and stop at DEBUG_ADDR each time it runs.
           if [ -n "$DEBUG_ADDR" ] && [ "$(uname -m)" = aarch64 ]; then
             a=$((DEBUG_ADDR))
+            watched="--core dynarec"
+            [ "$DEBUG_CORE" = plugin ] && watched="--core c --cplugin plugins/c/k6"
             cat > "$RUNNER_TEMP/watch.gdb" <<EOT
           set pagination off
           handle SIGALRM nostop noprint pass
@@ -137,9 +145,9 @@ jobs:
           bt
           info registers pc x16 x30
           EOT
-            echo "=== seed $DEBUG_SEED, --core dynarec, writes to and runs of $DEBUG_ADDR"
+            echo "=== seed $DEBUG_SEED, $watched, writes to and runs of $DEBUG_ADDR"
             TEST_CDIFF_HANG=3600 gdb -batch -x "$RUNNER_TEMP/watch.gdb" \
-              --args build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" --core dynarec --slices "$SLICES" 2>&1 |
+              --args build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $watched --slices "$SLICES" 2>&1 |
               tail -n 600 || true
           fi
 
@@ -200,6 +208,8 @@ jobs:
     runs-on: macos-latest
     env:
       DEBUG_SEED: ${{ inputs.debug_seed }}
+      DEBUG_ADDR: ${{ inputs.debug_addr }}
+      DEBUG_CORE: ${{ inputs.debug_core }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -239,7 +249,30 @@ jobs:
             echo "=== seed $DEBUG_SEED, $core"
             lldb --batch -o 'process launch --stop-at-entry' \
               -o 'process handle SIGALRM --notify false --pass true --stop false' -o continue \
-              -k bt -k 'register read' -k 'disassemble -s $pc-32 -c 16' -k 'image lookup -a $pc' \
-              -k 'disassemble -s $lr-80 -c 24' -k 'memory read -f x -s 4 -c 24 $lr-80' \
+              -k bt -k 'register read' -k 'disassemble -s $lr-80 -c 24' -k 'memory read -f x -s 4 -c 24 $lr-80' \
+              -k 'image lookup -a $pc' -k 'disassemble -s $pc-32 -c 16' \
               -- build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $core --slices "$SLICES" || true
           done
+          # lldb turns off address randomisation too: stop at DEBUG_ADDR, a
+          # hardware breakpoint (the code there is rewritten), each time it
+          # runs, and show the code after the last call's return address,
+          # which is where a branch to it would be.
+          if [ -n "$DEBUG_ADDR" ]; then
+            watched="--core dynarec"
+            [ "$DEBUG_CORE" = plugin ] && watched="--core c --cplugin plugins/c/k6"
+            cat > "$RUNNER_TEMP/watch.lldb" <<EOT
+          process launch --stop-at-entry
+          process handle SIGALRM --notify false --pass true --stop false
+          breakpoint set --hardware -a $DEBUG_ADDR
+          breakpoint modify --auto-continue true 1
+          breakpoint command add 1
+          register read pc x16 lr
+          disassemble -s \$lr-8 -c 40
+          DONE
+          continue
+          EOT
+            echo "=== seed $DEBUG_SEED, $watched, runs of $DEBUG_ADDR"
+            TEST_CDIFF_HANG=3600 lldb --batch -s "$RUNNER_TEMP/watch.lldb" -k bt -k 'register read pc x16 lr' \
+              -- build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $watched --slices "$SLICES" 2>&1 |
+              tail -n 600 || true
+          fi
