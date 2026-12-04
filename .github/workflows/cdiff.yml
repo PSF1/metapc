@@ -92,7 +92,9 @@ jobs:
           for core in "--core dynarec" "--core c --cplugin plugins/c/k6"; do
             echo "=== seed $DEBUG_SEED, $core"
             gdb -batch -ex 'handle SIGALRM nostop noprint pass' -ex run -ex bt -ex 'info registers' \
-              -ex 'x/16i $pc-32' -ex 'info symbol $pc' \
+              -ex 'x/16i $pc-32' -ex 'info symbol $pc' -ex 'x/24i $x30-80' -ex 'x/24xw $x30-80' \
+              -ex 'p codegen_mem_load_long' -ex 'p codegen_mem_store_long' -ex 'p codegen_exit_rout' \
+              -ex 'p mem_block_alloc' -ex 'p block_current' \
               --args build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $core --slices "$SLICES" || true
           done
 
