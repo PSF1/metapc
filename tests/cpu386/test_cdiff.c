@@ -363,14 +363,14 @@ static void catch_crashes(void) {
         /* SIGBUS: macOS reports some bad accesses with it */
         static const int sigs[] = {SIGSEGV, SIGFPE, SIGILL, SIGBUS};
         static char alt[1 << 16];
-        stack_t ss;
+        stack_t alt_stack;
         struct sigaction sa;
         size_t i;
 
-        ss.ss_sp = alt;
-        ss.ss_size = sizeof(alt);
-        ss.ss_flags = 0;
-        sigaltstack(&ss, NULL);
+        alt_stack.ss_sp = alt;
+        alt_stack.ss_size = sizeof(alt);
+        alt_stack.ss_flags = 0;
+        sigaltstack(&alt_stack, NULL);
         memset(&sa, 0, sizeof(sa));
         sa.sa_handler = crash_handler;
         sa.sa_flags = SA_ONSTACK;
