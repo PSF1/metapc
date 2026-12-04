@@ -29,7 +29,7 @@ on:
         default: ''
         type: string
       debug_addr:
-        description: 'With debug_seed, on the C dynarec: show every write to the host code at this address (hex) and every time it is run'
+        description: 'With debug_seed, on the C dynarec on Linux aarch64: show every write to the host code at this address (hex) and every time it is run'
         required: false
         default: ''
         type: string
@@ -107,7 +107,7 @@ jobs:
           # code at the same host addresses as in the run above: watch the
           # two words before DEBUG_ADDR and the two from it (who writes them,
           # old and new value), and stop at DEBUG_ADDR each time it runs.
-          if [ -n "$DEBUG_ADDR" ]; then
+          if [ -n "$DEBUG_ADDR" ] && [ "$(uname -m)" = aarch64 ]; then
             a=$((DEBUG_ADDR))
             cat > "$RUNNER_TEMP/watch.gdb" <<EOT
           set pagination off
@@ -135,7 +135,7 @@ jobs:
           info registers pc x16 x30
           EOT
             echo "=== seed $DEBUG_SEED, --core dynarec, writes to and runs of $DEBUG_ADDR"
-            TEST_CDIFF_HANG=3600 gdb -batch -x "$RUNNER_TEMP/watch.gdb" \r
+            TEST_CDIFF_HANG=3600 gdb -batch -x "$RUNNER_TEMP/watch.gdb" \
               --args build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" --core dynarec --slices "$SLICES" 2>&1 |
               tail -n 600 || true
           fi
