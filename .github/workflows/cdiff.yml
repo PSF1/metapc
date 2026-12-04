@@ -24,7 +24,7 @@ on:
         default: '300'
         type: string
       debug_seed:
-        description: 'Debug one seed instead (Linux only): run it under gdb on both cores'
+        description: 'Debug one seed instead (Linux and macOS): run it under gdb or lldb on both cores'
         required: false
         default: ''
         type: string
@@ -197,8 +197,9 @@ jobs:
 
   macos:
     name: macOS arm64
-    if: inputs.debug_seed == ''
     runs-on: macos-latest
+    env:
+      DEBUG_SEED: ${{ inputs.debug_seed }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -220,8 +221,25 @@ jobs:
       - name: Build test-386
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPCEM_LUA=OFF \
-            -DPCEM_TINYCC=ON "-DTINYCC_ROOT=$RUNNER_TEMP/tinycc"
+            -DPCEM_TINYCC=ON "-DTINYCC_ROOT=$RUNNER_TEMP/tinycc" \
+            "-DCMAKE_C_FLAGS=${DEBUG_SEED:+-g}"
           ninja -C build test-386
 
       - name: Diff
+        if: inputs.debug_seed == ''
         run: sh tools/cdiff-suite.sh build/tests/test-386 plugins/c/k6 "$FIRST" "$COUNT" "$SLICES"
+
+      # As on Linux, with lldb: it stops at the crash's signal, before
+      # test-386's handler. The watchdog's SIGALRM (once a second) goes on
+      # to the program without stopping it.
+      - name: Debug seed
+        if: inputs.debug_seed != ''
+        run: |
+          for core in "--core dynarec" "--core c --cplugin plugins/c/k6"; do
+            echo "=== seed $DEBUG_SEED, $core"
+            lldb --batch -o 'process launch --stop-at-entry' \
+              -o 'process handle SIGALRM --notify false --pass true --stop false' -o continue \
+              -k bt -k 'register read' -k 'disassemble -s $pc-32 -c 16' -k 'image lookup -a $pc' \
+              -k 'disassemble -s $lr-80 -c 24' -k 'memory read -f x -s 4 -c 24 $lr-80' \
+              -- build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $core --slices "$SLICES" || true
+          done
