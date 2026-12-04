@@ -104,7 +104,9 @@ jobs:
               --args build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $core --slices "$SLICES" || true
           done
           # gdb turns off address randomisation, so the C dynarec puts its
-          # code at the same host addresses as in the run above: watch the
+          # code at the same host addresses as in the run above. Once its
+          # code memory is mapped (the one mmap with PROT_READ | PROT_WRITE |
+          # PROT_EXEC; with -flto the dynarec's functions are gone), watch the
           # two words before DEBUG_ADDR and the two from it (who writes them,
           # old and new value), and stop at DEBUG_ADDR each time it runs.
           if [ -n "$DEBUG_ADDR" ] && [ "$(uname -m)" = aarch64 ]; then
@@ -112,7 +114,8 @@ jobs:
             cat > "$RUNNER_TEMP/watch.gdb" <<EOT
           set pagination off
           handle SIGALRM nostop noprint pass
-          break codegen_backend_init
+          set breakpoint pending on
+          tbreak mmap if \$x2 == 7
           run
           finish
           watch -l *(long *)$((a - 8))
