@@ -2,6 +2,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/mcp/mcp.h
         ${CMAKE_SOURCE_DIR}/includes/private/mcp/mcp-emu.h
         ${CMAKE_SOURCE_DIR}/includes/private/mcp/mcp-json.h
+        ${CMAKE_SOURCE_DIR}/includes/private/mcp/mcp-ui.h
         )
 
 set(PCEM_SRC ${PCEM_SRC}
@@ -19,4 +20,6 @@ find_package(ZLIB REQUIRED)
 set(PCEM_ADDITIONAL_LIBS ${PCEM_ADDITIONAL_LIBS} ZLIB::ZLIB)
 if(${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
         set(PCEM_ADDITIONAL_LIBS ${PCEM_ADDITIONAL_LIBS} ws2_32)
+        # The machine's own windows (wx-mcp-ui.cc): Windows' accessibility API reads task dialogs.
+        set(PCEM_ADDITIONAL_LIBS ${PCEM_ADDITIONAL_LIBS} oleacc ole32 oleaut32)
 endif()

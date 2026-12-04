@@ -67,6 +67,10 @@ nothing waits for someone to click OK.
 | `read_port` / `write_port` | I/O port accesses, as the CPU would make them: 8 bits (`bytes`), or 16 or 32 with `width` (`values`; PCI configuration through 0xCF8/0xCFC needs 32) |
 | `read_cmos` / `write_cmos` | The 128 bytes of CMOS; `fix_checksum` recomputes the AT checksum (0x10-0x2D, at 0x2E) |
 | `log_tail` | The end of the machine's log |
+| `ui_windows` | The machine's own windows on the host: its main window, the settings dialog, message boxes, file dialogs, each with an id and whether a dialog blocks it |
+| `ui_tree` | The controls of one of those windows (id, kind, label, value, items; the items of its trees); `menus` lists every menu item |
+| `ui_act` | Uses a control as a person would: `click`, `select`, `set_text`, `check`, `tree_select`, `menu` (`"System > Hard Reset"`), `close` |
+| `ui_screenshot` | A picture of one of those windows |
 
 ## Things to know
 
@@ -84,6 +88,11 @@ The guest behaves like a real PC, and some things a person never notices matter 
 - **Graphics modes** have no text to read: `read_text_screen` says so; use `screenshot`.
 - **Speed.** `speed unlimited` makes boots fast. Set it back to 1 before typing or moving the mouse, so the
   guest sees ordinary timing.
+- **The machine's own windows.** The settings dialog opens from the machine window's `Misc > Machine`
+  status window, menu `Configure > Machine`. An action that opens a modal dialog (the settings dialog, a
+  confirmation, a file dialog) answers before the dialog closes; list it with `ui_windows` and `ui_tree`.
+  Control ids (`c12`, `h1a2b`) last until the window changes: list again after each action. Message boxes and
+  file dialogs are Windows' own, with Windows' language on their buttons ("Aceptar", "Cancelar").
 
 ## How it works
 
@@ -92,6 +101,11 @@ queued and run by the emulation thread between two 10 ms slices (`mcp-emu.c`), s
 are never caught halfway. Keys and mouse moves are held for whole slices, like a person's, and enter through
 the same paths as the host's keyboard and mouse. The screenshot is the frame the video card drew, before any
 colour filter or CRT effect.
+
+The `ui_*` tools (`src/wx-ui/wx-mcp-ui.cc`) run on the interface's thread, as the wxWidgets handlers they
+call expect, with a time limit. A dialog of Windows' own (a message box, a file dialog) blocks that thread
+while it is open, so those are read and used through Win32 from the server's thread; a message box's text
+comes from Windows' accessibility API.
 
 Tests: `ctest -R mcp` checks the JSON and the loopback HTTP. `tests/mcp/boot_test.py` boots a real machine
 through `--mcp` (it needs the machine's ROMs).

@@ -63,7 +63,8 @@ static std::string machine_instructions =
                     "Ctrl+Alt+Del); mouse_move, mouse_click, mouse_button and mouse_scroll drive the mouse. run_for runs a "
                     "number of emulated milliseconds and pauses. read_memory, read_registers, read_port and read_cmos look "
                     "inside; write_cmos fixes CMOS settings. stop shuts the machine down cleanly, saving the CMOS and the "
-                    "disk images.") +
+                    "disk images. ui_windows, ui_tree, ui_act and ui_screenshot see and use the machine's own windows on "
+                    "the host: its menus (Settings), the settings dialog, message boxes and file dialogs.") +
         mcp_usage_tips;
 
 /* ---- Time ---- */
@@ -246,7 +247,8 @@ static int activity_kind(const std::string &tool) {
                      {"read_cmos", MCP_ACT_INSPECT},    {"write_memory", MCP_ACT_POKE},      {"write_port", MCP_ACT_POKE},
                      {"write_cmos", MCP_ACT_POKE},      {"insert_floppy", MCP_ACT_MEDIA},    {"eject_floppy", MCP_ACT_MEDIA},
                      {"insert_cdrom", MCP_ACT_MEDIA},   {"eject_cdrom", MCP_ACT_MEDIA},      {"reset", MCP_ACT_RESET},
-                     {"stop", MCP_ACT_STOP}};
+                     {"stop", MCP_ACT_STOP},            {"ui_windows", MCP_ACT_LOOK},        {"ui_tree", MCP_ACT_LOOK},
+                     {"ui_screenshot", MCP_ACT_LOOK},   {"ui_act", MCP_ACT_CLICK}};
         for (const auto &k : kinds)
                 if (tool == k.name)
                         return k.kind;
@@ -256,7 +258,7 @@ static int activity_kind(const std::string &tool) {
 /* A short description of the call: the tool and its main argument. */
 static std::string activity_text(const std::string &tool, const Json &args) {
         std::string s = tool;
-        const char *keys[] = {"text", "keys", "ms", "button", "kind", "path", "address", "port", "value"};
+        const char *keys[] = {"text", "keys", "ms", "button", "kind", "path", "address", "port", "action", "value"};
         for (const char *k : keys) {
                 if (!args.has(k))
                         continue;

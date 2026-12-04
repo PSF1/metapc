@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "mcp-server.h"
+#include "mcp-ui.h"
 
 extern "C" {
 #include "mcp-emu.h"
@@ -278,13 +279,17 @@ static Json tool_screenshot(const Json &args) {
         int w, h;
         if (!mcp_capture_frame(&pixels, &w, &h))
                 return mcp_error_result("There is no frame yet: the video card has not drawn anything.");
+        Json r = mcp_png_result(pixels, w, h, args["save_path"].as_string());
+        free(pixels);
+        return r;
+}
+
+Json mcp_png_result(const uint32_t *pixels, int w, int h, const std::string &path) {
         size_t size = 0;
         unsigned char *png = mcp_png_encode(pixels, w, h, &size);
-        free(pixels);
         if (!png)
                 return mcp_error_result("Could not encode the PNG.");
         std::string note = strf("%dx%d", w, h);
-        const std::string &path = args["save_path"].as_string();
         if (!path.empty()) {
                 FILE *f = fopen(path.c_str(), "wb");
                 if (f && fwrite(png, 1, size, f) == size)
@@ -1087,6 +1092,37 @@ const McpTool mcp_machine_tools[] = {
          tool_write_cmos},
         {"log_tail", "The last lines of the machine's log file.",
          "{\"type\":\"object\",\"properties\":{\"lines\":{\"type\":\"integer\",\"description\":\"Default 40.\"}}}", tool_log_tail},
+        {"ui_windows",
+         "The machine's own windows on the host (not the emulated screen): the machine window, the settings dialog, message "
+         "boxes, file dialogs. Each has an id (w...) for ui_tree, ui_act and ui_screenshot. A window \"blocked by a dialog\" "
+         "waits for the dialog on top of it.",
+         NO_ARGS, mcp_ui_windows},
+        {"ui_tree",
+         "The controls of one of the machine's windows, each with an id (c12; h... in a dialog of Windows' own) and its "
+         "kind, label, value and items (* marks the selected one), the window's menus and the items of its trees. Ids "
+         "change when the window changes: list again after an action. Without window: the dialog waiting for an answer, "
+         "else the active window.",
+         "{\"type\":\"object\",\"properties\":{\"window\":{\"type\":\"string\",\"description\":\"An id from "
+         "ui_windows.\"},\"menus\":{\"type\":\"boolean\",\"description\":\"List every menu item too (default: only the "
+         "menus' names).\"}}}",
+         mcp_ui_tree},
+        {"ui_act",
+         "Uses a control of one of the machine's windows as a person would, running the same handlers: click (buttons, "
+         "checkboxes, radio buttons), select (an item of a list or choice, by its text or number; or a tab), set_text "
+         "(text and spin boxes), check (value true or false), tree_select (value: the path from the top, \"Machine > "
+         "Motherboard\"), menu (value \"Menu > Item\", no target), close (the window, as its close box). An action that "
+         "opens a modal dialog answers before the dialog closes: use ui_windows and ui_tree on it.",
+         "{\"type\":\"object\",\"properties\":{\"window\":{\"type\":\"string\",\"description\":\"An id from "
+         "ui_windows; default: the dialog waiting for an answer, else the active window.\"},\"action\":{\"type\":"
+         "\"string\",\"enum\":[\"click\",\"select\",\"set_text\",\"check\",\"tree_select\",\"menu\",\"close\"]},"
+         "\"target\":{\"type\":\"string\",\"description\":\"The control: an id from ui_tree (c12, h...), or its name or "
+         "label.\"},\"value\":{\"type\":[\"string\",\"integer\",\"boolean\"]}},\"required\":[\"action\"]}",
+         mcp_ui_act},
+        {"ui_screenshot", "A picture of one of the machine's windows on the host (the settings dialog, a message box...).",
+         "{\"type\":\"object\",\"properties\":{\"window\":{\"type\":\"string\",\"description\":\"An id from "
+         "ui_windows; default: the dialog waiting for an answer, else the active window.\"},\"save_path\":{\"type\":"
+         "\"string\",\"description\":\"Also save the PNG to this file.\"}}}",
+         mcp_ui_screenshot},
 };
 
 const int mcp_machine_tool_count = sizeof(mcp_machine_tools) / sizeof(mcp_machine_tools[0]);

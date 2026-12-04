@@ -2,6 +2,7 @@
 #ifndef _MCP_SERVER_H_
 #define _MCP_SERVER_H_
 
+#include <stdint.h>
 #include <string>
 
 #include "mcp-json.h"
@@ -25,6 +26,8 @@ extern const int mcp_machine_tool_count;
 /* Tool results. */
 Json mcp_text_result(const std::string &text);
 Json mcp_error_result(const std::string &text);
+/* An image of 0x00RRGGBB pixels as PNG, with its size (and saved to path, if not empty). */
+Json mcp_png_result(const uint32_t *pixels, int width, int height, const std::string &path);
 
 /* JSON-RPC. */
 std::string mcp_rpc_result(const Json &id, const Json &result);
