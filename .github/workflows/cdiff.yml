@@ -255,17 +255,21 @@ jobs:
           done
           # On macOS the code memory is not at the same address from run to
           # run, so DEBUG_ADDR is an offset in it: stop where the core maps
-          # it (an mmap of MEM_BLOCK_NR * MEM_BLOCK_SIZE, 0x7800000 bytes),
+          # it (an mmap of MEM_BLOCK_NR * MEM_BLOCK_SIZE, 0x7800000 bytes;
+          # MetaPC's dynarec maps one first, then the plugin its own),
           # then at that offset, a hardware breakpoint (the code there is
           # rewritten), each time it runs, and show the code after the last
           # call's return address, which is where a branch to it would be.
           if [ -n "$DEBUG_ADDR" ]; then
             watched="--core dynarec"
-            [ "$DEBUG_CORE" = plugin ] && watched="--core c --cplugin plugins/c/k6"
+            skip=0
+            # the plugin maps its own after MetaPC's dynarec has mapped one
+            [ "$DEBUG_CORE" = plugin ] && watched="--core c --cplugin plugins/c/k6" && skip=1
             cat > "$RUNNER_TEMP/watch.lldb" <<EOT
           process launch --stop-at-entry
           process handle SIGALRM --notify false --pass true --stop false
           breakpoint set -n mmap -c '\$x1 == 0x7800000'
+          breakpoint modify --ignore-count $skip 1
           continue
           thread step-out
           register read x0
