@@ -359,6 +359,10 @@ static LONG WINAPI crash_veh(EXCEPTION_POINTERS *e) {
         case EXCEPTION_PRIV_INSTRUCTION:
                 crash_handler(SIGILL);
                 break;
+        default:
+                /* any other error, with its code in place of the signal */
+                if ((e->ExceptionRecord->ExceptionCode & 0xf0000000) == 0xc0000000)
+                        crash_handler((int)e->ExceptionRecord->ExceptionCode);
         }
         return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -522,7 +526,10 @@ static int differ_in_nans_only(const snap_t *a, const snap_t *b) {
 static const char *how(int sig, char *buf) {
         if (sig == HANG_SIGNAL)
                 return "hang";
-        sprintf(buf, "signal %d", sig);
+        if ((unsigned)sig >= 0xc0000000u)
+                sprintf(buf, "exception %08x", (unsigned)sig);
+        else
+                sprintf(buf, "signal %d", sig);
         return buf;
 }
 
