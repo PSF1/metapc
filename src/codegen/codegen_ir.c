@@ -92,6 +92,13 @@ void codegen_ir_compile(ir_data_t *ir, codeblock_t *block) {
                                 uop_dest = &ir->uops[uop_dest->jump_list_next];
                                 codegen_set_jump_dest(block, uop_dest->p);
                         }
+                        /* The jumps here are patched: empty the list. A jump
+                           uop is also put on its own destination's list by
+                           jump_list_next, and the jumps still chained after it
+                           would be patched again there: to that destination
+                           (x86), or with both offsets OR-ed together into a
+                           wrong one (arm64). (MetaPC) */
+                        uop->jump_list_next = -1;
                 }
 
                 if ((uop->type & UOP_MASK) == UOP_INVALID)
