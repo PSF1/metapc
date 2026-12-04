@@ -12,6 +12,9 @@
 # TEST386 is the test-386 program (built with -DPCEM_TINYCC=ON), PLUGIN_DIR
 # the plugin (plugins/c/k6). Defaults: seeds 1-200, 300 slices.
 #
+# A run gets CDIFF_TIMEOUT seconds (default 300; one takes about a second):
+# a run that hangs is reported with its seed and core, and the suite goes on.
+#
 # Copyright (C) 2026 Pedro A. Pelaez
 # Licensed under the GNU General Public License, version 2 (see COPYING).
 set -u
@@ -22,8 +25,32 @@ FIRST=${3:-1}
 COUNT=${4:-200}
 SLICES=${5:-300}
 
+TIMEOUT=${CDIFF_TIMEOUT:-300}
+
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+
+# Runs a command with the time limit: timeout(1) where there is one (Linux,
+# MSYS2), Perl's alarm on macOS. Exit code 124 when the time runs out.
+limited() {
+        if command -v timeout > /dev/null 2>&1; then
+                timeout "$TIMEOUT" "$@"
+        else
+                perl -e 'alarm shift; exec @ARGV or exit 127' "$TIMEOUT" "$@"
+                rc=$?
+                # killed by SIGALRM
+                [ "$rc" -eq 142 ] && return 124
+                return "$rc"
+        fi
+}
+
+# One run; says so when it ran out of time.
+run() {
+        core=$1
+        shift
+        limited "$TEST386" cdiff-run "$seed" "$@" --slices "$SLICES" >> "$WORK/log" 2>&1
+        [ $? -eq 124 ] && echo "seed $seed: the $core run did not end in ${TIMEOUT} s" >> "$WORK/log"
+}
 
 match=0
 undefined=0
@@ -34,8 +61,9 @@ last=$((FIRST + COUNT - 1))
 while [ "$seed" -le "$last" ]; do
         rm -f "$WORK/dynarec" "$WORK/plugin"
         # A run that crashes writes what it has and is compared all the same.
-        "$TEST386" cdiff-run "$seed" "$WORK/dynarec" --core dynarec --slices "$SLICES" > "$WORK/log" 2>&1
-        "$TEST386" cdiff-run "$seed" "$WORK/plugin" --core c --cplugin "$PLUGIN" --slices "$SLICES" >> "$WORK/log" 2>&1
+        : > "$WORK/log"
+        run "C dynarec" "$WORK/dynarec" --core dynarec
+        run plugin "$WORK/plugin" --core c --cplugin "$PLUGIN"
         if [ ! -s "$WORK/dynarec" ] || [ ! -s "$WORK/plugin" ]; then
                 echo "seed $seed: a run wrote nothing"
                 sed 's/^/  /' "$WORK/log"
