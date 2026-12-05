@@ -5,7 +5,7 @@
 
 /*Internal state of the 8088/8086 core: the prefetch queue, the bus timing
   bookkeeping and the interrupt latches. It lives in one structure, rather than
-  in statics inside 808x.c, so that the C core and the Lua core (plugins/cpu)
+  in statics inside 808x.c, so that the C core and a C plugin core (plugins/c)
   run on exactly the same state and either one can take over from the other.*/
 typedef struct cpu808x_t {
         int nextcyc;
@@ -31,8 +31,9 @@ extern cpu808x_t x808x;
 /*Put the internal state back to what it is when the emulator starts.*/
 void cpu808x_reset_internal(void);
 
-/*Run the 8087 instruction whose ModR/M byte has just been fetched (rmdat,
-  cpu_mod, cpu_rm, easeg and cpu_state.eaaddr already set). Used by the Lua core.*/
-void cpu808x_fpu_op(uint8_t opcode);
+/*Run the 8087 instruction opcode whose ModR/M byte modrm has just been
+  fetched (cpu_mod, cpu_rm, easeg and cpu_state.eaaddr already set). Used by
+  the C plugins for 808x-class CPUs.*/
+void cpu808x_fpu_op(uint8_t opcode, uint8_t modrm);
 
 #endif /* _CPU808X_H_ */

@@ -5,14 +5,19 @@ MetaPC compiles with [TinyCC](https://repo.or.cz/tinycc.git) (libtcc) when a
 machine first needs it. Anyone can read a plugin and change it without a
 compiler or a rebuild of MetaPC: edit the files and start the machine again.
 
-C plugins sit next to the Lua plugins ([lua-plugins.md](lua-plugins.md)) and
-do not replace them. Both kinds are loaded. A CPU that a Lua core runs stays on
-the Lua core. Why C, and the measurements behind it:
+CPU cores are C plugins; chipsets are Lua plugins
+([lua-plugins.md](lua-plugins.md)). The CPU cores were Lua plugins at first;
+why C, and the measurements behind it:
 [c-plugins-research.md](c-plugins-research.md).
 
-Only CPU cores (`kind = cpu`) exist so far. The one plugin is
-[`plugins/c/k6`](../plugins/c/k6/README.md): the AMD K6-2 and K6-2+, a copy
-of the 386 dynamic recompiler.
+Only CPU cores (`kind = cpu`) exist so far. The plugins:
+
+| Plugin | CPUs |
+|---|---|
+| [`plugins/c/808x`](../plugins/c/808x/README.md) | the Intel 8088 and 8086: a copy of MetaPC's 808x core |
+| [`plugins/c/186`](../plugins/c/186/README.md) | the Intel 80186 and 80188, which PCem never had ([below](#the-80186-and-80188)) |
+| [`plugins/c/k6`](../plugins/c/k6/README.md) | the AMD K6-2 and K6-2+: a copy of the 386 dynamic recompiler |
+| [`plugins/c/nec`](../plugins/c/nec/README.md) | the NEC V20 and V30, with their 8080 emulation mode ([below](#the-nec-v20-and-v30)) |
 
 ## Building
 
@@ -42,7 +47,10 @@ linked into MetaPC. In the macOS app the same tree is in
 
 ### The C library
 
-On Windows, plugins see TinyCC's own C library headers (MinGW's). On Linux
+On Windows, plugins see TinyCC's own C library headers (MinGW's). Their
+`fenv.h` gives the rounding modes as x87 control word bits, which MetaPC's C
+library (UCRT) numbers otherwise, so the `fesetround()` plugins get on
+Windows takes TinyCC's values. On Linux
 and macOS the system's headers are often not installed (they come with the
 development tools), so plugins are compiled with `-nostdinc -nostdlib`
 against the SDK's own, `includes/libc`: they declare only the C library
@@ -79,20 +87,50 @@ A directory is a plugin if it holds a `plugin.ini`.
 ## A plugin
 
 ```ini
-name = k6
+name = nec
 kind = cpu
-api = 1
+api = 2
 enabled = 1
 description = ...
-implements = K6-2, K6-2+
+types = V20 like 8088, V30 like 8086
+implements = V20, V30
+model = 8088, 8088/8, V20/8, V20
+model = 8086, 8086/8, V30/8, V30
 hosts = x86_64, arm64
 ```
 
-`implements` lists the CPU types the plugin runs in place of the built-in
-core, by the names in `src/cpu/cpu_plugins.c`. Set `enabled = 0` to leave the
-plugin out. `hosts` lists the host processors the plugin runs on (`x86_64`,
-`arm64`); on any other it is left out. Without it, the plugin is tried on
-every host.
+- `implements` lists the CPU types the plugin runs in place of the built-in
+  core, by the names in `src/cpu/cpu_plugins.c` (`8088`, `8086`, `286`, ...
+  `K6-2+`), or types from `types`. Every model of those types runs on the
+  plugin. When two plugins implement the same type, the first one found
+  keeps it.
+- `types` (API 2) defines CPU types MetaPC has no core for, each set up by
+  the rest of MetaPC exactly like the built-in type after `like` (bus width,
+  clock, which structures exist). Its models keep that built-in type in the
+  CPU tables, so MetaPC's C code never sees the new type; only plugins do (in
+  `implements` and in `model`). The new types are numbered after the
+  built-in ones.
+- `model` (API 2, one line per model) adds a model to a CPU table that
+  machines offer (named as in `src/cpu/cpu_tables.c` without `cpus_`:
+  `8088`, `286`, `i486`, `K6_SS7`, ...): a copy of the model named second,
+  with the name given third, of the type given fourth (left out: the type of
+  the model it copies; it must be a type set up like it). Any of
+  `speed=` (Hz), `multi=`, `pci_speed=`, `cpuid_model=` and `edx_reset=` may
+  follow to change those. It appears in the CPU list of every machine that
+  offers the table, after the built-in models, and always runs on the
+  plugin that added it.
+- `enabled = 0` leaves the plugin out: its CPUs run on the built-in cores,
+  and its models are not offered.
+- `hosts` lists the host processors the plugin runs on (`x86_64`, `arm64`);
+  on any other it is left out. Without it, the plugin is tried on every
+  host.
+
+Machine configurations store the position of the CPU in its table, so
+plugins are found in name order and their models go in in the order of their
+lines. If the plugin that added a model is taken out, a machine configured
+with that model starts with the first CPU of its table instead, and its log
+says so. If a plugin's models are in but it does not compile, they run on
+the built-in core of the type they copy.
 
 Every `.c` file in the directory and its subdirectories is compiled, in name
 order. Every directory of the plugin is on the include path, ahead of the
@@ -121,7 +159,15 @@ defines everything else itself.
   `NAME` → `(*metapc_host_NAME)`, so a header's `extern cpu_state_t cpu_state;`
   declares the pointer, and MetaPC fills the pointer in after loading. So a
   plugin must not use a listed variable's name for anything else: a field, a
-  local, or a parameter.
+  local, or a parameter. A few are listed under another name for that
+  reason: MetaPC's instruction count `ins` is `metapc_ins`, and the dynarec's
+  `codegen_set_rounding_mode()` (the host's rounding mode for x87
+  instructions) is `metapc_codegen_set_rounding_mode()`, as the K6-2 plugin
+  has its own.
+- **808x-class cores** share the built-in 808x core's state with it
+  (`x808x`: the prefetch queue and the bus and timer bookkeeping, plus
+  `easeg`, `is8086`, the NMI latch...), so either can take over from the
+  other, and run the 8087 through `cpu808x_fpu_op(opcode, modrm)`.
 - **Opcode tables.** A plugin may have its own `ops_386`, `dynarec_ops_386`,
   and so on. While the plugin runs, any table pointer (`x86_opcodes`, ...)
   that points at MetaPC's table points at the plugin's table of the same name.
@@ -134,6 +180,11 @@ If a plugin fails to compile or link, MetaPC drops it, logs why (the first
 compiler messages included), and runs its CPUs on the built-in cores.
 
 ## Tests
+
+`tests/cpu808x`, `tests/cpu186` and `tests/cpunec` check the 808x-class
+plugins (see [below](#testing-the-808x-class-plugins)), and `test-808x plugins`
+the parts of the plugin API CPU plugins use (`types`, `model`, refused and
+broken plugins: `tests/cpu808x/plugins`).
 
 `tests/cpu386` (`test-386`, built with `PCEM_TINYCC`):
 
@@ -155,3 +206,115 @@ compiler messages included), and runs its CPUs on the built-in cores.
   The test leaves out what the C dynarec does not define: 16-bit SHLD/SHRD
   m16,imm8 (issue #3) and NaNs (3DNow! with NaN operands, whose result
   depends on the C compiler). See `tests/cpu386/test_cdiff.c`.
+
+## The 80186 and 80188
+
+[`plugins/c/186`](../plugins/c/186/README.md) adds a CPU PCem never had: the Intel 80186 and
+80188, as if put in a PC/XT or 8086 machine in place of its 8086/8088. It defines the CPU types
+`80186` (set up like the 8086: 16-bit bus) and `80188` (like the 8088: 8-bit bus), and adds the
+models `80186/8`, `80186/10`, `80186/12` and `80186/16` to the 8086 machines' CPU list and
+`80188/8` ... `80188/16` to the 8088 machines'. The instruction set is the NMOS 80186's, with the
+differences from the 8086 that Intel documents (new instructions, shift counts masked to 5 bits,
+invalid opcode exception, and so on).
+
+**Warnings** (the plugin also writes them to the machine's log when it loads):
+
+- **The timings are approximate.** PCem has no 80186 core to copy, so the clock counts are those
+  of Intel's data sheet (80186/80188, 272430-002), applied through the prefetch queue and bus
+  model of PCem's 8088 core. Software runs at about the speed of the real chip, not cycle for
+  cycle like it.
+- **The integrated peripherals are not emulated.** The two DMA channels, three timers,
+  interrupt controller and chip-select/wait-state logic of the chip do nothing: in a PC they
+  would fight the PC's own 8237, 8253 and 8259, which MetaPC emulates and PC software uses. Only
+  their register block is there (256 bytes of I/O ports, at FF00h-FFFFh after reset), as the real
+  chip takes those ports: its registers read back what was written. The relocation register
+  (FFFEh) moves the block within the I/O space and switches the ESC trap (ESC opcodes then raise
+  interrupt 7); moving the block into memory space is not supported.
+- Forms Intel leaves undefined (FE /2-/6, far CALL/JMP through a register, BOUND, LEA, LES and
+  LDS with a register operand, D0-D3 /6) raise the invalid opcode exception.
+
+It is tested on tests taken from real chips (see [below](#testing-the-808x-class-plugins)), not against a C core.
+
+## The NEC V20 and V30
+
+[`plugins/c/nec`](../plugins/c/nec/README.md) adds the NEC V20 and V30, the chips sold to
+replace the 8088 and the 8086 in a PC. It defines the CPU types `V20` (set up like the 8088: 8-bit
+bus) and `V30` (like the 8086: 16-bit bus), and adds the models `V20/8`, `V20/10`, `V20/12` and
+`V20/16` to the 8088 machines' CPU list and `V30/8` ... `V30/16` to the 8086 machines'. The
+Amstrad PC1512, which has a CPU list of its own (only its 8086 at 8 MHz), gets `V30/8`.
+
+It runs the V20's native instruction set: the 8086's, the ones the 80186 added, and NEC's own (bit
+instructions TEST1/CLR1/SET1/NOT1, the packed BCD strings ADD4S/SUB4S/CMP4S, ROL4/ROR4, the bit
+fields INS/EXT, the REPC/REPNC prefixes), with the V20's own behaviour where it differs from Intel's:
+no invalid opcode exception, shift counts not masked, no POP CS, D6 runs XLAT, AAD ignores its
+immediate, AAM by 0 sets AH to FFh, MUL leaves ZF alone (CPU detection programs tell a NEC chip by
+it), HLT is left on an interrupt request even with IF clear.
+
+It also runs the **8080 emulation mode**: BRKEM starts 8080 code, which runs with the 8080's
+registers in AL, CX, DX, BX and BP (A, BC, DE, HL, SP), its code in the CS segment and its data and
+stack in the DS segment; CALLN calls a native routine, RETEM goes back to native mode, and
+interrupts run their handlers in native mode and return to emulation. The mode flag (MD) is kept
+write-protected until BRKEM, as NEC documents. A CP/M-80 emulator for the PC that uses the V20 (as
+22NICE or V2080) can run on it.
+
+**Warnings** (the plugin also writes them to the machine's log when it loads):
+
+- **The timings are approximate.** The clock counts are those measured on a real V20 (the cycle
+  counts in the SingleStepTests suite), applied through the prefetch queue and bus model of PCem's
+  8088 core; the V30's are the V20's less what its 16-bit bus saves. The 8080 instructions take
+  the 8080's clock counts.
+- **The 8080 emulation mode is not yet checked against a real chip** (there are no captured tests
+  for it yet). It follows NEC's manuals and the 8080. One open point: the auxiliary carry after
+  8080 subtractions and ANA, and DAA, which are the V20's x86 ones by default (`AC_8080` at the
+  top of `nec.c` switches to the 8080's, with which the 8080 instruction exerciser passes).
+- Forms the real chip hangs on or runs erratically (BOUND, LES, LDS and far CALL/JMP with a
+  register operand, FE /2-/7, 8F with a reg field other than 0) run in a plausible way instead.
+
+## Testing the 808x-class plugins
+
+`tests/cpu808x` runs the 8088/8086 plugin and MetaPC's built-in core on 400 generated programs
+(about two million instructions) and compares a hash of everything observable: registers, flags,
+cycle counts, memory and port accesses, interrupts and RAM. After building, from the build folder:
+
+```
+ctest                                            # all the tests
+tests/test-808x diff 0 400                       # the plugin against the C core, step by step
+tests/test-808x check ../tests/cpu808x/golden-808x.txt --core plugin
+tests/test-808x bench 0 --core plugin            # speed, in emulated MHz
+tests/test-808x plugins ../tests/cpu808x/plugins # the CPU plugin API
+```
+
+`TEST_808X_PLUGIN=path/to/copy` runs the tests on another copy of the plugin (a directory),
+which is the quickest way to check a change. `diff` reports the first step at which the cores
+part, and `tests/test-808x trace INDEX --core c|plugin` prints the state after every step of one
+program to find the instruction.
+
+The 80186/80188 core has no C core to be compared with. `tests/cpu186` runs it instead on 65,000
+single-instruction tests captured from real chips (from the SingleStepTests suites for the 8086
+and the NEC V20, the parts that hold for the 80186; see
+[`tests/cpu186/README.md`](../tests/cpu186/README.md)), on both the 80186 and the 80188, plus
+scenarios the single instructions cannot show (interrupts, HLT, traps, the peripheral block) and
+random code run for a long time:
+
+```
+tests/test-186 ../tests/cpu186/data              # the tests from real chips
+tests/test-186 scenarios                         # interrupts, HLT, traps, timing sanity
+tests/test-186 fuzz 50                           # random code: the core never fails
+tests/test-186 ../tests/cpu186/data --plugin path/to/copy --only 8086/F6 -v
+```
+
+The NEC V20/V30 core is tested the same way, by `tests/cpunec` (see
+[`tests/cpunec/README.md`](../tests/cpunec/README.md)): 72,000 tests captured from a real V20 (the
+[SingleStepTests](https://github.com/SingleStepTests/v20) V20 suite, every opcode, NEC's own
+among them) on both the V20 and the V30, scenarios (interrupts, HLT, REP prefixes, and the 8080
+emulation mode), random code, and a runner for 8080 CP/M test programs:
+
+```
+tests/test-nec ../tests/cpunec/data              # the tests from a real chip
+tests/test-nec scenarios                         # interrupts, HLT, REP, 8080 emulation mode
+tests/test-nec fuzz 50                           # random code: the core never fails
+tests/test-nec cpm TST8080.COM                   # an 8080 CP/M program, in emulation mode
+```
+
+These tests are built with `PCEM_TINYCC`. They load the plugins straight from `plugins/c`, with
+the part of MetaPC's exports these plugins use (`tests/cpu808x/test_cexports.c`).

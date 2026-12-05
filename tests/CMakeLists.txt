@@ -19,59 +19,64 @@ endif()
 add_test(NAME cpu808x-c-core
         COMMAND test-808x check ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x/golden-808x.txt --core c)
 
-# The Lua core (plugins/lua/808x.lua) against the same hashes, and step by
-# step against the C core, which points at the first step where they differ.
-if(PCEM_LUA)
-        target_sources(test-808x PRIVATE
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-state.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-machine.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-x86.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-cpu.c
+# C plugins (src/cplugin) for 808x-class CPUs: what the tests below link
+# in to load them, with the part of MetaPC's list of exports these plugins
+# use (cpu808x/test_cexports.c).
+function(test_808x_cplugin target)
+        target_sources(${target} PRIVATE
+                ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
                 ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c
                 ${CMAKE_SOURCE_DIR}/src/cpu/cpu_tables.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x/test_cexports.c
                 )
-        target_compile_definitions(test-808x PRIVATE
-                TEST_WITH_LUA
-                TEST_LUA_PLUGIN="${CMAKE_SOURCE_DIR}/plugins/lua/808x.lua"
+        target_include_directories(${target} PRIVATE ${TINYCC_INCLUDE_DIR})
+        target_compile_definitions(${target} PRIVATE
+                TEST_WITH_TINYCC
+                TEST_C_PLUGIN_SDK="${CMAKE_SOURCE_DIR}/includes"
+                TEST_C_PLUGIN_TCC="${TINYCC_RUNTIME_DIR}"
+                TEST_C_PLUGIN_DIR="${CMAKE_SOURCE_DIR}/plugins/c"
                 )
-        target_sources(test-808x PRIVATE cpu808x/test_plugins.c)
-        target_link_libraries(test-808x PRIVATE PkgConfig::LUAJIT)
+        target_link_libraries(${target} PRIVATE ${TINYCC_LIBRARIES})
+        if(${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
+                # libtcc.dll next to the test, so that it can start.
+                add_custom_command(TARGET ${target} POST_BUILD
+                        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TINYCC_LIBRARY} $<TARGET_FILE_DIR:${target}>)
+        endif()
+endfunction()
 
-        add_test(NAME cpu808x-lua-core
-                COMMAND test-808x check ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x/golden-808x.txt --core lua)
-        add_test(NAME cpu808x-lua-vs-c
+# The C plugin (plugins/c/808x, a copy of src/cpu/808x.c) against the same
+# hashes, and step by step against the C core, which points at the first
+# step where they differ; and the parts of the C plugin API CPU plugins use
+# (new types and models, refused plugins).
+if(PCEM_TINYCC)
+        test_808x_cplugin(test-808x)
+        target_sources(test-808x PRIVATE cpu808x/test_plugins.c)
+
+        add_test(NAME cpu808x-c-plugin
+                COMMAND test-808x check ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x/golden-808x.txt --core plugin)
+        add_test(NAME cpu808x-c-plugin-vs-c
                 COMMAND test-808x diff 0 100)
-        # The CPU plugin API: models added by plugins, refused plugins, failing cores.
-        add_test(NAME lua-cpu-plugin-api
+        add_test(NAME c-cpu-plugin-api
                 COMMAND test-808x plugins ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x/plugins)
 endif()
 
-# The 80186/80188 core (plugins/lua/186.lua), a CPU PCem has no C core for,
-# on tests captured from real chips (cpu186/data, from the SingleStepTests
+# The 80186/80188 core (plugins/c/186), a CPU PCem has no C core for, on
+# tests captured from real chips (cpu186/data, from the SingleStepTests
 # suites: see cpu186/README.md).
 find_package(ZLIB)
-if(PCEM_LUA AND ZLIB_FOUND)
+if(PCEM_TINYCC AND ZLIB_FOUND)
         add_executable(test-186
                 ${CMAKE_SOURCE_DIR}/src/cpu/808x.c
                 ${CMAKE_SOURCE_DIR}/src/cpu/x87.c
                 ${CMAKE_SOURCE_DIR}/src/cpu/x87_timings.c
-                ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c
-                ${CMAKE_SOURCE_DIR}/src/cpu/cpu_tables.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-state.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-machine.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-x86.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-cpu.c
                 cpu808x/test_stubs.c
                 cpu186/singlestep.c
                 cpu186/test_186.c
                 )
         target_include_directories(test-186 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x ${CMAKE_CURRENT_SOURCE_DIR}/cpu186)
         target_compile_options(test-186 PRIVATE -fno-common)
-        target_compile_definitions(test-186 PRIVATE
-                TEST_WITH_LUA
-                TEST_186_PLUGIN="${CMAKE_SOURCE_DIR}/plugins/lua/186.lua"
-                )
-        target_link_libraries(test-186 PRIVATE PkgConfig::LUAJIT ZLIB::ZLIB)
+        test_808x_cplugin(test-186)
+        target_link_libraries(test-186 PRIVATE ZLIB::ZLIB)
         if(NOT APPLE)
                 target_link_libraries(test-186 PRIVATE m)
         endif()
@@ -82,30 +87,21 @@ if(PCEM_LUA AND ZLIB_FOUND)
         # Random code with timer interrupts and NMIs: the core never fails.
         add_test(NAME cpu186-fuzz COMMAND test-186 fuzz 50)
 
-        # The NEC V20/V30 core (plugins/lua/nec.lua), on the SingleStepTests
-        # V20 suite (cpunec/data: see cpunec/README.md) and on scenarios,
-        # its 8080 emulation mode among them.
+        # The NEC V20/V30 core (plugins/c/nec), on the SingleStepTests V20
+        # suite (cpunec/data: see cpunec/README.md) and on scenarios, its
+        # 8080 emulation mode among them.
         add_executable(test-nec
                 ${CMAKE_SOURCE_DIR}/src/cpu/808x.c
                 ${CMAKE_SOURCE_DIR}/src/cpu/x87.c
                 ${CMAKE_SOURCE_DIR}/src/cpu/x87_timings.c
-                ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c
-                ${CMAKE_SOURCE_DIR}/src/cpu/cpu_tables.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-state.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-machine.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-x86.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-cpu.c
                 cpu808x/test_stubs.c
                 cpu186/singlestep.c
                 cpunec/test_nec.c
                 )
         target_include_directories(test-nec PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x ${CMAKE_CURRENT_SOURCE_DIR}/cpu186)
         target_compile_options(test-nec PRIVATE -fno-common)
-        target_compile_definitions(test-nec PRIVATE
-                TEST_WITH_LUA
-                TEST_NEC_PLUGIN="${CMAKE_SOURCE_DIR}/plugins/lua/nec.lua"
-                )
-        target_link_libraries(test-nec PRIVATE PkgConfig::LUAJIT ZLIB::ZLIB)
+        test_808x_cplugin(test-nec)
+        target_link_libraries(test-nec PRIVATE ZLIB::ZLIB)
         if(NOT APPLE)
                 target_link_libraries(test-nec PRIVATE m)
         endif()
@@ -150,18 +146,6 @@ target_include_directories(test-386 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu386)
 if(NOT APPLE)
         target_link_libraries(test-386 PRIVATE m)
 endif()
-if(PCEM_LUA)
-        target_sources(test-386 PRIVATE
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-state.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-machine.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-x86.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-cpu.c
-                ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c
-                )
-        target_sources(test-386 PRIVATE cpu386/test_diff.c)
-        target_compile_definitions(test-386 PRIVATE TEST_WITH_LUA)
-        target_link_libraries(test-386 PRIVATE PkgConfig::LUAJIT)
-endif()
 if(PCEM_TINYCC)
         # C plugins (src/cplugin): the K6-2 plugin against the C dynarec.
         target_sources(test-386 PRIVATE
@@ -169,9 +153,7 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-exports.c
                 cpu386/test_cdiff.c
                 )
-        if(NOT PCEM_LUA)
-                target_sources(test-386 PRIVATE ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c)
-        endif()
+        target_sources(test-386 PRIVATE ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c)
         target_include_directories(test-386 PRIVATE ${TINYCC_INCLUDE_DIR})
         target_compile_definitions(test-386 PRIVATE
                 TEST_WITH_TINYCC
@@ -194,19 +176,6 @@ if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
         add_test(NAME cpu386-c-plugin-k6
                 COMMAND test-386 hash int --core c --slices 2 --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
 endif()
-# The K6-2+ Lua core (plugins/lua/k6.lua, installed with enabled = false:
-# the tests load it directly, enabled or not) against the C interpreter, on
-# random programs, compared after every block it runs.
-if(PCEM_LUA)
-        add_test(NAME cpu386-lua-k6-vs-c
-                COMMAND test-386 diff 0 100 --plugin ${CMAKE_SOURCE_DIR}/plugins/lua/k6.lua)
-        # The same with every instruction a block of its own, so each one is
-        # compared on its own.
-        add_test(NAME cpu386-lua-k6-vs-c-single
-                COMMAND test-386 diff 100 100 --plugin ${CMAKE_SOURCE_DIR}/plugins/lua/k6.lua)
-        set_tests_properties(cpu386-lua-k6-vs-c-single PROPERTIES ENVIRONMENT K6_MAXINS=1)
-endif()
-
 # Chipsets as Lua plugins against C code: the OPTi 82C495 plugin
 # (plugins/lua/opti495.lua) against src/models/opti495.c, the OPTi 82C802G
 # plugin (plugins/lua/opti802g.lua) against 86Box's code for it

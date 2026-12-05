@@ -19,4 +19,10 @@ typedef struct c_export_t {
 /*Ends with an entry whose name is NULL.*/
 extern const c_export_t c_exports[];
 
+#if defined(_WIN32)
+/*fesetround() for plugins, which pass it the rounding modes of TinyCC's
+  fenv.h (c-plugins.c).*/
+int c_export_fesetround(int mode);
+#endif
+
 #endif /* _C_EXPORTS_TABLE_H_ */

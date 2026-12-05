@@ -17,7 +17,13 @@
     test-808x golden FIRST COUNT          print "index hash" for each case
     test-808x check GOLDEN [--core NAME]  compare every case with a golden file
     test-808x diff FIRST COUNT            run each case on the C core and the
-                                          Lua core and report where they part
+                                          C plugin (plugins/c/808x) and report
+                                          where they part
+    test-808x plugins DIR                 the CPU plugin API tests
+                                          (test_plugins.c)
+
+  The core is "c" (src/cpu/808x.c, built in) or "plugin" (plugins/c/808x,
+  compiled with TinyCC; TEST_808X_PLUGIN names another copy of it).
     test-808x trace INDEX [--core NAME]   print the state after every step
     test-808x bench INDEX [--core NAME]   measure the speed of a core
 */
@@ -37,8 +43,8 @@
 
 #include "test_808x.h"
 #include "cpu808x.h"
-#ifdef TEST_WITH_LUA
-#include "lua-cpu.h"
+#ifdef TEST_WITH_TINYCC
+#include "c-plugins.h"
 int test_plugins(const char *dir);
 #endif
 
@@ -321,23 +327,24 @@ typedef void (*exec_fn_t)(int cycs);
 
 static void exec_c(int cycs) { execx86(cycs); }
 
-#ifdef TEST_WITH_LUA
-static void exec_lua(int cycs) {
-        /* MetaPC would quietly hand a failed core over to the C core, which
-           would make the Lua core look right. */
-        if (!lua_cpu_ready() || lua_cpu_exec(cycs)) {
-                fprintf(stderr, "no Lua core runs the 8088, or it raised an error and was dropped\n");
+#ifdef TEST_WITH_TINYCC
+static void exec_plugin(int cycs) {
+        /* MetaPC would quietly run the built-in core if the plugin did not
+           compile, which would make the plugin look right. */
+        if (!c_cpu_ready()) {
+                fprintf(stderr, "no C plugin runs the 8088\n");
                 exit(1);
         }
+        c_cpu_exec(cycs);
 }
 #endif
 
 static exec_fn_t core_by_name(const char *name) {
         if (!strcmp(name, "c"))
                 return exec_c;
-#ifdef TEST_WITH_LUA
-        if (!strcmp(name, "lua"))
-                return exec_lua;
+#ifdef TEST_WITH_TINYCC
+        if (!strcmp(name, "plugin"))
+                return exec_plugin;
 #endif
         fprintf(stderr, "unknown core '%s'\n", name);
         exit(2);
@@ -370,9 +377,9 @@ static uint64_t run_case(int index, exec_fn_t exec, uint64_t *step_hashes) {
 
 static void usage() {
         fprintf(stderr, "usage: test-808x golden FIRST COUNT\n"
-                        "       test-808x check GOLDEN [--core c|lua]\n"
+                        "       test-808x check GOLDEN [--core c|plugin]\n"
                         "       test-808x diff FIRST COUNT\n"
-                        "       test-808x trace INDEX [--core c|lua]\n"
+                        "       test-808x trace INDEX [--core c|plugin]\n"
                         "       test-808x plugins DIR\n");
         exit(2);
 }
@@ -393,22 +400,24 @@ int main(int argc, char **argv) {
         makeznptable();
         makemod1table();
 
-#ifdef TEST_WITH_LUA
+#ifdef TEST_WITH_TINYCC
         {
                 /* TEST_808X_PLUGIN points the tests at another copy of the plugin. */
                 const char *plugin = getenv("TEST_808X_PLUGIN");
                 if (!plugin || !*plugin)
-                        plugin = TEST_LUA_PLUGIN;
+                        plugin = TEST_C_PLUGIN_DIR "/808x";
+                c_plugins_set_sdk_dir(TEST_C_PLUGIN_SDK);
+                c_plugins_set_tcc_dir(TEST_C_PLUGIN_TCC);
                 test_env.verbose = 1; /* show why loading fails, if it does */
-                if (lua_cpu_load_file(plugin)) {
-                        fprintf(stderr, "cannot load the Lua 808x core from %s\n", plugin);
+                if (c_plugins_load_dir(plugin)) {
+                        fprintf(stderr, "cannot load the 808x C plugin from %s\n", plugin);
                         return 2;
                 }
                 test_env.verbose = 0;
         }
 #endif
 
-#ifdef TEST_WITH_LUA
+#ifdef TEST_WITH_TINYCC
         if (!strcmp(argv[1], "plugins"))
                 return test_plugins(argv[2]);
 #endif
@@ -434,7 +443,7 @@ int main(int argc, char **argv) {
                         /*The 8087 is emulated with the host's floating point, and the
                           golden file was recorded on x86 (80-bit long double). On other
                           hosts the cases with an FPU (bit 2 of the index, see run_case())
-                          give other results; "diff" still checks them, Lua against C.*/
+                          give other results; "diff" still checks them, plugin against C.*/
                         if ((index >> 2) & 1) {
                                 skipped++;
                                 continue;
@@ -481,14 +490,14 @@ int main(int argc, char **argv) {
                 printf("hash %016llx\n", (unsigned long long)run_case(atoi(argv[2]), exec, NULL));
                 return 0;
         }
-#ifdef TEST_WITH_LUA
+#ifdef TEST_WITH_TINYCC
         if (!strcmp(argv[1], "diff") && argc >= 4) {
                 int first = atoi(argv[2]), count = atoi(argv[3]), c, failed = 0;
                 static uint64_t hc[STEPS], hl[STEPS];
 
                 for (c = first; c < first + count; c++) {
                         uint64_t a = run_case(c, exec_c, hc);
-                        uint64_t b = run_case(c, exec_lua, hl);
+                        uint64_t b = run_case(c, exec_plugin, hl);
                         if (a != b) {
                                 int step = 0;
                                 while (step < STEPS && hc[step] == hl[step])

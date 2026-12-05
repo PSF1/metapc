@@ -1,5 +1,5 @@
 /*
-  Tests for the NEC V20/V30 CPU core (plugins/lua/nec.lua).
+  Tests for the NEC V20/V30 CPU core (plugins/c/nec).
 
   The core runs a CPU PCem has no C core for, so it is checked against tests
   captured from a real chip: the SingleStepTests suite for the NEC V20 (see
@@ -9,11 +9,13 @@
   not cover yet.
 
   Usage:
-    test-nec DATA_DIR [--plugin FILE] [--cpu V20|V30] [--only NAME] [-v]
-    test-nec scenarios [--plugin FILE] [--cpu V20|V30]
-    test-nec fuzz PROGRAMS [--plugin FILE] [--cpu V20|V30]
-    test-nec bench SLICES TABLE MODEL [--plugin FILE]
-    test-nec cpm FILE.COM [--plugin FILE] [--cpu V20|V30]
+    test-nec DATA_DIR [--plugin DIR] [--cpu V20|V30] [--only NAME] [-v]
+    test-nec scenarios [--plugin DIR] [--cpu V20|V30]
+    test-nec fuzz PROGRAMS [--plugin DIR] [--cpu V20|V30]
+    test-nec bench SLICES TABLE MODEL [--plugin DIR]
+    test-nec cpm FILE.COM [--plugin DIR] [--cpu V20|V30]
+
+  --plugin loads another C plugin (a directory) in place of plugins/c/nec.
 
   DATA_DIR holds the folder of test files (v20/); --only runs the files whose
   name starts with NAME (as "v20/0F20"), and -v prints every failing test
@@ -38,7 +40,7 @@
 #include "pic.h"
 #include "timer.h"
 #include "cpu_plugins.h"
-#include "lua-cpu.h"
+#include "c-plugins.h"
 
 #include "test_808x.h"
 #include "cpu808x.h"
@@ -47,8 +49,10 @@
 extern int is8086;
 extern int nmi;
 extern int ins;
+void makeznptable();
+void makemod1table();
 
-/* The core's own state in cpu_state.flags (see nec.lua) */
+/* The core's own state in cpu_state.flags (see plugins/c/nec/nec.c) */
 #define EM_BIT 0x8000
 #define MDW_BIT 0x0020
 
@@ -489,7 +493,7 @@ static int run_cpm(const char *path) {
 }
 
 int main(int argc, char **argv) {
-        const char *plugin = TEST_NEC_PLUGIN, *only = NULL, *cpu_name = NULL, *data = NULL, *cpm = NULL;
+        const char *plugin = TEST_C_PLUGIN_DIR "/nec", *only = NULL, *cpu_name = NULL, *data = NULL, *cpm = NULL;
         CPU *cpus[2];
         int c, ncpus = 0, scenarios = 0, fuzz = 0, bench = 0;
         const char *bench_table = NULL, *bench_model = NULL;
@@ -517,17 +521,30 @@ int main(int argc, char **argv) {
                         data = argv[c];
         }
         if (!data && !scenarios && !fuzz && !bench && !cpm) {
-                fprintf(stderr, "usage: test-nec DATA_DIR [--plugin FILE] [--cpu V20|V30] [--only NAME] [-v]\n"
-                                "       test-nec scenarios [--plugin FILE] [--cpu V20|V30]\n"
-                                "       test-nec fuzz PROGRAMS [--plugin FILE] [--cpu V20|V30]\n"
-                                "       test-nec bench SLICES TABLE MODEL [--plugin FILE]\n"
-                                "       test-nec cpm FILE.COM [--plugin FILE] [--cpu V20|V30]\n");
+                fprintf(stderr, "usage: test-nec DATA_DIR [--plugin DIR] [--cpu V20|V30] [--only NAME] [-v]\n"
+                                "       test-nec scenarios [--plugin DIR] [--cpu V20|V30]\n"
+                                "       test-nec fuzz PROGRAMS [--plugin DIR] [--cpu V20|V30]\n"
+                                "       test-nec bench SLICES TABLE MODEL [--plugin DIR]\n"
+                                "       test-nec cpm FILE.COM [--plugin DIR] [--cpu V20|V30]\n");
                 return 2;
         }
 
+        /* Tables MetaPC builds when it resets the CPU (the 808x plugin, which
+           bench can run, uses them). */
+        makeznptable();
+        makemod1table();
+
         test_env.verbose = 1; /* show why loading fails, if it does */
-        if (lua_cpu_load_file(plugin)) {
-                fprintf(stderr, "cannot load the V20/V30 core from %s\n", plugin);
+        c_plugins_set_sdk_dir(TEST_C_PLUGIN_SDK);
+        c_plugins_set_tcc_dir(TEST_C_PLUGIN_TCC);
+        if (c_plugins_load_dir(plugin)) {
+                fprintf(stderr, "cannot load the %s C plugin from %s\n", "V20/V30", plugin);
+                return 2;
+        }
+        /* compile it now, so that its messages show */
+        cpu_s = find_model(bench ? bench_table : "8088", bench ? bench_model : "V20/8");
+        if (!cpu_s || !c_cpu_ready()) {
+                fprintf(stderr, "the C plugin in %s does not compile or does not run the CPU\n", plugin);
                 return 2;
         }
         test_env.verbose = 0;

@@ -6,9 +6,8 @@
   references); the C functions below, given the record as that pointer,
   call the Lua function for the access with lua_pcall.
 
-  The plugin's state is not the one a Lua CPU core runs on (every plugin has
-  its own), so a port access made from code a CPU core has compiled can call
-  into it.
+  Every plugin has a Lua state of its own, so a port access made from code
+  a CPU core has compiled can call into it.
 */
 #include <stdint.h>
 #include <stdio.h>

@@ -55,8 +55,5 @@ uint64_t test_io_hash(void);
 int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out);
 int test_cdiff_compare(const char *name_a, const char *name_b);
 
-/* Lua core against the C interpreter (test_diff.c). */
-int test_diff(int first, int count, int budget);
-int test_trace(int seed, int budget);
 
 #endif /* _TEST_386_H_ */

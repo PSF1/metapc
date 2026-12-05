@@ -11,6 +11,9 @@
     C_PLUGIN_FUNC_AS(name, host)  a function the plugin calls by name, which
                           is MetaPC's function host
     C_PLUGIN_DATA(name)   a variable
+    C_PLUGIN_DATA_AS(name, host)  a variable the plugin reaches by name,
+                          which is MetaPC's variable host (for a variable
+                          whose own name a plugin cannot take, see below)
     C_PLUGIN_TABLE(name)  an opcode table a plugin may have a copy of: when a
                           plugin defines a table of the same name, the table
                           pointers (C_PLUGIN_TABLE_PTR) that point at MetaPC's
@@ -25,7 +28,8 @@
   A variable here must not share its name with a field, local or parameter
   anywhere in a plugin or in the headers a plugin includes: the plugin
   reaches the variable through a macro of the same name (see c-plugins.c).
-  That is why ins, rmdat and tempc are not listed.
+  That is why ins, rmdat and tempc are not listed as such (ins is, as
+  metapc_ins).
 
   Add to the list when a plugin needs more; never take an entry out or change
   its meaning without changing C_PLUGIN_API_VERSION (c-plugins.h).
@@ -64,7 +68,13 @@ C_PLUGIN_FUNC(sin)
 C_PLUGIN_FUNC(sqrt)
 C_PLUGIN_FUNC(tan)
 C_PLUGIN_FUNC(fabs)
+#if defined(_WIN32)
+/* TinyCC's fenv.h on Windows gives the rounding modes as x87 control word
+   bits (FE_UPWARD 0x800); MetaPC's C library (UCRT) has values of its own. */
+C_PLUGIN_FUNC_AS(fesetround, c_export_fesetround)
+#else
 C_PLUGIN_FUNC(fesetround)
+#endif
 #if !defined(_WIN32)
 /* Executable memory for a dynamic recompiler (VirtualAlloc on Windows comes
    from TinyCC's kernel32.def) */
@@ -239,7 +249,23 @@ C_PLUGIN_FUNC(x86gpf)
 C_PLUGIN_FUNC(x86gpf_expected)
 C_PLUGIN_FUNC(x86illegal)
 C_PLUGIN_FUNC(x87_gettag)
+/* The host's rounding mode for the x87 instructions (the dynarec's, as
+   codegen_set_rounding_mode(); a plugin with a dynarec has its own) */
+C_PLUGIN_FUNC_AS(metapc_codegen_set_rounding_mode, codegen_set_rounding_mode)
 C_PLUGIN_FUNC(x87_settag)
+
+/* ---- The 8088/8086 core (src/cpu/808x.c): its internal state, which a
+   plugin for an 808x-class CPU shares with it so that either core can take
+   over from the other, and its 8087 entry point ---- */
+C_PLUGIN_FUNC(cpu808x_fpu_op)
+C_PLUGIN_DATA(x808x)
+C_PLUGIN_DATA(hasfpu)
+C_PLUGIN_DATA(is8086)
+C_PLUGIN_DATA(pic)
+C_PLUGIN_DATA(xt_cpu_multi)
+/* MetaPC's instruction count (the status bar's). Not "ins": that name is
+   also a field (PIC) and a local. */
+C_PLUGIN_DATA_AS(metapc_ins, ins)
 
 /* ---- The dynarec's counters and switches that MetaPC reads or sets (a
    plugin with a dynarec uses these, not copies of its own) ---- */

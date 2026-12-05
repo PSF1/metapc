@@ -7,8 +7,8 @@
   a table that describes the component:
 
         return {
-                name = "808x",          -- shown in the log
-                kind = "cpu",           -- which part of the emulator it provides
+                name = "opti495",       -- shown in the log
+                kind = "chipset",       -- which part of the emulator it provides
                 api = 1,                -- version of the plugin API it needs
                 enabled = true,         -- false: not used (see below)
                 description = "...",
@@ -24,7 +24,8 @@
   plugin API: a table with the parts of the emulator the component may use
   (see lua-bridge.h; pcem.bind(part) gives a part's C structure as a LuaJIT
   FFI pointer). What else the table has, and what init() returns, depends on
-  the kind (for "cpu", see lua-cpu.c).
+  the kind (for "chipset", see lua-chipset.c). CPU cores are C plugins
+  (src/cplugin), not Lua ones.
 
   Plugins are plain files, never built into the executable, so they can be
   read and used as a starting point for new ones. They are looked for in:

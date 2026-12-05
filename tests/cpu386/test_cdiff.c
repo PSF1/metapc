@@ -27,8 +27,8 @@
   interpreter's prefetch state), which changes the cycle counts of the next
   run, so two runs in one process do not start alike.
 
-  Crashes: random code can crash the C core itself (see test_diff.c), with
-  a signal or in fatal(). A run that crashes writes what it has, with the
+  Crashes: random code can crash the C core itself (a NULL opcode slot, a
+  division the host traps on), with a signal or in fatal(). A run that crashes writes what it has, with the
   slice it crashed in; two runs that crash in the same slice after matching
   up to there are a match. Whether a C core crashes on such a program can
   depend on the host's addresses (a broken block pointer the C dynarec
@@ -405,7 +405,8 @@ static void catch_crashes(void) {
 int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out) {
         int c;
 
-        /* as in the emulator for a CPU with a dynarec (see test_diff()) */
+        /* as in the emulator for a CPU with a dynarec: REP instructions then run
+           in passes of the dynarec's length */
         cpu_use_dynarec = 1;
         if (slices > MAX_SLICES)
                 slices = MAX_SLICES;

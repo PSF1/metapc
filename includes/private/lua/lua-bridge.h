@@ -3,7 +3,7 @@
 
 /*Helpers shared by the parts of the plugin API.
 
-  Each part of the API a plugin can use (the machine, the x86 state, ...) is
+  Each part of the API a plugin can use (the machine, the I/O ports, ...) is
   handed to it as a table:
 
         {

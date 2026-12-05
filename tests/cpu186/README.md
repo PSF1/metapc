@@ -1,7 +1,7 @@
 # Tests for the 80186/80188 core
 
-`plugins/lua/186.lua` runs a CPU PCem has no C core for, so it cannot be checked against one as
-the 808x and K6 Lua cores are. It is checked instead against tests captured from real chips.
+The C plugin `plugins/c/186` runs a CPU PCem has no C core for, so it cannot be checked against
+one as the 808x and K6-2 plugins are. It is checked instead against tests captured from real chips.
 
 ## The tests from real chips: `data/`
 
@@ -49,7 +49,7 @@ the MOO format; readers skip it) with the undefined flags an exception pushes on
 
 ## Running them
 
-`test-186` (built with the other tests when Lua plugins are on) runs every test on the 80186 and
+`test-186` (built with the other tests when C plugins are on, `PCEM_TINYCC`) runs every test on the 80186 and
 on the 80188, and compares the registers (less the undefined flags) and every memory byte the test
 lists. Cycle counts are not compared: the core's are approximate (from Intel's data sheet).
 
@@ -58,10 +58,11 @@ tests/test-186 ../tests/cpu186/data              # all of them
 tests/test-186 ../tests/cpu186/data --cpu 80188 --only 8086/F6 -v
 tests/test-186 scenarios                         # interrupts, HLT, traps, the peripheral block
 tests/test-186 fuzz 50                           # random code with interrupts: no core failure
-tests/test-186 bench 300 8088 80188/16           # speed of a fixed program (any Lua core, with --plugin)
+tests/test-186 bench 300 8088 80188/16           # speed of a fixed program (any C plugin, with --plugin)
 ```
 
-`--plugin FILE` runs another copy of the plugin. The scenarios check what single instructions
+`--plugin DIR` runs another copy of the plugin (a directory with its `plugin.ini`), as
+`bench 300 8088 8088/16 --plugin plugins/c/808x` runs the 8088 plugin. The scenarios check what single instructions
 cannot show: a REP string instruction interrupted and resumed from its first prefix, HLT woken by
 an interrupt, the interrupt shadow of STI and MOV SS, the single-step trap, the return addresses
 of the exceptions, the peripheral control block (read back, relocation, ESC trap), and that the

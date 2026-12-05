@@ -1,10 +1,11 @@
 /*
-  Tests for the CPU plugin API (src/lua/lua-cpu.c, src/cpu/cpu_plugins.c):
-  which CPUs a plugin's core runs, models added to the CPU tables, refused
-  plugins, and a core that fails being dropped.
+  Tests for the CPU plugin API (src/cplugin/c-plugins.c,
+  src/cpu/cpu_plugins.c): which CPUs a plugin runs, new types and models
+  added to the CPU tables, refused plugins, and a plugin that does not
+  compile leaving its CPUs to the built-in cores.
 
   Run after the 808x plugin is loaded, with the folder of the test plugins
-  in tests/cpu808x/plugins.
+  in tests/cpu808x/plugins (one plugin per folder).
 */
 #include <stdio.h>
 #include <string.h>
@@ -13,7 +14,7 @@
 #include "cpu.h"
 #include "model.h"
 #include "cpu_plugins.h"
-#include "lua-cpu.h"
+#include "c-plugins.h"
 
 #include "test_808x.h"
 
@@ -29,10 +30,10 @@ static int failures;
                 }                                                                                                                \
         } while (0)
 
-static int load(const char *dir, const char *file) {
+static int load(const char *dir, const char *name) {
         char path[1024];
-        snprintf(path, sizeof(path), "%s/%s", dir, file);
-        return lua_cpu_load_file(path);
+        snprintf(path, sizeof(path), "%s/%s", dir, name);
+        return c_plugins_load_dir(path);
 }
 
 static CPU *find_model(CPU *cpus, const char *name) {
@@ -43,10 +44,13 @@ static CPU *find_model(CPU *cpus, const char *name) {
         return NULL;
 }
 
+/*The C core that runs cpu (compiling it if it is the first time), or NULL.*/
 static const char *core_of(CPU *cpu) {
         cpu_s = cpu;
-        return lua_cpu_name();
+        return c_cpu_name();
 }
+
+static int is(const char *core, const char *name) { return core && !strcmp(core, name); }
 
 int test_plugins(const char *dir) {
         static MODEL machine = {"Test XT", 0, "testxt", {{"", cpus_8088}, {"", NULL}, {"", NULL}}};
@@ -66,17 +70,18 @@ int test_plugins(const char *dir) {
         CHECK(cpu_table_get("nothing") == NULL);
 
         /* The 808x plugin runs the built-in 8088. */
-        CHECK(core_of(&cpus_8088[0]) && !strcmp(core_of(&cpus_8088[0]), "808x"));
+        CHECK(is(core_of(&cpus_8088[0]), "808x"));
 
         /* Refused plugins add nothing. */
-        CHECK(load(dir, "future-api.lua") != 0);
-        CHECK(load(dir, "bad-type.lua") != 0);
+        CHECK(load(dir, "future-api") != 0);
+        CHECK(load(dir, "bad-type") != 0);
         CHECK(cpu_table_get("8088") == cpus_8088);
+        CHECK(cpu_type_from_name("Z80") == -1);
 
         /* A model added by a plugin: at the end of the table, offered by
-           every machine that used the table, copied from its "like" model,
+           every machine that used the table, copied from the model it names,
            and run by the plugin that added it. */
-        CHECK(load(dir, "model.lua") == 0);
+        CHECK(load(dir, "model") == 0);
         table = cpu_table_get("8088");
         CHECK(table != old_table);
         CHECK(machine.cpu[0].cpus == table);
@@ -89,51 +94,54 @@ int test_plugins(const char *dir) {
         CHECK(model->cpu_type == CPU_8088 && model->rspeed == 9000000);
         CHECK(base && model->fpus == base->fpus && model->multi == base->multi);
         CHECK(memcmp(table, old_table, count_before * sizeof(CPU)) == 0);
-        CHECK(core_of(model) && !strcmp(core_of(model), "test-model"));
-        CHECK(core_of(&table[0]) && !strcmp(core_of(&table[0]), "808x"));
+        CHECK(is(core_of(model), "test-model"));
+        CHECK(is(core_of(&table[0]), "808x"));
 
-        CHECK(!strcmp(core_of(model), "test-model"));
+        CHECK(is(core_of(model), "test-model"));
         start = ins;
-        CHECK(lua_cpu_exec(100) == 0);
+        CHECK(c_cpu_ready());
+        c_cpu_exec(100);
         CHECK(ins == start + 100);
 
-        /* A model name the table already has is refused. */
-        CHECK(load(dir, "model.lua") != 0);
+        /* A plugin of the same name as one already loaded is left out. */
+        CHECK(load(dir, "model") == 0);
+        CHECK(find_model(cpu_table_get("8088"), "Test/9") == model);
 
         /* A plugin that claims a CPU another core runs only gets the rest. */
-        CHECK(load(dir, "claims-8088.lua") == 0);
-        CHECK(!strcmp(core_of(&cpu_table_get("8088")[0]), "808x"));
-        CHECK(core_of(&at) && !strcmp(core_of(&at), "test-claims-8088"));
+        CHECK(load(dir, "claims-8088") == 0);
+        CHECK(is(core_of(&cpu_table_get("8088")[0]), "808x"));
+        CHECK(is(core_of(&at), "test-claims-8088"));
 
         /* A plugin refused half-way: the models it added before the bad one
            stay, but run like the other models of their type. */
-        CHECK(load(dir, "bad-model.lua") != 0);
+        CHECK(load(dir, "bad-model") != 0);
         model = find_model(cpu_table_get("8088"), "Half/5");
         CHECK(model != NULL);
-        CHECK(model && core_of(model) && !strcmp(core_of(model), "808x"));
+        CHECK(model && is(core_of(model), "808x"));
         CHECK(find_model(cpu_table_get("8088"), "Never/99") == NULL);
 
         /* A type defined by a plugin: numbered after the built-in types, set
            up like the type it names, and its models keep that type in the
-           tables but run on the plugin, which sees the new type. */
-        CHECK(load(dir, "bad-type-like.lua") != 0);
+           tables but run on the plugin. */
+        CHECK(load(dir, "bad-type-like") != 0);
         CHECK(cpu_type_from_name("TZ80") == -1);
-        CHECK(load(dir, "new-type.lua") == 0);
+        CHECK(load(dir, "new-type") == 0);
         CHECK(cpu_type_from_name("T8088") > CPU_CYRIX_III);
         CHECK(cpu_type_base(cpu_type_from_name("T8088")) == CPU_8088);
         CHECK(cpu_type_base(CPU_K6_2P) == CPU_K6_2P);
         CHECK(!strcmp(cpu_type_name(cpu_type_from_name("T8088")), "T8088"));
         model = find_model(cpu_table_get("8088"), "TType/8");
         CHECK(model && model->cpu_type == CPU_8088);
-        CHECK(model && core_of(model) && !strcmp(core_of(model), "test-new-type"));
+        CHECK(model && is(core_of(model), "test-new-type"));
         if (model) {
                 start = ins;
-                CHECK(lua_cpu_exec(50) == 0);
-                CHECK(ins == start + 50);
+                CHECK(c_cpu_ready());
+                c_cpu_exec(50);
+                CHECK(ins == start + 100);
         }
         /* The same type again is the same type; a model of it copied from a
            model set up differently is refused. */
-        CHECK(load(dir, "bad-new-type.lua") != 0);
+        CHECK(load(dir, "bad-new-type") != 0);
         CHECK(find_model(cpu_table_get("8086"), "TBad/8") == NULL);
         {
                 const char *error = NULL;
@@ -142,19 +150,21 @@ int test_plugins(const char *dir) {
                 CHECK(cpu_type_add("8086", CPU_8086, &error) == -1);
         }
 
-        /* A core that raises an error is dropped. */
-        model = find_model(cpu_table_get("8088"), "Test/9");
-        CHECK(core_of(model) != NULL);
-        test_env.verbose = 1;
-        CHECK(lua_cpu_exec(13) == -1);
-        test_env.verbose = 0;
-        CHECK(!lua_cpu_ready());
+        /* A plugin that does not compile: its model runs on the built-in core,
+           from then on without trying the plugin again. */
+        CHECK(load(dir, "broken") == 0);
+        model = find_model(cpu_table_get("8088"), "Broken/7");
+        CHECK(model != NULL);
+        if (model) {
+                test_env.verbose = 1; /* the compiler's messages */
+                CHECK(core_of(model) == NULL);
+                test_env.verbose = 0;
+                CHECK(core_of(model) == NULL);
+        }
+        CHECK(is(core_of(&cpu_table_get("8088")[0]), "808x"));
 
-        /* Lua cores switched off in the configuration. */
-        lua_cpu_enabled = 0;
-        CHECK(core_of(&cpu_table_get("8088")[0]) == NULL);
-        lua_cpu_enabled = 1;
-
+        c_cpu_release();
+        cpu_s = &cpus_8088[0];
         models[0] = NULL;
         printf("%s: %d failure(s)\n", failures ? "FAILED" : "plugin API tests passed", failures);
         return failures ? 1 : 0;

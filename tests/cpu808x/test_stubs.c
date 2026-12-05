@@ -55,7 +55,7 @@ int insc;
 x86seg gdt, ldt, idt, tr;
 PIC pic, pic2;
 int pic_intpending;
-/* The CPU the "machine" runs: the Lua core is picked by its type. */
+/* The CPU the "machine" runs: the C plugin is picked by its type. */
 static CPU test_cpu = {"8088/4.77", CPU_8088, NULL, 0, 4772728, 1};
 CPU *cpu_s = &test_cpu;
 MODEL *models[ROM_MAX];
@@ -216,33 +216,5 @@ void fatal(const char *format, ...) {
         exit(2);
 }
 
-/* ---- The 386-and-later core's state, which the plugin API also offers ---- */
-
-#include "x86_ops.h"
-OpFn *x86_opcodes, *x86_opcodes_0f;
-int cpu_end_block_after_ins;
-int trap;
-uint32_t abrt_error;
-void x86_doabrt(int x86_abrt) {}
-void pmodeint(int num, int soft) {}
-uint32_t mmutranslatereal(uint32_t addr, int rw) { return addr; }
-uint32_t mmutranslate_noabrt(uint32_t addr, int rw) { return addr; }
-uint32_t get_phys_virt, get_phys_phys;
-uint32_t pccache;
-uint8_t *pccache2;
-void x86_smi_enter(void) {}
-uint8_t *getpccache(uint32_t a) { return ram; }
-int mem_addr_is_ram(uint32_t addr) { return 1; }
-void addreadlookup(uint32_t virt, uint32_t phys) {}
-page_t *pages;
-void mem_flush_write_page(uint32_t addr, uint32_t virt) {}
-int cpu_use_dynarec;
-/*The dynarec's timing model, which the x86 part of the API passes on to
-  386-and-later cores; there is no dynarec here and the 8088 never uses it.*/
-int codegen_block_cycles;
-void (*codegen_timing_start)();
-void (*codegen_timing_prefix)(uint8_t prefix, uint32_t fetchdat);
-void (*codegen_timing_opcode)(uint8_t opcode, uint32_t fetchdat, int op_32, uint32_t op_pc);
-void (*codegen_timing_block_start)();
-void (*codegen_timing_block_end)();
-int (*codegen_timing_jump_cycles)();
+/*The C plugins' loader hooks into the dynarec's reset; there is no dynarec here.*/
+void (*codegen_reset_hook)(void);

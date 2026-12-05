@@ -4023,8 +4023,10 @@ void execx86(int cycs) {
         }
 }
 
-void cpu808x_fpu_op(uint8_t opcode) {
+void cpu808x_fpu_op(uint8_t opcode, uint8_t modrm) {
         uint16_t save_pc = cpu_state.pc;
+
+        rmdat = modrm;
 
         switch (opcode) {
         case 0xd8:

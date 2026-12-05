@@ -3,8 +3,8 @@
 Builds tests/cpu186/data from the SingleStepTests suites for the 8086 and the
 NEC V20 (https://github.com/SingleStepTests, MIT licence, Daniel Balsom).
 
-There is no suite for the 80186 yet, so the 80186/80188 core (plugins/lua/
-186.lua) is tested on the parts of the 8086 and V20 suites that hold for the
+There is no suite for the 80186 yet, so the 80186/80188 core (plugins/c/
+186) is tested on the parts of the 8086 and V20 suites that hold for the
 80186:
 
   - from the 8086 suite (captured from an Intel 80C86A), every instruction

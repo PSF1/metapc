@@ -101,7 +101,7 @@ jobs:
           make install
 
       # Ubuntu 20.04's LuaJIT is 2.1.0-beta3 (2017): on ARM64 its JIT
-      # crashes the Lua cores. Build the current v2.1 branch instead.
+      # crashed the Lua CPU cores MetaPC had. Build the current v2.1 branch instead.
       - name: LuaJIT revision
         id: luajit
         run: echo "rev=$(git ls-remote https://github.com/LuaJIT/LuaJIT.git refs/heads/v2.1 | cut -c1-12)" >> "$GITHUB_OUTPUT"

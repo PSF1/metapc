@@ -8,11 +8,30 @@
     api = 1                   the C_PLUGIN_API_VERSION it was written for
     enabled = 1               0 leaves it out (MetaPC uses its built-in code)
     description = ...
+    types = V20 like 8088     (cpu, api 2) new CPU types, each set up by the
+                              rest of MetaPC like a built-in type (see
+                              cpu_type_add()); a comma-separated list
     implements = K6-2, K6-2+  (cpu) the CPU types it runs instead of the C
-                              core (names as in cpu_plugins.c)
+                              core (names as in cpu_plugins.c, or new types)
+    model = 8088, 8088/8, V20/8, V20
+                              (cpu, api 2; one line per model) a new model in
+                              the CPU table 8088: a copy of its model 8088/8
+                              named V20/8, of the type V20 (left out: of the
+                              type of the model it copies), followed by any
+                              of speed=, multi=, pci_speed=, cpuid_model=,
+                              edx_reset= to change those fields
     hosts = x86_64            the host processors it runs on (x86_64, arm64);
                               left out, any. On another host it is left out,
                               and its CPUs run on the built-in C cores.
+
+  A new model keeps the CPU type of the model it copies, which decides how
+  the rest of MetaPC sets the machine up for it; "type" (one set up like that
+  type) is what this plugin, and "implements" of every plugin, see. A model
+  always runs on the plugin that added it. Models go into the tables when
+  the plugin is found (MetaPC's configuration names a model by its place in
+  its table, so plugins are found in name order, and a plugin's models in
+  the order of its lines); if the plugin fails to compile later, they run on
+  the built-in core of the type they copy.
 
   Every .c file in the directory and its subdirectories is compiled, in name
   order, with every directory of the plugin on the include path ahead of the
@@ -57,6 +76,7 @@
 #include <stddef.h>
 #include <ctype.h>
 #include <time.h>
+#include <fenv.h>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -82,6 +102,8 @@
 #define MAX_FILES 512
 #define MAX_TABLES 128
 #define MAX_LOGGED_MESSAGES 40
+#define MAX_MODELS 64
+#define MAX_MODEL_LINES 32
 
 typedef struct c_plugin_t {
         char name[64];
@@ -93,6 +115,11 @@ typedef struct c_plugin_t {
         int other_host; /*hosts = leaves this host out*/
         int types[MAX_TYPES];
         int type_count;
+        /*Read from the manifest, put to use once the plugin is taken.*/
+        char types_line[512];
+        char implements_line[512];
+        char *model_lines[MAX_MODEL_LINES];
+        int model_line_count;
 
         int state; /*0: not compiled yet, 1: ready, -1: failed*/
         TCCState *tcc;
@@ -109,11 +136,41 @@ static c_plugin_t plugins[MAX_PLUGINS];
 static int plugin_count;
 static int type_plugin[MAX_TYPES]; /*plugin + 1 that runs each CPU type, 0 for none*/
 
+/*The models plugins added to the CPU tables.*/
+typedef struct c_plugin_model_t {
+        char table[32];
+        int index;
+        int plugin; /*the plugin that runs it*/
+        int type;   /*as the plugins see it: a type added by a plugin, or the model's cpu_type*/
+} c_plugin_model_t;
+
+static c_plugin_model_t models_added[MAX_MODELS];
+static int model_count;
+
 static char sdk_dir[1024];
 static char tcc_dir[1024];
 
 void c_plugins_set_sdk_dir(const char *dir) { snprintf(sdk_dir, sizeof(sdk_dir), "%s", dir); }
 void c_plugins_set_tcc_dir(const char *dir) { snprintf(tcc_dir, sizeof(tcc_dir), "%s", dir); }
+
+#if defined(_WIN32)
+/*TinyCC's fenv.h on Windows (MinGW's older one) gives the rounding modes as
+  the bits of the x87 control word, which is what a plugin passes; MetaPC's
+  C library (UCRT) numbers them otherwise.*/
+int c_export_fesetround(int mode) {
+        switch (mode) {
+        case 0x000:
+                return fesetround(FE_TONEAREST);
+        case 0x400:
+                return fesetround(FE_DOWNWARD);
+        case 0x800:
+                return fesetround(FE_UPWARD);
+        case 0xc00:
+                return fesetround(FE_TOWARDZERO);
+        }
+        return -1;
+}
+#endif
 
 /* ---- Files ---- */
 
@@ -224,22 +281,141 @@ static char *trim(char *s) {
         return s;
 }
 
-static int read_implements(c_plugin_t *p, char *list) {
-        char *t = strtok(list, ",");
+/*Add the types of "types = NAME like TYPE, ...". Adding a type again (the
+  same plugin found again) gives the same type.*/
+static int add_types(c_plugin_t *p) {
+        char list[sizeof(p->types_line)];
+        char *t;
 
-        while (t) {
+        snprintf(list, sizeof(list), "%s", p->types_line);
+        for (t = strtok(list, ","); t; t = strtok(NULL, ",")) {
+                char *item = trim(t), *like, *name_end;
+                const char *error = "too many CPU types";
+                int like_type, type;
+
+                if (!item[0])
+                        continue;
+                like = strstr(item, " like ");
+                if (!like) {
+                        pclog("C plugin %s: types: '%s' is not NAME like TYPE\n", p->name, item);
+                        return -1;
+                }
+                name_end = like;
+                *name_end = 0;
+                like = trim(like + 6);
+                item = trim(item);
+                like_type = cpu_type_from_name(like);
+                if (!item[0] || like_type < 0 || cpu_type_base(like_type) != like_type) {
+                        pclog("C plugin %s: type '%s' needs a name, and a built-in type to be set up like (not '%s')\n",
+                              p->name, item, like);
+                        return -1;
+                }
+                type = cpu_type_add(item, like_type, &error);
+                if (type < 0 || type >= MAX_TYPES) {
+                        pclog("C plugin %s: cannot add CPU type '%s': %s\n", p->name, item, error);
+                        return -1;
+                }
+        }
+        return 0;
+}
+
+static int read_implements(c_plugin_t *p) {
+        char list[sizeof(p->implements_line)];
+        char *t;
+
+        snprintf(list, sizeof(list), "%s", p->implements_line);
+        for (t = strtok(list, ","); t; t = strtok(NULL, ",")) {
                 char *name = trim(t);
                 int type = cpu_type_from_name(name);
 
                 if (name[0]) {
                         if (type < 0 || type >= MAX_TYPES || p->type_count >= MAX_TYPES) {
-                                pclog("C plugin %s: unknown CPU type '%s'\n", p->dir, name);
+                                pclog("C plugin %s: unknown CPU type '%s'\n", p->name, name);
                                 return -1;
                         }
                         p->types[p->type_count++] = type;
                 }
-                t = strtok(NULL, ",");
         }
+        return 0;
+}
+
+/*Add the model of one "model = TABLE, LIKE, NAME[, TYPE][, field=value...]"
+  line for plugin number plugin.*/
+static int add_model(c_plugin_t *p, int plugin, const char *line) {
+        char copy[512];
+        char *fields[16], *t;
+        const char *error = NULL;
+        int count = 0, c, index, type;
+        CPU *cpus, model;
+
+        snprintf(copy, sizeof(copy), "%s", line);
+        for (t = strtok(copy, ","); t && count < 16; t = strtok(NULL, ","))
+                fields[count++] = trim(t);
+        if (count < 3 || !fields[0][0] || !fields[1][0] || !fields[2][0]) {
+                pclog("C plugin %s: model = '%s' needs a table, the model it copies and a name\n", p->name, line);
+                return -1;
+        }
+        cpus = cpu_table_get(fields[0]);
+        if (!cpus) {
+                pclog("C plugin %s: no CPU table '%s'\n", p->name, fields[0]);
+                return -1;
+        }
+        for (c = 0; cpus[c].cpu_type != -1; c++)
+                if (!strcmp(cpus[c].name, fields[1]))
+                        break;
+        if (cpus[c].cpu_type == -1) {
+                pclog("C plugin %s: CPU table '%s' has no model '%s'\n", p->name, fields[0], fields[1]);
+                return -1;
+        }
+        if (strlen(fields[2]) >= sizeof(model.name) || model_count >= MAX_MODELS) {
+                pclog("C plugin %s: model name '%s' too long, or too many models\n", p->name, fields[2]);
+                return -1;
+        }
+        model = cpus[c];
+        strcpy(model.name, fields[2]);
+        type = model.cpu_type;
+        for (c = 3; c < count; c++) {
+                char *eq = strchr(fields[c], '=');
+
+                if (!eq) {
+                        if (c != 3) {
+                                pclog("C plugin %s: model %s: '%s' is not field=value\n", p->name, model.name, fields[c]);
+                                return -1;
+                        }
+                        type = cpu_type_from_name(fields[c]);
+                        if (type < 0 || cpu_type_base(type) != model.cpu_type) {
+                                pclog("C plugin %s: model '%s' cannot be of type '%s': it is a copy of a %s\n", p->name,
+                                      model.name, fields[c], cpu_type_name(model.cpu_type));
+                                return -1;
+                        }
+                        continue;
+                }
+                *eq = 0;
+                if (!strcmp(trim(fields[c]), "speed"))
+                        model.rspeed = atoi(eq + 1);
+                else if (!strcmp(trim(fields[c]), "multi"))
+                        model.multi = atoi(eq + 1);
+                else if (!strcmp(trim(fields[c]), "pci_speed"))
+                        model.pci_speed = atoi(eq + 1);
+                else if (!strcmp(trim(fields[c]), "cpuid_model"))
+                        model.cpuid_model = (uint32_t)strtoul(eq + 1, NULL, 0);
+                else if (!strcmp(trim(fields[c]), "edx_reset"))
+                        model.edx_reset = (uint32_t)strtoul(eq + 1, NULL, 0);
+                else {
+                        pclog("C plugin %s: model %s: unknown field '%s'\n", p->name, model.name, fields[c]);
+                        return -1;
+                }
+        }
+        index = cpu_table_add(fields[0], &model, &error);
+        if (index < 0) {
+                pclog("C plugin %s: cannot add model '%s' to table '%s': %s\n", p->name, model.name, fields[0], error);
+                return -1;
+        }
+        snprintf(models_added[model_count].table, sizeof(models_added[model_count].table), "%s", fields[0]);
+        models_added[model_count].index = index;
+        models_added[model_count].plugin = plugin;
+        models_added[model_count].type = type;
+        model_count++;
         return 0;
 }
 
@@ -306,11 +482,17 @@ static int read_manifest(c_plugin_t *p) {
                         p->enabled = atoi(value) != 0;
                 else if (!strcmp(key, "hosts"))
                         p->other_host = !read_hosts(value);
-                else if (!strcmp(key, "implements")) {
-                        if (read_implements(p, value)) {
+                else if (!strcmp(key, "types"))
+                        snprintf(p->types_line, sizeof(p->types_line), "%s", value);
+                else if (!strcmp(key, "implements"))
+                        snprintf(p->implements_line, sizeof(p->implements_line), "%s", value);
+                else if (!strcmp(key, "model")) {
+                        if (p->model_line_count >= MAX_MODEL_LINES) {
+                                pclog("C plugin %s: too many models\n", p->dir);
                                 fclose(f);
                                 return -1;
                         }
+                        p->model_lines[p->model_line_count++] = strdup(value);
                 } else
                         pclog("C plugin %s: plugin.ini: unknown key '%s' left out\n", p->dir, key);
         }
@@ -324,7 +506,19 @@ static int read_manifest(c_plugin_t *p) {
                       C_PLUGIN_API_VERSION);
                 return -1;
         }
+        if (p->api < 2 && (p->types_line[0] || p->model_line_count)) {
+                pclog("C plugin %s: types and model need api = 2\n", p->name);
+                return -1;
+        }
         return 0;
+}
+
+static void free_model_lines(c_plugin_t *p) {
+        int c;
+
+        for (c = 0; c < p->model_line_count; c++)
+                free(p->model_lines[c]);
+        p->model_line_count = 0;
 }
 
 /*Add the plugin in dir. force: load it even if its manifest says enabled = 0.
@@ -341,22 +535,46 @@ static int add_plugin(const char *dir, int force) {
         p = &plugins[plugin_count];
         memset(p, 0, sizeof(*p));
         snprintf(p->dir, sizeof(p->dir), "%s", dir);
-        if (read_manifest(p))
+        if (read_manifest(p)) {
+                free_model_lines(p);
                 return -1;
+        }
         for (c = 0; c < plugin_count; c++) {
                 if (!strcmp(plugins[c].name, p->name)) {
                         pclog("C plugin %s: replaced by the %s found earlier (%s)\n", dir, p->name, plugins[c].dir);
+                        free_model_lines(p);
                         return 1;
                 }
         }
         if (!p->enabled && !force) {
                 pclog("C plugin %s: disabled in its plugin.ini\n", p->name);
+                free_model_lines(p);
                 return 1;
         }
         if (p->other_host) {
                 pclog("C plugin %s: not for this host (%s), see hosts in its plugin.ini\n", p->name, HOST_NAME);
+                free_model_lines(p);
                 return 1;
         }
+        if (add_types(p) || read_implements(p)) {
+                free_model_lines(p);
+                return -1;
+        }
+        /*Models go in last: they cannot be taken out of the tables again. The
+          ones added before a bad line stay, but run like the other models of
+          their type.*/
+        for (c = 0; c < p->model_line_count; c++) {
+                if (add_model(p, plugin_count, p->model_lines[c])) {
+                        int m;
+
+                        for (m = 0; m < model_count; m++)
+                                if (models_added[m].plugin == plugin_count)
+                                        models_added[m].plugin = -1;
+                        free_model_lines(p);
+                        return -1;
+                }
+        }
+        free_model_lines(p);
         plugin_count++;
         for (c = 0; c < p->type_count; c++) {
                 if (type_plugin[p->types[c]])
@@ -606,6 +824,34 @@ static CPU *selected_for;
 static c_plugin_t *selected;
 static c_plugin_t *running; /*the core whose tables are in, or NULL*/
 
+/*The entry of models_added for a model, or NULL for a built-in model.*/
+static c_plugin_model_t *added_model(CPU *cpu) {
+        int c;
+
+        for (c = 0; c < model_count; c++)
+                if (cpu == cpu_table_get(models_added[c].table) + models_added[c].index)
+                        return &models_added[c];
+        return NULL;
+}
+
+/*The plugin that runs cpu, or NULL for the built-in core.*/
+static c_plugin_t *plugin_for(CPU *cpu) {
+        c_plugin_model_t *m = added_model(cpu);
+        int type = m ? m->type : cpu->cpu_type;
+
+        /*A model whose plugin was refused runs on the plugin that runs its
+          type, or else like the other models of the built-in type it is set
+          up like.*/
+        if (m && m->plugin >= 0 && m->plugin < plugin_count)
+                return &plugins[m->plugin];
+        if (type >= 0 && type < MAX_TYPES && type_plugin[type])
+                return &plugins[type_plugin[type] - 1];
+        type = cpu->cpu_type;
+        if (type >= 0 && type < MAX_TYPES && type_plugin[type])
+                return &plugins[type_plugin[type] - 1];
+        return NULL;
+}
+
 /*Point the table pointers at the plugin's tables (in = 1) or back at
   MetaPC's (in = 0).*/
 static void swap_tables(c_plugin_t *p, int in) {
@@ -652,10 +898,8 @@ int c_cpu_ready(void) {
                 return 0;
         }
         if (cpu_s != selected_for) {
-                int type = cpu_s->cpu_type;
-
                 selected_for = cpu_s;
-                selected = (type >= 0 && type < MAX_TYPES && type_plugin[type]) ? &plugins[type_plugin[type] - 1] : NULL;
+                selected = plugin_for(cpu_s);
         }
         if (selected && !selected->state)
                 selected->state = compile(selected) ? -1 : 1;
@@ -693,6 +937,14 @@ void c_cpu_report(void) {
                         if (type_plugin[t] == c + 1) {
                                 strncat(list, " ", sizeof(list) - strlen(list) - 1);
                                 strncat(list, cpu_type_name(t), sizeof(list) - strlen(list) - 1);
+                        }
+                }
+                for (t = 0; t < model_count; t++) {
+                        if (models_added[t].plugin == c) {
+                                CPU *cpus = cpu_table_get(models_added[t].table);
+
+                                strncat(list, " ", sizeof(list) - strlen(list) - 1);
+                                strncat(list, cpus[models_added[t].index].name, sizeof(list) - strlen(list) - 1);
                         }
                 }
                 pclog("C CPU core %s (%s) runs:%s\n", plugins[c].name, plugins[c].dir, list[0] ? list : " nothing");

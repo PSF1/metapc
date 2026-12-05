@@ -1,6 +1,6 @@
 /*
   Running SingleStepTests files (the MOO format, https://github.com/dbalsom/moo)
-  on a Lua CPU core: the 80186/80188 tests (test_186.c) and the NEC V20/V30
+  on a C plugin CPU core: the 80186/80188 tests (test_186.c) and the NEC V20/V30
   tests (cpunec/test_nec.c).
 
   Each test gives the registers and the memory before one instruction and

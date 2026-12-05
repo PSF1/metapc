@@ -23,9 +23,6 @@
 
 #include "test_386.h"
 #include "programs.h"
-#ifdef TEST_WITH_LUA
-#include "lua-cpu.h"
-#endif
 #ifdef TEST_WITH_TINYCC
 #include "c-plugins.h"
 #endif
@@ -169,16 +166,6 @@ void test_boot_real(void) {
 
 typedef void (*exec_fn_t)(int cycs);
 
-#ifdef TEST_WITH_LUA
-static void exec_lua(int cycs) {
-        /* MetaPC would quietly hand a failed core over to the C core. */
-        if (!lua_cpu_ready() || lua_cpu_exec(cycs)) {
-                fprintf(stderr, "no Lua core runs this CPU, or it raised an error and was dropped\n");
-                exit(1);
-        }
-}
-#endif
-
 #ifdef TEST_WITH_TINYCC
 static void exec_c(int cycs) {
         if (!c_cpu_ready()) {
@@ -207,12 +194,6 @@ static exec_fn_t core_by_name(const char *name) {
         if (!strcmp(name, "c")) {
                 cpu_use_dynarec = 1;
                 return exec_c;
-        }
-#endif
-#ifdef TEST_WITH_LUA
-        if (!strcmp(name, "lua")) {
-                cpu_use_dynarec = 1;
-                return exec_lua;
         }
 #endif
         if (!strcmp(name, "dynarec")) {
@@ -246,19 +227,15 @@ static uint64_t state_hash(void) {
 }
 
 static void usage(void) {
-        fprintf(stderr, "usage: test-386 bench WORKLOAD [--core dynarec|interp|lua] [--cpu NAME] [--seconds S]\n"
-                        "       test-386 hash WORKLOAD [--core dynarec|interp|lua] [--cpu NAME] [--slices N]\n"
-                        "       test-386 diff FIRST COUNT [--budget INSTRUCTIONS]\n"
-                        "       test-386 trace SEED [--budget INSTRUCTIONS]\n"
+        fprintf(stderr, "usage: test-386 bench WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--seconds S]\n"
+                        "       test-386 hash WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--slices N]\n"
                         "       test-386 cdiff-run SEED FILE [--core dynarec|c] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
-                        "--plugin FILE (or TEST_386_PLUGIN) gives the Lua core; --core c runs the C\n"
-                        "plugin in --cplugin DIR (or TEST_386_CPLUGIN). cdiff-run runs one random\n"
+                        "--core c runs the C plugin in --cplugin DIR (or TEST_386_CPLUGIN). cdiff-run\n"
+                        "runs one random\n"
                         "program and writes the state after every slice to FILE; cdiff-compare compares\n"
                         "two runs (the C plugin's core against the C dynarec, see test_cdiff.c).\n"
-                        "WORKLOAD is int, branch or string. diff runs random programs FIRST..FIRST+COUNT-1\n"
-                        "on the Lua core and on the C interpreter and compares them after every block the\n"
-                        "Lua core runs; trace prints the instructions of one program on both.\n");
+                        "WORKLOAD is int, branch or string.\n");
         exit(2);
 }
 
@@ -280,46 +257,6 @@ int main(int argc, char **argv) {
         /*Unbuffered: what was printed before a crash is not lost*/
         setvbuf(stdout, NULL, _IONBF, 0);
         test_machine_init(arg(argc, argv, "--cpu", "K6-2+/550"));
-#ifdef TEST_WITH_LUA
-        if (!strcmp(arg(argc, argv, "--core", "dynarec"), "lua")) {
-                const char *plugin = arg(argc, argv, "--plugin", getenv("TEST_386_PLUGIN"));
-                test_verbose = 1; /* show why loading fails, if it does */
-                if (!plugin || lua_cpu_load_file(plugin)) {
-                        fprintf(stderr, "cannot load the Lua core (give it with --plugin FILE)\n");
-                        return 2;
-                }
-                test_verbose = getenv("TEST_VERBOSE") != NULL;
-        }
-#endif
-#ifdef TEST_WITH_LUA
-        if (!strcmp(argv[1], "diff") && argc >= 4) {
-                const char *plugin = arg(argc, argv, "--plugin", getenv("TEST_386_PLUGIN"));
-                test_verbose = 1;
-                if (!plugin || lua_cpu_load_file(plugin)) {
-                        fprintf(stderr, "cannot load the Lua core (give it with --plugin FILE)\n");
-                        return 2;
-                }
-                test_verbose = getenv("TEST_VERBOSE") != NULL;
-                return test_diff(atoi(argv[2]), atoi(argv[3]), atoi(arg(argc, argv, "--budget", "20000")));
-        }
-        if (!strcmp(argv[1], "trace") && argc >= 3) {
-                const char *plugin = arg(argc, argv, "--plugin", getenv("TEST_386_PLUGIN"));
-                test_verbose = 1;
-                if (!plugin || lua_cpu_load_file(plugin)) {
-                        fprintf(stderr, "cannot load the Lua core (give it with --plugin FILE)\n");
-                        return 2;
-                }
-                test_verbose = getenv("TEST_VERBOSE") != NULL;
-                {
-                        /* --after N: run the N seeds before it first, in this process
-                           (state a run leaves behind can matter) */
-                        int seed = atoi(argv[2]), after = atoi(arg(argc, argv, "--after", "0"));
-                        if (after > 0)
-                                test_diff(seed - after, after, atoi(arg(argc, argv, "--budget", "20000")));
-                        return test_trace(seed, atoi(arg(argc, argv, "--budget", "20000")));
-                }
-        }
-#endif
 #ifdef TEST_WITH_TINYCC
         if (!strcmp(arg(argc, argv, "--core", "dynarec"), "c"))
                 load_c_plugin(arg(argc, argv, "--cplugin", getenv("TEST_386_CPLUGIN")));

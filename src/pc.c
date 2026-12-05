@@ -12,7 +12,6 @@
 #include "device.h"
 #ifdef PCEM_LUA
 #include "lua-engine.h"
-#include "lua-cpu.h"
 #include "lua-chipset.h"
 #endif
 
@@ -552,18 +551,8 @@ static const char *title_board_name() {
         return model_getname();
 }
 
-/*Run the CPU for one slice, on its Lua or C plugin core when it has one.*/
+/*Run the CPU for one slice, on its C plugin core when it has one.*/
 static void cpu_exec_slice(int cycles_to_run) {
-#ifdef PCEM_LUA
-        if (lua_cpu_ready()) {
-                if (!lua_cpu_exec(cycles_to_run))
-                        return;
-                /*The Lua core failed and was dropped. It already added the
-                  slice's cycles to the shared state, so the built-in core
-                  carries on from there with no more.*/
-                cycles_to_run = 0;
-        }
-#endif
 #ifdef PCEM_TINYCC
         if (c_cpu_ready()) {
                 c_cpu_exec(cycles_to_run);
@@ -755,7 +744,6 @@ void loadconfig(char *fn) {
 
         vid_resize = config_get_int(CFG_GLOBAL, NULL, "vid_resize", 0);
 #ifdef PCEM_LUA
-        lua_cpu_enabled = config_get_int(CFG_GLOBAL, NULL, "lua_cpu", 1);
         lua_chipset_enabled = config_get_int(CFG_GLOBAL, NULL, "lua_chipset", 1);
 #endif
         video_force_aspect_ration = config_get_int(CFG_GLOBAL, NULL, "vid_force_aspect_ratio", 0);
@@ -1016,7 +1004,6 @@ void saveconfig(char *fn) {
 
         config_set_int(CFG_GLOBAL, NULL, "vid_resize", vid_resize);
 #ifdef PCEM_LUA
-        config_set_int(CFG_GLOBAL, NULL, "lua_cpu", lua_cpu_enabled);
         config_set_int(CFG_GLOBAL, NULL, "lua_chipset", lua_chipset_enabled);
 #endif
         config_set_int(CFG_GLOBAL, NULL, "vid_force_aspect_ratio", video_force_aspect_ration);

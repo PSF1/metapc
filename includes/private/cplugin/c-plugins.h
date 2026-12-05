@@ -5,12 +5,12 @@
   C component plugins: plain C source that MetaPC compiles with TinyCC (libtcc)
   when a machine first needs it. See c-plugins.c and docs/c-plugins.md.
 
-  They live next to the Lua plugins and do not replace them: both kinds are
-  loaded, and a CPU that a Lua core runs stays on the Lua core.
+  CPU cores are C plugins; the Lua plugins (src/lua) are chipsets.
 */
 
-/*1: the first version.*/
-#define C_PLUGIN_API_VERSION 1
+/*1: the first version. 2: types and model in plugin.ini; cpu808x_fpu_op()
+  takes the ModR/M byte, and the 808x core's state is exported.*/
+#define C_PLUGIN_API_VERSION 2
 
 /*Find the C plugins and read their manifests (plugin.ini). Nothing is
   compiled yet: a plugin is compiled the first time the machine needs it.*/

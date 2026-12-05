@@ -1,5 +1,5 @@
 /*
-  Running SingleStepTests files on a Lua CPU core: see singlestep.h.
+  Running SingleStepTests files on a C plugin CPU core: see singlestep.h.
 
   Copyright (C) 2026 Pedro A. Pelaez
   Licensed under the GNU General Public License, version 2 (see COPYING).
@@ -23,7 +23,7 @@
 #include "pic.h"
 #include "timer.h"
 #include "cpu_plugins.h"
-#include "lua-cpu.h"
+#include "c-plugins.h"
 
 #include "test_808x.h"
 #include "cpu808x.h"
@@ -237,10 +237,11 @@ static int run_test(const char *file, const uint8_t *test, uint32_t len, int pri
         calls = 0;
         do {
                 cycles = 0;
-                if (!lua_cpu_ready() || lua_cpu_exec(1)) {
-                        fprintf(stderr, "no Lua core runs %s, or it raised an error and was dropped\n", cpu_s->name);
+                if (!c_cpu_ready()) {
+                        fprintf(stderr, "no C plugin runs %s\n", cpu_s->name);
                         exit(2);
                 }
+                c_cpu_exec(1);
                 calls++;
         } while (has_rep && CS == init.regs[R_CS] && cpu_state.pc == init.regs[R_IP] && calls < 200000);
 
@@ -364,10 +365,11 @@ int scenario_failures;
    instruction or interrupt). */
 void exec1(int cycs) {
         cycles = 0;
-        if (!lua_cpu_ready() || lua_cpu_exec(cycs)) {
-                fprintf(stderr, "no Lua core runs %s, or it raised an error and was dropped\n", cpu_s->name);
+        if (!c_cpu_ready()) {
+                fprintf(stderr, "no C plugin runs %s\n", cpu_s->name);
                 exit(2);
         }
+        c_cpu_exec(cycs);
 }
 
 /* A machine with the code at CODE_CS:0, every interrupt vector pointing at

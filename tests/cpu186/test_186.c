@@ -1,5 +1,5 @@
 /*
-  Tests for the 80186/80188 CPU core (plugins/lua/186.lua) on tests taken
+  Tests for the 80186/80188 CPU core (plugins/c/186) on tests taken
   from real chips: the SingleStepTests suites for the 8086 and the NEC V20,
   the parts of them that hold for the 80186 (see README.md and
   make-tests.py, which built data/ from them).
@@ -13,8 +13,12 @@
   are approximate, and the tests' are an 8086's or a V20's anyway.
 
   Usage:
-    test-186 DATA_DIR [--plugin FILE] [--cpu 80186|80188] [--only NAME] [-v]
-    test-186 bench SLICES TABLE MODEL [--plugin FILE]
+    test-186 DATA_DIR [--plugin DIR] [--cpu 80186|80188] [--only NAME] [-v]
+    test-186 scenarios [--plugin DIR] [--cpu 80186|80188]
+    test-186 fuzz PROGRAMS [--plugin DIR] [--cpu 80186|80188]
+    test-186 bench SLICES TABLE MODEL [--plugin DIR]
+
+  --plugin loads another C plugin (a directory) in place of plugins/c/186.
 
   DATA_DIR holds the folders of test files (8086/, v20/). Every file runs on
   the 80186 and on the 80188 (the 16-bit and the 8-bit bus) unless --cpu
@@ -23,7 +27,8 @@
 
   bench runs a fixed program on MODEL of CPU table TABLE for SLICES slices
   of 1/100 s of its clock and prints the speed, to compare cores: as
-  "bench 300 8088 8088/16 --plugin 808x.lua" and "bench 300 8088 80188/16".
+  "bench 300 8088 8088/16 --plugin plugins/c/808x" and "bench 300 8088
+  80188/16".
   BENCH_IO=1 runs a loop on IN AL,DX instead, BENCH_IRQ=1 adds timer
   interrupts.
 */
@@ -40,7 +45,7 @@
 #include "pic.h"
 #include "timer.h"
 #include "cpu_plugins.h"
-#include "lua-cpu.h"
+#include "c-plugins.h"
 
 #include "test_808x.h"
 #include "cpu808x.h"
@@ -49,6 +54,8 @@
 extern int is8086;
 extern int nmi;
 extern int ins;
+void makeznptable();
+void makemod1table();
 
 /* ---- Scenarios: what one instruction at a time cannot show ---- */
 
@@ -246,7 +253,7 @@ static void run_scenarios(void) {
 }
 
 int main(int argc, char **argv) {
-        const char *plugin = TEST_186_PLUGIN, *only = NULL, *cpu_name = NULL, *data = NULL;
+        const char *plugin = TEST_C_PLUGIN_DIR "/186", *only = NULL, *cpu_name = NULL, *data = NULL;
         CPU *cpus[2];
         int c, ncpus = 0, scenarios = 0, fuzz = 0, bench = 0;
         const char *bench_table = NULL, *bench_model = NULL;
@@ -274,15 +281,29 @@ int main(int argc, char **argv) {
                         data = argv[c];
         }
         if (!data && !scenarios && !fuzz && !bench) {
-                fprintf(stderr, "usage: test-186 DATA_DIR [--plugin FILE] [--cpu 80186|80188] [--only NAME] [-v]\n"
-                                "       test-186 scenarios [--plugin FILE] [--cpu 80186|80188]\n"
-                                "       test-186 fuzz PROGRAMS [--plugin FILE] [--cpu 80186|80188]\n");
+                fprintf(stderr, "usage: test-186 DATA_DIR [--plugin DIR] [--cpu 80186|80188] [--only NAME] [-v]\n"
+                                "       test-186 scenarios [--plugin DIR] [--cpu 80186|80188]\n"
+                                "       test-186 fuzz PROGRAMS [--plugin DIR] [--cpu 80186|80188]\n"
+                                "       test-186 bench SLICES TABLE MODEL [--plugin DIR]\n");
                 return 2;
         }
 
+        /* Tables MetaPC builds when it resets the CPU (the 808x plugin, which
+           bench can run, uses them). */
+        makeznptable();
+        makemod1table();
+
         test_env.verbose = 1; /* show why loading fails, if it does */
-        if (lua_cpu_load_file(plugin)) {
-                fprintf(stderr, "cannot load the 80186 core from %s\n", plugin);
+        c_plugins_set_sdk_dir(TEST_C_PLUGIN_SDK);
+        c_plugins_set_tcc_dir(TEST_C_PLUGIN_TCC);
+        if (c_plugins_load_dir(plugin)) {
+                fprintf(stderr, "cannot load the %s C plugin from %s\n", "80186", plugin);
+                return 2;
+        }
+        /* compile it now, so that its messages show */
+        cpu_s = find_model(bench ? bench_table : "8086", bench ? bench_model : "80186/8");
+        if (!cpu_s || !c_cpu_ready()) {
+                fprintf(stderr, "the C plugin in %s does not compile or does not run the CPU\n", plugin);
                 return 2;
         }
         test_env.verbose = 0;

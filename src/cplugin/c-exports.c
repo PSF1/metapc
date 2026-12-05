@@ -29,6 +29,7 @@
 #include "nmi.h"
 #include "pic.h"
 #include "timer.h"
+#include "cpu808x.h"
 
 #include "c-exports-table.h"
 
@@ -40,12 +41,14 @@ const c_export_t c_exports[] = {
 #define C_PLUGIN_FUNC(n) {#n, (void *)&n, C_EXPORT_FUNC},
 #define C_PLUGIN_FUNC_AS(n, host) {#n, (void *)&host, C_EXPORT_FUNC},
 #define C_PLUGIN_DATA(n) {#n, (void *)&n, C_EXPORT_DATA},
+#define C_PLUGIN_DATA_AS(n, host) {#n, (void *)&host, C_EXPORT_DATA},
 #define C_PLUGIN_TABLE(n) {#n, (void *)n, C_EXPORT_TABLE},
 #define C_PLUGIN_TABLE_PTR(n) {#n, (void *)&n, C_EXPORT_TABLE_PTR},
 #include "c-exports.h"
 #undef C_PLUGIN_FUNC
 #undef C_PLUGIN_FUNC_AS
 #undef C_PLUGIN_DATA
+#undef C_PLUGIN_DATA_AS
 #undef C_PLUGIN_TABLE
 #undef C_PLUGIN_TABLE_PTR
         {NULL, NULL, 0}};

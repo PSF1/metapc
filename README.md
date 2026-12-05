@@ -155,31 +155,32 @@ recorded samples:
 - The disk that holds the operating system and fixed internal disks are never offered, and are refused
   even if they are typed in by hand.
 
-### Lua Component Plugins
-Parts of the emulated machine can be written in Lua, as plain-text plugins run by
-[LuaJIT](https://luajit.org/). The first one is the **8088/8086 CPU**: `plugins/lua/808x.lua` is a
-port of PCem's C core and runs every XT-class machine (IBM PC/XT, Turbo XT clones, Amstrad, Tandy...).
-- The plugins ship as `.lua` files next to MetaPC (`bin\plugins\lua` on Windows,
-  `share/pcem/plugins/lua` on Linux, the app's `Resources/plugins/lua` on macOS), so anyone can read
-  them and start new ones from them.
-- A plugin in the `lua` folder of the plugin path (`~/.pcem/plugins/lua`) replaces the one that
-  ships with MetaPC, so a copy of `808x.lua` can be changed and tried without rebuilding anything.
-- The Lua core behaves exactly like the C core, cycle for cycle: the tests run both on about two
-  million random instructions and compare every register, flag, memory and port access and cycle.
-  It runs XT machines at full speed with plenty to spare.
-- The C core is still built in. It takes over if no plugin is found or a plugin fails, and
-  `lua_cpu = 0` in `pcem.cfg` selects it.
+### Component Plugins
+Parts of the emulated machine can be plugins: plain-text source files that ship next to MetaPC, so
+anyone can read them, change them and start new ones from them without rebuilding MetaPC. A plugin
+in the user's plugin path (`~/.pcem/plugins`) replaces the one that ships with MetaPC.
+
+**CPU cores are C plugins** (`plugins/c`): plain C that MetaPC compiles with
+[TinyCC](https://repo.or.cz/tinycc.git) when a machine first needs it, in a few tens of
+milliseconds. Every release package ships them. See [docs/c-plugins.md](docs/c-plugins.md).
+- **The 8088/8086** (`plugins/c/808x`): a copy of PCem's C core that runs every XT-class machine
+  (IBM PC/XT, Turbo XT clones, Amstrad, Tandy...). It behaves exactly like the built-in core, cycle
+  for cycle: the tests run both on about two million random instructions and compare every
+  register, flag, memory and port access and cycle.
+- **The AMD K6-2 and K6-2+** (`plugins/c/k6`): a copy of the 386 dynamic recompiler, with its
+  x86-64 and arm64 backends.
+- The built-in C cores are still there. They take over if no plugin is found, a plugin is switched
+  off (`enabled = 0` in its `plugin.ini`) or it does not compile.
 - Any CPU can be a plugin: a CPU plugin says which CPU types it runs, can define new CPU types and
-  can add new CPU models to the lists machines offer, all from its `.lua` file, without changing or
-  rebuilding MetaPC.
-- **New CPUs: the Intel 80186 and 80188** (`plugins/lua/186.lua`), which PCem never had. The 8086
+  can add new CPU models to the lists machines offer, all from its `plugin.ini`.
+- **New CPUs: the Intel 80186 and 80188** (`plugins/c/186`), which PCem never had. The 8086
   machines offer the 80186 at 8, 10, 12 and 16 MHz, the 8088 machines the 80188, as a chip put in
   place of the 8086/8088. It runs the 80186 instruction set and is tested on 65,000 tests captured
   from real chips (the parts of the [SingleStepTests](https://github.com/SingleStepTests) 8086 and
   V20 suites that hold for the 80186). Two limits, also written to the machine's log: its clock
   counts are approximate (from Intel's data sheet), and the chip's integrated peripherals (timers,
   DMA, interrupt controller) are not emulated, as in a PC they would clash with the PC's own.
-- **New CPUs: the NEC V20 and V30** (`plugins/lua/nec.lua`), the chips sold to replace the 8088
+- **New CPUs: the NEC V20 and V30** (`plugins/c/nec`), the chips sold to replace the 8088
   and 8086. The 8088 machines offer the V20 at 8, 10, 12 and 16 MHz, the 8086 machines the V30
   (the Amstrad PC1512 at its own 8 MHz).
   It runs NEC's whole native instruction set (with the 80186 instructions and NEC's own: bit,
@@ -188,11 +189,13 @@ port of PCem's C core and runs every XT-class machine (IBM PC/XT, Turbo XT clone
   [SingleStepTests](https://github.com/SingleStepTests/v20) V20 suite), on both chips, and its clock
   counts were measured from that suite. The 8080 mode passes the classic 8080 test programs for
   CP/M (TST8080, 8080PRE, SuperSoft CPUTEST and the 8080EXM instruction exerciser) with the 8080's
-  own auxiliary carry and DAA (`AC_8080 = true` in `nec.lua`); by default it uses the V20's x86
+  own auxiliary carry and DAA (`AC_8080` set to 1 in `nec.c`); by default it uses the V20's x86
   ones, since no tests from a real V20 in 8080 mode exist yet to say which the chip does. Its
   sources are listed in the plugin's header.
 
-See [docs/lua-plugins.md](docs/lua-plugins.md) for how a component plugin is made.
+**Chipsets are Lua plugins** (`plugins/lua`), run by [LuaJIT](https://luajit.org/): the OPTi
+82C495 and the OPTi 82C802G, a chipset PCem has no C code for. See
+[docs/lua-plugins.md](docs/lua-plugins.md).
 
 ### Machines Driven by an AI Agent (MCP)
 MetaPC has a built-in [MCP](https://modelcontextprotocol.io) server, so an agent such as Claude Code
@@ -271,8 +274,9 @@ ninja
 
 then `./src/pcem` to run on most platforms, and open `./src/MetaPC.app` on macOS
 
-`ctest` runs the unit tests (among them, the 8088/8086 CPU tests for both the C and the Lua core,
-and the 80186/80188 and V20/V30 tests, which need zlib).
+`ctest` runs the unit tests (among them, the 8088/8086 CPU tests for both the built-in core and its
+C plugin, and the 80186/80188 and V20/V30 tests, which need zlib; the CPU plugin tests need
+`-DPCEM_TINYCC=ON`).
 
 BIOS ROM images, configuration files, and other data are stored in `~/.pcem` on non-macOS platforms. You can also create a `.pcem` folder with
 the Binary, and run it in a portable mode.
