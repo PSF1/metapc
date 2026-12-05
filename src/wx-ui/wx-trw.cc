@@ -333,7 +333,7 @@ struct TrwBaseModel {
         const char *boards[3];
         const char *chipsets[4];
         const char *superio;
-        long bios_size; /* 0: the model runs only its own ROM set (split or several ROM chips) */
+        long bios_size; /* as bios_size_wanted(); 0: the model runs only its own ROM set (split or several ROM chips) */
         const char *note;
 };
 
@@ -365,7 +365,7 @@ static const TrwBaseModel base_models[] = {
         {"ami386", "Headland HT18/HT21", {}, {"ht18", "ht21"}, NULL, 0x10000, NULL},
         {"tg286m", "Headland HT12", {}, {"ht12"}, NULL, 0x10000, NULL},
         /* No chipset of its own: the IBM XT's logic, for trying XT boards (8088, 8-bit ISA). */
-        {"genxt", "XT logic, 8088", {}, {}, NULL, 0x2000, NULL},
+        {"genxt", "XT logic, 8088", {}, {}, NULL, -0x10000, NULL},
         /* Machines whose BIOS spans several ROM chips, so only MetaPC's ROM set fits them. */
         {"pc1512", "Amstrad PC1512", {"amstradpc1512"}, {}, NULL, 0, NULL},
         {"pc1640", "Amstrad PC1640", {"amstradpc1640"}, {}, NULL, 0, NULL},
@@ -472,8 +472,8 @@ wxString trw_hardware_label(int index) {
         int m = find_model(b.model);
         if (m < 0 || !b.bios_size) /* nothing to run a board BIOS file on */
                 return wxString();
-        return wxString::Format("%s - as \"%s\" (%ld KB BIOS)", wxString::FromUTF8(b.chipset_name),
-                                wxString(models[m]->name), b.bios_size / 1024);
+        return wxString::Format("%s - as \"%s\" (%s BIOS)", wxString::FromUTF8(b.chipset_name),
+                                wxString(models[m]->name), bios_size_text(b.bios_size));
 }
 
 TrwCheck trw_check_board(const TrwBoard &board, int forced) {
@@ -584,13 +584,11 @@ TrwCheck trw_check_board(const TrwBoard &board, int forced) {
 
         if (!check.rom_set_only && (!check.own_rom || check.verdict != TRW_EXACT)) {
                 if (board.bios.empty())
-                        check.warnings.push_back(wxString::Format("The Retro Web has no BIOS file for this board: choose "
-                                                                  "a %ld KB BIOS file of your own.",
-                                                                  check.bios_size / 1024));
+                        check.warnings.push_back("The Retro Web has no BIOS file for this board: choose "
+                                                 "a " + bios_size_text(check.bios_size) + " BIOS file of your own.");
                 else
-                        check.good.push_back(wxString::Format("MetaPC needs a %ld KB BIOS image; it is checked after "
-                                                              "downloading, or when you choose a file of your own.",
-                                                              check.bios_size / 1024));
+                        check.good.push_back("MetaPC needs a " + bios_size_text(check.bios_size) +
+                                             " BIOS image; it is checked after downloading, or when you choose a file of your own.");
         }
         return check;
 }
@@ -722,7 +720,60 @@ static wxString store_bios(const wxMemoryBuffer &data, const TrwBoard &board, co
                 return "";
         if (name.empty())
                 name = bios.filename;
-        return bios_save(board_dir(board.slug), name, image, error);
+        wxString path = bios_save(board_dir(board.slug), name, image, error);
+        if (!path.empty()) {
+                /* which file each download became, so the machine settings can offer it again */
+                wxTextFile f(board_dir(board.slug) + "downloads.txt");
+                if (f.Exists() ? f.Open(wxConvUTF8) : f.Create()) {
+                        for (size_t i = f.GetLineCount(); i-- > 0;)
+                                if (f.GetLine(i).BeforeFirst('\t') == bios.href)
+                                        f.RemoveLine(i);
+                        f.AddLine(bios.href + "\t" + wxFileName(path).GetFullName());
+                        f.Write(wxTextFileType_None, wxConvUTF8);
+                }
+        }
+        return path;
+}
+
+wxString trw_downloaded_bios(const TrwBoard &board, int index) {
+        if (!safe_slug(board.slug) || index < 0 || index >= (int)board.bios.size())
+                return wxString();
+        wxTextFile f(board_dir(board.slug) + "downloads.txt");
+        if (!f.Exists() || !f.Open(wxConvUTF8))
+                return wxString();
+        for (size_t i = 0; i < f.GetLineCount(); i++) {
+                wxString l = f.GetLine(i);
+                if (l.BeforeFirst('\t') != board.bios[index].href)
+                        continue;
+                /* only a plain name, kept in the board's own folder */
+                wxString name = l.AfterFirst('\t');
+                if (name.empty() || name != wxFileName(name).GetFullName())
+                        return wxString();
+                wxString path = board_dir(board.slug) + name;
+                return wxFileExists(path) ? path : wxString();
+        }
+        return wxString();
+}
+
+/* The board's slug in its page's address ("https://theretroweb.com/motherboards/s/x" -> "x"). */
+static wxString slug_of(const wxString &url) {
+        wxString prefix = TRW_SITE_URL "/motherboards/s/";
+        return url.StartsWith(prefix) ? url.Mid(prefix.length()) : wxString();
+}
+
+bool trw_cached_board(const wxString &url, TrwBoard &board) { return load_board_cache(slug_of(url), board); }
+
+wxString trw_bios_label(const TrwBios &b) {
+        wxString label = b.vendor;
+        if (!b.core_version.empty())
+                label += " " + b.core_version;
+        if (!b.version.empty() && b.version != "[unknown]")
+                label += " - " + b.version;
+        if (!b.post_string.empty())
+                label += " (" + b.post_string + ")";
+        if (b.generic)
+                label += " [generic for the chipset]";
+        return label.Strip(wxString::both);
 }
 
 /* ---------------------------------------------------------------- attribution */
@@ -1576,16 +1627,7 @@ void MotherboardSearchDialog::ShowBoard() {
                                 const TrwBios &b = board.bios[i];
                                 if (b.generic != (pass == 1))
                                         continue;
-                                wxString label = b.vendor;
-                                if (!b.core_version.empty())
-                                        label += " " + b.core_version;
-                                if (!b.version.empty() && b.version != "[unknown]")
-                                        label += " - " + b.version;
-                                if (!b.post_string.empty())
-                                        label += " (" + b.post_string + ")";
-                                if (b.generic)
-                                        label += " [generic for the chipset]";
-                                bios_choice->Append(label.Strip(wxString::both));
+                                bios_choice->Append(trw_bios_label(b));
                                 bios_index.push_back((int)i);
                         }
                 /* MetaPC's own images (its test BIOS) load on any board that takes a BIOS file */
@@ -1857,12 +1899,127 @@ bool trw_choose_motherboard(wxWindow *parent, TrwSelection &selection) {
         return dlg.ShowModal() == wxID_OK;
 }
 
+/* One request to The Retro Web outside the search dialog, after the pause the site asks for
+   since the previous one. It deletes itself when done; owner going away drops the answer. */
+class TrwFetch : public wxEvtHandler {
+      public:
+        TrwFetch(wxWindow *owner, const wxString &url, bool binary,
+                 std::function<void(bool, const wxMemoryBuffer &, const wxString &)> done)
+            : owner(owner), url(url), binary(binary), done(done), timer(this) {
+                Bind(wxEVT_WEBREQUEST_STATE, &TrwFetch::OnState, this);
+                Bind(wxEVT_TIMER, [this](wxTimerEvent &) { Start(); });
+                wxLongLong wait = last_request_ms + TRW_REQUEST_INTERVAL_MS - wxGetLocalTimeMillis();
+                if (wait > 0)
+                        timer.StartOnce((int)wait.GetValue());
+                else
+                        Start();
+        }
+
+      private:
+        wxWeakRef<wxWindow> owner;
+        wxString url;
+        bool binary;
+        std::function<void(bool, const wxMemoryBuffer &, const wxString &)> done;
+        wxTimer timer;
+        wxWebRequest request;
+
+        void Start() {
+                last_request_ms = wxGetLocalTimeMillis();
+                request = wxWebSession::GetDefault().CreateRequest(this, url);
+                if (!request.IsOk()) {
+                        Finish(false, wxMemoryBuffer(), "Could not connect to The Retro Web.");
+                        return;
+                }
+                request.SetHeader("User-Agent", "MetaPC/" PCEM_VERSION_STRING " (+https://github.com/PSF1/metapc)");
+                if (binary)
+                        request.SetHeader("Accept", "*/*");
+                request.Start();
+        }
+        void OnState(wxWebRequestEvent &evt) {
+                wxWebRequest::State state = evt.GetState();
+                if (state == wxWebRequest::State_Completed) {
+                        wxWebResponse response = evt.GetResponse();
+                        if (response.IsOk() && response.GetStatus() == 200)
+                                Finish(true, read_response(response), wxString());
+                        else
+                                Finish(false, wxMemoryBuffer(),
+                                       wxString::Format("The Retro Web answered with an error (HTTP %d).",
+                                                        response.IsOk() ? response.GetStatus() : 0));
+                } else if (state == wxWebRequest::State_Failed || state == wxWebRequest::State_Unauthorized)
+                        Finish(false, wxMemoryBuffer(),
+                               state == wxWebRequest::State_Failed ? "Could not reach The Retro Web: " + evt.GetErrorDescription()
+                                                                   : wxString("The Retro Web refused the request."));
+        }
+        void Finish(bool ok, const wxMemoryBuffer &data, const wxString &error) {
+                if (owner)
+                        done(ok, data, error);
+                wxTheApp->ScheduleForDestruction(this);
+        }
+};
+
+void trw_fetch_board(wxWindow *owner, const wxString &url,
+                     std::function<void(bool, const TrwBoard &, const wxString &)> done) {
+        wxString slug = slug_of(url);
+        if (!safe_slug(slug)) {
+                done(false, TrwBoard(), "This board's address on The Retro Web is not one MetaPC can use.");
+                return;
+        }
+        new TrwFetch(owner, url, false, [slug, done](bool ok, const wxMemoryBuffer &data, const wxString &error) {
+                TrwBoard board;
+                if (!ok) {
+                        done(false, board, error);
+                        return;
+                }
+                wxString html = wxString::FromUTF8((const char *)data.GetData(), data.GetDataLen());
+                if (!trw_parse_board(html, slug, board)) {
+                        done(false, board, "MetaPC could not read the board's page on The Retro Web.");
+                        return;
+                }
+                save_board_cache(board);
+                done(true, board, wxString());
+        });
+}
+
+void trw_fetch_bios(wxWindow *owner, const TrwBoard &board, int index, long wanted_size,
+                    std::function<void(bool, const wxString &, const wxString &)> done) {
+        if (index < 0 || index >= (int)board.bios.size()) {
+                done(false, wxString(), "There is no such BIOS file.");
+                return;
+        }
+        const TrwBios &bios = board.bios[index];
+        /* Only follow links on The Retro Web itself. */
+        if (!bios.href.StartsWith("/") || bios.href.StartsWith("//")) {
+                done(false, wxString(), "This BIOS link does not point to The Retro Web.");
+                return;
+        }
+        new TrwFetch(owner, TRW_SITE_URL + bios.href, true,
+                     [board, bios, wanted_size, done](bool ok, const wxMemoryBuffer &data, const wxString &error) {
+                             if (!ok) {
+                                     done(false, wxString(), error);
+                                     return;
+                             }
+                             wxString why;
+                             wxString path = store_bios(data, board, bios, wanted_size, why);
+                             done(!path.empty(), path, why);
+                     });
+}
+
 #else
 
 bool trw_choose_motherboard(wxWindow *parent, TrwSelection &selection) {
         wx_messagebox(parent, "This build of MetaPC cannot connect to The Retro Web (wxWidgets was built without web requests).",
                       "MetaPC", wxOK | wxICON_WARNING);
         return false;
+}
+
+void trw_fetch_board(wxWindow *owner, const wxString &url,
+                     std::function<void(bool, const TrwBoard &, const wxString &)> done) {
+        done(false, TrwBoard(), "This build of MetaPC cannot connect to The Retro Web.");
+}
+
+void trw_fetch_bios(wxWindow *owner, const TrwBoard &board, int index, long wanted_size,
+                    std::function<void(bool, const wxString &, const wxString &)> done) {
+        done(false, wxString(), "This build of MetaPC cannot connect to The Retro Web.");
 }
 
 #endif

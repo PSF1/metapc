@@ -12,6 +12,12 @@
    zip when needed (joining even/odd halves), checked, and kept in the "bios" folder of MetaPC's
    data directory, the user's BIOS library. */
 
+/* A wanted BIOS size, where one is asked for: 0 any size MetaPC loads, more than 0 exactly
+   that size, less than 0 any size MetaPC loads up to -wanted_size (an XT takes 8 to 64 KB). */
+bool bios_size_wanted(long size, long wanted_size);
+/* The wanted size in words: "64 KB", "8 to 64 KB". */
+wxString bios_size_text(long wanted_size);
+
 /* The user's BIOS library folder, with a trailing separator. */
 wxString bios_library_dir();
 

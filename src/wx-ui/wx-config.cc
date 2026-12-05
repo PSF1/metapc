@@ -131,6 +131,8 @@ ConfigDialog::ConfigDialog(wxWindow *parent, const wxString &name, bool is_new, 
         : wxDialog(parent, wxID_ANY, "Machine settings", wxDefaultPosition, wxDefaultSize,
                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
           is_new(is_new), check_name(check_name), rebuilding(false) {
+        trw_board_fetching = false;
+        trw_bios_fetching = -1;
         pauseEmulation = 1;
 
         wxBoxSizer *root = new wxBoxSizer(wxVERTICAL);
@@ -375,6 +377,7 @@ void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
 
         model = new_model;
         from_trw = trw;
+        trw_board_error.clear();
         if (trw) {
                 trw_board = *board;
                 limits = trw_board_limits(*board, model);
@@ -1184,6 +1187,45 @@ void ConfigDialog::ShowBoard(wxSizer *s) {
                 bios->Append("Not installed: choose its ROM files or a BIOS image below");
                 paths.push_back(wxString());
         }
+        /* The board's own BIOS files from The Retro Web, as when it was chosen */
+        std::vector<int> trw_items; /* choice item -> trw_board.bios index, or -1 */
+        std::vector<wxString> trw_paths;
+        bool trw_list = from_trw && limits.active && model == limits.model && trw_model_bios_size(model) != 0;
+        if (trw_list && trw_board.Url() != limits.url && !trw_cached_board(limits.url, trw_board))
+                trw_board = TrwBoard();
+        if (trw_list && trw_board.title.empty() && !trw_board_fetching && trw_board_error.empty()) {
+                trw_board_fetching = true;
+                trw_fetch_board(this, limits.url, [this](bool ok, const TrwBoard &b, const wxString &error) {
+                        trw_board_fetching = false;
+                        if (ok)
+                                trw_board = b;
+                        else
+                                trw_board_error = error.empty() ? wxString("The board's page could not be read.") : error;
+                        Refresh(true);
+                });
+        }
+        if (trw_list) {
+                TrwCheck check = trw_check_board(trw_board, -1);
+                bool usable = (check.verdict == TRW_EXACT || check.verdict == TRW_COMPATIBLE) && check.model == model;
+                for (size_t i = 0; i < trw_board.bios.size(); i++) {
+                        wxString label = "The Retro Web: " + trw_bios_label(trw_board.bios[i]);
+                        label += usable ? " [compatible]" : " [other hardware: may not start]";
+                        if ((int)i == trw_bios_fetching)
+                                label += " - downloading...";
+                        trw_items.push_back((int)i);
+                        trw_paths.push_back(trw_downloaded_bios(trw_board, (int)i));
+                        bios->Append(label);
+                        paths.push_back(trw_paths.back());
+                }
+                if (trw_board_fetching || !trw_board_error.empty()) {
+                        bios->Append(trw_board_fetching ? "The Retro Web: reading the board's BIOS files..."
+                                                        : "The Retro Web: " + trw_board_error);
+                        trw_items.push_back(-1);
+                        trw_paths.push_back(wxString());
+                        paths.push_back(wxString());
+                }
+        }
+        int trw_first = (int)paths.size() - (int)trw_items.size();
         std::vector<wxString> files = bios_library_files(BiosSize());
         /* the configured file, unless the list has it already (written another way: / or \) */
         bool listed = false;
@@ -1192,6 +1234,9 @@ void ConfigDialog::ShowBoard(wxSizer *s) {
                         f = bios_path;
                         listed = true;
                 }
+        for (const wxString &p : trw_paths)
+                if (!bios_path.empty() && !p.empty() && wxFileName(p).SameAs(wxFileName(bios_path)))
+                        listed = true;
         if (!bios_path.empty() && !listed)
                 files.insert(files.begin(), bios_path);
         for (const wxString &f : files) {
@@ -1211,14 +1256,36 @@ void ConfigDialog::ShowBoard(wxSizer *s) {
         paths.push_back(wxString());
         int sel = 0;
         for (int i = 0; i < custom_item; i++)
-                if (i != own_item && !paths[i].empty() && paths[i] == bios_path)
+                if (i != own_item && !paths[i].empty() && !bios_path.empty() &&
+                    (paths[i] == bios_path || wxFileName(paths[i]).SameAs(wxFileName(bios_path))))
                         sel = i;
         if (own_item >= 0 && use_own_roms)
                 sel = own_item;
         bios->SetSelection(sel);
         bios->SetToolTip(paths[sel]);
-        bios->Bind(wxEVT_CHOICE, [this, bios, paths, own_item, custom_item, own_pick_item](wxCommandEvent &) {
+        bios->Bind(wxEVT_CHOICE, [this, bios, paths, own_item, custom_item, own_pick_item, trw_first, trw_items](wxCommandEvent &) {
                 int i = bios->GetSelection();
+                int t = i - trw_first;
+                if (t >= 0 && t < (int)trw_items.size() && paths[i].empty()) {
+                        /* one of the board's files not downloaded yet: fetch it, then use it */
+                        int index = trw_items[t];
+                        if (index >= 0 && trw_bios_fetching < 0) {
+                                trw_bios_fetching = index;
+                                trw_fetch_bios(this, trw_board, index, BiosSize(),
+                                               [this](bool ok, const wxString &path, const wxString &error) {
+                                                       trw_bios_fetching = -1;
+                                                       if (ok) {
+                                                               bios_path = path;
+                                                               use_own_roms = false;
+                                                       } else
+                                                               wx_messagebox(this, error + "\n\nChoose another BIOS for the board.",
+                                                                             "Machine settings", wxOK | wxICON_WARNING);
+                                                       Refresh(true);
+                                               });
+                        }
+                        Refresh(true);
+                        return;
+                }
                 if (i == own_pick_item) {
                         std::vector<std::pair<wxString, wxString>> chosen;
                         if (rom_probe_choose_files(this, model, chosen)) {

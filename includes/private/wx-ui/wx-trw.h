@@ -6,6 +6,7 @@
 #include <wx/wx.h>
 #endif
 
+#include <functional>
 #include <vector>
 
 /* Motherboard lookups on The Retro Web (https://theretroweb.com), used to create a machine
@@ -142,5 +143,22 @@ TrwLimits trw_board_limits(const TrwBoard &board, int model_index);
 wxString trw_board_part(const TrwBoard &board, int model_index, int kind);
 /* Whether the CPU runs at one of the board's bus speeds. */
 bool trw_cpu_fits(const TrwLimits &limits, const struct CPU *cpu);
+
+/* A board's BIOS files from The Retro Web, for the machine settings. */
+
+/* The board at this page on The Retro Web, from MetaPC's cache of it (fresh enough). */
+bool trw_cached_board(const wxString &url, TrwBoard &board);
+/* Reads the board's page from The Retro Web (keeping The Retro Web's pace between requests)
+   and caches it; done(ok, board, error) is called later, unless owner was destroyed. */
+void trw_fetch_board(wxWindow *owner, const wxString &url,
+                     std::function<void(bool, const TrwBoard &, const wxString &)> done);
+/* A label for one of the board's BIOS files: vendor, version, POST string. */
+wxString trw_bios_label(const TrwBios &bios);
+/* Where the board's BIOS file was saved when it was downloaded, or an empty string. */
+wxString trw_downloaded_bios(const TrwBoard &board, int index);
+/* Downloads one of the board's BIOS files and keeps the image (of wanted_size, if not 0) in
+   the board's folder; done(ok, path, error) is called later, unless owner was destroyed. */
+void trw_fetch_bios(wxWindow *owner, const TrwBoard &board, int index, long wanted_size,
+                    std::function<void(bool, const wxString &, const wxString &)> done);
 
 #endif /* _WX_TRW_H_ */

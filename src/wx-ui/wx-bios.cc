@@ -27,12 +27,31 @@ static wxString join(const std::vector<wxString> &items) {
 }
 
 /* "a 128 KB image", or "an image of 8, 16, ... or 256 KB". */
+bool bios_size_wanted(long size, long wanted_size) {
+        if (!custom_bios_size_supported(size))
+                return false;
+        return !wanted_size || size == wanted_size || (wanted_size < 0 && size <= -wanted_size);
+}
+
+wxString bios_size_text(long wanted_size) {
+        if (wanted_size > 0)
+                return wxString::Format("%ld KB", wanted_size / 1024);
+        long low = 0, high = 0;
+        for (long s : loadable_sizes)
+                if (bios_size_wanted(s, wanted_size)) {
+                        low = low && low < s ? low : s;
+                        high = high > s ? high : s;
+                }
+        return wxString::Format("%ld to %ld KB", low / 1024, high / 1024);
+}
+
 static wxString kb_list(long wanted_size) {
-        if (wanted_size)
+        if (wanted_size > 0)
                 return wxString::Format("a %ld KB image", wanted_size / 1024);
         std::vector<wxString> sizes;
         for (long s : loadable_sizes)
-                sizes.push_back(wxString::Format("%ld", s / 1024));
+                if (bios_size_wanted(s, wanted_size))
+                        sizes.push_back(wxString::Format("%ld", s / 1024));
         std::reverse(sizes.begin(), sizes.end());
         wxString last = sizes.back();
         sizes.pop_back();
@@ -54,7 +73,7 @@ static std::vector<wxString> bios_files_in(const wxString &dir, long wanted_size
         wxDir::GetAllFiles(dir, &found, wxEmptyString, wxDIR_FILES);
         for (const wxString &f : found) {
                 long size = custom_bios_file_size(f.mb_str());
-                if (custom_bios_size_supported(size) && (!wanted_size || size == wanted_size))
+                if (bios_size_wanted(size, wanted_size))
                         files.push_back(f);
         }
         std::sort(files.begin(), files.end(), [](const wxString &a, const wxString &b) {
@@ -201,10 +220,9 @@ bool bios_extract(const void *data, size_t len, long wanted_size, std::vector<un
                   wxString &error) {
         const unsigned char *bytes = (const unsigned char *)data;
         std::vector<long> sizes;
-        if (wanted_size)
-                sizes.push_back(wanted_size);
-        else
-                sizes.assign(std::begin(loadable_sizes), std::end(loadable_sizes));
+        for (long s : loadable_sizes)
+                if (bios_size_wanted(s, wanted_size))
+                        sizes.push_back(s);
         auto wanted = [&](long size) { return std::find(sizes.begin(), sizes.end(), size) != sizes.end(); };
         auto half_wanted = [&](long size) { return wanted(size * 2) && size * 2 >= 0x10000; };
 

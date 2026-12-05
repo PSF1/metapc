@@ -83,6 +83,10 @@ class ConfigDialog : public wxDialog {
         int model; /* index in models[], -1 until a board is chosen */
         bool from_trw;
         TrwBoard trw_board;
+        /* The board's page read for its BIOS files: being read, or why it could not be */
+        bool trw_board_fetching;
+        wxString trw_board_error;
+        int trw_bios_fetching; /* index in trw_board.bios being downloaded, or -1 */
         TrwLimits limits;
         BoardLayout layout;
         wxString bios_path; /* BIOS image, or empty for the model's own ROM set */
