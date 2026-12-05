@@ -944,6 +944,9 @@ void loadfont(char *s, fontformat_t format) {
 
         pclog("loadfont %i %s %p\n", format, s, f);
         if (!f) {
+                /*No IBM character ROM: CGA and MDA cards show MetaPC's own font.*/
+                if (format == FONT_MDA)
+                        metapc_font_load();
                 return;
         }
         switch (format) {

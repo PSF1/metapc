@@ -1,6 +1,8 @@
 install(TARGETS pcem RUNTIME DESTINATION ${PCEM_BIN_DIR} BUNDLE DESTINATION ${PCEM_BIN_DIR})
 
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/nvr/ DESTINATION ${PCEM_SHARE_DIR}/nvr/default)
+# MetaPC's own test BIOS (src/testbios), offered as a BIOS for any machine.
+install(FILES ${CMAKE_SOURCE_DIR}/src/testbios/metapc-test-bios.bin DESTINATION ${PCEM_SHARE_DIR}/bios)
 if(PCEM_LUA)
         # Lua component plugins ship as plain files, so they can be read and copied.
         install(DIRECTORY ${CMAKE_SOURCE_DIR}/plugins/lua/ DESTINATION ${PCEM_PLUGIN_DIR}/lua FILES_MATCHING PATTERN "*.lua")

@@ -90,6 +90,10 @@ if(${CMAKE_SYSTEM_NAME} STREQUAL "Darwin")
         set(PCEM_MACOS_ICON ${CMAKE_SOURCE_DIR}/cmake/macos/pcem.icns)
         set_source_files_properties(${PCEM_MACOS_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
         set(PCEM_SRC ${PCEM_SRC} ${PCEM_MACOS_ICON})
+        # MetaPC's own test BIOS, offered as a BIOS for any machine.
+        set(PCEM_TEST_BIOS ${CMAKE_SOURCE_DIR}/src/testbios/metapc-test-bios.bin)
+        set_source_files_properties(${PCEM_TEST_BIOS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/bios)
+        set(PCEM_SRC ${PCEM_SRC} ${PCEM_TEST_BIOS})
         if(PCEM_LUA)
                 # The Lua plugins go in the bundle as plain files, next to the other resources.
                 file(GLOB PCEM_LUA_PLUGINS ${CMAKE_SOURCE_DIR}/plugins/lua/*.lua)

@@ -97,6 +97,7 @@ set(PCEM_SRC ${PCEM_SRC}
         video/vid_im1024.c
         video/vid_incolor.c
         video/vid_mda.c
+        video/vid_metapc_font.c
         video/vid_mga.c
         video/vid_olivetti_m24.c
         video/vid_oti037.c

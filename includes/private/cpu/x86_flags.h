@@ -297,14 +297,17 @@ static inline int AF_SET() {
                 return ((cpu_state.flags_op1 & 0xF) + (cpu_state.flags_op2 & 0xF)) & 0x10;
 
         case FLAGS_ADC8:
+                /*a tie in the low nibble means op2's nibble was F plus the carry*/
                 return ((cpu_state.flags_res & 0xf) < (cpu_state.flags_op1 & 0xf)) ||
-                       ((cpu_state.flags_res & 0xf) == (cpu_state.flags_op1 & 0xf) && cpu_state.flags_op2 == 0xff);
+                       ((cpu_state.flags_res & 0xf) == (cpu_state.flags_op1 & 0xf) && (cpu_state.flags_op2 & 0xf) == 0xf);
         case FLAGS_ADC16:
+                /*a tie in the low nibble means op2's nibble was F plus the carry*/
                 return ((cpu_state.flags_res & 0xf) < (cpu_state.flags_op1 & 0xf)) ||
-                       ((cpu_state.flags_res & 0xf) == (cpu_state.flags_op1 & 0xf) && cpu_state.flags_op2 == 0xffff);
+                       ((cpu_state.flags_res & 0xf) == (cpu_state.flags_op1 & 0xf) && (cpu_state.flags_op2 & 0xf) == 0xf);
         case FLAGS_ADC32:
+                /*a tie in the low nibble means op2's nibble was F plus the carry*/
                 return ((cpu_state.flags_res & 0xf) < (cpu_state.flags_op1 & 0xf)) ||
-                       ((cpu_state.flags_res & 0xf) == (cpu_state.flags_op1 & 0xf) && cpu_state.flags_op2 == 0xffffffff);
+                       ((cpu_state.flags_res & 0xf) == (cpu_state.flags_op1 & 0xf) && (cpu_state.flags_op2 & 0xf) == 0xf);
 
         case FLAGS_SUB8:
         case FLAGS_SUB16:

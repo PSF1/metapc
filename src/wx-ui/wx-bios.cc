@@ -5,6 +5,7 @@
 #include <wx/ffile.h>
 #include <wx/filename.h>
 #include <wx/mstream.h>
+#include <wx/stdpaths.h>
 #include <wx/zipstrm.h>
 
 #include <algorithm>
@@ -44,9 +45,9 @@ wxString bios_library_dir() {
         return dir.GetPath(wxPATH_GET_VOLUME | wxPATH_GET_SEPARATOR);
 }
 
-std::vector<wxString> bios_library_files(long wanted_size) {
+/* The BIOS images in dir a machine can load (of wanted_size, if not 0), sorted by name. */
+static std::vector<wxString> bios_files_in(const wxString &dir, long wanted_size) {
         std::vector<wxString> files;
-        wxString dir = bios_library_dir();
         if (!wxDirExists(dir))
                 return files;
         wxArrayString found;
@@ -59,6 +60,50 @@ std::vector<wxString> bios_library_files(long wanted_size) {
         std::sort(files.begin(), files.end(), [](const wxString &a, const wxString &b) {
                 return wxFileName(a).GetFullName().CmpNoCase(wxFileName(b).GetFullName()) < 0;
         });
+        return files;
+}
+
+/* Where MetaPC's own BIOS images are installed: bios/ next to the executable (Windows),
+   ../share/pcem/bios (Linux), ../Resources/bios (the macOS bundle), or the install prefix the
+   build was made for. */
+static std::vector<wxString> installed_bios_dirs() {
+        std::vector<wxString> dirs;
+        wxString exe_dir = wxFileName(wxStandardPaths::Get().GetExecutablePath()).GetPath();
+        for (const char *rel : {"bios", "../share/pcem/bios", "../Resources/bios"}) {
+                wxFileName dir = wxFileName::DirName(exe_dir + wxFILE_SEP_PATH + wxString(rel));
+                dir.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
+                dirs.push_back(dir.GetPath());
+        }
+#ifdef BIOS_DIR
+        dirs.push_back(wxFileName::DirName(wxString(BIOS_DIR)).GetPath());
+#endif
+        return dirs;
+}
+
+/* f's name is already the name of one of files */
+static bool name_known(const std::vector<wxString> &files, const wxString &f) {
+        for (const wxString &g : files)
+                if (wxFileName(g).GetFullName().CmpNoCase(wxFileName(f).GetFullName()) == 0)
+                        return true;
+        return false;
+}
+
+std::vector<wxString> bios_installed_files() {
+        std::vector<wxString> files;
+        /* once each: the first folder that has a name wins */
+        for (const wxString &dir : installed_bios_dirs())
+                for (const wxString &f : bios_files_in(dir, 0))
+                        if (!name_known(files, f))
+                                files.push_back(f);
+        return files;
+}
+
+std::vector<wxString> bios_library_files(long wanted_size) {
+        std::vector<wxString> files = bios_files_in(bios_library_dir(), wanted_size);
+        /* MetaPC's own images, unless the user's library has a file of that name */
+        for (const wxString &f : bios_installed_files())
+                if (!name_known(files, f))
+                        files.push_back(f);
         return files;
 }
 

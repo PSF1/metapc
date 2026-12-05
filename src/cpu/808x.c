@@ -802,7 +802,7 @@ static void setadc8(uint8_t a, uint8_t b) {
                 cpu_state.flags |= C_FLAG;
         if (!((a ^ b) & 0x80) && ((a ^ c) & 0x80))
                 cpu_state.flags |= V_FLAG;
-        if (((a & 0xF) + (b & 0xF)) & 0x10)
+        if ((a ^ b ^ c) & 0x10) /*the carry in counts*/
                 cpu_state.flags |= A_FLAG;
 }
 static void setadd16(uint16_t a, uint16_t b) {
@@ -833,7 +833,7 @@ static void setadc16(uint16_t a, uint16_t b) {
                 cpu_state.flags |= C_FLAG;
         if (!((a ^ b) & 0x8000) && ((a ^ c) & 0x8000))
                 cpu_state.flags |= V_FLAG;
-        if (((a & 0xF) + (b & 0xF)) & 0x10)
+        if ((a ^ b ^ c) & 0x10) /*the carry in counts*/
                 cpu_state.flags |= A_FLAG;
 }
 
@@ -865,7 +865,7 @@ static void setsbc8(uint8_t a, uint8_t b) {
                 cpu_state.flags |= C_FLAG;
         if ((a ^ b) & (a ^ c) & 0x80)
                 cpu_state.flags |= V_FLAG;
-        if (((a & 0xF) - (b & 0xF)) & 0x10)
+        if ((a ^ b ^ c) & 0x10) /*the borrow in counts*/
                 cpu_state.flags |= A_FLAG;
 }
 static void setsub16(uint16_t a, uint16_t b) {
@@ -898,7 +898,7 @@ static void setsbc16(uint16_t a, uint16_t b) {
                 cpu_state.flags |= C_FLAG;
         if ((a ^ b) & (a ^ c) & 0x8000)
                 cpu_state.flags |= V_FLAG;
-        if (((a & 0xF) - (b & 0xF)) & 0x10)
+        if ((a ^ b ^ c) & 0x10) /*the borrow in counts*/
                 cpu_state.flags |= A_FLAG;
 }
 
@@ -3194,10 +3194,7 @@ void execx86(int cycs) {
                                         c--;
                                         cycles -= 4;
                                 }
-                                if (templ)
-                                        cpu_state.flags |= C_FLAG;
-                                else
-                                        cpu_state.flags &= ~C_FLAG;
+                                /*CF is the last bit rotated out, as the loop left it*/
                                 seteaw(tempw);
                                 if ((cpu_state.flags & C_FLAG) ^ (tempw >> 15))
                                         cpu_state.flags |= V_FLAG;
@@ -3217,10 +3214,7 @@ void execx86(int cycs) {
                                         c--;
                                         cycles -= 4;
                                 }
-                                if (tempw2)
-                                        cpu_state.flags |= C_FLAG;
-                                else
-                                        cpu_state.flags &= ~C_FLAG;
+                                /*CF is the last bit rotated out, as the loop left it*/
                                 seteaw(tempw);
                                 if ((tempw ^ (tempw >> 1)) & 0x4000)
                                         cpu_state.flags |= V_FLAG;
@@ -3308,14 +3302,14 @@ void execx86(int cycs) {
                         }
                         AH = AL / tempws;
                         AL %= tempws;
-                        setznp16(AX);
+                        setznp8(AL); /*the flags follow AL*/
                         cycles -= 83;
                         break;
                 case 0xD5: /*AAD*/
                         tempws = FETCH();
                         AL = (AH * tempws) + AL;
                         AH = 0;
-                        setznp16(AX);
+                        setznp8(AL); /*the flags follow AL*/
                         cycles -= 60;
                         break;
                 case 0xD6: /*SETALC*/
@@ -3587,7 +3581,7 @@ void execx86(int cycs) {
                                         cpu_state.flags &= ~Z_FLAG;
                                 else
                                         cpu_state.flags |= Z_FLAG;
-                                if (AH)
+                                if (tempws != (int)(int8_t)tempws) /*AH is not AL's sign*/
                                         cpu_state.flags |= (C_FLAG | V_FLAG);
                                 else
                                         cpu_state.flags &= ~(C_FLAG | V_FLAG);
@@ -3638,7 +3632,7 @@ void execx86(int cycs) {
                                 cycles -= 80;
                                 break;
                         case 0x38: /*IDIV AL,b*/
-                                tempws = (int)AX;
+                                tempws = (int)(int16_t)AX; /*AX is signed here*/
                                 if (temp) {
                                         tempw2 = tempws % (int)((int8_t)temp);
                                         /*                                        if (!tempw)

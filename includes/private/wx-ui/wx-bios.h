@@ -16,8 +16,12 @@
 wxString bios_library_dir();
 
 /* The BIOS images in the library that a machine can load, sorted by name. With wanted_size
-   non-zero, only images of that size. */
+   non-zero, only images of that size. Then the images installed with MetaPC (its own test
+   BIOS), which suit any machine, whatever wanted_size says. */
 std::vector<wxString> bios_library_files(long wanted_size);
+
+/* The BIOS images installed with MetaPC (its own test BIOS), sorted by name. */
+std::vector<wxString> bios_installed_files();
 
 /* A file name made only of letters, digits, '-', '.' and '_'. */
 wxString bios_safe_filename(const wxString &name);

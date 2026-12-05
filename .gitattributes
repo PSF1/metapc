@@ -1,3 +1,6 @@
 # Shell scripts run in MSYS2 on the Windows CI runners, where git checks out
 # text with CRLF otherwise.
 *.sh text eol=lf
+
+# ROM images built from source (src/testbios): bytes, never line ends.
+*.bin binary

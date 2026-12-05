@@ -134,6 +134,11 @@ typedef struct c_plugin_t {
 
 static c_plugin_t plugins[MAX_PLUGINS];
 static int plugin_count;
+/*The names of plugins left out with enabled = 0: one found later with the
+  same name is left out too, so a user's copy with enabled = 0 turns an
+  installed plugin off.*/
+static char disabled_names[MAX_PLUGINS][64];
+static int disabled_count;
 static int type_plugin[MAX_TYPES]; /*plugin + 1 that runs each CPU type, 0 for none*/
 
 /*The models plugins added to the CPU tables.*/
@@ -546,8 +551,17 @@ static int add_plugin(const char *dir, int force) {
                         return 1;
                 }
         }
+        for (c = 0; c < disabled_count && !force; c++) {
+                if (!strcmp(disabled_names[c], p->name)) {
+                        pclog("C plugin %s: left out, the %s found earlier is disabled\n", dir, p->name);
+                        free_model_lines(p);
+                        return 1;
+                }
+        }
         if (!p->enabled && !force) {
                 pclog("C plugin %s: disabled in its plugin.ini\n", p->name);
+                if (disabled_count < MAX_PLUGINS)
+                        snprintf(disabled_names[disabled_count++], sizeof(disabled_names[0]), "%s", p->name);
                 free_model_lines(p);
                 return 1;
         }

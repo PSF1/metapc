@@ -364,6 +364,8 @@ static const TrwBaseModel base_models[] = {
         {"award286", "C&T SCAT", {}, {"scat", "82c235"}, NULL, 0x10000, NULL},
         {"ami386", "Headland HT18/HT21", {}, {"ht18", "ht21"}, NULL, 0x10000, NULL},
         {"tg286m", "Headland HT12", {}, {"ht12"}, NULL, 0x10000, NULL},
+        /* No chipset of its own: the IBM XT's logic, for trying XT boards (8088, 8-bit ISA). */
+        {"genxt", "XT logic, 8088", {}, {}, NULL, 0x2000, NULL},
         /* Machines whose BIOS spans several ROM chips, so only MetaPC's ROM set fits them. */
         {"pc1512", "Amstrad PC1512", {"amstradpc1512"}, {}, NULL, 0, NULL},
         {"pc1640", "Amstrad PC1640", {"amstradpc1640"}, {}, NULL, 0, NULL},
@@ -439,6 +441,26 @@ wxString trw_board_part(const TrwBoard &board, int model_index, int kind) {
                 if (chips_contain(chips, board_part_get(model, kind, i)->internal_name))
                         return board_part_get(model, kind, i)->internal_name;
         return wxString();
+}
+
+/* An XT-class board: an 8088/8086 in a DIP40 socket, or only 8-bit slots. */
+bool trw_board_is_xt(const TrwBoard &board) {
+        for (const wxString &s : board.sockets)
+                if (s.Lower().Contains("dip40"))
+                        return true;
+        bool only_8bit = !board.slots.empty();
+        for (const wxString &s : board.slots)
+                if (!s.Lower().Contains("8-bit"))
+                        only_8bit = false;
+        return only_8bit;
+}
+
+/* The hardware is an XT (no AT bus). */
+bool trw_hardware_is_xt(int index) {
+        if (index < 0 || index >= trw_hardware_count())
+                return false;
+        int m = find_model(base_models[index].model);
+        return m >= 0 && !(models[m]->flags & MODEL_AT);
 }
 
 int trw_hardware_count() { return (int)(sizeof(base_models) / sizeof(base_models[0])); }
@@ -1023,7 +1045,7 @@ class MotherboardSearchDialog : public wxDialog {
     private:
         enum Kind { KIND_NONE, KIND_SEARCH, KIND_BOARD, KIND_BIOS, KIND_THUMB, KIND_IMAGE };
         enum ThumbState { THUMB_WANTED, THUMB_LOADING, THUMB_DONE, THUMB_FAILED };
-        enum { BIOS_OWN_ROM = -1, BIOS_LOCAL_FILE = -2, BIOS_LOCAL_ROMS = -3 };
+        enum { BIOS_OWN_ROM = -1, BIOS_LOCAL_FILE = -2, BIOS_LOCAL_ROMS = -3, BIOS_INSTALLED = -100 };
 
         TrwSelection &selection;
         wxTextCtrl *search;
@@ -1050,8 +1072,10 @@ class MotherboardSearchDialog : public wxDialog {
         wxString board_error; /* why it could not be loaded, shown in place of its details */
         TrwCheck check;
         int forced_hardware; /* hardware the user chose to try a board MetaPC cannot emulate on, or -1 */
-        /* choice item -> board.bios index, BIOS_OWN_ROM, BIOS_LOCAL_FILE or BIOS_LOCAL_ROMS */
+        /* choice item -> board.bios index, BIOS_OWN_ROM, BIOS_LOCAL_FILE, BIOS_LOCAL_ROMS, or
+           BIOS_INSTALLED - i for installed_bios[i] */
         std::vector<int> bios_index;
+        std::vector<wxString> installed_bios; /* MetaPC's own images, as bios_installed_files() */
         int pending_bios;            /* board.bios index being downloaded */
         bool done;
 
@@ -1505,9 +1529,11 @@ void MotherboardSearchDialog::ShowBoard() {
                 std::vector<int> hardware_index;
                 hardware->Append("No: do not use this board");
                 hardware_index.push_back(-1);
+                /* only hardware of the board's class: an XT board on XT logic, an AT board on an AT chipset */
+                bool xt = trw_board_is_xt(board);
                 for (int i = 0; i < trw_hardware_count(); i++) {
                         wxString label = trw_hardware_label(i);
-                        if (label.empty())
+                        if (label.empty() || trw_hardware_is_xt(i) != xt)
                                 continue;
                         hardware->Append("Emulated chipset: " + label);
                         hardware_index.push_back(i);
@@ -1562,6 +1588,12 @@ void MotherboardSearchDialog::ShowBoard() {
                                 bios_choice->Append(label.Strip(wxString::both));
                                 bios_index.push_back((int)i);
                         }
+                /* MetaPC's own images (its test BIOS) load on any board that takes a BIOS file */
+                installed_bios = check.rom_set_only ? std::vector<wxString>() : bios_installed_files();
+                for (size_t i = 0; i < installed_bios.size(); i++) {
+                        bios_choice->Append("MetaPC: " + wxFileName(installed_bios[i]).GetFullName());
+                        bios_index.push_back(BIOS_INSTALLED - (int)i);
+                }
                 if (check.rom_set_only) {
                         bios_choice->Append("Custom: ROM files on this computer...");
                         bios_index.push_back(BIOS_LOCAL_ROMS);
@@ -1633,6 +1665,12 @@ void MotherboardSearchDialog::UseBoard() {
                                 parts += (parts.empty() ? "" : ", ") + join(g.chips);
                 if (!rom_probe_choose_files(this, check.model, selection.rom_files, parts))
                         return;
+                done = true;
+                EndModal(wxID_OK);
+                return;
+        }
+        if (bios_index[sel] <= BIOS_INSTALLED) {
+                selection.bios_path = installed_bios[BIOS_INSTALLED - bios_index[sel]];
                 done = true;
                 EndModal(wxID_OK);
                 return;

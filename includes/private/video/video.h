@@ -48,6 +48,7 @@ extern int changeframecount;
 
 extern uint8_t fontdat[2048][8];
 extern uint8_t fontdatm[2048][16];
+void metapc_font_load(void); /*MetaPC's own CGA and MDA font (vid_metapc_font.c)*/
 extern uint8_t fontdatksc5601[16384][32];
 extern uint8_t fontdatksc5601_user[192][32];
 

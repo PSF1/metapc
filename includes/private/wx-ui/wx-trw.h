@@ -95,6 +95,9 @@ TrwCheck trw_check_board(const TrwBoard &board, int forced = -1);
    The label is empty for a model this build does not include. */
 int trw_hardware_count();
 wxString trw_hardware_label(int index);
+/* An XT-class board (DIP40 CPU socket or only 8-bit slots), and hardware that is an XT. */
+bool trw_board_is_xt(const TrwBoard &board);
+bool trw_hardware_is_xt(int index);
 /* The size of BIOS image the hardware of a model that stands in for real boards takes, or 0 if
    the model is not one of them or runs only its own ROM set. */
 long trw_model_bios_size(int model_index);

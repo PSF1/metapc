@@ -170,6 +170,7 @@ message("       MetaPC Include File Directory: ${PCEM_INCLUDE_DIR}")
 message("***************************************************************")
 
 set(PCEM_DEFINES ${PCEM_DEFINES} PLUGIN_DIR="${CMAKE_INSTALL_PREFIX}/${PCEM_PLUGIN_DIR}")
+set(PCEM_DEFINES ${PCEM_DEFINES} BIOS_DIR="${CMAKE_INSTALL_PREFIX}/${PCEM_SHARE_DIR}/bios")
 
 include(${CMAKE_SOURCE_DIR}/cmake/debugdefines.cmake)
 

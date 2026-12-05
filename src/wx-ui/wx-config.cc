@@ -1185,7 +1185,14 @@ void ConfigDialog::ShowBoard(wxSizer *s) {
                 paths.push_back(wxString());
         }
         std::vector<wxString> files = bios_library_files(BiosSize());
-        if (!bios_path.empty() && std::find(files.begin(), files.end(), bios_path) == files.end())
+        /* the configured file, unless the list has it already (written another way: / or \) */
+        bool listed = false;
+        for (wxString &f : files)
+                if (!bios_path.empty() && wxFileName(f).SameAs(wxFileName(bios_path))) {
+                        f = bios_path;
+                        listed = true;
+                }
+        if (!bios_path.empty() && !listed)
                 files.insert(files.begin(), bios_path);
         for (const wxString &f : files) {
                 bios->Append(wxString::Format("%s (%ld KB)", wxFileName(f).GetFullName(), custom_bios_file_size(f.mb_str()) / 1024));

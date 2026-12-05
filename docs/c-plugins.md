@@ -78,7 +78,8 @@ and on Linux x86_64 for comparison.
 
 1. `<plugin path>/c/<name>/`: the user's own. A plugin here replaces an
    installed one with the same name, so a changed copy can be tried without
-   touching the installed one.
+   touching the installed one. A copy with `enabled = 0` turns the installed
+   plugin off: its CPUs run on the built-in cores.
 2. `plugins/c/<name>/` next to the executable, `../share/pcem/plugins/c/` on
    Linux, or the install prefix the build was made for.
 
@@ -206,6 +207,12 @@ broken plugins: `tests/cpu808x/plugins`).
   The test leaves out what the C dynarec does not define: 16-bit SHLD/SHRD
   m16,imm8 (issue #3) and NaNs (3DNow! with NaN operands, whose result
   depends on the C compiler). See `tests/cpu386/test_cdiff.c`.
+
+`tests/machine/cplugin_machines.py` runs the plugins in whole machines (an
+IBM XT with an 8088, 80188 or V20, a Super Socket 7 board with a K6-2)
+booting the MetaPC test BIOS (`src/testbios`), and compares them with the
+built-in cores on the same machines. It needs an installed MetaPC and no
+ROMs; see `tests/machine/README.md`.
 
 ## The 80186 and 80188
 
