@@ -9,6 +9,13 @@ MetaPC is an independent project and is not affiliated with or endorsed by the P
 
 ![Alley Cat running in MetaPC with the green phosphor filter and the CRT effect](docs/screenshots/alley-cat-green-crt.png)
 
+## Videos
+Click a picture to watch the video on YouTube.
+
+Installing Windows 1.01 | Installing Windows 95
+:---: | :---:
+[![Installing Windows 1.01 in MetaPC](https://img.youtube.com/vi/OlFzADseqWg/hqdefault.jpg)](https://youtu.be/OlFzADseqWg) | [![Installing Windows 95 in MetaPC](https://img.youtube.com/vi/0zu9cc0y4DQ/hqdefault.jpg)](https://youtu.be/0zu9cc0y4DQ)
+
 ## What's New in MetaPC
 MetaPC keeps PCem's emulation core and adds a new interface and several features on top of it.
 
@@ -24,6 +31,12 @@ The configuration selection dialog is replaced by a machine manager in the style
 - The manager stays open while machines run. Each machine runs in its own process, so several
   machines can run at once, and a machine that is already running cannot be started twice.
 - **Stop** force-stops a machine that no longer responds, after asking first (its unsaved state is lost).
+- **Clone** gives the copy its own copy of everything; **Rename** and **Delete** take the machine's own
+  files along.
+- **Export** saves a powered off machine to a `.metapc` file (a zip): its configuration, CMOS and flash,
+  the ROM files it uses, and the disk images, CD image and custom BIOS you choose to take along.
+  **Import** puts it on another computer, in its own folder, running the same firmware it was exported
+  with. Files made by a newer MetaPC, or for a motherboard the build does not have, are refused.
 
 ### Machine Settings, Built Around the Motherboard
 The settings show the machine as a tree, with the settings of the item chosen beside it:
@@ -32,6 +45,8 @@ The settings show the machine as a tree, with the settings of the item chosen be
   it. Port devices, the mouse and the gamepad/joystick, outside the case, sit next to the machine.
 - A new machine has no motherboard: choose one MetaPC emulates, or search a real one on The Retro Web
   (below).
+- Every item of the tree has an icon: slots show their bus, cards their kind, drives whether they hold
+  a disk or a CD.
 - The board sets the slots: their number and type (8 and 16-bit ISA, EISA, VLB, PCI, AGP, MCA) come
   from the real board, from The Retro Web, or for generic clones a usual layout for that kind of board.
 - Choosing a slot lists the cards that fit it, to put one in or swap it. A card's own item has its
@@ -71,17 +86,27 @@ catalogued on [The Retro Web](https://theretroweb.com):
   with its own: the **Super I/O** (on the FIC VA-503+: Winbond W83877TF or SMSC FDC37C669) is set
   from The Retro Web's data, and the **BIOS flash chip** (SST 39SF010 or Atmel AT29C010A) is chosen in
   the motherboard's settings. A BIOS that says "Unknown Flash Type" needs the other flash chip.
+- The machine window's title names the real board (for example "Soyo SY-5EMM"), not the MetaPC model
+  it runs on.
 
 ### BIOS of Your Choice
 The motherboard's settings have a **BIOS** list:
 - **Default** is the model's own ROM set.
 - Images in your BIOS library (the `bios` folder of the data directory) can be picked for any machine.
   For a machine made from a real board, only images of the size its hardware takes are listed.
+- For a machine made from a board on The Retro Web, the board's own BIOS files are listed again, marked
+  **[compatible]** when MetaPC emulates the board's chipset, or **[other hardware: may not start]**. A
+  file not downloaded yet is downloaded when chosen.
 - **Custom** asks for a BIOS file, an image or a zip file such as those on The Retro Web. A zip is
   searched for the image, joining the even and odd halves of BIOSes that come as two chips. The image
   is checked and copied into the BIOS library.
 - Images of 8, 16, 32, 64, 128 and 256 KB are loaded; those under 64 KB at the top of the BIOS segment,
   as on an XT or AT. The BIOS must suit the model's chipset and Super I/O, or it may not start.
+- **ROM files on this computer, one per chip** is for machines whose ROM files are not installed (every
+  machine is listed, and says so). MetaPC finds out which chips the machine reads (BIOS even and odd
+  bytes, character set, video BIOS...) and asks for a file for each, checking its size. A machine that
+  takes its BIOS in more than one way (the IBM XT's single image or its two chips) lets you choose. The
+  files are copied into the machine's own ROM folder.
 - The chosen BIOS only applies to that model: choosing another model goes back to its default. A flash
   BIOS keeps its settings in the machine's own NVR files, a file for each image.
 
@@ -104,6 +129,8 @@ authors, under the licences The Retro Web lists for each.
     recently used images and drag and drop. The hard disks panel shows each disk's geometry
     (for example `C 306 H 4 S 17`) with a **Copy** button, for BIOSes that need it typed in.
 - The panel layout and the window position are saved per machine. Fullscreen hides the panels.
+- **Volume**: a slider in the status bar, next to the drive icons, sets the machine's own volume, and
+  the speaker beside it mutes and unmutes it. It is saved per machine.
 - **Screen filters**: a button on the monitor frame switches between colour (no filter), black and
   white, green phosphor and amber phosphor.
 - **CRT effect**: a second button adds scanlines, a slightly softer picture and darker edges. It
@@ -125,6 +152,7 @@ recorded samples:
 - Hard disks: spin-up, spindle hum and seeks, from old stepper motor MFM drives to 7200 RPM drives.
   The profile is chosen from the controller and the disk size.
 - CD/DVD drives: spin-up/spin-down, seeks, tray and audio playback, chosen from the drive model and speed.
+- Each kind of drive has its own volume slider, from 0 to 200 %.
 
 ### Host CD/DVD Drives
 - The host's optical drives are listed with their vendor and model, and the list is refreshed when
@@ -208,6 +236,8 @@ floppies and CDs. It can also look inside: memory, CPU registers, I/O ports, the
 - Waits are in emulated time (`wait_for_text`, `run_for`), and a machine can start paused, so a run
   can be repeated exactly.
 - `stop` shuts the machine down cleanly: the CMOS and the disk images are saved.
+- The agent can also use the machine's own windows on the host: its menus, the settings dialog,
+  message boxes and file dialogs (`ui_windows`, `ui_tree`, `ui_act`, `ui_screenshot`).
 - While an agent drives it, the machine window shows an **Agent** panel: a pixel-art face that reacts to what
   the agent does (looks at the screen, types, sweats through long waits, gets dizzy on a reset).
 
@@ -221,6 +251,10 @@ See [docs/mcp.md](docs/mcp.md) for setting it up and the list of tools.
 - The memory amount is kept when the machine model changes (an XT's 640 KB no longer becomes 640 MB).
 - New AT machines get the Standard IDE controller, and drives cannot be set up while a machine has no
   disk controller (a BIOS could hang looking for a disk that nothing connects).
+- Windows: a machine window that does not have the focus no longer takes the keys typed into another
+  program.
+- The dynamic recompiler no longer unrolls loops that read I/O ports, so BIOS delays that count port
+  61h refresh toggles take the time they ask for (an IBM PS/ValuePoint boots in 31 s instead of 57 s).
 - Fixed a hang when starting a machine with an IBM PC Fixed Disk Adapter (Xebec) or DTC 5150X hard
   disk controller.
 
