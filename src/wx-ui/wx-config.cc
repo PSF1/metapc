@@ -2113,7 +2113,8 @@ void ConfigDialog::Save() {
                 new_hdd = "ide";
         bool hdd_changed = new_hdd != wxString(hdd_controller_name);
         TrwLimits saved = trw_load_limits();
-        bool trw_changed = from_trw != saved.active || (from_trw && limits.url != saved.url);
+        /* the same board on other hardware (tried on another chipset) is a change too */
+        bool trw_changed = from_trw != saved.active || (from_trw && (limits.url != saved.url || model != saved.model));
 #ifdef USE_NETWORKING
         bool mac_valid;
         wxString new_macaddr = NormalizeMacaddr(macaddr, &mac_valid);
