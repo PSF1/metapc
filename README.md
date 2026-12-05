@@ -289,6 +289,7 @@ Issues and pull requests go to [PSF1/metapc](https://github.com/PSF1/metapc), no
 - [Releases](https://github.com/PSF1/metapc/releases): ready-to-run packages for Linux, Windows and macOS.
 - [Issues](https://github.com/PSF1/metapc/issues): bug reports and requests.
 - [Changelog](CHANGELOG.md).
+- [How to build MetaPC](docs/building.md).
 - Documentation: [C plugins](docs/c-plugins.md), [Lua plugins](docs/lua-plugins.md),
   [MCP server](docs/mcp.md).
 - [The Retro Web](https://theretroweb.com): the motherboard catalogue MetaPC searches.
