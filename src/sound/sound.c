@@ -128,6 +128,10 @@ int sound_gain = 0;
 /* The machine's own output volume, 0 to 100 (%): the control in its window's status bar. */
 int sound_volume = 100;
 
+int64_t get_sound_poll_timer_remaining() {
+        return sound_poll_latch - timer_get_remaining_u64(&sound_poll_timer);
+}
+
 void sound_update_buf_length() {
         int new_buf_len = (48000 / (1000 / sound_buf_len)) / 4;
 
