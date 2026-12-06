@@ -856,13 +856,24 @@ void DisplayFrame::CreatePanels(const wxString &layout) {
 }
 
 void DisplayFrame::ApplyLayout(const wxString &layout) {
-        aui.LoadPerspective(layout, false);
+        /* The drives along the bottom are as tall as the tallest of them needs, not as the saved
+           layout says: their contents don't grow, and a panel that got shorter (or taller) since
+           the layout was saved must not leave the strip at the old height. */
+        wxString loaded = layout;
+        int at = loaded.Find("|dock_size(3,1,0)=");
+        if (at != wxNOT_FOUND) {
+                size_t end = loaded.find('|', at + 1);
+                loaded.erase(at, end == wxString::npos ? wxString::npos : end - at);
+        }
+        aui.LoadPerspective(loaded, false);
         for (MachinePanel *panel : panels) {
                 wxAuiPaneInfo &info = aui.GetPane(panel);
                 /* Captions and minimum sizes come from the code, not from an old layout. */
                 info.Caption(panel->Caption());
                 wxSize best = panel->GetBestSize();
                 info.MinSize(panel->GetMinSize().x > 0 ? panel->GetMinSize().x : FromDIP(150), best.y);
+                if (info.dock_direction == wxAUI_DOCK_BOTTOM && info.dock_layer == 1)
+                        info.BestSize(info.best_size.x, best.y);
                 /* Panes the saved layout doesn't know (e.g. a drive added since) keep their default place. */
                 if (!layout.Contains("name=" + panel->PaneName() + ";"))
                         info.Show();

@@ -817,7 +817,11 @@ class TapePanel : public MachinePanel {
                 wxBoxSizer *top = new wxBoxSizer(wxHORIZONTAL);
                 wxStaticText *title = new wxStaticText(this, wxID_ANY, "Cassette recorder");
                 title->SetFont(GetFont().Bold());
-                top->Add(title, 1, wxALIGN_CENTER_VERTICAL);
+                top->Add(title, 0, wxALIGN_CENTER_VERTICAL);
+                /* Four rows, not six, so the panel is no taller than the drives beside it: the block
+                   shares the title's row and the sound controls the counter's. */
+                block = value_text(this, "", wxST_ELLIPSIZE_END);
+                top->Add(block, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
                 led = new ActivityLed(this);
                 led->SetToolTip("Signal from the tape");
                 top->Add(led, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
@@ -832,25 +836,21 @@ class TapePanel : public MachinePanel {
                 count_row->Add(counter, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
                 wxButton *reset = MakeButton("Reset", NULL, "Set the counter to 000", []() { tape_deck_reset_counter(); });
                 count_row->Add(reset, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
-                time = value_text(this, "");
-                count_row->Add(time, 1, wxALIGN_CENTER_VERTICAL);
-                right->Add(count_row, 0, wxEXPAND | wxTOP, FromDIP(4));
-
-                block = value_text(this, "", wxST_ELLIPSIZE_END);
-                right->Add(block, 0, wxEXPAND | wxTOP, FromDIP(4));
+                time = value_text(this, "0:00 / 0:00");
+                time->SetMinSize(wxSize(time->GetTextExtent("00:00 / 00:00").x, -1));
+                count_row->Add(time, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
 
                 /* Hearing the tape through the machine's sound output. */
-                wxBoxSizer *sound_row = new wxBoxSizer(wxHORIZONTAL);
                 int on, volume;
                 lpt_tape_get_sound(&on, &volume);
                 hear = new wxCheckBox(this, wxID_ANY, "Hear the tape");
                 hear->SetValue(on != 0);
                 hear->SetToolTip("Play the tape's sound through the machine's sound output");
-                sound_row->Add(hear, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
-                volume_slider = new wxSlider(this, wxID_ANY, volume, 0, 100, wxDefaultPosition, FromDIP(wxSize(90, -1)));
+                count_row->Add(hear, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+                volume_slider = new wxSlider(this, wxID_ANY, volume, 0, 100, wxDefaultPosition, FromDIP(wxSize(60, -1)));
                 volume_slider->SetToolTip("Tape volume");
                 volume_slider->Enable(on != 0);
-                sound_row->Add(volume_slider, 1, wxALIGN_CENTER_VERTICAL);
+                count_row->Add(volume_slider, 1, wxALIGN_CENTER_VERTICAL);
                 auto apply = [this](bool save) {
                         lpt_tape_set_sound(hear->GetValue(), volume_slider->GetValue());
                         volume_slider->Enable(hear->GetValue());
@@ -866,7 +866,7 @@ class TapePanel : public MachinePanel {
                         apply(true);
                         this->host->FocusDisplay();
                 });
-                right->Add(sound_row, 0, wxEXPAND | wxTOP, FromDIP(4));
+                right->Add(count_row, 0, wxEXPAND | wxTOP, FromDIP(4));
 
                 wxBoxSizer *keys = new wxBoxSizer(wxHORIZONTAL);
                 auto key = [&](const char *utf8, const wxString &tip, std::function<void()> action) {
