@@ -47,6 +47,10 @@ quite:
 - POST programs PIT counter 1 for the DRAM refresh request (mode 2, count 18:
   15 us), as an AT BIOS does. Port 61h bit 4 toggles with it, and DOS
   programs time short delays on it.
+- POST puts the diskette controller in reset (DOR = 0), as an AT BIOS does.
+  The original BIOS resets the controller only when DOR bit 2 is clear, and
+  Ctrl+Alt+Del jumps to POST even in the middle of a diskette operation: the
+  controller kept that operation's result and the boot hung.
 
 The BIOS has no SETUP: like in Bochs, it reads the drive types, the memory
 size and the boot order from the CMOS (0x10 diskette types, 0x12 hard disk

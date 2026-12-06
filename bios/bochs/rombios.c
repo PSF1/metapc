@@ -22,7 +22,9 @@
 //  before reading, writing or formatting (floppy_seek), as a real floppy
 //  controller needs; Bochs's own controller moves the heads by itself. POST
 //  also programs PIT counter 1 for the DRAM refresh request (port 61h bit 4
-//  toggles with it on an AT), as an AT BIOS does.
+//  toggles with it on an AT), as an AT BIOS does, and puts the diskette
+//  controller in reset, so a warm boot (Ctrl+Alt+Del) in the middle of a
+//  diskette operation does not leave it busy.
 
 // ROM BIOS for use with Bochs/Plex86/QEMU emulation environment
 
@@ -9168,6 +9170,15 @@ floppy_drive_post:
   mov  0x043e, al ;; drive 0 & 1 uncalibrated, no interrupt has occurred
 
   mov  0x043f, al  ;; diskette motor status: read op, drive0, motors off
+
+  ;; Hold the controller in reset with the motors off (DOR = 0), as the BDA
+  ;; now says: after Ctrl+Alt+Del it may still be busy with a command or
+  ;; holding a result, and floppy_prepare_controller() only resets it when
+  ;; DOR bit 2 is clear.
+  push dx
+  mov  dx, #0x03f2
+  out  dx, al
+  pop  dx
 
   mov  0x0440, al  ;; diskette motor timeout counter: not active
   mov  0x0441, al  ;; diskette controller status return code
