@@ -225,3 +225,28 @@ Copyright (c) 2001-2004 Fabrice Bellard and the TinyCC contributors
 https://repo.or.cz/tinycc.git
 
 Licensed under the GNU Lesser General Public License 2.1
+
+Free BIOSes shipped with MetaPC (bios/, see bios/README.md)
+============================================================
+Separate programs MetaPC loads into an emulated machine. Each keeps its own
+licence; its source is in bios/, next to the image.
+
+Bochs legacy BIOS (bios/bochs), from Bochs 2.8, with MetaPC's changes
+Copyright (C) 2001-2023 The Bochs Project
+https://bochs.sourceforge.io
+Licensed under the GNU Lesser General Public License 2.1 or later
+
+LGPL VGABios 0.9a (bios/vgabios), with MetaPC's changes
+Copyright (C) 2001-2024 The LGPL VGABios developers Team
+https://github.com/bochs-emu/VGABIOS
+Licensed under the GNU Lesser General Public License 2.1 or later
+
+GLaBIOS 0.4.2 (bios/glabios)
+Copyright (c) 2022-2026 640KB and contributors
+https://github.com/640-KB/GLaBIOS
+Licensed under the GNU General Public License 3
+
+8088 BIOS 1.0.1 (bios/8088_bios)
+Copyright (C) 2010-2025 Sergey Kiselev and contributors
+https://github.com/skiselev/8088_bios
+Licensed under the GNU General Public License 3

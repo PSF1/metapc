@@ -1,0 +1,104 @@
+--- rombios.c.orig	2026-12-06 20:23:47.647633500 +0100
++++ rombios.c	2026-12-06 20:23:47.737998400 +0100
+@@ -18,6 +18,12 @@
+ //  License along with this library; if not, write to the Free Software
+ //  Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301 USA
+ 
++//  Modified for MetaPC (2026): the diskette services seek to the cylinder
++//  before reading, writing or formatting (floppy_seek), as a real floppy
++//  controller needs; Bochs's own controller moves the heads by itself. POST
++//  also programs PIT counter 1 for the DRAM refresh request (port 61h bit 4
++//  toggles with it on an AT), as an AT BIOS does.
++
+ // ROM BIOS for use with Bochs/Plex86/QEMU emulation environment
+ 
+ 
+@@ -891,6 +897,7 @@
+ static void           determine_floppy_media();
+ static bx_bool        floppy_drive_exists();
+ static bx_bool        floppy_drive_recal();
++static void           floppy_seek();
+ static bx_bool        floppy_media_known();
+ static bx_bool        floppy_media_sense();
+ static bx_bool        set_enable_a20();
+@@ -7353,6 +7360,45 @@
+   return(1);
+ }
+ 
++  void
++floppy_seek(drive, head, track)
++  Bit16u drive;
++  Bit16u head;
++  Bit16u track;
++{
++  Bit8u  val8;
++
++  //
++  // DS has been set to 0x40 and the controller prepared before call
++  //
++
++  // send Seek command (3 bytes) to controller
++  outb(PORT_FD_DATA, 0x0f); // 0f: Seek
++  outb(PORT_FD_DATA, (head << 2) | drive); // HD DR1 DR2
++  outb(PORT_FD_DATA, track);
++
++  // turn on interrupts
++ASM_START
++  sti
++ASM_END
++
++  // wait on 40:3e bit 7 to become 1 (int0e_handler senses the interrupt)
++  do {
++    val8 = (read_byte_DS(0x003e) & 0x80);
++  } while ( val8 == 0 );
++
++  val8 = 0; // separate asm from while() loop
++  // turn off interrupts
++ASM_START
++  cli
++ASM_END
++
++  // set 40:3e bit 7 to 0
++  val8 = read_byte_DS(0x003e);
++  val8 &= 0x7f;
++  write_byte_DS(0x003e, val8);
++}
++
+   bx_bool
+ floppy_drive_exists(drive)
+   Bit16u drive;
+@@ -7534,6 +7580,7 @@
+         // set up floppy controller for transfer
+         //--------------------------------------
+         floppy_prepare_controller(drive);
++        floppy_seek(drive, head, track);
+ 
+         // send read-normal-data command (9 bytes) to controller
+         outb(PORT_FD_DATA, 0xe6); // e6: read normal data
+@@ -7555,6 +7602,7 @@
+         // set up floppy controller for transfer
+         //--------------------------------------
+         floppy_prepare_controller(drive);
++        floppy_seek(drive, head, track);
+ 
+         // send write-normal-data command (9 bytes) to controller
+         outb(PORT_FD_DATA, 0xc5); // c5: write normal data
+@@ -7715,6 +7763,7 @@
+ 
+       // set up floppy controller for transfer
+       floppy_prepare_controller(drive);
++      floppy_seek(drive, head, track);
+ 
+       // send format-track command (6 bytes) to controller
+       outb(PORT_FD_DATA, 0x4d); // 4d: format track
+@@ -11105,6 +11154,10 @@
+   mov al, #0x00 ; maximum count of 0000H = 18.2Hz
+   out PORT_PIT_COUNTER0, al
+   out PORT_PIT_COUNTER0, al
++  mov al, #0x54 ; timer1: binary count, LSB only, mode 2
++  out PORT_PIT_MODE, al
++  mov al, #0x12 ; count of 18 = 15 us, the DRAM refresh request
++  out 0x41, al
+ 
+   ;; Keyboard
+   SET_INT_VECTOR(0x09, #0xF000, #int09_handler)

@@ -326,6 +326,7 @@ enum {
         GFX_MILLENNIUM,     /*Matrox Millennium*/
         GFX_QUADCOLOR,      /*Quadram Quadcolor I/II*/
 	GFX_V6355,	    /*Yamaha V6355D */
+        GFX_VGA_FREE,       /*VGA with MetaPC's free video BIOS*/
         GFX_BUILTIN_MAX,
 };
 

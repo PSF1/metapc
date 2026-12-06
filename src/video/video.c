@@ -190,6 +190,8 @@ VIDEO_CARD v_tgkorvga = {
 VIDEO_CARD v_et4000ax = {
         "Tseng ET4000AX", "et4000ax", &et4000_device, GFX_ET4000, VIDEO_FLAG_TYPE_SPECIAL, {VIDEO_ISA, 3, 3, 6, 5, 5, 10}};
 VIDEO_CARD v_vga = {"VGA", "vga", &vga_device, GFX_VGA, VIDEO_FLAG_TYPE_SPECIAL, {VIDEO_ISA, 8, 16, 32, 8, 16, 32}};
+VIDEO_CARD v_vga_free = {"VGA (free BIOS)", "vga_free", &vga_free_device, GFX_VGA_FREE, VIDEO_FLAG_TYPE_SPECIAL,
+                         {VIDEO_ISA, 8, 16, 32, 8, 16, 32}};
 VIDEO_CARD v_wy700 = {"Wyse 700", "wy700", &wy700_device, GFX_WY700, VIDEO_FLAG_TYPE_CGA, {VIDEO_ISA, 8, 16, 32, 8, 16, 32}};
 VIDEO_CARD v_v6355 = {"Yamaha V6355D", "v6355d", &v6355d_device, GFX_V6355, VIDEO_FLAG_TYPE_CGA, {VIDEO_ISA, 8, 16, 32, 8, 16, 32}};
 
@@ -1363,6 +1365,7 @@ void video_init_builtin() {
         pcem_add_video(&v_tgkorvga);
         pcem_add_video(&v_et4000ax);
         pcem_add_video(&v_vga);
+        pcem_add_video(&v_vga_free);
         pcem_add_video(&v_wy700);
         pcem_add_video(&v_v6355);
 }

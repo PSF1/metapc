@@ -3,6 +3,11 @@ install(TARGETS pcem RUNTIME DESTINATION ${PCEM_BIN_DIR} BUNDLE DESTINATION ${PC
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/nvr/ DESTINATION ${PCEM_SHARE_DIR}/nvr/default)
 # MetaPC's own test BIOS (src/testbios), offered as a BIOS for any machine.
 install(FILES ${CMAKE_SOURCE_DIR}/src/testbios/metapc-test-bios.bin DESTINATION ${PCEM_SHARE_DIR}/bios)
+# The free BIOSes MetaPC ships (bios/).
+include(${CMAKE_SOURCE_DIR}/cmake/free-bios.cmake)
+install(FILES ${PCEM_FREE_BIOS_SYSTEM} DESTINATION ${PCEM_SHARE_DIR}/bios)
+install(FILES ${PCEM_FREE_BIOS_VIDEO} DESTINATION ${PCEM_SHARE_DIR}/bios/video)
+install(FILES ${PCEM_FREE_BIOS_DOCS} DESTINATION ${PCEM_SHARE_DIR}/bios/licenses)
 if(PCEM_LUA)
         # Lua component plugins ship as plain files, so they can be read and copied.
         install(DIRECTORY ${CMAKE_SOURCE_DIR}/plugins/lua/ DESTINATION ${PCEM_PLUGIN_DIR}/lua FILES_MATCHING PATTERN "*.lua")

@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <SDL.h>
 #include "ibm.h"
 #include "config.h"
 #include "mem.h"
@@ -76,6 +77,60 @@ FILE *romfopen(char *fn, char *mode) {
                         return f;
                 }
         }
+        return 0;
+}
+
+/* Opens one of MetaPC's own ROM images, the free BIOSes it ships (bios/ in the source): from bios/ next to the
+   executable (Windows, the Resources of the macOS bundle), ../share/pcem/bios (Linux) or the install prefix the
+   build was made for. */
+FILE *installed_bios_fopen(const char *fn) {
+        char path[1100];
+        char *base = SDL_GetBasePath();
+        FILE *f = NULL;
+
+        if (base) {
+                snprintf(path, sizeof(path), "%sbios/%s", base, fn);
+                f = fopen(path, "rb");
+                if (!f) {
+                        snprintf(path, sizeof(path), "%s../share/pcem/bios/%s", base, fn);
+                        f = fopen(path, "rb");
+                }
+                SDL_free(base);
+        }
+#ifdef BIOS_DIR
+        if (!f) {
+                snprintf(path, sizeof(path), "%s/%s", BIOS_DIR, fn);
+                f = fopen(path, "rb");
+        }
+#endif
+        return f;
+}
+
+int installed_bios_present(const char *fn) {
+        FILE *f = installed_bios_fopen(fn);
+
+        if (!f)
+                return 0;
+        fclose(f);
+        return 1;
+}
+
+/* rom_init() for one of MetaPC's own ROM images (installed_bios_fopen()). */
+int rom_init_installed(rom_t *rom, const char *fn, uint32_t address, int size, int mask, uint32_t flags) {
+        FILE *f = installed_bios_fopen(fn);
+
+        if (!f) {
+                pclog("MetaPC ROM image not found : %s\n", fn);
+                return -1;
+        }
+        rom->rom = malloc(size);
+        memset(rom->rom, 0xff, size);
+        if (fread(rom->rom, 1, size, f) == 0)
+                pclog("MetaPC ROM image %s: nothing read\n", fn);
+        fclose(f);
+        rom->mask = mask;
+        mem_mapping_add(&rom->mapping, address, size, rom_read, rom_readw, rom_readl, mem_write_null, mem_write_nullw,
+                        mem_write_nulll, rom->rom, flags | MEM_MAPPING_ROM, rom);
         return 0;
 }
 

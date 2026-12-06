@@ -94,6 +94,10 @@ The motherboard's settings have a **BIOS** list:
 - **Default** is the model's own ROM set.
 - Images in your BIOS library (the `bios` folder of the data directory) can be picked for any machine.
   For a machine made from a real board, only images of the size its hardware takes are listed.
+- The free BIOSes MetaPC ships are listed too, so a machine can run without ROMs MetaPC cannot
+  distribute: the Bochs legacy BIOS for 386 and later AT machines, GLaBIOS and Sergey Kiselev's 8088
+  BIOS for PCs and XTs. The **VGA (free BIOS)** video card is a VGA with the LGPL VGABios. See
+  `bios/README.md` for what each is, its licence and its source.
 - For a machine made from a board on The Retro Web, the board's own BIOS files are listed again, marked
   **[compatible]** when MetaPC emulates the board's chipset, or **[other hardware: may not start]**. A
   file not downloaded yet is downloaded when chosen.

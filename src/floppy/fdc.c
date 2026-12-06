@@ -1255,6 +1255,9 @@ void fdc_init() {
         fdc_update_densel_force(0);
 
         fdc.fifo = fdc.tfifo = 0;
+        /* A controller powers up in DMA mode; only SPECIFY with ND set leaves it. BIOSes that
+           never send SPECIFY (Bochs's) rely on that. */
+        fdc.dma = 1;
 }
 
 void fdc_add() {

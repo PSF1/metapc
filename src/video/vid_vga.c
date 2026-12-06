@@ -100,12 +100,7 @@ void vga_enable(void *p) {
         mem_mapping_enable(&svga->mapping);
 }
 
-void *vga_init() {
-        vga_t *vga = malloc(sizeof(vga_t));
-        memset(vga, 0, sizeof(vga_t));
-
-        rom_init(&vga->bios_rom, "ibm_vga.bin", 0xc0000, 0x8000, 0x7fff, 0x2000, MEM_MAPPING_EXTERNAL);
-
+static vga_t *vga_common_init(vga_t *vga) {
         svga_init(&vga->svga, vga, 1 << 18, /*256kb*/
                   NULL, vga_in, vga_out, NULL, NULL);
 
@@ -115,6 +110,30 @@ void *vga_init() {
         vga->svga.miscout = 1;
 
         return vga;
+}
+
+/* The VGA with the free video BIOS MetaPC ships: the LGPL VGABios of Bochs, made to run on real VGA
+   hardware (bios/vgabios in the source). */
+#define VGA_FREE_BIOS "video/vgabios-metapc.bin"
+
+void *vga_free_init() {
+        vga_t *vga = malloc(sizeof(vga_t));
+        memset(vga, 0, sizeof(vga_t));
+
+        rom_init_installed(&vga->bios_rom, VGA_FREE_BIOS, 0xc0000, 0x8000, 0x7fff, MEM_MAPPING_EXTERNAL);
+
+        return vga_common_init(vga);
+}
+
+static int vga_free_available() { return installed_bios_present(VGA_FREE_BIOS); }
+
+void *vga_init() {
+        vga_t *vga = malloc(sizeof(vga_t));
+        memset(vga, 0, sizeof(vga_t));
+
+        rom_init(&vga->bios_rom, "ibm_vga.bin", 0xc0000, 0x8000, 0x7fff, 0x2000, MEM_MAPPING_EXTERNAL);
+
+        return vga_common_init(vga);
 }
 
 /*PS/1 uses a standard VGA controller, but with no option ROM*/
@@ -166,5 +185,7 @@ void vga_add_status_info(char *s, int max_len, void *p) {
 }
 
 device_t vga_device = {"VGA", 0, vga_init, vga_close, vga_available, vga_speed_changed, vga_force_redraw, vga_add_status_info};
+device_t vga_free_device = {"VGA (free BIOS)", 0,          vga_free_init,       vga_close, vga_free_available, vga_speed_changed,
+                            vga_force_redraw,  vga_add_status_info};
 device_t ps1vga_device = {"PS/1 VGA",         0, ps1vga_init, vga_close, vga_available, vga_speed_changed, vga_force_redraw,
                           vga_add_status_info};

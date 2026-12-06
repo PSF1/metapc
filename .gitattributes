@@ -4,3 +4,7 @@
 
 # ROM images built from source (src/testbios): bytes, never line ends.
 *.bin binary
+
+# Free BIOS images (bios/): bytes, never line ends.
+*.ROM binary
+*.rom binary

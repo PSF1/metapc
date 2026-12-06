@@ -18,6 +18,10 @@ typedef struct rom_t {
 } rom_t;
 
 int rom_init(rom_t *rom, char *fn, uint32_t address, int size, int mask, int file_offset, uint32_t flags);
+/* MetaPC's own ROM images (the free BIOSes it ships), from the folder they are installed in. */
+FILE *installed_bios_fopen(const char *fn);
+int installed_bios_present(const char *fn);
+int rom_init_installed(rom_t *rom, const char *fn, uint32_t address, int size, int mask, uint32_t flags);
 int rom_init_interleaved(rom_t *rom, char *fn_low, char *fn_high, uint32_t address, int size, int mask, int file_offset,
                          uint32_t flags);
 void rom_deinit(rom_t *rom);

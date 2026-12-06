@@ -1,6 +1,7 @@
 #ifndef _VID_VGA_H_
 #define _VID_VGA_H_
 extern device_t vga_device;
+extern device_t vga_free_device;
 extern device_t ps1vga_device;
 
 void vga_disable(void *p);
