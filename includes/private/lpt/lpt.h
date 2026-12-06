@@ -13,6 +13,7 @@ uint8_t lpt1_read(uint16_t port, void *priv);
 
 void lpt1_device_init();
 void lpt1_device_close();
+void lpt1_set_data_input(uint8_t (*input)(uint8_t latched, void *p), void *p);
 
 char *lpt_device_get_name(int id);
 char *lpt_device_get_internal_name(int id);

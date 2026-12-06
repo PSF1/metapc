@@ -12,6 +12,11 @@
 #include <wx/xrc/xmlres.h>
 
 #include <algorithm>
+#include <math.h>
+
+#include <wx/dcbuffer.h>
+#include <wx/graphics.h>
+#include <wx/slider.h>
 
 extern "C" {
 #include "ibm.h"
@@ -22,6 +27,10 @@ extern "C" {
 #include "ide.h"
 #include "scsi_zip.h"
 #include "sdl2-emu.h"
+#include "lpt.h"
+#include "tape_deck.h"
+void lpt_tape_get_sound(int *on, int *volume);
+void lpt_tape_set_sound(int on, int volume);
 drive_info_t *get_machine_info(char *, int *);
 }
 
@@ -643,6 +652,354 @@ class ZipPanel : public DrivePanel {
         wxButton *eject;
 };
 
+/* ---------------------------------------------------------------- cassette recorder */
+
+static void load_tape_file(wxWindow *parent, const wxString &file) {
+        const char *err = tape_deck_load(file.utf8_str());
+        if (err) {
+                wxMessageBox(wxString::Format("Cannot load %s:\n%s", wxFileName(file).GetFullName(), err), "Tape",
+                             wxOK | wxICON_WARNING, parent);
+                return;
+        }
+        wx_recent_add("tape", file);
+        saveconfig(NULL);
+}
+
+/* Compact cassette geometry (as in tape_deck.c): radius of the tape wound on a reel. */
+static double tape_reel_radius(double seconds) {
+        return sqrt(0.011 * 0.011 + seconds * 0.0476 * 16e-6 / M_PI);
+}
+
+static double tape_reel_turns(double seconds) { return (tape_reel_radius(seconds) - 0.011) / 16e-6; }
+
+/* The cassette in the deck: reels that hold as much tape as the position
+   says and turn as the tape moves. */
+class TapeView : public wxWindow {
+    public:
+        TapeView(wxWindow *parent) : wxWindow(parent, wxID_ANY) {
+                SetInitialSize(FromDIP(wxSize(132, 84)));
+                SetBackgroundStyle(wxBG_STYLE_PAINT);
+                Bind(wxEVT_PAINT, &TapeView::OnPaint, this);
+        }
+
+        void SetStatus(const tape_status_t &st) {
+                if (st.loaded == status.loaded && st.pos == status.pos && st.length == status.length && st.mode == status.mode)
+                        return;
+                status = st;
+                Refresh();
+        }
+
+    private:
+        tape_status_t status = {};
+
+        void DrawReel(wxGraphicsContext *gc, double cx, double cy, double hub, double max_r, double tape_r, double angle) {
+                gc->SetPen(*wxTRANSPARENT_PEN);
+                if (tape_r > hub) {
+                        gc->SetBrush(wxBrush(wxColour(70, 50, 35)));
+                        gc->DrawEllipse(cx - tape_r, cy - tape_r, 2 * tape_r, 2 * tape_r);
+                }
+                gc->SetBrush(wxBrush(wxColour(235, 235, 235)));
+                gc->DrawEllipse(cx - hub, cy - hub, 2 * hub, 2 * hub);
+                gc->SetBrush(wxBrush(wxColour(40, 40, 40)));
+                double in = hub * 0.55;
+                gc->DrawEllipse(cx - in, cy - in, 2 * in, 2 * in);
+                /* The six teeth of the hub. */
+                gc->SetBrush(wxBrush(wxColour(235, 235, 235)));
+                for (int i = 0; i < 6; i++) {
+                        double a = angle + i * M_PI / 3;
+                        double tx = cx + cos(a) * in * 0.75, ty = cy + sin(a) * in * 0.75, tr = in * 0.28;
+                        gc->DrawEllipse(tx - tr, ty - tr, 2 * tr, 2 * tr);
+                }
+        }
+
+        void OnPaint(wxPaintEvent &) {
+                wxAutoBufferedPaintDC dc(this);
+                dc.SetBackground(wxBrush(GetParent()->GetBackgroundColour()));
+                dc.Clear();
+                wxGraphicsContext *gc = wxGraphicsContext::Create(dc);
+                if (!gc)
+                        return;
+                wxSize size = GetClientSize();
+                double w = size.x - 2, h = size.y - 2;
+                if (!status.loaded) {
+                        /* An empty deck: the cassette well. */
+                        gc->SetPen(wxPen(wxSystemSettings::GetColour(wxSYS_COLOUR_3DSHADOW), 1, wxPENSTYLE_SHORT_DASH));
+                        gc->SetBrush(*wxTRANSPARENT_BRUSH);
+                        gc->DrawRoundedRectangle(1, 1, w, h, FromDIP(6));
+                        delete gc;
+                        return;
+                }
+                gc->SetPen(wxPen(wxColour(20, 20, 20)));
+                gc->SetBrush(wxBrush(wxColour(55, 55, 60)));
+                gc->DrawRoundedRectangle(1, 1, w, h, FromDIP(6));
+                /* The label and its window. */
+                gc->SetPen(*wxTRANSPARENT_PEN);
+                gc->SetBrush(wxBrush(wxColour(240, 232, 205)));
+                gc->DrawRoundedRectangle(w * 0.07, h * 0.1, w * 0.86, h * 0.62, FromDIP(3));
+                gc->SetBrush(wxBrush(wxColour(25, 25, 28)));
+                gc->DrawRoundedRectangle(w * 0.2, h * 0.24, w * 0.6, h * 0.36, FromDIP(8));
+                /* The bottom with the head openings. */
+                gc->SetBrush(wxBrush(wxColour(45, 45, 50)));
+                wxGraphicsPath path = gc->CreatePath();
+                path.MoveToPoint(w * 0.18, h + 1);
+                path.AddLineToPoint(w * 0.24, h * 0.8);
+                path.AddLineToPoint(w * 0.76, h * 0.8);
+                path.AddLineToPoint(w * 0.82, h + 1);
+                path.CloseSubpath();
+                gc->FillPath(path);
+
+                double length = status.length / (double)TAPE_RATE, pos = status.pos / (double)TAPE_RATE;
+                /* A tape a little longer than the recording, so the reels show how far it has gone. */
+                double total = std::max(length * 1.1 + 10.0, 60.0);
+                double r_hub = h * 0.11, r_max = h * 0.2;
+                double full = tape_reel_radius(total) - 0.011;
+                auto to_px = [&](double seconds) { return r_hub + (tape_reel_radius(seconds) - 0.011) / full * (r_max - r_hub); };
+                double cy = h * 0.42;
+                /* Both reels turn the same way; the take-up reel's turns are the counter's. */
+                double take_up = tape_reel_turns(pos) * 2 * M_PI;
+                double supply = (tape_reel_turns(total) - tape_reel_turns(total - pos)) * 2 * M_PI;
+                DrawReel(gc, w * 0.33, cy, r_hub, r_max, to_px(total - pos), -supply);
+                DrawReel(gc, w * 0.67, cy, r_hub, r_max, to_px(pos), -take_up);
+                delete gc;
+        }
+};
+
+/* The mechanical three-digit counter. */
+class TapeCounter : public wxWindow {
+    public:
+        TapeCounter(wxWindow *parent) : wxWindow(parent, wxID_ANY), value(0) {
+                wxFont font(wxFontInfo(13).Family(wxFONTFAMILY_TELETYPE).Bold());
+                SetFont(font);
+                wxSize digit = GetTextExtent("0");
+                SetInitialSize(wxSize(digit.x * 3 + FromDIP(14), digit.y + FromDIP(6)));
+                SetBackgroundStyle(wxBG_STYLE_PAINT);
+                Bind(wxEVT_PAINT, &TapeCounter::OnPaint, this);
+        }
+
+        void SetValue(int v) {
+                if (v != value) {
+                        value = v;
+                        Refresh();
+                }
+        }
+
+    private:
+        int value;
+
+        void OnPaint(wxPaintEvent &) {
+                wxAutoBufferedPaintDC dc(this);
+                wxSize size = GetClientSize();
+                dc.SetBackground(wxBrush(GetParent()->GetBackgroundColour()));
+                dc.Clear();
+                dc.SetFont(GetFont());
+                wxSize digit = dc.GetTextExtent("0");
+                int cell = (size.x - FromDIP(2)) / 3;
+                wxString text = wxString::Format("%03d", value);
+                for (int i = 0; i < 3; i++) {
+                        wxRect r(FromDIP(1) + i * cell, 0, cell - FromDIP(1), size.y);
+                        dc.SetPen(wxPen(wxColour(10, 10, 10)));
+                        dc.SetBrush(wxBrush(wxColour(25, 25, 25)));
+                        dc.DrawRectangle(r);
+                        dc.SetTextForeground(wxColour(245, 245, 245));
+                        dc.DrawText(text.Mid(i, 1), r.x + (r.width - digit.x) / 2, r.y + (r.height - digit.y) / 2);
+                }
+        }
+};
+
+class TapePanel : public MachinePanel {
+    public:
+        TapePanel(wxWindow *parent, PanelHost *host) : MachinePanel(parent, host, "tape", "Tape") {
+                wxBoxSizer *outer = new wxBoxSizer(wxHORIZONTAL);
+                view = new TapeView(this);
+                outer->Add(view, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(6));
+
+                wxBoxSizer *right = new wxBoxSizer(wxVERTICAL);
+                wxBoxSizer *top = new wxBoxSizer(wxHORIZONTAL);
+                wxStaticText *title = new wxStaticText(this, wxID_ANY, "Cassette recorder");
+                title->SetFont(GetFont().Bold());
+                top->Add(title, 1, wxALIGN_CENTER_VERTICAL);
+                led = new ActivityLed(this);
+                led->SetToolTip("Signal from the tape");
+                top->Add(led, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
+                right->Add(top, 0, wxEXPAND | wxTOP, FromDIP(6));
+
+                media = value_text(this, "No tape", wxST_ELLIPSIZE_MIDDLE);
+                right->Add(media, 0, wxEXPAND | wxTOP, FromDIP(4));
+
+                wxBoxSizer *count_row = new wxBoxSizer(wxHORIZONTAL);
+                counter = new TapeCounter(this);
+                counter->SetToolTip("Tape counter");
+                count_row->Add(counter, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
+                wxButton *reset = MakeButton("Reset", NULL, "Set the counter to 000", []() { tape_deck_reset_counter(); });
+                count_row->Add(reset, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+                time = value_text(this, "");
+                count_row->Add(time, 1, wxALIGN_CENTER_VERTICAL);
+                right->Add(count_row, 0, wxEXPAND | wxTOP, FromDIP(4));
+
+                block = value_text(this, "", wxST_ELLIPSIZE_END);
+                right->Add(block, 0, wxEXPAND | wxTOP, FromDIP(4));
+
+                /* Hearing the tape through the machine's sound output. */
+                wxBoxSizer *sound_row = new wxBoxSizer(wxHORIZONTAL);
+                int on, volume;
+                lpt_tape_get_sound(&on, &volume);
+                hear = new wxCheckBox(this, wxID_ANY, "Hear the tape");
+                hear->SetValue(on != 0);
+                hear->SetToolTip("Play the tape's sound through the machine's sound output");
+                sound_row->Add(hear, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+                volume_slider = new wxSlider(this, wxID_ANY, volume, 0, 100, wxDefaultPosition, FromDIP(wxSize(90, -1)));
+                volume_slider->SetToolTip("Tape volume");
+                volume_slider->Enable(on != 0);
+                sound_row->Add(volume_slider, 1, wxALIGN_CENTER_VERTICAL);
+                auto apply = [this](bool save) {
+                        lpt_tape_set_sound(hear->GetValue(), volume_slider->GetValue());
+                        volume_slider->Enable(hear->GetValue());
+                        if (save)
+                                saveconfig(NULL);
+                };
+                hear->Bind(wxEVT_CHECKBOX, [this, apply](wxCommandEvent &) {
+                        apply(true);
+                        this->host->FocusDisplay();
+                });
+                volume_slider->Bind(wxEVT_SLIDER, [apply](wxCommandEvent &) { apply(false); });
+                volume_slider->Bind(wxEVT_SCROLL_CHANGED, [this, apply](wxScrollEvent &) {
+                        apply(true);
+                        this->host->FocusDisplay();
+                });
+                right->Add(sound_row, 0, wxEXPAND | wxTOP, FromDIP(4));
+
+                wxBoxSizer *keys = new wxBoxSizer(wxHORIZONTAL);
+                auto key = [&](const char *utf8, const wxString &tip, std::function<void()> action) {
+                        wxToggleButton *b = new wxToggleButton(this, wxID_ANY, wxString::FromUTF8(utf8), wxDefaultPosition,
+                                                               FromDIP(wxSize(30, -1)), wxBU_EXACTFIT);
+                        b->SetToolTip(tip);
+                        b->Bind(wxEVT_TOGGLEBUTTON, [this, action](wxCommandEvent &) {
+                                action();
+                                Sync();
+                                this->host->FocusDisplay();
+                        });
+                        keys->Add(b, 0, wxRIGHT, FromDIP(2));
+                        return b;
+                };
+                rewind = key("\xe2\x97\x80\xe2\x97\x80", "Rewind", []() { tape_deck_rewind(); });
+                play = key("\xe2\x96\xb6", "Play", []() { tape_deck_play(); });
+                ffwd = key("\xe2\x96\xb6\xe2\x96\xb6", "Fast forward", []() { tape_deck_ffwd(); });
+                wxButton *stop = MakeButton(wxString::FromUTF8("\xe2\x96\xa0"), NULL, "Stop", [this]() {
+                        tape_deck_stop();
+                        Sync();
+                });
+                stop->SetMinSize(FromDIP(wxSize(30, -1)));
+                keys->Add(stop, 0, wxRIGHT, FromDIP(2));
+                pause = key("\xe2\x9d\x9a\xe2\x9d\x9a", "Pause", []() { tape_deck_pause(); });
+                keys->AddSpacer(FromDIP(8));
+                keys->Add(MakeButton("", "BITMAP_FOLDER", "Insert a tape image (TAP, TZX, PZX, WAV)...", [this]() { Open(); }), 0,
+                          wxRIGHT, FromDIP(2));
+                eject = MakeButton("", "BITMAP_EJECT", "Eject the tape", []() {
+                        tape_deck_eject();
+                        saveconfig(NULL);
+                });
+                keys->Add(eject, 0, wxRIGHT, FromDIP(2));
+                wxButton *recent = new wxButton(this, wxID_ANY, wxString::FromUTF8("Recent \xe2\x96\xbe"), wxDefaultPosition,
+                                                wxDefaultSize, wxBU_EXACTFIT);
+                recent->SetToolTip("Insert a recently used tape image");
+                recent->Bind(wxEVT_BUTTON, [this, recent](wxCommandEvent &) {
+                        wxMenu menu;
+                        wxArrayString list = wx_recent_get("tape");
+                        append_recent(&menu, list);
+                        int id = GetPopupMenuSelectionFromUser(menu, recent->GetPosition() + wxPoint(0, recent->GetSize().y));
+                        if (id >= ID_RECENT_BASE && id < ID_RECENT_BASE + (int)list.size())
+                                load_tape_file(this->host->HostWindow(), list[id - ID_RECENT_BASE]);
+                        this->host->FocusDisplay();
+                });
+                keys->Add(recent, 0);
+                right->Add(keys, 0, wxTOP | wxBOTTOM, FromDIP(6));
+
+                outer->Add(right, 1, wxEXPAND | wxRIGHT, FromDIP(6));
+                SetSizerAndFit(outer);
+                /* The keys and the counter don't fold: never narrower than they need. */
+                SetMinSize(GetBestSize());
+
+                SetDropTarget(new MediaDropTarget([this](const wxString &file) {
+                        load_tape_file(this->host->HostWindow(), file);
+                        this->host->FocusDisplay();
+                }));
+                SetToolTip("Drop a tape image here to insert it");
+                Sync();
+        }
+
+        void UpdateStatus(const MachineStatus &st) override { Sync(); }
+
+    private:
+        TapeView *view;
+        TapeCounter *counter;
+        ActivityLed *led;
+        wxStaticText *media, *time, *block;
+        wxToggleButton *rewind, *play, *ffwd, *pause;
+        wxCheckBox *hear;
+        wxSlider *volume_slider;
+        wxButton *eject;
+        wxString media_path;
+
+        static wxString Clock(uint64_t ticks) {
+                unsigned s = (unsigned)(ticks / TAPE_RATE);
+                return wxString::Format("%u:%02u", s / 60, s % 60);
+        }
+
+        static void SetText(wxStaticText *t, const wxString &s) {
+                if (t->GetLabel() != s)
+                        t->SetLabel(s);
+        }
+
+        static void SetKey(wxToggleButton *b, bool down, bool enabled) {
+                if (b->GetValue() != down)
+                        b->SetValue(down);
+                if (b->IsEnabled() != enabled)
+                        b->Enable(enabled);
+        }
+
+        void Open() {
+                wxString file;
+                wxString current = wxString::FromUTF8(tape_deck_path());
+                if (wx_getfile(host->HostWindow(),
+                               "Tape images (*.tap;*.tzx;*.pzx;*.wav)|*.tap;*.tzx;*.pzx;*.wav;*.TAP;*.TZX;*.PZX;*.WAV|All files "
+                               "(*.*)|*.*",
+                               current, file, "Insert tape"))
+                        load_tape_file(host->HostWindow(), file);
+        }
+
+        void Sync() {
+                tape_status_t st;
+                tape_deck_get_status(&st);
+                view->SetStatus(st);
+                counter->SetValue(st.counter);
+                led->SetState(st.loaded && st.mode == TAPE_MODE_PLAY && !st.paused, st.level != 0);
+
+                wxString path = wxString::FromUTF8(st.path);
+                if (path != media_path || media->GetLabel().empty()) {
+                        media_path = path;
+                        media->SetLabel(path.empty() ? wxString("No tape") : wxFileName(path).GetFullName());
+                        media->SetToolTip(path.empty() ? wxString("No tape") : path);
+                        media->SetForegroundColour(path.empty() ? wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT)
+                                                                : wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
+                        media->Refresh();
+                }
+                SetText(time, st.loaded ? Clock(st.pos) + " / " + Clock(st.length) : wxString());
+                wxString b;
+                if (st.loaded && st.blocks)
+                        b = st.block ? wxString::Format("%d/%d  %s", st.block, st.blocks, wxString::FromUTF8(st.block_name))
+                                     : wxString::Format("Leader, %d blocks", st.blocks);
+                SetText(block, b);
+                block->SetToolTip(b);
+
+                SetKey(rewind, st.mode == TAPE_MODE_REWIND, st.loaded);
+                SetKey(play, st.mode == TAPE_MODE_PLAY, st.loaded);
+                SetKey(ffwd, st.mode == TAPE_MODE_FFWD, st.loaded);
+                SetKey(pause, st.paused != 0, st.loaded);
+                if (eject->IsEnabled() != (st.loaded != 0))
+                        eject->Enable(st.loaded != 0);
+        }
+};
+
 /* ---------------------------------------------------------------- hard disks */
 
 class StoragePanel : public MachinePanel {
@@ -723,6 +1080,9 @@ static bool has_cdrom() { return !hdd_controller_current_is_mfm() && cdrom_chann
 
 static bool has_zip() { return !hdd_controller_current_is_mfm() && zip_channel >= 0 && zip_channel < 7; }
 
+/* The cassette recorder is there when the cable that connects it is: on LPT1. */
+static bool has_tape() { return !strcmp(lpt1_device_name, "tape"); }
+
 static bool has_hdds() {
         int num = hdd_controller_current_is_mfm() ? 2 : (hdd_controller_current_is_scsi() ? 7 : 4);
         for (int i = 0; i < num; i++)
@@ -735,6 +1095,7 @@ wxString wx_panels_signature() {
         wxString s = wxString::Format("%d,%d,", fdd_get_type(0), fdd_get_type(1));
         s += has_cdrom() ? wxString::Format("cd%d,", cdrom_channel) : wxString();
         s += has_zip() ? wxString::Format("zip%d,", zip_channel) : wxString();
+        s += has_tape() ? wxString("tape,") : wxString();
         for (int i = 0; i < 7; i++)
                 s += wxString::Format("%s|", ide_fn[i]);
         s += hdd_controller_name;
@@ -754,6 +1115,8 @@ std::vector<MachinePanel *> wx_create_panels(wxWindow *parent, PanelHost *host) 
                 panels.push_back(new CdromPanel(parent, host));
         if (has_zip())
                 panels.push_back(new ZipPanel(parent, host));
+        if (has_tape())
+                panels.push_back(new TapePanel(parent, host));
         if (has_hdds())
                 panels.push_back(new StoragePanel(parent, host));
         return panels;

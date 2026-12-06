@@ -92,7 +92,7 @@ int mcp_cmos_fix_checksum(void); /* the AT checksum over 0x10-0x2D, at 0x2E-0x2F
 
 /* Media. */
 typedef struct mcp_media_op_t {
-        int kind;  /* 0 floppy, 1 CD-ROM */
+        int kind;  /* 0 floppy, 1 CD-ROM, 2 tape */
         int drive; /* floppy: 0 A:, 1 B: */
         int eject;
         const char *path;

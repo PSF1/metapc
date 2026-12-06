@@ -250,3 +250,17 @@ add_executable(test-board
         )
 target_include_directories(test-board PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/wx-ui)
 add_test(NAME board-layout COMMAND test-board)
+
+# The cassette recorder (src/devices/tape_deck.c): TAP, TZX and WAV images
+# decode to the pulses the ZX Spectrum ROM reads, and the deck plays, stops
+# at the end and at TZX stop marks, winds and counts.
+add_executable(test-tape
+        ${CMAKE_SOURCE_DIR}/src/devices/tape_deck.c
+        tape/test_tape.c
+        )
+target_include_directories(test-tape PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/devices)
+target_compile_definitions(test-tape PRIVATE TAPE_DECK_TEST)
+if(NOT APPLE)
+        target_link_libraries(test-tape PRIVATE m)
+endif()
+add_test(NAME tape-deck COMMAND test-tape)

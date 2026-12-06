@@ -122,7 +122,7 @@ static wxString file_label(const ConfigLine &l) {
                 {"disc_a", "Floppy A:"},         {"disc_b", "Floppy B:"},         {"cdrom_path", "CD-ROM image"},
                 {"hdc_fn", "Hard disk (IDE 0)"}, {"hdd_fn", "Hard disk (IDE 1)"}, {"hde_fn", "Hard disk (IDE 2)"},
                 {"hdf_fn", "Hard disk (IDE 3)"}, {"hdg_fn", "Hard disk (IDE 4)"}, {"hdh_fn", "Hard disk (IDE 5)"},
-                {"hdi_fn", "Hard disk (IDE 6)"}, {"custom_bios", "Custom BIOS"},
+                {"hdi_fn", "Hard disk (IDE 6)"}, {"custom_bios", "Custom BIOS"},   {"tape_image", "Tape"},
         };
         if (l.section.empty()) {
                 auto it = labels.find(l.key);
@@ -913,11 +913,12 @@ wxString machine_file_install_roms(const wxString &name, const std::vector<std::
 
 /* ---------------------------------------------------------------- clone */
 
-/* Settings whose file another machine may use as well: a removable disc, a CD image, a BIOS image
+/* Settings whose file another machine may use as well: a removable disc, a CD image, a tape, a BIOS image
    of the BIOS library. They are copied only if they are in the machine's own folder. */
 static bool shared_setting(const ConfigLine &l) {
         return l.section.empty() &&
-               (l.key == "disc_a" || l.key == "disc_b" || l.key == "cdrom_path" || l.key == "custom_bios");
+               (l.key == "disc_a" || l.key == "disc_b" || l.key == "cdrom_path" || l.key == "custom_bios" ||
+                l.key == "tape_image");
 }
 
 bool machine_file_clone(wxWindow *parent, const wxString &name, const wxString &cfg_path, const wxString &new_name,

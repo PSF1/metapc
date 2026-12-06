@@ -35,6 +35,7 @@
 #include "sdl2-host.h"
 #include "mcp.h"
 #include "mcp-emu.h"
+#include "tape_deck.h"
 #include "logging-internal.h"
 
 
@@ -381,7 +382,13 @@ void mcp_emu_save_nvr(void *unused) { savenvr(); }
 void mcp_emu_media_op(void *p) {
         mcp_media_op_t *op = (mcp_media_op_t *)p;
         op->result = 0;
-        if (op->kind == 0) {
+        if (op->kind == 2) {
+                if (op->eject) {
+                        tape_deck_eject();
+                        op->result = 1;
+                } else
+                        op->result = tape_deck_load(op->path) == NULL;
+        } else if (op->kind == 0) {
                 disc_close(op->drive);
                 if (!op->eject) {
                         disc_load(op->drive, (char *)op->path);

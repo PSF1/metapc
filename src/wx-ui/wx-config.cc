@@ -1850,6 +1850,12 @@ void ConfigDialog::ShowPorts(wxSizer *s) {
         });
         row->Add(dev, 1);
         s->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        const char *internal = lpt_device_get_internal_name(lpt);
+        if (internal && !strcmp(internal, "tape"))
+                AddText(s, "A cable that brings the earphone signal of a cassette recorder to one pin of the port, as "
+                           "the home-made cables used to load ZX Spectrum tapes into Spectrum emulators for the PC. "
+                           "The recorder is the Tape panel of the machine window: insert a tape image (TAP, TZX, PZX "
+                           "or WAV) there and press play.");
         AddDeviceSettings(s, (device_t *)lpt_get_device(lpt));
 }
 

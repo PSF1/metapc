@@ -73,7 +73,7 @@ MachinePanel *wx_create_agent_panel(wxWindow *parent, PanelHost *host);
 /* Changes when the configuration's set of panes does (e.g. a floppy drive was added). */
 wxString wx_panels_signature();
 
-/* Recently used media images, kept in the global config. kind: "floppy", "cdrom" or "zip". */
+/* Recently used media images, kept in the global config. kind: "floppy", "cdrom", "zip" or "tape". */
 void wx_recent_add(const char *kind, const wxString &path);
 wxArrayString wx_recent_get(const char *kind);
 

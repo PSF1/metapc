@@ -4,6 +4,7 @@
 #include "lpt.h"
 #include "lpt_dac.h"
 #include "lpt_dss.h"
+#include "lpt_tape.h"
 
 #include <pcem/devices.h>
 #include <pcem/defines.h>
@@ -23,6 +24,7 @@ LPT_DEVICE l_none = {"None", "none", NULL};
 LPT_DEVICE l_dss = {"Disney Sound Source", "dss", &dss_device};
 LPT_DEVICE l_lpt_dac = {"LPT DAC / Covox Speech Thing", "lpt_dac", &lpt_dac_device};
 LPT_DEVICE l_lpt_dac_stereo = {"Stereo LPT DAC", "lpt_dac_stereo", &lpt_dac_stereo_device};
+LPT_DEVICE l_lpt_tape = {"Cassette interface (tape player)", "tape", &lpt_tape_device};
 
 char *lpt_device_get_name(int id) {
         if (lpt_devices[id] == NULL || strlen(lpt_devices[id]->name) == 0)
@@ -62,6 +64,16 @@ void lpt1_device_close() {
 
 static uint8_t lpt1_dat, lpt2_dat;
 static uint8_t lpt1_ctrl, lpt2_ctrl;
+
+/* A device that drives the data lines from outside (as cables that feed a
+   signal into a data pin do) gives what a read of the data register sees. */
+static uint8_t (*lpt1_data_input)(uint8_t latched, void *p);
+static void *lpt1_data_input_p;
+
+void lpt1_set_data_input(uint8_t (*input)(uint8_t latched, void *p), void *p) {
+        lpt1_data_input = input;
+        lpt1_data_input_p = p;
+}
 
 void lpt1_write(uint16_t port, uint8_t val, void *priv) {
         switch (port & 3) {
@@ -106,6 +118,8 @@ int lpt_device_get_from_internal_name(char *s) {
 uint8_t lpt1_read(uint16_t port, void *priv) {
         switch (port & 3) {
         case 0:
+                if (lpt1_data_input)
+                        return lpt1_data_input(lpt1_dat, lpt1_data_input_p);
                 return lpt1_dat;
         case 1:
                 if (lpt1_device)
@@ -170,4 +184,5 @@ void lpt_init_builtin() {
         pcem_add_lpt(&l_dss);
         pcem_add_lpt(&l_lpt_dac);
         pcem_add_lpt(&l_lpt_dac_stereo);
+        pcem_add_lpt(&l_lpt_tape);
 }

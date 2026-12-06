@@ -646,6 +646,9 @@ static const char *WINDOW_SECTION = "Machine window";
 /* Config lines are limited to 255 characters, so the layout is stored in pieces, each
    prefixed with a quote so the parser keeps leading '=' and spaces. */
 #define LAYOUT_CHUNK 180
+/* Saved layouts from before the bottom panes took the whole width (version 2)
+   are dropped: the default layout replaces them once. */
+#define LAYOUT_VERSION 2
 
 enum {
         ID_PANEL_FIRST = wxID_HIGHEST + 6000,
@@ -657,6 +660,8 @@ enum {
 static wxString read_layout() {
         int parts = wx_config_get_int(CFG_MACHINE, WINDOW_SECTION, "layout_parts", 0);
         std::string s;
+        if (wx_config_get_int(CFG_MACHINE, WINDOW_SECTION, "layout_version", 1) != LAYOUT_VERSION)
+                return wxEmptyString;
         for (int i = 0; i < parts; i++) {
                 const char *p = wx_config_get_string(CFG_MACHINE, WINDOW_SECTION, wxString::Format("layout%d", i).mb_str(), "");
                 if (!p || p[0] != '"')
@@ -674,6 +679,7 @@ static void write_layout(const wxString &layout) {
                 wx_config_set_string(CFG_MACHINE, WINDOW_SECTION, wxString::Format("layout%d", parts).mb_str(), chunk.c_str());
         }
         wx_config_set_int(CFG_MACHINE, WINDOW_SECTION, "layout_parts", parts);
+        wx_config_set_int(CFG_MACHINE, WINDOW_SECTION, "layout_version", LAYOUT_VERSION);
 }
 
 DisplayFrame *DisplayFrame::current = NULL;
@@ -819,10 +825,12 @@ void DisplayFrame::AddPanelPane(MachinePanel *panel, int *right_pos, int *bottom
                 .Dockable(true)
                 .DestroyOnClose(false)
                 .FloatingSize(best + FromDIP(wxSize(16, 40)));
+        /* The drives along the bottom take the whole width (the outer layer);
+           the right column is only as tall as the screen. */
         if (panel->DefaultRight())
-                info.Right().Layer(1).Row(0).Position((*right_pos)++).BestSize(std::max(best.x, FromDIP(240)), best.y);
+                info.Right().Layer(0).Row(0).Position((*right_pos)++).BestSize(std::max(best.x, FromDIP(240)), best.y);
         else
-                info.Bottom().Layer(0).Row(0).Position((*bottom_pos)++).BestSize(std::max(best.x, FromDIP(200)), best.y);
+                info.Bottom().Layer(1).Row(0).Position((*bottom_pos)++).BestSize(std::max(best.x, FromDIP(200)), best.y);
         info.MinSize(panel->GetMinSize().x > 0 ? panel->GetMinSize().x : FromDIP(150), best.y);
         aui.AddPane(panel, info);
 }

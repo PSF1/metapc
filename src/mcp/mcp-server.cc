@@ -246,7 +246,8 @@ static int activity_kind(const std::string &tool) {
                      {"read_memory", MCP_ACT_INSPECT},  {"read_registers", MCP_ACT_INSPECT}, {"read_port", MCP_ACT_INSPECT},
                      {"read_cmos", MCP_ACT_INSPECT},    {"write_memory", MCP_ACT_POKE},      {"write_port", MCP_ACT_POKE},
                      {"write_cmos", MCP_ACT_POKE},      {"insert_floppy", MCP_ACT_MEDIA},    {"eject_floppy", MCP_ACT_MEDIA},
-                     {"insert_cdrom", MCP_ACT_MEDIA},   {"eject_cdrom", MCP_ACT_MEDIA},      {"reset", MCP_ACT_RESET},
+                     {"insert_cdrom", MCP_ACT_MEDIA},   {"eject_cdrom", MCP_ACT_MEDIA},      {"insert_tape", MCP_ACT_MEDIA},
+                     {"eject_tape", MCP_ACT_MEDIA},     {"tape", MCP_ACT_MEDIA},      {"reset", MCP_ACT_RESET},
                      {"stop", MCP_ACT_STOP},            {"ui_windows", MCP_ACT_LOOK},        {"ui_tree", MCP_ACT_LOOK},
                      {"ui_screenshot", MCP_ACT_LOOK},   {"ui_act", MCP_ACT_CLICK}};
         for (const auto &k : kinds)

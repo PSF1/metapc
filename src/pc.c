@@ -61,6 +61,7 @@
 #include "sound_opl.h"
 #include "sound_sb.h"
 #include "sound_speaker.h"
+#include "tape_deck.h"
 #include "sound_ssi2001.h"
 #include "timer.h"
 #include "vid_voodoo.h"
@@ -819,6 +820,15 @@ void loadconfig(char *fn) {
                         strcpy(discfns[1], "");
         }
 
+        /* The tape in the cassette recorder. It stays where it was wound to
+           while the configuration is the same. */
+        p = (char *)config_get_string(CFG_MACHINE, NULL, "tape_image", "");
+        if (p && p[0]) {
+                if (strcmp(p, tape_deck_path()))
+                        tape_deck_load(p);
+        } else if (tape_deck_path()[0])
+                tape_deck_eject();
+
         p = (char *)config_get_string(CFG_MACHINE, NULL, "hdd_controller", "");
         if (p)
                 strncpy(hdd_controller_name, p, sizeof(hdd_controller_name) - 1);
@@ -1047,6 +1057,7 @@ void saveconfig(char *fn) {
         config_set_int(CFG_MACHINE, NULL, "cpu_speed", cpuspeed);
         config_set_string(CFG_MACHINE, NULL, "disc_a", discfns[0]);
         config_set_string(CFG_MACHINE, NULL, "disc_b", discfns[1]);
+        config_set_string(CFG_MACHINE, NULL, "tape_image", (char *)tape_deck_path());
         config_set_string(CFG_MACHINE, NULL, "hdd_controller", hdd_controller_name);
 
         config_set_int(CFG_MACHINE, NULL, "mem_size", mem_size);

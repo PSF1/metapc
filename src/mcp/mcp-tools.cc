@@ -22,6 +22,7 @@
 
 extern "C" {
 #include "mcp-emu.h"
+#include "tape_deck.h"
 }
 
 #define CALL_TIMEOUT_MS 10000
@@ -603,7 +604,8 @@ static Json media_op(int kind, int drive, int eject, const std::string &path) {
         std::string err = emu_call(mcp_emu_media_op, &op);
         if (!err.empty())
                 return mcp_error_result(err);
-        std::string what = kind == 0 ? strf("drive %c:", 'A' + drive) : std::string("the CD-ROM drive");
+        std::string what = kind == 0 ? strf("drive %c:", 'A' + drive)
+                                     : std::string(kind == 1 ? "the CD-ROM drive" : "the cassette recorder");
         if (eject)
                 return mcp_text_result("Ejected " + what + ".");
         if (!op.result)
@@ -635,6 +637,54 @@ static Json tool_insert_cdrom(const Json &args) {
 
 static Json tool_eject_cdrom(const Json &args) { return media_op(1, 0, 1, ""); }
 
+static Json tool_insert_tape(const Json &args) {
+        if (args["path"].as_string().empty())
+                return mcp_error_result("path is required.");
+        return media_op(2, 0, 0, args["path"].as_string());
+}
+
+static Json tool_eject_tape(const Json &args) { return media_op(2, 0, 1, ""); }
+
+static std::string tape_status_text() {
+        static const char *modes[] = {"stopped", "playing", "rewinding", "fast forwarding"};
+        tape_status_t st;
+        tape_deck_get_status(&st);
+        if (!st.loaded)
+                return "Tape: (empty)\n";
+        std::string mode = modes[st.mode & 3];
+        if (st.mode == TAPE_MODE_PLAY && st.paused)
+                mode = "paused";
+        auto clock = [](uint64_t ticks) {
+                unsigned s = (unsigned)(ticks / TAPE_RATE);
+                return strf("%u:%02u", s / 60, s % 60);
+        };
+        std::string out = strf("Tape: %s\n%s at %s of %s, counter %03d", st.path, mode.c_str(), clock(st.pos).c_str(),
+                               clock(st.length).c_str(), st.counter);
+        if (st.blocks)
+                out += st.block ? strf(", block %d/%d %s", st.block, st.blocks, st.block_name)
+                                : strf(", before block 1 of %d", st.blocks);
+        return out + "\n";
+}
+
+static Json tool_tape(const Json &args) {
+        std::string a = args["action"].as_string();
+        if (a == "play")
+                tape_deck_play();
+        else if (a == "stop")
+                tape_deck_stop();
+        else if (a == "pause")
+                tape_deck_pause();
+        else if (a == "rewind")
+                tape_deck_rewind();
+        else if (a == "fast_forward")
+                tape_deck_ffwd();
+        else if (a == "reset_counter")
+                tape_deck_reset_counter();
+        else if (!a.empty() && a != "status")
+                return mcp_error_result("Unknown action " + a + ".");
+        return mcp_text_result(tape_status_text());
+}
+
 static Json tool_list_media(const Json &args) {
         mcp_media_info_t m;
         std::string err = emu_call(mcp_emu_media_info, &m);
@@ -650,6 +700,7 @@ static Json tool_list_media(const Json &args) {
                 out += "CD-ROM: (empty)\n";
         else
                 out += strf("CD-ROM: host drive %d\n", m.cdrom_drive);
+        out += tape_status_text();
         return mcp_text_result(out);
 }
 
@@ -1039,7 +1090,19 @@ const McpTool mcp_machine_tools[] = {
         {"insert_cdrom", "Loads a CD-ROM image (.iso or .cue) into the CD-ROM drive.",
          "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}", tool_insert_cdrom},
         {"eject_cdrom", "Empties the CD-ROM drive.", NO_ARGS, tool_eject_cdrom},
-        {"list_media", "What is in the floppy drives and the CD-ROM drive.", NO_ARGS, tool_list_media},
+        {"insert_tape",
+         "Puts a tape image (.tap, .tzx, .pzx or .wav) in the cassette recorder, stopped at the start. The recorder "
+         "reaches the machine through the cassette interface on LPT1 (Settings, Port devices).",
+         "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}",
+         tool_insert_tape},
+        {"eject_tape", "Takes the tape out of the cassette recorder.", NO_ARGS, tool_eject_tape},
+        {"tape",
+         "Presses a key of the cassette recorder and tells its state: position, counter, block. The tape moves in "
+         "emulated time and stops by itself at the end and at the stop marks of TZX files.",
+         "{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\",\"enum\":[\"status\",\"play\",\"stop\","
+         "\"pause\",\"rewind\",\"fast_forward\",\"reset_counter\"],\"description\":\"Default status; pause toggles.\"}}}",
+         tool_tape},
+        {"list_media", "What is in the floppy drives, the CD-ROM drive and the cassette recorder.", NO_ARGS, tool_list_media},
         {"pause", "Pauses the machine: emulated time stops.", NO_ARGS, tool_pause},
         {"resume", "Resumes the machine.", NO_ARGS, tool_resume},
         {"reset", "Resets the machine: hard (power cycle, the default), soft (reset button) or ctrl_alt_del.",
