@@ -219,8 +219,10 @@ void ConfigDialog::LoadFromConfig() {
 #endif
         fdd_type[0] = fdd_get_type(0);
         fdd_type[1] = fdd_get_type(1);
-        for (int c = 0; c < NUM_DRIVES; c++)
+        for (int c = 0; c < NUM_DRIVES; c++) {
                 drives[c] = {hdc[c].spt, hdc[c].hpc, hdc[c].tracks, wxString(ide_fn[c])};
+                hd_chosen[c] = false;
+        }
         cdrom_channel = ::cdrom_channel;
         zip_channel = ::zip_channel;
         cd_model = 0;
@@ -866,7 +868,7 @@ void ConfigDialog::AddDrives(const wxTreeItemId &parent) {
                 } else if (!drives[c].fn.empty())
                         what = wxFileName(drives[c].fn).GetFullName();
                 else {
-                        what = "empty";
+                        what = hd_chosen[c] || StorageIsMfm() ? "empty" : "none";
                         icon = ICON_DRIVE_EMPTY;
                 }
                 AddNode(parent, DriveName(c) + ": " + what, icon, NODE_DRIVE, c);
@@ -1718,41 +1720,54 @@ void ConfigDialog::ShowUnplaced(wxSizer *s) {
 void ConfigDialog::ShowDrive(wxSizer *s, int drive) {
         AddTitle(s, DriveName(drive));
         bool mfm = StorageIsMfm();
-        int type = (!mfm && drive == cdrom_channel) ? 1 : (!mfm && drive == zip_channel) ? 2 : 0;
+        /* 0 none, 1 hard disk, 2 CD-ROM, 3 Zip. An MFM controller takes only hard disks. */
+        enum { DRIVE_NONE, DRIVE_HD, DRIVE_CD, DRIVE_ZIP };
+        int type = (!mfm && drive == cdrom_channel)                  ? DRIVE_CD
+                   : (!mfm && drive == zip_channel)                  ? DRIVE_ZIP
+                   : (mfm || !drives[drive].fn.empty() || hd_chosen[drive]) ? DRIVE_HD
+                                                                     : DRIVE_NONE;
 
         wxFlexGridSizer *grid = new wxFlexGridSizer(0, 2, FromDIP(6), FromDIP(8));
         grid->AddGrowableCol(1);
         grid->Add(new wxStaticText(detail, wxID_ANY, "Type:"), 0, wxALIGN_CENTER_VERTICAL);
         wxChoice *type_choice = new wxChoice(detail, wxID_ANY);
+        type_choice->Append("None");
         type_choice->Append("Hard disk");
         type_choice->Append("CD-ROM");
         type_choice->Append("Iomega Zip");
         type_choice->SetSelection(type);
         type_choice->Enable(!mfm);
         type_choice->Bind(wxEVT_CHOICE, [this, type_choice, drive](wxCommandEvent &) {
-                switch (type_choice->GetSelection()) {
-                case 0:
-                        if (cdrom_channel == drive)
-                                cdrom_channel = -1;
-                        if (zip_channel == drive)
-                                zip_channel = -1;
+                int sel = type_choice->GetSelection();
+                if (cdrom_channel == drive && sel != DRIVE_CD)
+                        cdrom_channel = -1;
+                if (zip_channel == drive && sel != DRIVE_ZIP)
+                        zip_channel = -1;
+                hd_chosen[drive] = sel == DRIVE_HD;
+                switch (sel) {
+                case DRIVE_NONE:
+                        if (!drives[drive].fn.empty()) {
+                                drives[drive] = {0, 0, 0, wxString()};
+                                hd_changed = true;
+                        }
                         break;
-                case 1:
+                case DRIVE_CD:
                         cdrom_channel = drive;
-                        if (zip_channel == drive)
-                                zip_channel = -1;
                         break;
-                case 2:
+                case DRIVE_ZIP:
                         zip_channel = drive;
-                        if (cdrom_channel == drive)
-                                cdrom_channel = -1;
                         break;
                 }
                 Refresh(true);
         });
         grid->Add(type_choice, 1, wxEXPAND);
 
-        if (type == 1) {
+        if (type == DRIVE_NONE) {
+                s->Add(grid, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+                AddText(s, "No drive is connected here.", true);
+                return;
+        }
+        if (type == DRIVE_CD) {
                 /* One CD-ROM drive per machine: its model and speed. */
                 grid->Add(new wxStaticText(detail, wxID_ANY, "Model:"), 0, wxALIGN_CENTER_VERTICAL);
                 wxChoice *cd = new wxChoice(detail, wxID_ANY);
@@ -1799,7 +1814,7 @@ void ConfigDialog::ShowDrive(wxSizer *s, int drive) {
                 AddText(s, "The disc goes in from the machine's window, while it runs.", true);
                 return;
         }
-        if (type == 2) {
+        if (type == DRIVE_ZIP) {
                 s->Add(grid, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
                 AddText(s, "The disk goes in from the machine's window, while it runs.", true);
                 return;
