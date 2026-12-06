@@ -354,6 +354,20 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      # The C CPU plugins in whole machines (tests/machine/README.md), on
+      # the bundle, which carries the plugins, their SDK and TinyCC. The
+      # runner has a desktop, where MetaPC opens its window.
+      - name: Test machines
+        run: |
+          python3 tests/machine/cplugin_machines.py build/src/MetaPC.app/Contents/MacOS/MetaPC --work "$RUNNER_TEMP/machines"
+
+      - name: Upload machine test data
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: machines-macOS-arm64-${{ github.run_number }}
+          path: ${{ runner.temp }}/machines
+
       - name: Package
         run: |
           mkdir -p artifacts

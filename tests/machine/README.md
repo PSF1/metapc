@@ -18,8 +18,8 @@ log, NVR and screen. The script drives it through the MCP server
 seconds per machine.
 
 GitHub Actions (`.github/workflows/build.yml`) runs it after every build on
-Linux (under Xvfb) and Windows, x86-64 and ARM64, and keeps the machines'
-folders as an artifact when it fails.
+Linux (under Xvfb) and Windows, x86-64 and ARM64, and on macOS ARM64. When
+it fails, the machines' folders are kept as an artifact.
 
 | Machine | CPU | Core | Compared with |
 |---|---|---|---|
