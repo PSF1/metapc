@@ -2894,8 +2894,12 @@ static void *s3_init(char *bios_fn, int chip) {
         if (s3->is_pci)
                 mem_mapping_disable(&s3->bios_rom.mapping);
 
+        /*A VLB card claims its linear framebuffer cycles with LDEV#, ahead of the board's DRAM, so on VLB
+          the aperture must win over RAM it overlaps. The video BIOS restores CR59/CR5A from CR6B/CR6C on a
+          warm boot, and the Windows 95 driver leaves 0x0780 there (120 MB): with more RAM than that the
+          aperture lands inside it. A PCI card is placed above RAM by the BIOS, so it stays external.*/
         mem_mapping_add(&s3->linear_mapping, 0, 0, svga_read_linear, svga_readw_linear, svga_readl_linear, svga_write_linear,
-                        svga_writew_linear, svga_writel_linear, NULL, MEM_MAPPING_EXTERNAL, &s3->svga);
+                        svga_writew_linear, svga_writel_linear, NULL, s3->is_pci ? MEM_MAPPING_EXTERNAL : 0, &s3->svga);
         mem_mapping_add(&s3->mmio_mapping, 0xa0000, 0x10000, s3_accel_read, NULL, NULL, s3_accel_write, s3_accel_write_w,
                         s3_accel_write_l, NULL, MEM_MAPPING_EXTERNAL, s3);
         mem_mapping_disable(&s3->mmio_mapping);
