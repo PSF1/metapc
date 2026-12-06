@@ -172,7 +172,9 @@ jobs:
       # its window, so it runs on a virtual X display.
       - name: Test machines
         run: |
-          xvfb-run -a -s "-screen 0 1280x1024x24"             python3 tests/machine/cplugin_machines.py AppDir/usr/bin/pcem --work "$RUNNER_TEMP/machines"
+          export LD_LIBRARY_PATH="$PWD/AppDir/usr/lib"
+          xvfb-run -a -s "-screen 0 1280x1024x24" \
+            python3 tests/machine/cplugin_machines.py AppDir/usr/bin/pcem --work "$RUNNER_TEMP/machines"
 
       - name: Upload machine test data
         if: failure()

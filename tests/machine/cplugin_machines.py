@@ -102,10 +102,13 @@ class McpClient:
     def close(self):
         try:
             self.tool("stop")
-        except RuntimeError:
+        except (RuntimeError, OSError):
             pass
         try:
             self.proc.stdin.close()
+        except OSError:
+            pass
+        try:
             return self.proc.wait(60)
         except subprocess.TimeoutExpired:
             self.proc.kill()
@@ -173,7 +176,7 @@ def run_machine(exe, bios, work, case, timeout_ms):
             if res["signature"] == b"MPCT" and res["status"]:
                 break
         screen = client.tool("read_text_screen", force=True)
-    except RuntimeError as e:
+    except (RuntimeError, OSError) as e:
         problems.append(str(e))
     finally:
         client.close()
@@ -194,6 +197,10 @@ def run_machine(exe, bios, work, case, timeout_ms):
         problems.append(f"the test BIOS did not finish in {timeout_ms} ms (last POST code {res['post']:02X}h)")
     elif res["status"] != 1:
         problems.append(f"the test BIOS found {res['failures']} failure(s)")
+    if problems:
+        err = open(os.path.join(data, "stderr.txt"), errors="replace").read().strip()
+        if err:
+            problems.append("MetaPC's stderr:\n" + err[-3000:])
     return res, problems, screen
 
 
