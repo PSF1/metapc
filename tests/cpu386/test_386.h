@@ -37,9 +37,6 @@ int test_gen_v86(uint32_t seed);
 int test_gen_pm16(uint32_t seed);
 void test_boot_v86(void);
 uint32_t test_gen_program(uint8_t *ram, uint32_t seed, int chunks);
-/* Set: leave out what the C dynarec gets wrong (see test_gen.c), for
-   test_cdiff.c */
-extern int test_gen_cdiff;
 
 /* Interrupts a test raises (test_stubs.c) */
 extern int test_irq_vector, test_irq_taken;

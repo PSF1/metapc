@@ -928,7 +928,7 @@ uint32_t ropSHLD_16_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint3
                 codegen_check_seg_write(block, ir, target_seg);
                 uop_MEM_LOAD_REG(ir, IREG_temp2_W, ireg_seg_base(target_seg), IREG_eaaddr);
 
-                uop_SHL_IMM(ir, IREG_temp0_W, IREG_temp2, imm);
+                uop_SHL_IMM(ir, IREG_temp0_W, IREG_temp2_W, imm);
                 uop_SHR_IMM(ir, IREG_temp1_W, IREG_16(src_reg), 16 - imm);
                 uop_OR(ir, IREG_temp0_W, IREG_temp0_W, IREG_temp1_W);
                 uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_W);
@@ -1014,7 +1014,7 @@ uint32_t ropSHRD_16_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint3
                 codegen_check_seg_write(block, ir, target_seg);
                 uop_MEM_LOAD_REG(ir, IREG_temp2_W, ireg_seg_base(target_seg), IREG_eaaddr);
 
-                uop_SHR_IMM(ir, IREG_temp0_W, IREG_temp2, imm);
+                uop_SHR_IMM(ir, IREG_temp0_W, IREG_temp2_W, imm);
                 uop_SHL_IMM(ir, IREG_temp1_W, IREG_16(src_reg), 16 - imm);
                 uop_OR(ir, IREG_temp0_W, IREG_temp0_W, IREG_temp1_W);
                 uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_W);

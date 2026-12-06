@@ -426,7 +426,6 @@ int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out) {
                 test_boot_v86();
         else
                 test_boot(TEST_PROGRAM_ENTRY);
-        test_gen_cdiff = 1;
         test_gen_program(ram, seed, 200);
         if (on_plugin && !c_cpu_ready()) {
                 printf("no C plugin core runs this CPU\n");
