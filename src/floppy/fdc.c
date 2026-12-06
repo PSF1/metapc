@@ -89,6 +89,7 @@ int discmodified[2];
 int discrate[2];
 
 int discint;
+int paramstogo = 0;
 void fdc_reset() {
         fdc.stat = 0x80;
         fdc.pnum = fdc.ptot = 0;
@@ -101,6 +102,31 @@ void fdc_reset() {
                 // fdc_update_rate();
         }
         //        pclog("Reset FDC\n");
+}
+
+/* The bus RESET line (power on, the reset button): unlike a reset through DOR bit 2 it also clears
+   the DOR, so the controller stays in reset with the motors off until the BIOS starts it, and it
+   drops whatever command was running. A BIOS that reads DOR bit 2 to see whether the controller
+   still needs its reset (Bochs's) depends on that. */
+void fdc_bus_reset() {
+        timer_disable(&fdc.timer);
+        fdc.dor = 0;
+        disc_set_motor_enable(0);
+        drivesnd_fdd_motor(0, 0);
+        drivesnd_fdd_motor(1, 0);
+        fdc.drive = 0;
+        fdc.dma = 1; /* see fdc_init() */
+        fdc.fifo = fdc.tfifo = 0;
+        fdc.perp = 0;
+        fdc.int_pending = 0;
+        fdc.data_ready = 0;
+        fdc.inread = 0;
+        fdc.tc = 0;
+        paramstogo = 0;
+        lastbyte = 0;
+        fdc_reset_stat = 0;
+        discint = 0;
+        fdc_reset();
 }
 
 void fdc_reset_fifo_buf() {
@@ -647,7 +673,6 @@ void fdc_write(uint16_t addr, uint8_t val, void *priv) {
         //        exit(-1);
 }
 
-int paramstogo = 0;
 uint8_t fdc_read(uint16_t addr, void *priv) {
         uint8_t temp;
         int drive;

@@ -197,7 +197,7 @@ void pc_reset() {
         resetx86();
         // timer_reset();
         dma_reset();
-        fdc_reset();
+        fdc_bus_reset();
         pic_reset();
         serial_reset();
 

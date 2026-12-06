@@ -184,7 +184,10 @@ void disc_reset() {
 
         curdrive = 0;
         disc_period = 32;
+        /* The timer comes back stopped, so the motor must be off too: left on from before a hard reset,
+           disc_set_motor_enable() would never start the timer again and no sector would be read. */
         timer_add(&disc_poll_timer, (void *)disc_poll, NULL, 0);
+        motoron = 0;
 
         for (drive = 0; drive < 2; drive++) {
                 if (loaders[driveloaders[drive]].close)
