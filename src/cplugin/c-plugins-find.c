@@ -45,12 +45,20 @@ static int is_file(const char *path) {
         return f != NULL;
 }
 
+/*realpath() needs a PATH_MAX buffer: glibc's _FORTIFY_SOURCE check aborts
+  with a smaller one, even when the path would fit (as in lua-engine.c).*/
+#if defined(_WIN32) || !defined(PATH_MAX)
+#define CANON_MAX 1100
+#else
+#define CANON_MAX PATH_MAX
+#endif
+
 /*Whether dir was scanned already (the same directory can be found by two
   of the paths below).*/
 static int already_scanned(const char *dir) {
         static char *scanned[16];
         static int scanned_count;
-        char canon[1100];
+        char canon[CANON_MAX];
         int c;
 
 #if defined(_WIN32)
