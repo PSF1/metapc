@@ -67,7 +67,7 @@ jobs:
             build-essential git curl ca-certificates pkg-config ninja-build file \
             libgtk-3-dev libsdl2-dev libopenal-dev libpcap-dev libslirp-dev libcurl4-openssl-dev \
             libasound2-dev libgl1-mesa-dev libglu1-mesa-dev \
-            desktop-file-utils squashfs-tools
+            desktop-file-utils squashfs-tools             python3 xvfb xauth libgl1-mesa-dri
           curl -fsSL -o /tmp/cmake.tar.gz \
             "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-${ARCH}.tar.gz"
           mkdir -p /opt/cmake
@@ -164,9 +164,25 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      - name: Install
+        run: DESTDIR="$PWD/AppDir" ninja -C build install
+
+      # The C CPU plugins in whole machines, on MetaPC's own test BIOS
+      # (tests/machine/README.md), against the built-in cores. MetaPC opens
+      # its window, so it runs on a virtual X display.
+      - name: Test machines
+        run: |
+          xvfb-run -a -s "-screen 0 1280x1024x24"             python3 tests/machine/cplugin_machines.py AppDir/usr/bin/pcem --work "$RUNNER_TEMP/machines"
+
+      - name: Upload machine test data
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: machines-Linux-${{ matrix.arch }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/machines
+
       - name: Package
         run: |
-          DESTDIR="$PWD/AppDir" ninja -C build install
           curl -fsSL -o linuxdeploy \
             https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-${ARCH}.AppImage
           curl -fsSL -o linuxdeploy-plugin-gtk.sh \
@@ -230,6 +246,7 @@ jobs:
             libpcap:p
             ninja:p
             luajit:p
+            python:p
           install: >-
             zip
             git
@@ -264,9 +281,24 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      - name: Install
+        run: ninja -C build install
+
+      # The C CPU plugins in whole machines (tests/machine/README.md). The
+      # runner has a desktop, where MetaPC opens its window.
+      - name: Test machines
+        run: |
+          python tests/machine/cplugin_machines.py dist/bin/pcem.exe --work "$(cygpath -m '${{ runner.temp }}')/machines"
+
+      - name: Upload machine test data
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: machines-Windows-${{ matrix.arch }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/machines
+
       - name: Package
         run: |
-          ninja -C build install
           mkdir -p artifacts
           ARCHIVE="$(pwd)/artifacts/MetaPC-$VERSION-Windows-${{ matrix.arch }}-${GITHUB_SHA::8}.zip"
           cd dist

@@ -17,6 +17,10 @@ log, NVR and screen. The script drives it through the MCP server
 (`--mcp --mcp-paused`) at unlimited speed, so a window opens for a few
 seconds per machine.
 
+GitHub Actions (`.github/workflows/build.yml`) runs it after every build on
+Linux (under Xvfb) and Windows, x86-64 and ARM64, and keeps the machines'
+folders as an artifact when it fails.
+
 | Machine | CPU | Core | Compared with |
 |---|---|---|---|
 | `ref-8088` | IBM XT, 8088/8 | built-in | the BIOS's own expected hashes |
