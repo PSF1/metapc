@@ -81,8 +81,8 @@ FILE *romfopen(char *fn, char *mode) {
 }
 
 /* Opens one of MetaPC's own ROM images, the free BIOSes it ships (bios/ in the source): from bios/ next to the
-   executable (Windows, the Resources of the macOS bundle), ../share/pcem/bios (Linux) or the install prefix the
-   build was made for. */
+   executable (Windows, the Resources of the macOS bundle) or ../share/pcem/bios (Linux). The install prefix the
+   build was made for is not searched: it is a folder of the machine that built it, not of the one it runs on. */
 FILE *installed_bios_fopen(const char *fn) {
         char path[1100];
         char *base = SDL_GetBasePath();
@@ -97,12 +97,6 @@ FILE *installed_bios_fopen(const char *fn) {
                 }
                 SDL_free(base);
         }
-#ifdef BIOS_DIR
-        if (!f) {
-                snprintf(path, sizeof(path), "%s/%s", BIOS_DIR, fn);
-                f = fopen(path, "rb");
-        }
-#endif
         return f;
 }
 

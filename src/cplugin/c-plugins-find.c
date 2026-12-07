@@ -172,9 +172,5 @@ void c_plugins_load(void) {
                 installed(dir, &have_sdk);
                 SDL_free(base);
         }
-#ifdef PLUGIN_DIR
-        snprintf(dir, sizeof(dir), "%s/c", PLUGIN_DIR); /*the install prefix the build was made for*/
-        installed(dir, &have_sdk);
-#endif
         c_cpu_report();
 }

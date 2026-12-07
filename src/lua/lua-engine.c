@@ -113,8 +113,8 @@ static int has_lua_extension(const char *name) {
 static int name_compare(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 
 /*The same folder can be reached by more than one of the paths searched (the
-  install prefix and the executable's folder are often the same place), so
-  each folder is scanned once.*/
+  user's plugin folder can be the one next to the executable), so each folder
+  is scanned once.*/
 /*realpath() needs a PATH_MAX buffer: glibc's _FORTIFY_SOURCE check aborts
   with a smaller one, even when the path would fit.*/
 #if defined(_WIN32) || !defined(PATH_MAX)
@@ -236,9 +236,5 @@ void lua_engine_load_plugins(void) {
                 load_dir(dir);
                 SDL_free(base);
         }
-#ifdef PLUGIN_DIR
-        snprintf(dir, sizeof(dir), "%s/lua", PLUGIN_DIR); /*the install prefix the build was made for*/
-        load_dir(dir);
-#endif
         lua_chipset_report();
 }

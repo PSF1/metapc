@@ -83,8 +83,7 @@ static std::vector<wxString> bios_files_in(const wxString &dir, long wanted_size
 }
 
 /* Where MetaPC's own BIOS images are installed: bios/ next to the executable (Windows),
-   ../share/pcem/bios (Linux), ../Resources/bios (the macOS bundle), or the install prefix the
-   build was made for. */
+   ../share/pcem/bios (Linux) or ../Resources/bios (the macOS bundle). */
 static std::vector<wxString> installed_bios_dirs() {
         std::vector<wxString> dirs;
         wxString exe_dir = wxFileName(wxStandardPaths::Get().GetExecutablePath()).GetPath();
@@ -93,9 +92,6 @@ static std::vector<wxString> installed_bios_dirs() {
                 dir.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
                 dirs.push_back(dir.GetPath());
         }
-#ifdef BIOS_DIR
-        dirs.push_back(wxFileName::DirName(wxString(BIOS_DIR)).GetPath());
-#endif
         return dirs;
 }
 
