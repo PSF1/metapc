@@ -305,13 +305,16 @@ jobs:
             | xargs -r cp --target-directory="bin"
           # MSYS2's SDL2 package is sdl2-compat, which loads SDL3.dll at run
           # time (LoadLibrary, so ntldd does not list it): ship it and its DLLs.
+          # SDL3.dll may need only Windows' own DLLs: then grep finds nothing
+          # and fails, which pipefail would turn into a failed step.
           if grep -a -q "SDL3.dll" bin/SDL2.dll; then
             SDL3="$MINGW_PREFIX/bin/SDL3.dll"
             test -f "$SDL3" || { echo "SDL2.dll is sdl2-compat but $SDL3 is missing"; exit 1; }
             cp "$SDL3" bin/
+            echo "SDL2.dll is sdl2-compat: added SDL3.dll"
             ntldd -R bin/SDL3.dll | sed -e 's/^[[:blank:]]*//g' | cut -d ' ' -f 3 \
-              | grep -E -i '(mingw32|mingw64|ucrt64|clang64|clangarm64)' | sed -e 's|\\|/|g' \
-              | xargs -r cp -n --target-directory="bin"
+              | { grep -E -i '(mingw32|mingw64|ucrt64|clang64|clangarm64)' || true; } | sed -e 's|\\|/|g' \
+              | xargs -r cp --target-directory="bin"
           fi
           zip -r -9 "$ARCHIVE" *
 
