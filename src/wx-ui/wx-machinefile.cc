@@ -839,6 +839,11 @@ wxString machine_file_folder(const wxString &cfg_path) {
         return found;
 }
 
+wxString machine_file_named_folder(const wxString &name) {
+        wxString folder = wxFileName(machines_dir(), name).GetFullPath();
+        return wxDirExists(folder) ? folder : wxString();
+}
+
 wxArrayString machine_file_folder_users(const wxString &folder, const wxString &except_cfg) {
         wxArrayString users;
         wxDir dir(configs_path);

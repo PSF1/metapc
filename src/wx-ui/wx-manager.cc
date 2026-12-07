@@ -742,7 +742,7 @@ bool ManagerFrame::RenameMachine(const wxString &old_name, const wxString &name)
         return true;
 }
 
-/* Deletes the configuration, the NVR files and the machine's own folder (its imported disks and ROMs).
+/* Deletes the configuration, the NVR files and, if the user wants, the machine's own folder (its imported disks and ROMs).
    Files elsewhere, such as a disk image the user made, are never deleted. */
 void ManagerFrame::OnDelete(wxCommandEvent &event) {
         int sel = SelectedIndex();
@@ -752,24 +752,37 @@ void ManagerFrame::OnDelete(wxCommandEvent &event) {
         wxString cfg = ConfigPath(name);
         std::vector<wxString> nvr = machine_file_nvr(name);
         wxString folder = machine_file_folder(cfg);
+        /* A configuration that does not point into its folder (damaged, or its files changed) still owns the folder of
+           its name, unless another machine uses that one. */
+        if (folder.empty())
+                folder = machine_file_named_folder(name);
         wxArrayString users = machine_file_folder_users(folder, cfg);
 
         wxString message = wxString::Format("Do you want to delete \"%s\"?\n\nIts configuration and its CMOS/NVR "
                                             "settings will be deleted.",
                                             name);
-        if (!folder.empty() && users.empty())
-                message += wxString::Format("\n\nIts folder will be deleted too, with the disk images and ROM files in "
-                                            "it (%s):\n%s",
+        bool delete_folder = false;
+        if (!folder.empty() && users.empty()) {
+                message += wxString::Format("\n\nIt has a folder with disk images and ROM files (%s):\n%s\n\nDelete the "
+                                            "folder too?",
                                             machine_file_folder_size(folder), folder);
-        else if (!folder.empty()) {
-                wxString list;
-                for (const wxString &u : users)
-                        list += (list.empty() ? "\"" : ", \"") + u + "\"";
-                message += wxString::Format("\n\nIts folder is kept, because %s use%s its files too:\n%s", list,
-                                            users.size() == 1 ? "s" : "", folder);
+                wxMessageDialog dlg(this, message, "Delete machine", wxYES_NO | wxCANCEL | wxNO_DEFAULT | wxICON_WARNING);
+                dlg.SetYesNoCancelLabels("Delete it with its folder", "Keep the folder", "Cancel");
+                int answer = dlg.ShowModal();
+                if (answer == wxID_CANCEL)
+                        return;
+                delete_folder = answer == wxID_YES;
+        } else {
+                if (!folder.empty()) {
+                        wxString list;
+                        for (const wxString &u : users)
+                                list += (list.empty() ? "\"" : ", \"") + u + "\"";
+                        message += wxString::Format("\n\nIts folder is kept, because %s use%s its files too:\n%s", list,
+                                                    users.size() == 1 ? "s" : "", folder);
+                }
+                if (wx_messagebox(this, message, "Delete machine", wxOK | wxCANCEL | wxICON_WARNING) != wxOK)
+                        return;
         }
-        if (wx_messagebox(this, message, "Delete machine", wxOK | wxCANCEL | wxICON_WARNING) != wxOK)
-                return;
 
         wxString failed;
         if (!wxRemoveFile(cfg))
@@ -777,7 +790,7 @@ void ManagerFrame::OnDelete(wxCommandEvent &event) {
         for (const wxString &f : nvr)
                 if (!wxRemoveFile(f))
                         failed += "\n" + f;
-        if (!folder.empty() && users.empty() && !wxFileName::Rmdir(folder, wxPATH_RMDIR_RECURSIVE))
+        if (delete_folder && !wxFileName::Rmdir(folder, wxPATH_RMDIR_RECURSIVE))
                 failed += "\n" + folder;
         if (!failed.empty())
                 wx_messagebox(this, "These could not be deleted (they may be in use):" + failed, "Delete machine",

@@ -31,6 +31,9 @@ std::vector<wxString> machine_file_nvr(const wxString &name);
 /* Its folder under <data folder>/machines (where an import puts its disks and ROMs): the one its settings point
    into, or an empty string if none or several. */
 wxString machine_file_folder(const wxString &cfg_path);
+/* <data folder>/machines/<name> if it exists (where an import of a machine of that name puts its files), else an
+   empty string. */
+wxString machine_file_named_folder(const wxString &name);
 /* The other machines whose settings point into folder (a clone shares its original's files). */
 wxArrayString machine_file_folder_users(const wxString &folder, const wxString &except_cfg);
 wxString machine_file_folder_size(const wxString &folder);
