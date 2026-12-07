@@ -20,6 +20,11 @@ PCEM_API int dir_exists(char *path);
 
 PCEM_API int get_roms_path(int p, char *s, int size);
 
+/* A path as pcem.cfg keeps it (relative to the program when it is in its
+   folder or below, so the folder can be moved) and back. */
+PCEM_API void path_to_config(char *out, const char *path, int size);
+PCEM_API void path_from_config(char *out, const char *path, int size);
+
 /* set the default paths to make them permanent */
 PCEM_API void set_default_roms_paths(char *s);
 PCEM_API void set_default_nvr_path(char *s);

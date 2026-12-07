@@ -43,15 +43,29 @@ void set_plugin_path(char *s) {
 void pluginengine_load_config() {
         char *cfg_plugin_path = config_get_string(CFG_GLOBAL, "Paths", "plugin_path", 0);
 
-        if (cfg_plugin_path)
-                set_plugin_path(cfg_plugin_path);
+        if (cfg_plugin_path) {
+                char s[512];
+
+                path_from_config(s, cfg_plugin_path, 512);
+                set_plugin_path(s);
+        }
 }
 
-void pluginengine_save_config() { config_set_string(CFG_GLOBAL, "Paths", "plugin_path", plugin_path); }
+void pluginengine_save_config() {
+        char s[512];
+
+        path_to_config(s, plugin_path, 512);
+        config_set_string(CFG_GLOBAL, "Paths", "plugin_path", s);
+}
 
 void pluginengine_init_config() {
         if (strlen(plugin_path) == 0)
                 set_plugin_path(default_plugin_path);
+        /* a folder that was moved with the data folder (see paths.c) */
+        if (strcmp(plugin_path, default_plugin_path) && !pcem_dir_exists(plugin_path) && pcem_dir_exists(default_plugin_path)) {
+                pclog("plugin_path %s does not exist, using %s\n", plugin_path, default_plugin_path);
+                set_plugin_path(default_plugin_path);
+        }
 
         if (!pcem_dir_exists(plugin_path))
                 pcem_create_directory(plugin_path);

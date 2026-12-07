@@ -1,5 +1,6 @@
 #include "paths.h"
 #include "config.h"
+#include <stdio.h>
 #include <string.h>
 #include <SDL.h>
 #include <sys/stat.h>
@@ -141,6 +142,100 @@ void set_default_screenshots_path(char *s) {
         set_screenshots_path(s);
 }
 
+/* The length of dir when path starts with it, else 0. '/' and '\' match each
+   other; on Windows the case does not matter. */
+static size_t path_starts_with(const char *path, const char *dir) {
+        size_t i;
+
+        for (i = 0; dir[i]; i++) {
+                char a = path[i], b = dir[i];
+
+                if (a == '\\')
+                        a = '/';
+                if (b == '\\')
+                        b = '/';
+#ifdef _WIN32
+                if (a >= 'A' && a <= 'Z')
+                        a += 'a' - 'A';
+                if (b >= 'A' && b <= 'Z')
+                        b += 'a' - 'A';
+#endif
+                if (a != b)
+                        return 0;
+        }
+        return i;
+}
+
+static int path_is_absolute(const char *path) {
+        if (path[0] == '/' || path[0] == '\\')
+                return 1;
+#ifdef _WIN32
+        if (((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) && path[1] == ':')
+                return 1;
+#endif
+        return 0;
+}
+
+/* The folder of the program (pcem.exe), with a slash at the end. */
+static char program_path[512];
+
+/* A path as pcem.cfg keeps it: one in the program's folder or below it is
+   kept relative to the program, so that the whole folder can be moved (a
+   portable .pcem beside pcem.exe); one outside it stays absolute. */
+void path_to_config(char *out, const char *path, int size) {
+        size_t n = program_path[0] ? path_starts_with(path, program_path) : 0;
+
+        if (n)
+                safe_strncpy(out, path[n] ? path + n : "./", size);
+        else
+                safe_strncpy(out, path, size);
+}
+
+/* A path from pcem.cfg: a relative one is in the program's folder. */
+void path_from_config(char *out, const char *path, int size) {
+        if (path[0] && !path_is_absolute(path))
+                snprintf(out, size, "%s%s", program_path, (path[0] == '.' && (path[1] == '/' || path[1] == '\\')) ? path + 2 : path);
+        else
+                safe_strncpy(out, path, size);
+}
+
+/* The same for a list of paths split by get_path_separator(). */
+static void path_list_convert(char *out, const char *list, int size, void (*convert)(char *, const char *, int)) {
+        char sep = get_path_separator();
+        const char *p = list;
+        int used = 0;
+
+        out[0] = 0;
+        while (*p) {
+                const char *end = strchr(p, sep);
+                size_t len = end ? (size_t)(end - p) : strlen(p);
+                char one[512], conv[512];
+
+                if (len > 0) {
+                        if (len > sizeof(one) - 1)
+                                len = sizeof(one) - 1;
+                        memcpy(one, p, len);
+                        one[len] = 0;
+                        convert(conv, one, sizeof(conv));
+                        if (used && used < size - 1)
+                                used += snprintf(out + used, size - used, "%c%s", sep, conv);
+                        else if (!used)
+                                used = snprintf(out, size, "%s", conv);
+                }
+                if (!end)
+                        break;
+                p = end + 1;
+        }
+}
+
+/* The paths of the data folder, set by paths_init(): what a path from
+   pcem.cfg that does not exist (the folder was moved) falls back to. */
+static char session_roms_path[512];
+static char session_nvr_path[512];
+static char session_configs_path[512];
+static char session_logs_path[512];
+static char session_screenshots_path[512];
+
 void paths_loadconfig() {
         char *cfg_roms_paths = config_get_string(CFG_GLOBAL, "Paths", "roms_paths", 0);
         char *cfg_nvr_path = config_get_string(CFG_GLOBAL, "Paths", "nvr_path", 0);
@@ -149,28 +244,55 @@ void paths_loadconfig() {
         char *cfg_screenshots_path = config_get_string(CFG_GLOBAL, "Paths", "screenshots_path", 0);
 
         if (cfg_roms_paths)
-                safe_strncpy(default_roms_paths, cfg_roms_paths, 4096);
+                path_list_convert(default_roms_paths, cfg_roms_paths, 4096, path_from_config);
         if (cfg_nvr_path)
-                safe_strncpy(default_nvr_path, cfg_nvr_path, 512);
+                path_from_config(default_nvr_path, cfg_nvr_path, 512);
         if (cfg_configs_path)
-                safe_strncpy(default_configs_path, cfg_configs_path, 512);
+                path_from_config(default_configs_path, cfg_configs_path, 512);
         if (cfg_logs_path)
-                safe_strncpy(default_logs_path, cfg_logs_path, 512);
+                path_from_config(default_logs_path, cfg_logs_path, 512);
         if (cfg_screenshots_path)
-                safe_strncpy(default_screenshots_path, cfg_screenshots_path, 512);
+                path_from_config(default_screenshots_path, cfg_screenshots_path, 512);
 }
 
 void paths_saveconfig() {
-        config_set_string(CFG_GLOBAL, "Paths", "roms_paths", default_roms_paths);
-        config_set_string(CFG_GLOBAL, "Paths", "nvr_path", default_nvr_path);
-        config_set_string(CFG_GLOBAL, "Paths", "configs_path", default_configs_path);
-        config_set_string(CFG_GLOBAL, "Paths", "logs_path", default_logs_path);
-        config_set_string(CFG_GLOBAL, "Paths", "screenshots_path", default_screenshots_path);
+        char s[4096];
+
+        path_list_convert(s, default_roms_paths, 4096, path_to_config);
+        config_set_string(CFG_GLOBAL, "Paths", "roms_paths", s);
+        path_to_config(s, default_nvr_path, 512);
+        config_set_string(CFG_GLOBAL, "Paths", "nvr_path", s);
+        path_to_config(s, default_configs_path, 512);
+        config_set_string(CFG_GLOBAL, "Paths", "configs_path", s);
+        path_to_config(s, default_logs_path, 512);
+        config_set_string(CFG_GLOBAL, "Paths", "logs_path", s);
+        path_to_config(s, default_screenshots_path, 512);
+        config_set_string(CFG_GLOBAL, "Paths", "screenshots_path", s);
+}
+
+/* A folder from pcem.cfg that does not exist, while the data folder's own
+   does, is a folder that was moved with the data folder: use the data
+   folder's own (it is then saved as a relative path). */
+static void path_or_session(char *path, const char *session, const char *name) {
+        if (path[0] && strcmp(path, session) && !dir_exists(path) && dir_exists((char *)session)) {
+                pclog("%s %s does not exist, using %s\n", name, path, session);
+                safe_strncpy(path, session, 512);
+        }
 }
 
 void paths_onconfigloaded() {
-        if (strlen(default_roms_paths) > 0)
+        if (strlen(default_roms_paths) > 0) {
                 set_roms_paths(default_roms_paths);
+                if (num_roms_paths == 0 && dir_exists(session_roms_path)) {
+                        pclog("no ROM folder of %s exists, using %s\n", default_roms_paths, session_roms_path);
+                        set_default_roms_paths(session_roms_path);
+                }
+        }
+
+        path_or_session(default_nvr_path, session_nvr_path, "nvr_path");
+        path_or_session(default_configs_path, session_configs_path, "configs_path");
+        path_or_session(default_logs_path, session_logs_path, "logs_path");
+        path_or_session(default_screenshots_path, session_screenshots_path, "screenshots_path");
 
         if (strlen(default_nvr_path) > 0)
                 set_nvr_path(default_nvr_path);
@@ -193,6 +315,12 @@ void paths_init() {
 
         char *p;
 
+        p = SDL_GetBasePath();
+        if (p) {
+                safe_strncpy(program_path, p, 512);
+                SDL_free(p);
+        }
+
         get_pcem_path(pcem_path, 512);
         /* pcem_path may be path to executable */
         p = get_filename(pcem_path);
@@ -201,14 +329,19 @@ void paths_init() {
         /* set up default paths for this session */
         append_filename(s, pcem_path, "roms/", 512);
         set_default_roms_paths(s);
+        safe_strncpy(session_roms_path, s, 512);
         append_filename(s, pcem_path, "nvr/", 512);
         set_default_nvr_path(s);
+        safe_strncpy(session_nvr_path, s, 512);
         append_filename(s, pcem_path, "configs/", 512);
         set_default_configs_path(s);
+        safe_strncpy(session_configs_path, s, 512);
         append_filename(s, pcem_path, "screenshots/", 512);
         set_default_screenshots_path(s);
+        safe_strncpy(session_screenshots_path, s, 512);
         append_filename(s, pcem_path, "logs/", 512);
         set_default_logs_path(s);
+        safe_strncpy(session_logs_path, s, 512);
         append_filename(s, pcem_path, "nvr/default/", 512);
         set_default_nvr_default_path(s);
 

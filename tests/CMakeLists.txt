@@ -264,3 +264,22 @@ if(NOT APPLE)
         target_link_libraries(test-tape PRIVATE m)
 endif()
 add_test(NAME tape-deck COMMAND test-tape)
+
+# The data paths in pcem.cfg: relative to the program in its folder, so the
+# folder can be moved; a folder that was moved falls back to the data
+# folder's own.
+add_executable(test-paths
+        ${CMAKE_SOURCE_DIR}/src/plugin-api/paths.c
+        ${CMAKE_SOURCE_DIR}/src/plugin-api/config.c
+        ${CMAKE_SOURCE_DIR}/src/plugin-api/fs-utils.c
+        paths/test_paths.c
+        )
+target_include_directories(test-paths PRIVATE
+        ${CMAKE_SOURCE_DIR}/includes/private
+        ${CMAKE_SOURCE_DIR}/includes/private/plugin-api
+        ${CMAKE_SOURCE_DIR}/includes/public
+        )
+# the plugin API's own sources, not their users
+target_compile_definitions(test-paths PRIVATE pcem_plugin_api_EXPORTS)
+target_link_libraries(test-paths PRIVATE ${SDL2_LIBRARIES})
+add_test(NAME paths-portable COMMAND test-paths)
