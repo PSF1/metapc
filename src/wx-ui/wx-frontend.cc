@@ -289,6 +289,17 @@ static void wx_host_message(const char *title, const char *message) {
         }
 }
 
+static int wx_host_ask(const char *title, const char *message, const char *yes, const char *no) {
+        pclog("Question: %s: %s\n", title, message);
+        if (!wxIsMainThread())
+                return 0;
+        wxMessageDialog dlg(NULL, message, title, wxYES_NO | wxYES_DEFAULT | wxICON_WARNING);
+        dlg.SetYesNoLabels(wxString(yes), wxString(no));
+        int answer = dlg.ShowModal() == wxID_YES;
+        pclog("Answer: %s\n", answer ? yes : no);
+        return answer;
+}
+
 static void wx_host_ui_call(SDL_HOST_CALLBACK callback, void *data) { ghwnd->QueueCallback(callback, data); }
 
 #ifdef PCEM_RENDER_WITH_TIMER
@@ -403,6 +414,7 @@ void wx_frontend_init() {
         wx_host.defer_display_init = 1;
 #endif
         wx_host.message = wx_host_message;
+        wx_host.ask = wx_host_ask;
 #ifdef PCEM_RENDER_WITH_TIMER
         wx_host.start_render_loop = wx_host_start_render_loop;
 #else

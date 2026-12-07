@@ -60,6 +60,7 @@ int running = 0;
 int drawits = 0;
 
 int romspresent[ROM_MAX];
+extern int config_machine_locked; /* pc.c */
 int quited = 0;
 
 SDL_Rect oldclip;
@@ -424,38 +425,72 @@ int start_emulation(void *params) {
         pclog("Starting emulation...\n");
         loadconfig(NULL);
 
+        /* A BIOS the machine needs is missing: the user may start it with another motherboard or video card for this
+           session only. The machine's configuration is never changed for it (config_machine_locked). */
+        pclog("Start: loading the BIOS (romset %d)\n", romset);
+        if (!loadbios()) {
+                char message[1024];
+                char wanted[256];
+
+                pclog("Start: the BIOS for romset %d is not available\n", romset);
+                snprintf(wanted, sizeof(wanted), "%s", model_getname());
+                for (c = 0; c < ROM_MAX; c++)
+                        if (romspresent[c])
+                                break;
+                if (c == ROM_MAX) {
+                        config_machine_locked = 1;
+                        sdl_host_message("MetaPC", "The BIOS of this machine's motherboard (%s) was not found, and there "
+                                                   "is no other motherboard to start with.", wanted);
+                        return FALSE;
+                }
+                romset = c;
+                model = model_getmodel(romset);
+                snprintf(message, sizeof(message),
+                         "The BIOS of this machine's motherboard (%s) was not found.\n\n"
+                         "Start it with %s instead, for this session only? The machine's configuration is not changed.",
+                         wanted, model_getname());
+                if (!sdl_host_ask("MetaPC", message, "Start with it", "Do not start")) {
+                        pclog("Start: not started\n");
+                        config_machine_locked = 1;
+                        return FALSE;
+                }
+                config_machine_locked = 1;
+        }
+
+        if (!video_card_available(video_old_to_new(gfxcard))) {
+                char message[1024];
+                char wanted[256];
+
+                pclog("Start: the BIOS for video card %d is not available\n", gfxcard);
+                snprintf(wanted, sizeof(wanted), "%s", video_card_getname(video_old_to_new(gfxcard)));
+                for (c = GFX_MAX - 1; c >= 0; c--)
+                        if (gfx_present[c])
+                                break;
+                if (c < 0) {
+                        sdl_host_message("MetaPC", "The BIOS of this machine's video card (%s) was not found, and there is "
+                                                   "no other video card to start with.", wanted);
+                        config_machine_locked = 1;
+                        return FALSE;
+                }
+                gfxcard = c;
+                snprintf(message, sizeof(message),
+                         "The BIOS of this machine's video card (%s) was not found.\n\n"
+                         "Start it with %s instead, for this session only? The machine's configuration is not changed.",
+                         wanted, video_card_getname(video_old_to_new(gfxcard)));
+                if (!sdl_host_ask("MetaPC", message, "Start with it", "Do not start")) {
+                        pclog("Start: not started\n");
+                        config_machine_locked = 1;
+                        return FALSE;
+                }
+                config_machine_locked = 1;
+        }
+
         emulation_state = EMULATION_RUNNING;
         pauseEmulation = 0;
 
         ghMutex = SDL_CreateMutex();
         mainMutex = SDL_CreateMutex();
         mainCond = SDL_CreateCond();
-
-        pclog("Start: loading the BIOS (romset %d)\n", romset);
-        if (!loadbios()) {
-                pclog("Start: the BIOS for romset %d is not available\n", romset);
-                if (romset != -1)
-                        sdl_host_message("MetaPC error", "Configured romset not available.\nDefaulting to available romset.");
-                for (c = 0; c < ROM_MAX; c++) {
-                        if (romspresent[c]) {
-                                romset = c;
-                                model = model_getmodel(romset);
-                                break;
-                        }
-                }
-        }
-
-        if (!video_card_available(video_old_to_new(gfxcard))) {
-                pclog("Start: the BIOS for video card %d is not available\n", gfxcard);
-                if (romset != -1)
-                        sdl_host_message("MetaPC error", "Configured video BIOS not available.\nDefaulting to available romset.");
-                for (c = GFX_MAX - 1; c >= 0; c--) {
-                        if (gfx_present[c]) {
-                                gfxcard = c;
-                                break;
-                        }
-                }
-        }
 
         loadbios();
         pclog("Start: resetting the machine (romset %d, video card %d)\n", romset, gfxcard);

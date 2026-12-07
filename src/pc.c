@@ -728,12 +728,17 @@ static void config_check_cpu(void) {
         fpu_type = fpu_get_type(model, cpu_manufacturer, cpu, config_get_string(CFG_MACHINE, NULL, "fpu", "none"));
 }
 
+/* Set while the machine runs with another motherboard or video card than its configuration names (the BIOS of that
+   one is missing): saveconfig() then leaves the machine's configuration as it is. loadconfig() clears it. */
+int config_machine_locked = 0;
+
 void loadconfig(char *fn) {
         int c, d;
         char s[512];
         char global_config_file[512];
         char *p;
 
+        config_machine_locked = 0;
         append_filename(global_config_file, pcem_path, "pcem.cfg", 511);
 
         config_load(CFG_GLOBAL, global_config_file);
@@ -1148,7 +1153,9 @@ void saveconfig(char *fn) {
                         config_callbacks[d].saveconfig();
 
         pclog("config_save(%s)\n", config_file_default);
-        if (fn)
+        if (config_machine_locked)
+                pclog("The machine runs with a stand-in for a BIOS it lacks: its configuration is not saved\n");
+        else if (fn)
                 config_save(CFG_MACHINE, fn);
         else if (strlen(config_file_default))
                 config_save(CFG_MACHINE, config_file_default);

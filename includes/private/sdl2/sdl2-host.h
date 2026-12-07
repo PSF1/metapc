@@ -19,6 +19,8 @@ typedef struct sdl_host_t {
         int defer_display_init;
 
         void (*message)(const char *title, const char *message);
+        /* A question with two answers: 1 for yes, 0 for no. */
+        int (*ask)(const char *title, const char *message, const char *yes, const char *no);
         void (*ui_call)(SDL_HOST_CALLBACK callback, void *data);
         void (*start_render_loop)(void (*loop)(void));
 
@@ -55,6 +57,8 @@ void sdl_host_set(const sdl_host_t *host);
 const sdl_host_t *sdl_host_get(void);
 
 void sdl_host_message(const char *title, const char *format, ...);
+/* Asks the user; 1 for yes. Driven by an MCP client, nobody is asked and the answer is yes. */
+int sdl_host_ask(const char *title, const char *message, const char *yes, const char *no);
 void sdl_host_ui_call(SDL_HOST_CALLBACK callback, void *data);
 int sdl_host_image_save(const char *path, const char *name, const char *format, unsigned char *rgb, int width, int height);
 unsigned char *sdl_host_image_load(const char *path, int *width, int *height);

@@ -240,7 +240,11 @@ void Frame::Start() {
         }
         has_been_inited = 1;
         pclog("UI: starting the emulation\n");
-        start_emulation(this);
+        if (!start_emulation(this)) {
+                /* a BIOS is missing and the user chose not to start (see start_emulation()) */
+                pclog("UI: the emulation did not start\n");
+                Quit(false);
+        }
 }
 
 void Frame::ManagerClosed() { Quit(1); }

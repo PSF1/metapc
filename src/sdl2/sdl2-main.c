@@ -32,7 +32,10 @@ static int run(int argc, char **argv) {
         if (!pc_main(argc, argv))
                 return -1;
 
-        start_emulation(NULL);
+        if (!start_emulation(NULL)) {
+                emulator_shutdown();
+                return 1;
+        }
         if (render_loop)
                 render_loop();
         stop_emulation();

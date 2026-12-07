@@ -36,6 +36,36 @@ void sdl_host_message(const char *title, const char *format, ...) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, message, NULL);
 }
 
+int sdl_host_ask(const char *title, const char *message, const char *yes, const char *no) {
+        SDL_MessageBoxButtonData buttons[2];
+        SDL_MessageBoxData box;
+        int answer = 0;
+
+        if (mcp_active()) {
+                fprintf(stderr, "%s: %s (%s)\n", title, message, yes);
+                return 1;
+        }
+        if (current_host->ask)
+                return current_host->ask(title, message, yes, no);
+
+        memset(buttons, 0, sizeof(buttons));
+        buttons[0].flags = SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT;
+        buttons[0].buttonid = 1;
+        buttons[0].text = yes;
+        buttons[1].flags = SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT;
+        buttons[1].buttonid = 0;
+        buttons[1].text = no;
+        memset(&box, 0, sizeof(box));
+        box.flags = SDL_MESSAGEBOX_WARNING;
+        box.title = title;
+        box.message = message;
+        box.numbuttons = 2;
+        box.buttons = buttons;
+        if (SDL_ShowMessageBox(&box, &answer) < 0)
+                return 0;
+        return answer == 1;
+}
+
 void sdl_host_ui_call(SDL_HOST_CALLBACK callback, void *data) {
         if (current_host->ui_call)
                 current_host->ui_call(callback, data);
