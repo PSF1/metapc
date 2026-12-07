@@ -706,7 +706,11 @@ wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxSt
                                     "configuration:\n" +
                                     folder + "\n\nImport it with another name.");
         }
-        wxScopedCharBuffer cfg_local = config_text(lines).mb_str(wxConvLibc);
+        /* mb_str() keeps the converted text inside the wxString and points to it, so the wxString must live as long as
+           the buffer: from a temporary, the text was freed and overwritten while the files were extracted, and the
+           configuration was written with garbage in it. */
+        wxString cfg_text_out = config_text(lines);
+        wxScopedCharBuffer cfg_local = cfg_text_out.mb_str(wxConvLibc);
         if (!cfg_local.data())
                 return fail(path + "\n\nhas a machine configuration this system cannot read.");
 
