@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,24 +58,45 @@ COMPARE = {
 }
 
 
+# Wall-clock seconds MetaPC gets to answer one request. A package that
+# lacks a library can stop MetaPC on a message box before it answers
+# anything (the beta.5 Windows zips without SDL3.dll): it is killed then.
+REQUEST_SECONDS = 120
+
+
 class McpClient:
     def __init__(self, cmd, log):
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
         self.next_id = 0
+        self.timed_out = False
+
+    def _kill(self):
+        self.timed_out = True
+        self.proc.kill()
 
     def request(self, method, params=None):
         self.next_id += 1
         msg = {"jsonrpc": "2.0", "id": self.next_id, "method": method}
         if params is not None:
             msg["params"] = params
-        self.proc.stdin.write((json.dumps(msg) + "\n").encode())
-        self.proc.stdin.flush()
-        while True:
-            line = self.proc.stdout.readline()
-            if not line:
-                raise RuntimeError(f"MetaPC exited (code {self.proc.wait(10)}) during {method}")
-            if line.startswith(b"{"):
-                break
+        watchdog = threading.Timer(REQUEST_SECONDS, self._kill)
+        watchdog.start()
+        try:
+            self.proc.stdin.write((json.dumps(msg) + "\n").encode())
+            self.proc.stdin.flush()
+            while True:
+                line = self.proc.stdout.readline()
+                if not line or line.startswith(b"{"):
+                    break
+        except OSError:
+            line = b""
+        finally:
+            watchdog.cancel()
+        if not line:
+            if self.timed_out:
+                raise RuntimeError(f"MetaPC did not answer {method} in {REQUEST_SECONDS} s and was killed"
+                                   " (stopped on a message box? a library missing from the package?)")
+            raise RuntimeError(f"MetaPC exited (code {self.proc.wait(10)}) during {method}")
         answer = json.loads(line)
         if "error" in answer:
             raise RuntimeError(f"{method}: {answer['error']}")

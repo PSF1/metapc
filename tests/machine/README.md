@@ -18,8 +18,12 @@ log, NVR and screen. The script drives it through the MCP server
 seconds per machine.
 
 GitHub Actions (`.github/workflows/build.yml`) runs it after every build on
-Linux (under Xvfb) and Windows, x86-64 and ARM64, and on macOS ARM64. When
-it fails, the machines' folders are kept as an artifact.
+Linux (under Xvfb) and Windows, x86-64 and ARM64, and on macOS ARM64, on the
+package just made (AppImage, zip), unpacked, not on the build tree: it is the
+release check, so a package that cannot start is neither uploaded nor
+published. MetaPC gets 2 minutes to answer each request, then it is killed
+(a missing library can stop it on a message box). When it fails, the
+machines' folders are kept as an artifact.
 
 | Machine | CPU | Core | Compared with |
 |---|---|---|---|

@@ -167,22 +167,6 @@ jobs:
       - name: Install
         run: DESTDIR="$PWD/AppDir" ninja -C build install
 
-      # The C CPU plugins in whole machines, on MetaPC's own test BIOS
-      # (tests/machine/README.md), against the built-in cores. MetaPC opens
-      # its window, so it runs on a virtual X display.
-      - name: Test machines
-        run: |
-          export LD_LIBRARY_PATH="$PWD/AppDir/usr/lib"
-          xvfb-run -a -s "-screen 0 1280x1024x24" \
-            python3 tests/machine/cplugin_machines.py AppDir/usr/bin/pcem --work "$RUNNER_TEMP/machines"
-
-      - name: Upload machine test data
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: machines-Linux-${{ matrix.arch }}-${{ github.run_number }}
-          path: ${{ runner.temp }}/machines
-
       - name: Package
         run: |
           curl -fsSL -o linuxdeploy \
@@ -201,6 +185,31 @@ jobs:
             --output appimage
           mkdir -p artifacts
           mv MetaPC-*.AppImage artifacts/
+
+      # Release check: the C CPU plugins in whole machines, on MetaPC's own
+      # test BIOS (tests/machine/README.md), run from the AppImage just made
+      # (unpacked once, started through its AppRun), not from the build tree,
+      # so a package that cannot start fails here instead of being published.
+      # MetaPC opens its window, so it runs on a virtual X display.
+      - name: Test the package
+        timeout-minutes: 25
+        run: |
+          APPIMAGE="$(ls "$PWD"/artifacts/MetaPC-*.AppImage)"
+          mkdir -p "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP/package"
+          "$APPIMAGE" --appimage-extract > /dev/null
+          cd "$GITHUB_WORKSPACE"
+          unset LD_LIBRARY_PATH
+          xvfb-run -a -s "-screen 0 1280x1024x24" \
+            python3 tests/machine/cplugin_machines.py "$RUNNER_TEMP/package/squashfs-root/AppRun" \
+            --work "$RUNNER_TEMP/machines"
+
+      - name: Upload machine test data
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: machines-Linux-${{ matrix.arch }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/machines
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -286,19 +295,6 @@ jobs:
       - name: Install
         run: ninja -C build install
 
-      # The C CPU plugins in whole machines (tests/machine/README.md). The
-      # runner has a desktop, where MetaPC opens its window.
-      - name: Test machines
-        run: |
-          python tests/machine/cplugin_machines.py dist/bin/pcem.exe --work "$(cygpath -m '${{ runner.temp }}')/machines"
-
-      - name: Upload machine test data
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: machines-Windows-${{ matrix.arch }}-${{ github.run_number }}
-          path: ${{ runner.temp }}/machines
-
       - name: Package
         run: |
           mkdir -p artifacts
@@ -318,6 +314,31 @@ jobs:
               | xargs -r cp -n --target-directory="bin"
           fi
           zip -r -9 "$ARCHIVE" *
+
+      # Release check: the C CPU plugins in whole machines
+      # (tests/machine/README.md), run from the zip just made, unpacked into
+      # an empty folder, with only Windows' own folders in PATH: a DLL the
+      # zip lacks is not found in MSYS2 then. The beta.5 zips lacked SDL3.dll
+      # and the build tree, which found it in MSYS2, passed. A DLL that is
+      # missing can stop MetaPC on a message box: the test kills it after 2 min
+      # without an answer, and the step has a time limit too. The
+      # runner has a desktop, where MetaPC opens its window.
+      - name: Test the package
+        timeout-minutes: 25
+        run: |
+          PKG="$(cygpath -m '${{ runner.temp }}')/package"
+          PYTHON="$(command -v python)"
+          "$PYTHON" -m zipfile -e artifacts/MetaPC-*.zip "$PKG"
+          PATH="/c/Windows/System32:/c/Windows:/c/Windows/System32/Wbem" \
+            "$PYTHON" tests/machine/cplugin_machines.py "$PKG/bin/pcem.exe" \
+            --work "$(cygpath -m '${{ runner.temp }}')/machines"
+
+      - name: Upload machine test data
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: machines-Windows-${{ matrix.arch }}-${{ github.run_number }}
+          path: ${{ runner.temp }}/machines
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -364,12 +385,42 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
-      # The C CPU plugins in whole machines (tests/machine/README.md), on
-      # the bundle, which carries the plugins, their SDK and TinyCC. The
-      # runner has a desktop, where MetaPC opens its window.
-      - name: Test machines
+      - name: Package
         run: |
-          python3 tests/machine/cplugin_machines.py build/src/MetaPC.app/Contents/MacOS/MetaPC --work "$RUNNER_TEMP/machines"
+          mkdir -p artifacts
+          ditto -c -k --sequesterRsrc --keepParent build/src/MetaPC.app \
+            "artifacts/MetaPC-$VERSION-macOS-arm64-${GITHUB_SHA::8}.zip"
+
+      # Release check, on the zip just made, unpacked into an empty folder.
+      # Homebrew is still installed on the runner, so a library the bundle
+      # lacks would be found there: first no Mach-O file of the bundle may
+      # link anything outside the bundle and the system, and sdl2-compat
+      # (which loads SDL3 at run time) must have libSDL3.dylib beside it.
+      # Then the C CPU plugins in whole machines (tests/machine/README.md);
+      # the runner has a desktop, where MetaPC opens its window.
+      - name: Test the package
+        timeout-minutes: 25
+        run: |
+          PKG="$RUNNER_TEMP/package"
+          mkdir -p "$PKG"
+          ditto -x -k artifacts/MetaPC-*.zip "$PKG"
+          APP="$PKG/MetaPC.app"
+          BAD=0
+          while IFS= read -r -d '' f; do
+            if file -b "$f" | grep -q Mach-O; then
+              if otool -L "$f" | tail -n +2 | grep -E '^[[:space:]]*/(opt|usr/local)/'; then
+                echo "  ^ linked by $f"
+                BAD=1
+              fi
+            fi
+          done < <(find "$APP" -type f -print0)
+          FW="$APP/Contents/Frameworks"
+          if grep -a -q libSDL3 "$FW"/libSDL2*.dylib && [ ! -f "$FW/libSDL3.dylib" ]; then
+            echo "libSDL2 is sdl2-compat but the bundle has no libSDL3.dylib"
+            BAD=1
+          fi
+          [ "$BAD" = 0 ]
+          python3 tests/machine/cplugin_machines.py "$APP/Contents/MacOS/MetaPC" --work "$RUNNER_TEMP/machines"
 
       - name: Upload machine test data
         if: failure()
@@ -377,12 +428,6 @@ jobs:
         with:
           name: machines-macOS-arm64-${{ github.run_number }}
           path: ${{ runner.temp }}/machines
-
-      - name: Package
-        run: |
-          mkdir -p artifacts
-          ditto -c -k --sequesterRsrc --keepParent build/src/MetaPC.app \
-            "artifacts/MetaPC-$VERSION-macOS-arm64-${GITHUB_SHA::8}.zip"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
