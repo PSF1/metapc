@@ -255,6 +255,24 @@ static entry_t *find_entry(section_t *section, char *name) {
         return NULL;
 }
 
+/* Removes an entry, so that a setting MetaPC no longer has is not written back. */
+void config_delete(int is_global, char *head, char *name) {
+        section_t *section = find_section(head, is_global);
+        list_t *prev;
+
+        if (!section)
+                return;
+        for (prev = &section->entry_head; prev->next; prev = prev->next) {
+                entry_t *entry = (entry_t *)prev->next;
+
+                if (!strncmp(entry->name, name, 256)) {
+                        prev->next = entry->list.next;
+                        free(entry);
+                        return;
+                }
+        }
+}
+
 static section_t *create_section(char *name, int is_global) {
         section_t *new_section = malloc(sizeof(section_t));
         list_t *head = is_global ? &global_config_head : &machine_config_head;

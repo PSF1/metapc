@@ -15,6 +15,8 @@ PCEM_API extern void config_load(int is_global, char *fn);
 PCEM_API extern void config_save(int is_global, char *fn);
 PCEM_API extern void config_dump(int is_global);
 PCEM_API extern void config_free(int is_global);
+/* Removes a setting (one MetaPC no longer has) so that it is not saved again. */
+PCEM_API extern void config_delete(int is_global, char *head, char *name);
 
 PCEM_API extern char config_file_default[256];
 PCEM_API extern char config_name[256];

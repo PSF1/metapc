@@ -59,6 +59,15 @@ static void load_plugin(const char *path) {
 
         if (!L)
                 return;
+        /*Lua CPU cores are no longer supported (MetaPC's CPU plugins are in C):
+          one left in the folder by an older MetaPC is skipped without a word.*/
+        lua_getfield(L, -1, "kind");
+        kind = lua_tostring(L, -1);
+        if (kind && !strcmp(kind, "cpu")) {
+                lua_close(L);
+                return;
+        }
+        lua_pop(L, 1);
         /*enabled = false: the plugin stays in its folder but is not used, and
           what it stands in for runs on the C code (change it to true to try
           the plugin). No enabled field means enabled.*/

@@ -1021,6 +1021,8 @@ void saveconfig(char *fn) {
 #ifdef PCEM_LUA
         config_set_int(CFG_GLOBAL, NULL, "lua_chipset", lua_chipset_enabled);
 #endif
+        /* The Lua CPU cores are gone (the CPU plugins are in C): their switch is not kept. */
+        config_delete(CFG_GLOBAL, NULL, "lua_cpu");
         config_set_int(CFG_GLOBAL, NULL, "vid_force_aspect_ratio", video_force_aspect_ration);
         config_set_int(CFG_GLOBAL, NULL, "vid_disc_indicator", vid_disc_indicator);
         config_set_int(CFG_GLOBAL, NULL, "vid_api", vid_api);
