@@ -54,6 +54,7 @@ class DeviceConfigChanges {
                 const char *section; /* NULL for a global setting (MIDI device) */
                 std::string name;
                 int value;
+                int def; /* what the device reads while the setting is not saved */
         };
         std::map<std::string, Value> values;
 

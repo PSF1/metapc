@@ -189,14 +189,14 @@ int DeviceConfigChanges::Get(device_t *device, device_config_t *config) const {
 }
 
 void DeviceConfigChanges::Set(device_t *device, device_config_t *config, int value) {
-        values[Key(device, config)] = {Section(device, config), config->name, value};
+        values[Key(device, config)] = {Section(device, config), config->name, value, config->default_int};
 }
 
 bool DeviceConfigChanges::Changed() const {
         for (const auto &kv : values) {
                 const Value &v = kv.second;
                 /* A setting never saved counts as changed only if it differs from what the device reads. */
-                if (wx_config_get_int(CFG_MACHINE, v.section, v.name.c_str(), v.value) != v.value)
+                if (wx_config_get_int(CFG_MACHINE, v.section, v.name.c_str(), v.def) != v.value)
                         return true;
         }
         return false;
