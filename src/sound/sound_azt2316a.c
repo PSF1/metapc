@@ -1388,6 +1388,7 @@ void *azt_common_init(const int type, char *nvr_filename) {
         sb_dsp_setirq(&azt2316a->sb->dsp, azt2316a->cur_irq);
         sb_dsp_setdma8(&azt2316a->sb->dsp, azt2316a->cur_dma);
         sb_ct1345_mixer_reset(azt2316a->sb);
+        sb_add_inputs(azt2316a->sb, 1, 1);
         /* DSP I/O handler is activated in sb_dsp_setaddr */
         io_sethandler(azt2316a->cur_addr + 0, 0x0004, opl3_read, NULL, NULL, opl3_write, NULL, NULL, &azt2316a->sb->opl);
         io_sethandler(azt2316a->cur_addr + 8, 0x0002, opl3_read, NULL, NULL, opl3_write, NULL, NULL, &azt2316a->sb->opl);

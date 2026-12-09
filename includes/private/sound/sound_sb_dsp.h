@@ -79,7 +79,8 @@ typedef struct sb_dsp_t {
 
         int record_pos_read;
         int record_pos_write;
-        int16_t record_buffer[0xFFFF];
+        uint32_t record_frac; /* the part of a sample the write position is ahead, in 1/48000 */
+        int16_t record_buffer[0x10000];
         int16_t buffer[MAXSOUNDBUFLEN * 2];
         int pos;
 
@@ -88,6 +89,10 @@ typedef struct sb_dsp_t {
 
 void sb_dsp_init(sb_dsp_t *dsp, int type, int subtype, void *parent);
 void sb_dsp_close(sb_dsp_t *dsp);
+/* What the card records at a sample of the sound frame (48 kHz), into the
+   record buffer at the DSP's rate; sb_dsp_record_end() after the frame. */
+void sb_dsp_record(sb_dsp_t *dsp, int pos, int sample, int32_t in_l, int32_t in_r);
+void sb_dsp_record_end(sb_dsp_t *dsp, int len);
 
 void sb_dsp_setirq(sb_dsp_t *dsp, int irq);
 void sb_dsp_setdma8(sb_dsp_t *dsp, int dma);

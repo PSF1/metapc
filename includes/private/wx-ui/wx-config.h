@@ -60,6 +60,7 @@ class ConfigDialog : public wxDialog {
                 NODE_DRIVE,
                 NODE_UNPLACED,
                 NODE_PORTS,
+                NODE_TAPE,
                 NODE_MOUSE,
                 NODE_JOYSTICK
         };
@@ -109,6 +110,7 @@ class ConfigDialog : public wxDialog {
         bool hd_chosen[NUM_DRIVES]; /* made a hard disk here, its image not chosen yet */
         int cdrom_channel, zip_channel, cd_model, cd_speed;
         int lpt, mouse, joystick;
+        wxString tape_to; /* the input the cassette recorder is plugged into (audio_route.h), "" for none */
         int slot_of[CAT_COUNT]; /* slot of each kind of card, -1 if it has none */
         DeviceConfigChanges device_changes;
         bool hd_changed;
@@ -201,6 +203,10 @@ class ConfigDialog : public wxDialog {
         void ShowDrive(wxSizer *s, int drive);
         void ShowUnplaced(wxSizer *s);
         void ShowPorts(wxSizer *s);
+        void ShowTape(wxSizer *s);
+        int TapeCable() const;
+        wxString TapePlace() const;
+        bool MoveTapeTo(const wxString &to);
         void ShowMouse(wxSizer *s);
         void ShowJoystick(wxSizer *s);
         wxStaticText *AddTitle(wxSizer *s, const wxString &title);

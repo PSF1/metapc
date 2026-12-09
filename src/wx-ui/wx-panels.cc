@@ -29,8 +29,9 @@ extern "C" {
 #include "sdl2-emu.h"
 #include "lpt.h"
 #include "tape_deck.h"
-void lpt_tape_get_sound(int *on, int *volume);
-void lpt_tape_set_sound(int on, int volume);
+#include "tape_source.h"
+#include "audio_route.h"
+#include "sound.h"
 drive_info_t *get_machine_info(char *, int *);
 }
 
@@ -842,17 +843,18 @@ class TapePanel : public MachinePanel {
 
                 /* Hearing the tape through the machine's sound output. */
                 int on, volume;
-                lpt_tape_get_sound(&on, &volume);
+                tape_source_get_sound(&on, &volume);
                 hear = new wxCheckBox(this, wxID_ANY, "Hear the tape");
                 hear->SetValue(on != 0);
-                hear->SetToolTip("Play the tape's sound through the machine's sound output");
+                hear->SetToolTip("Play the tape's sound through the machine's sound output (when it is plugged into a "
+                                 "sound card, the card's mixer plays it instead)");
                 count_row->Add(hear, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
                 volume_slider = new wxSlider(this, wxID_ANY, volume, 0, 100, wxDefaultPosition, FromDIP(wxSize(60, -1)));
                 volume_slider->SetToolTip("Tape volume");
                 volume_slider->Enable(on != 0);
                 count_row->Add(volume_slider, 1, wxALIGN_CENTER_VERTICAL);
                 auto apply = [this](bool save) {
-                        lpt_tape_set_sound(hear->GetValue(), volume_slider->GetValue());
+                        tape_source_set_sound(hear->GetValue(), volume_slider->GetValue());
                         volume_slider->Enable(hear->GetValue());
                         if (save)
                                 saveconfig(NULL);
@@ -1080,8 +1082,13 @@ static bool has_cdrom() { return !hdd_controller_current_is_mfm() && cdrom_chann
 
 static bool has_zip() { return !hdd_controller_current_is_mfm() && zip_channel >= 0 && zip_channel < 7; }
 
-/* The cassette recorder is there when the cable that connects it is: on LPT1. */
-static bool has_tape() { return !strcmp(lpt1_device_name, "tape"); }
+/* The cassette recorder is there when it is plugged in: into the cable on LPT1 or a sound card's input. */
+static bool has_tape() {
+        const char *to = audio_connection_get("tape");
+        if (!strcmp(to, "lpt1.cassette"))
+                return !strcmp(lpt1_device_name, "tape");
+        return to[0] && sound_card_has_input(sound_card_current, to);
+}
 
 static bool has_hdds() {
         int num = hdd_controller_current_is_mfm() ? 2 : (hdd_controller_current_is_scsi() ? 7 : 4);
@@ -1095,7 +1102,7 @@ wxString wx_panels_signature() {
         wxString s = wxString::Format("%d,%d,", fdd_get_type(0), fdd_get_type(1));
         s += has_cdrom() ? wxString::Format("cd%d,", cdrom_channel) : wxString();
         s += has_zip() ? wxString::Format("zip%d,", zip_channel) : wxString();
-        s += has_tape() ? wxString("tape,") : wxString();
+        s += has_tape() ? wxString("tape:") + audio_connection_get("tape") + "," : wxString();
         for (int i = 0; i < 7; i++)
                 s += wxString::Format("%s|", ide_fn[i]);
         s += hdd_controller_name;

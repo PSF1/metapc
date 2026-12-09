@@ -4,6 +4,7 @@
 #include "sound_emu8k.h"
 #include "sound_mpu401_uart.h"
 #include "sound_sb_dsp.h"
+#include "audio_route.h"
 
 extern device_t sb_1_device;
 extern device_t sb_15_device;
@@ -104,6 +105,9 @@ typedef struct sb_t {
         uint8_t pos_regs[8];
 
         int opl_emu;
+
+        /* The jacks: what is plugged in (audio_route.h). in_line is NULL on cards without line in. */
+        audio_input_t *in_mic, *in_line;
 } sb_t;
 
 // exported for clone cards
@@ -111,6 +115,10 @@ void sb_get_buffer_sbpro(int32_t *buffer, int len, void *p);
 void sb_ct1345_mixer_write(uint16_t addr, uint8_t val, void *p);
 uint8_t sb_ct1345_mixer_read(uint16_t addr, void *p);
 void sb_ct1345_mixer_reset(sb_t *sb);
+
+/* Registers the card's microphone and, if it has one, line in; heard: its
+   mixer plays them on its output. */
+void sb_add_inputs(sb_t *sb, int line, int heard);
 
 void sb_close(void *p);
 void sb_speed_changed(void *p);

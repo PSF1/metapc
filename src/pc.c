@@ -62,6 +62,7 @@
 #include "sound_sb.h"
 #include "sound_speaker.h"
 #include "tape_deck.h"
+#include "tape_source.h"
 #include "sound_ssi2001.h"
 #include "timer.h"
 #include "vid_voodoo.h"
@@ -444,6 +445,8 @@ void resetpchard() {
         video_init();
         rom_probe_phase(NULL);
         speaker_init();
+        /* The cassette recorder's output, before the inputs it can be plugged into appear. */
+        tape_source_init();
         lpt1_device_init();
 
 #ifdef USE_NETWORKING

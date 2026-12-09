@@ -21,7 +21,9 @@
 #include "x86.h"
 
 /*The recording safety margin is intended for uneven "len" calls to the get_buffer mixer calls on sound_sb*/
-#define SB_DSP_REC_SAFEFTY_MARGIN 4096
+/* More than a sound frame (up to 4800 samples at 48 kHz, in samples at the DSP rate, two values each):
+   the reader moves on between the frames the writer fills. */
+#define SB_DSP_REC_SAFEFTY_MARGIN 12288
 
 void pollsb(void *p);
 void sb_poll_i(void *p);
@@ -143,6 +145,7 @@ void sb_dsp_reset(sb_dsp_t *dsp) {
 
         dsp->record_pos_read = 0;
         dsp->record_pos_write = SB_DSP_REC_SAFEFTY_MARGIN;
+        dsp->record_frac = 0;
 
         picintc(1 << dsp->sb_irqnum);
 
@@ -1261,6 +1264,30 @@ void sb_dsp_update(sb_dsp_t *dsp) {
                 dsp->buffer[dsp->pos * 2 + 1] = dsp->sbdatr;
         }
 }
+void sb_dsp_record(sb_dsp_t *dsp, int pos, int sample, int32_t in_l, int32_t in_r) {
+        int c = pos + (int)(((uint64_t)sample * dsp->sb_freq + dsp->record_frac) / 48000) * 2;
+        in_l = in_l < -32768 ? -32768 : in_l > 32767 ? 32767 : in_l;
+        in_r = in_r < -32768 ? -32768 : in_r > 32767 ? 32767 : in_r;
+        dsp->record_buffer[c & 0xFFFF] = in_l;
+        dsp->record_buffer[(c + 1) & 0xFFFF] = in_r;
+}
+
+/* The write position moves on by the frame's samples at the DSP's rate, the
+   fraction kept: rounded down every frame, it fell behind the read position,
+   which moves at the exact rate, and a recording a few minutes long read
+   samples from before the margin (a long tape block did not load). */
+void sb_dsp_record_end(sb_dsp_t *dsp, int len) {
+        uint64_t total = (uint64_t)len * dsp->sb_freq + dsp->record_frac;
+        dsp->record_pos_write += (int)(total / 48000) * 2;
+        dsp->record_pos_write &= 0xFFFF;
+        dsp->record_frac = (uint32_t)(total % 48000);
+        /* Rates that differ a little (direct input reads at 1/22 us, the frame is written at the
+           rounded rate) drift apart over a long session: keep the margin. */
+        if (((dsp->record_pos_write - dsp->record_pos_read) & 0xFFFF) < SB_DSP_REC_SAFEFTY_MARGIN / 2 ||
+            ((dsp->record_pos_write - dsp->record_pos_read) & 0xFFFF) > SB_DSP_REC_SAFEFTY_MARGIN * 2)
+                dsp->record_pos_write = (dsp->record_pos_read + SB_DSP_REC_SAFEFTY_MARGIN) & 0xFFFF;
+}
+
 void sb_dsp_close(sb_dsp_t *dsp) {
 #ifdef SB_DSP_RECORD_DEBUG
         if (soundf != 0) {

@@ -8,6 +8,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/sound/resid-fp/sid.h
         ${CMAKE_SOURCE_DIR}/includes/private/sound/resid-fp/voice.h
         ${CMAKE_SOURCE_DIR}/includes/private/sound/resid-fp/wave.h
+        ${CMAKE_SOURCE_DIR}/includes/private/sound/audio_route.h
         ${CMAKE_SOURCE_DIR}/includes/private/sound/sound_ad1848.h
         ${CMAKE_SOURCE_DIR}/includes/private/sound/sound_adlibgold.h
         ${CMAKE_SOURCE_DIR}/includes/private/sound/sound_adlib.h
@@ -36,6 +37,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         )
 
 set(PCEM_SRC ${PCEM_SRC}
+        sound/audio_route.c
         sound/sound.c
         sound/sound_ad1848.c
         sound/sound_adlib.c

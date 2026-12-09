@@ -8,6 +8,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/devices/ps2_nvr.h
         ${CMAKE_SOURCE_DIR}/includes/private/devices/sis496.h
         ${CMAKE_SOURCE_DIR}/includes/private/devices/tape_deck.h
+        ${CMAKE_SOURCE_DIR}/includes/private/devices/tape_source.h
         )
 
 set(PCEM_SRC ${PCEM_SRC}
@@ -19,4 +20,5 @@ set(PCEM_SRC ${PCEM_SRC}
         devices/ps2_nvr.c
         devices/sis496.c
         devices/tape_deck.c
+        devices/tape_source.c
         )

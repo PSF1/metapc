@@ -265,6 +265,17 @@ if(NOT APPLE)
 endif()
 add_test(NAME tape-deck COMMAND test-tape)
 
+# Audio sources and the inputs they plug into (src/sound/audio_route.c): the
+# configured connection, one plug per jack, silence from an empty jack, one
+# render per sound frame whoever reads it.
+add_executable(test-audio-route
+        ${CMAKE_SOURCE_DIR}/src/sound/audio_route.c
+        audio/test_audio_route.c
+        )
+target_include_directories(test-audio-route PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/sound)
+target_compile_definitions(test-audio-route PRIVATE AUDIO_ROUTE_TEST)
+add_test(NAME audio-route COMMAND test-audio-route)
+
 # The data paths in pcem.cfg: relative to the program in its folder, so the
 # folder can be moved; a folder that was moved falls back to the data
 # folder's own.

@@ -40,17 +40,24 @@ static void sb_get_buffer_sb2(int32_t *buffer, int len, void *p) {
 
         int c;
 
+        const int16_t *mic = audio_input_frame(sb->in_mic, len);
+        const int rec_pos = sb->dsp.record_pos_write;
+
         opl2_update2(&sb->opl);
         sb_dsp_update(&sb->dsp);
         for (c = 0; c < len * 2; c += 2) {
                 int32_t out;
+                /* The card records its microphone, always (no AGC emulated). */
+                int32_t m = (mic[c] + mic[c + 1]) / 2;
+                sb_dsp_record(&sb->dsp, rec_pos, c / 2, m, m);
                 out = ((sb->opl.buffer[c] * 51000) >> 16);
-                // TODO: Recording: Mic and line In with AGC
                 out += (int32_t)(((sb_iir(0, (float)sb->dsp.buffer[c]) / 1.3) * 65536) / 3) >> 16;
 
                 buffer[c] += out;
                 buffer[c + 1] += out;
         }
+
+        sb_dsp_record_end(&sb->dsp, len);
 
         sb->pos = 0;
         sb->opl.pos = 0;
@@ -62,14 +69,18 @@ static void sb_get_buffer_sb2_mixer(int32_t *buffer, int len, void *p) {
         sb_ct1335_mixer_t *mixer = &sb->mixer_sb2;
 
         int c;
+        const int16_t *mic = audio_input_frame(sb->in_mic, len);
+        const int rec_pos = sb->dsp.record_pos_write;
 
         opl2_update2(&sb->opl);
         sb_dsp_update(&sb->dsp);
         for (c = 0; c < len * 2; c += 2) {
                 int32_t out;
+                /* Like the SB 2.0, it records its microphone (its mixer has no recording source). */
+                int32_t m = (mic[c] + mic[c + 1]) / 2;
+                sb_dsp_record(&sb->dsp, rec_pos, c / 2, m, m);
 
                 out = ((((sb->opl.buffer[c] * mixer->fm) >> 16) * 51000) >> 15);
-                /* TODO: Recording : I assume it has direct mic and line in like sb2 */
                 /* It is unclear from the docs if it has a filter, but it probably does */
                 out += (int32_t)(((sb_iir(0, (float)sb->dsp.buffer[c]) / 1.3) * mixer->voice) / 3) >> 15;
 
@@ -78,6 +89,7 @@ static void sb_get_buffer_sb2_mixer(int32_t *buffer, int len, void *p) {
                 buffer[c] += out;
                 buffer[c + 1] += out;
         }
+        sb_dsp_record_end(&sb->dsp, len);
 
         sb->pos = 0;
         sb->opl.pos = 0;
@@ -89,6 +101,9 @@ void sb_get_buffer_sbpro(int32_t *buffer, int len, void *p) {
         sb_ct1345_mixer_t *mixer = &sb->mixer_sbpro;
 
         int c;
+        const int16_t *mic = audio_input_frame(sb->in_mic, len);
+        const int16_t *line = audio_input_frame(sb->in_line, len);
+        const int rec_pos = sb->dsp.record_pos_write;
 
         if (sb->dsp.sb_type == SBPRO)
                 opl2_update2(&sb->opl);
@@ -110,7 +125,24 @@ void sb_get_buffer_sbpro(int32_t *buffer, int len, void *p) {
                         out_l += ((int32_t)(sb->dsp.buffer[c] * mixer->voice_l) / 3) >> 15;
                         out_r += ((int32_t)(sb->dsp.buffer[c + 1] * mixer->voice_r) / 3) >> 15;
                 }
-                // TODO: recording CD, Mic with AGC or line in. Note: mic volume does not affect recording.
+                {
+                        int32_t m = (mic[c] + mic[c + 1]) / 2;
+
+                        /* Line in and the microphone on the output, at their mixer volumes. */
+                        out_l += (line[c] * mixer->line_l) >> 15;
+                        out_r += (line[c + 1] * mixer->line_r) >> 15;
+                        out_l += (m * mixer->mic) >> 15;
+                        out_r += (m * mixer->mic) >> 15;
+
+                        /* Recording: register 0x0C picks the source; the mic volume does not
+                           affect it. CD audio does not reach the card yet: silence. */
+                        if (mixer->input_selector == INPUT_MIC)
+                                sb_dsp_record(&sb->dsp, rec_pos, c / 2, m, m);
+                        else if (mixer->input_selector & INPUT_LINE_L)
+                                sb_dsp_record(&sb->dsp, rec_pos, c / 2, line[c], line[c + 1]);
+                        else
+                                sb_dsp_record(&sb->dsp, rec_pos, c / 2, 0, 0);
+                }
 
                 out_l = (out_l * mixer->master_l) >> 15;
                 out_r = (out_r * mixer->master_r) >> 15;
@@ -118,10 +150,29 @@ void sb_get_buffer_sbpro(int32_t *buffer, int len, void *p) {
                 buffer[c] += out_l;
                 buffer[c + 1] += out_r;
         }
+        sb_dsp_record_end(&sb->dsp, len);
 
         sb->pos = 0;
         sb->opl.pos = 0;
         sb->dsp.pos = 0;
+}
+
+/* One side of the SB16's recording: the sum of the sources its input switch
+   (register 0x3D left, 0x3E right) turns on. The microphone is mono. CD
+   audio does not reach the card yet. */
+static int32_t sb16_record_input(int sel, int32_t midi_l, int32_t midi_r, const int16_t *mic, const int16_t *line, int c) {
+        int32_t in = 0;
+        if (sel & INPUT_MIDI_L)
+                in += midi_l;
+        if (sel & INPUT_MIDI_R)
+                in += midi_r;
+        if (sel & INPUT_LINE_L)
+                in += line[c];
+        if (sel & INPUT_LINE_R)
+                in += line[c + 1];
+        if (sel & INPUT_MIC)
+                in += (mic[c] + mic[c + 1]) / 2;
+        return in;
 }
 
 static void sb_get_buffer_sb16(int32_t *buffer, int len, void *p) {
@@ -133,19 +184,24 @@ static void sb_get_buffer_sb16(int32_t *buffer, int len, void *p) {
         opl3_update2(&sb->opl);
         sb_dsp_update(&sb->dsp);
         const int dsp_rec_pos = sb->dsp.record_pos_write;
+        const int16_t *mic = audio_input_frame(sb->in_mic, len);
+        const int16_t *line = audio_input_frame(sb->in_line, len);
         for (c = 0; c < len * 2; c += 2) {
                 int32_t out_l, out_r, in_l, in_r;
 
                 out_l = ((((sb->opl.buffer[c] * mixer->fm_l) >> 16) * (sb->opl_emu ? 47000 : 51000)) >> 15);
                 out_r = ((((sb->opl.buffer[c + 1] * mixer->fm_r) >> 16) * (sb->opl_emu ? 47000 : 51000)) >> 15);
 
-                /*TODO: multi-recording mic with agc/+20db, cd and line in with channel inversion */
-                in_l = (mixer->input_selector_left & INPUT_MIDI_L)       ? out_l
-                       : 0 + (mixer->input_selector_left & INPUT_MIDI_R) ? out_r
-                                                                         : 0;
-                in_r = (mixer->input_selector_right & INPUT_MIDI_L)       ? out_l
-                       : 0 + (mixer->input_selector_right & INPUT_MIDI_R) ? out_r
-                                                                          : 0;
+                in_l = sb16_record_input(mixer->input_selector_left, out_l, out_r, mic, line, c);
+                in_r = sb16_record_input(mixer->input_selector_right, out_l, out_r, mic, line, c);
+
+                /* Line in and the microphone on the output (register 0x3C switches them, in line_l/r and here). */
+                out_l += (line[c] * mixer->line_l) >> 15;
+                out_r += (line[c + 1] * mixer->line_r) >> 15;
+                if (mixer->output_selector & OUTPUT_MIC) {
+                        out_l += (((mic[c] + mic[c + 1]) / 2) * mixer->mic) >> 15;
+                        out_r += (((mic[c] + mic[c + 1]) / 2) * mixer->mic) >> 15;
+                }
 
                 out_l += ((int32_t)(low_fir_sb16(0, (float)sb->dsp.buffer[c]) * mixer->voice_l) / 3) >> 15;
                 out_r += ((int32_t)(low_fir_sb16(1, (float)sb->dsp.buffer[c + 1]) * mixer->voice_r) / 3) >> 15;
@@ -177,40 +233,17 @@ static void sb_get_buffer_sb16(int32_t *buffer, int len, void *p) {
                                 out_r = (int32_t)((out_r)*sb_bass_treble_4bits[mixer->treble_r] +
                                                   high_cut_iir(1, (float)out_r) * (1.f - sb_bass_treble_4bits[mixer->treble_r]));
                 }
-                if (sb->dsp.sb_enable_i) {
-                        int c_record = dsp_rec_pos;
-                        c_record += (((c / 2) * sb->dsp.sb_freq) / 48000) * 2;
-                        in_l <<= mixer->input_gain_L;
-                        in_r <<= mixer->input_gain_R;
-                        // Clip signal
-                        if (in_l < -32768)
-                                in_l = -32768;
-                        else if (in_l > 32767)
-                                in_l = 32767;
-
-                        if (in_r < -32768)
-                                in_r = -32768;
-                        else if (in_r > 32767)
-                                in_r = 32767;
-                        sb->dsp.record_buffer[c_record & 0xFFFF] = in_l;
-                        sb->dsp.record_buffer[(c_record + 1) & 0xFFFF] = in_r;
-                }
+                sb_dsp_record(&sb->dsp, dsp_rec_pos, c / 2, in_l << mixer->input_gain_L, in_r << mixer->input_gain_R);
 
                 buffer[c] += (out_l << mixer->output_gain_L);
                 buffer[c + 1] += (out_r << mixer->output_gain_R);
         }
-        sb->dsp.record_pos_write += ((len * sb->dsp.sb_freq) / 48000) * 2;
-        sb->dsp.record_pos_write &= 0xFFFF;
+        sb_dsp_record_end(&sb->dsp, len);
 
         sb->pos = 0;
         sb->opl.pos = 0;
         sb->dsp.pos = 0;
 }
-#ifdef SB_DSP_RECORD_DEBUG
-int old_dsp_rec_pos = 0;
-int buf_written = 0;
-int last_crecord = 0;
-#endif
 static void sb_get_buffer_emu8k(int32_t *buffer, int len, void *p) {
         sb_t *sb = (sb_t *)p;
         sb_ct1745_mixer_t *mixer = &sb->mixer_sb16;
@@ -221,6 +254,8 @@ static void sb_get_buffer_emu8k(int32_t *buffer, int len, void *p) {
         emu8k_update(&sb->emu8k);
         sb_dsp_update(&sb->dsp);
         const int dsp_rec_pos = sb->dsp.record_pos_write;
+        const int16_t *mic = audio_input_frame(sb->in_mic, len);
+        const int16_t *line = audio_input_frame(sb->in_line, len);
         for (c = 0; c < len * 2; c += 2) {
                 int32_t out_l, out_r, in_l, in_r;
                 int c_emu8k = (((c / 2) * 44100) / 48000) * 2;
@@ -231,13 +266,16 @@ static void sb_get_buffer_emu8k(int32_t *buffer, int len, void *p) {
                 out_l += ((sb->emu8k.buffer[c_emu8k] * mixer->fm_l) >> 15);
                 out_r += ((sb->emu8k.buffer[c_emu8k + 1] * mixer->fm_r) >> 15);
 
-                /*TODO: multi-recording mic with agc/+20db, cd and line in with channel inversion  */
-                in_l = (mixer->input_selector_left & INPUT_MIDI_L)       ? out_l
-                       : 0 + (mixer->input_selector_left & INPUT_MIDI_R) ? out_r
-                                                                         : 0;
-                in_r = (mixer->input_selector_right & INPUT_MIDI_L)       ? out_l
-                       : 0 + (mixer->input_selector_right & INPUT_MIDI_R) ? out_r
-                                                                          : 0;
+                in_l = sb16_record_input(mixer->input_selector_left, out_l, out_r, mic, line, c);
+                in_r = sb16_record_input(mixer->input_selector_right, out_l, out_r, mic, line, c);
+
+                /* Line in and the microphone on the output (register 0x3C switches them, in line_l/r and here). */
+                out_l += (line[c] * mixer->line_l) >> 15;
+                out_r += (line[c + 1] * mixer->line_r) >> 15;
+                if (mixer->output_selector & OUTPUT_MIC) {
+                        out_l += (((mic[c] + mic[c + 1]) / 2) * mixer->mic) >> 15;
+                        out_r += (((mic[c] + mic[c + 1]) / 2) * mixer->mic) >> 15;
+                }
 
                 out_l += ((int32_t)(low_fir_sb16(0, (float)sb->dsp.buffer[c]) * mixer->voice_l) / 3) >> 15;
                 out_r += ((int32_t)(low_fir_sb16(1, (float)sb->dsp.buffer[c + 1]) * mixer->voice_r) / 3) >> 15;
@@ -269,61 +307,13 @@ static void sb_get_buffer_emu8k(int32_t *buffer, int len, void *p) {
                                 out_r = (int32_t)(out_r * sb_bass_treble_4bits[mixer->treble_r] +
                                                   high_cut_iir(1, (float)out_r) * (1.f - sb_bass_treble_4bits[mixer->treble_r]));
                 }
-                if (sb->dsp.sb_enable_i) {
-                        //                      in_l += (mixer->input_selector_left&INPUT_CD_L) ?
-                        //                      audio_cd_buffer[cd_read_pos+c_emu8k] : 0 + (mixer->input_selector_left&INPUT_CD_R)
-                        //                      ? audio_cd_buffer[cd_read_pos+c_emu8k+1] : 0; in_r +=
-                        //                      (mixer->input_selector_right&INPUT_CD_L) ? audio_cd_buffer[cd_read_pos+c_emu8k]: 0
-                        //                      + (mixer->input_selector_right&INPUT_CD_R) ?
-                        //                      audio_cd_buffer[cd_read_pos+c_emu8k+1] : 0;
-
-                        int c_record = dsp_rec_pos;
-                        c_record += (((c / 2) * sb->dsp.sb_freq) / 48000) * 2;
-#ifdef SB_DSP_RECORD_DEBUG
-                        if (c_record > 0xFFFF && !buf_written) {
-                                if (!soundfsb)
-                                        soundfsb = fopen("sound_sb.pcm", "wb");
-                                fwrite(sb->dsp.record_buffer, 2, 0x10000, soundfsb);
-                                old_dsp_rec_pos = dsp_rec_pos;
-                                buf_written = 1;
-                        }
-#endif
-                        in_l <<= mixer->input_gain_L;
-                        in_r <<= mixer->input_gain_R;
-                        // Clip signal
-                        if (in_l < -32768)
-                                in_l = -32768;
-                        else if (in_l > 32767)
-                                in_l = 32767;
-
-                        if (in_r < -32768)
-                                in_r = -32768;
-                        else if (in_r > 32767)
-                                in_r = 32767;
-                        sb->dsp.record_buffer[c_record & 0xFFFF] = in_l;
-                        sb->dsp.record_buffer[(c_record + 1) & 0xFFFF] = in_r;
-#ifdef SB_DSP_RECORD_DEBUG
-                        if (c_record != last_crecord) {
-                                if (!soundfsbin)
-                                        soundfsbin = fopen("sound_sb_in.pcm", "wb");
-                                fwrite(&sb->dsp.record_buffer[c_record & 0xFFFF], 2, 2, soundfsbin);
-                                last_crecord = c_record;
-                        }
-#endif
-                }
+                sb_dsp_record(&sb->dsp, dsp_rec_pos, c / 2, in_l << mixer->input_gain_L, in_r << mixer->input_gain_R);
 
                 buffer[c] += (out_l << mixer->output_gain_L);
                 buffer[c + 1] += (out_r << mixer->output_gain_R);
         }
-#ifdef SB_DSP_RECORD_DEBUG
-        if (old_dsp_rec_pos > dsp_rec_pos) {
-                buf_written = 0;
-                old_dsp_rec_pos = dsp_rec_pos;
-        }
-#endif
 
-        sb->dsp.record_pos_write += ((len * sb->dsp.sb_freq) / 48000) * 2;
-        sb->dsp.record_pos_write &= 0xFFFF;
+        sb_dsp_record_end(&sb->dsp, len);
         sb->pos = 0;
         sb->opl.pos = 0;
         sb->dsp.pos = 0;
@@ -883,6 +873,7 @@ void *sb_1_init() {
         io_sethandler(addr + 8, 0x0002, opl2_read, NULL, NULL, opl2_write, NULL, NULL, &sb->opl);
         io_sethandler(0x0388, 0x0002, opl2_read, NULL, NULL, opl2_write, NULL, NULL, &sb->opl);
         sound_add_handler(sb_get_buffer_sb2, sb);
+        sb_add_inputs(sb, 0, 0);
         return sb;
 }
 void *sb_15_init() {
@@ -904,6 +895,7 @@ void *sb_15_init() {
         io_sethandler(addr + 8, 0x0002, opl2_read, NULL, NULL, opl2_write, NULL, NULL, &sb->opl);
         io_sethandler(0x0388, 0x0002, opl2_read, NULL, NULL, opl2_write, NULL, NULL, &sb->opl);
         sound_add_handler(sb_get_buffer_sb2, sb);
+        sb_add_inputs(sb, 0, 0);
         return sb;
 }
 
@@ -920,6 +912,7 @@ void *sb_mcv_init() {
         sb_dsp_setirq(&sb->dsp, device_get_config_int("irq"));
         sb_dsp_setdma8(&sb->dsp, device_get_config_int("dma"));
         sound_add_handler(sb_get_buffer_sb2, sb);
+        sb_add_inputs(sb, 0, 0);
         /* I/O handlers activated in sb_mcv_write */
         mca_add(sb_mcv_read, sb_mcv_write, NULL, sb);
         sb->pos_regs[0] = 0x84;
@@ -963,6 +956,7 @@ void *sb_2_init() {
                 sound_add_handler(sb_get_buffer_sb2_mixer, sb);
         } else
                 sound_add_handler(sb_get_buffer_sb2, sb);
+        sb_add_inputs(sb, 0, 0);
 
         return sb;
 }
@@ -991,6 +985,7 @@ void *sb_pro_v1_init() {
         io_sethandler(0x0388, 0x0002, opl2_read, NULL, NULL, opl2_write, NULL, NULL, &sb->opl);
         io_sethandler(addr + 4, 0x0002, sb_ct1345_mixer_read, NULL, NULL, sb_ct1345_mixer_write, NULL, NULL, sb);
         sound_add_handler(sb_get_buffer_sbpro, sb);
+        sb_add_inputs(sb, 1, 1);
 
         return sb;
 }
@@ -1019,6 +1014,7 @@ void *sb_pro_v2_init() {
         io_sethandler(0x0388, 0x0004, opl3_read, NULL, NULL, opl3_write, NULL, NULL, &sb->opl);
         io_sethandler(addr + 4, 0x0002, sb_ct1345_mixer_read, NULL, NULL, sb_ct1345_mixer_write, NULL, NULL, sb);
         sound_add_handler(sb_get_buffer_sbpro, sb);
+        sb_add_inputs(sb, 1, 1);
 
         return sb;
 }
@@ -1038,6 +1034,7 @@ void *sb_pro_mcv_init() {
         sb_ct1345_mixer_reset(sb);
         /* I/O handlers activated in sb_mcv_write */
         sound_add_handler(sb_get_buffer_sbpro, sb);
+        sb_add_inputs(sb, 1, 1);
 
         /* I/O handlers activated in sb_pro_mcv_write */
         mca_add(sb_pro_mcv_read, sb_pro_mcv_write, NULL, sb);
@@ -1063,6 +1060,7 @@ void *sb_16_init() {
         io_sethandler(0x0388, 0x0004, opl3_read, NULL, NULL, opl3_write, NULL, NULL, &sb->opl);
         io_sethandler(addr + 4, 0x0002, sb_ct1745_mixer_read, NULL, NULL, sb_ct1745_mixer_write, NULL, NULL, sb);
         sound_add_handler(sb_get_buffer_sb16, sb);
+        sb_add_inputs(sb, 1, 1);
         mpu401_uart_init(&sb->mpu, 0x330, -1, 0);
 
         return sb;
@@ -1088,10 +1086,16 @@ void *sb_awe32_init() {
         io_sethandler(0x0388, 0x0004, opl3_read, NULL, NULL, opl3_write, NULL, NULL, &sb->opl);
         io_sethandler(addr + 4, 0x0002, sb_ct1745_mixer_read, NULL, NULL, sb_ct1745_mixer_write, NULL, NULL, sb);
         sound_add_handler(sb_get_buffer_emu8k, sb);
+        sb_add_inputs(sb, 1, 1);
         mpu401_uart_init(&sb->mpu, 0x330, -1, 0);
         emu8k_init(&sb->emu8k, emu_addr, onboard_ram);
 
         return sb;
+}
+
+void sb_add_inputs(sb_t *sb, int line, int heard) {
+        sb->in_mic = audio_input_add("sound.mic", "Microphone", heard);
+        sb->in_line = line ? audio_input_add("sound.line", "Line in", heard) : NULL;
 }
 
 void sb_close(void *p) {

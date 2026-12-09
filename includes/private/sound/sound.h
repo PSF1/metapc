@@ -14,6 +14,10 @@ char *sound_card_get_internal_name(int card);
 int sound_card_get_from_internal_name(char *s);
 void sound_card_init();
 void sound_set_cd_volume(unsigned int vol_l, unsigned int vol_r);
+/* Whether the card has an audio input ("sound.line", "sound.mic": see audio_route.h). */
+int sound_card_has_input(int card, const char *input_id);
+/* The name of an audio input, for people. */
+const char *audio_input_name(const char *input_id);
 
 #define CD_FREQ 44100
 #define CD_BUFLEN (CD_FREQ / 10)

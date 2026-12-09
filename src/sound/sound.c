@@ -12,6 +12,7 @@
 #include "sound_opl.h"
 
 #include "sound.h"
+#include "audio_route.h"
 #include "sound_adlib.h"
 #include "sound_adlibgold.h"
 #include "sound_audiopci.h"
@@ -108,7 +109,7 @@ void sound_card_init() {
 static struct {
         void (*get_buffer)(int32_t *buffer, int len, void *p);
         void *priv;
-} sound_handlers[8];
+} sound_handlers[16];
 
 static int sound_handlers_num;
 
@@ -218,6 +219,10 @@ void sound_init() {
 }
 
 void sound_add_handler(void (*get_buffer)(int32_t *buffer, int len, void *p), void *p) {
+        if (sound_handlers_num >= (int)(sizeof(sound_handlers) / sizeof(sound_handlers[0]))) {
+                pclog("Sound: too many sound handlers\n");
+                return;
+        }
         sound_handlers[sound_handlers_num].get_buffer = get_buffer;
         sound_handlers[sound_handlers_num].priv = p;
         sound_handlers_num++;
@@ -242,6 +247,7 @@ void sound_poll(void *priv) {
 
                 for (c = 0; c < sound_handlers_num; c++)
                         sound_handlers[c].get_buffer(outbuffer, sound_buf_len_al, sound_handlers[c].priv);
+                audio_route_frame_end();
 
                 /*                for (c=0;c<sound_buf_len_al*2;c++)
                                 {
@@ -275,10 +281,55 @@ void sound_reset() {
         timer_add(&sound_poll_timer, sound_poll, NULL, 1);
 
         sound_handlers_num = 0;
+        audio_route_reset();
 
         sound_set_cd_volume(65535, 65535);
         ioctl_audio_stop();
         image_audio_stop();
+}
+
+/* The audio inputs of a sound card (as audio_route.h names them), for the
+   settings dialog: what the card registers when it runs. Cards whose hardware
+   had no ADC have none; cards whose recording is not emulated yet neither. */
+static const struct {
+        const char *card;
+        const char *inputs; /* ids separated by spaces */
+} card_inputs[] = {{"sb", "sound.mic"},
+                   {"sb1.5", "sound.mic"},
+                   {"sbmcv", "sound.mic"},
+                   {"sb2.0", "sound.mic"},
+                   {"sbprov1", "sound.line sound.mic"},
+                   {"sbprov2", "sound.line sound.mic"},
+                   {"sbpromcv", "sound.line sound.mic"},
+                   {"sb16", "sound.line sound.mic"},
+                   {"sbawe32", "sound.line sound.mic"},
+                   {"azt2316a", "sound.line sound.mic"},
+                   {"azt1605", "sound.line sound.mic"}};
+
+int sound_card_has_input(int card, const char *input_id) {
+        const char *name = sound_card_get_internal_name(card);
+        size_t n = strlen(input_id);
+        unsigned i;
+        for (i = 0; i < sizeof(card_inputs) / sizeof(card_inputs[0]); i++)
+                if (!strcmp(card_inputs[i].card, name)) {
+                        const char *p = card_inputs[i].inputs;
+                        while ((p = strstr(p, input_id)) != NULL) {
+                                if ((p == card_inputs[i].inputs || p[-1] == ' ') && (p[n] == 0 || p[n] == ' '))
+                                        return 1;
+                                p += n;
+                        }
+                }
+        return 0;
+}
+
+const char *audio_input_name(const char *input_id) {
+        if (!strcmp(input_id, "sound.line"))
+                return "Line in";
+        if (!strcmp(input_id, "sound.mic"))
+                return "Microphone";
+        if (!strcmp(input_id, "lpt1.cassette"))
+                return "Cassette interface on LPT1";
+        return input_id;
 }
 
 void sound_init_builtin() {
