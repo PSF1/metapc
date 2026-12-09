@@ -82,6 +82,11 @@ const char *tape_deck_path(void);
    level: what an interface reads. */
 int tape_deck_sample(double ticks);
 
+/* Whether the deck is giving a signal: a tape playing, not paused, not at
+   its end. Stopped, the earphone output is silent and an interface leaves
+   the machine's lines alone. */
+int tape_deck_signal(void);
+
 /* Stops the deck and empties it, for a new configuration. */
 void tape_deck_reset(void);
 

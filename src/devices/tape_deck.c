@@ -681,6 +681,14 @@ int tape_deck_sample(double ticks) {
         return level;
 }
 
+int tape_deck_signal(void) {
+        int on;
+        deck_lock();
+        on = deck.img && deck.mode == TAPE_MODE_PLAY && !deck.paused && deck.idx < deck.img->nseg;
+        deck_unlock();
+        return on;
+}
+
 void tape_deck_insert(tape_image_t *img, const char *path) {
         tape_image_t *old;
         deck_lock();

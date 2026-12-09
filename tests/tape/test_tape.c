@@ -235,12 +235,14 @@ static void test_deck(void) {
 
         /* Stopped: nothing moves and the line is low. */
         CHECK(tape_deck_sample(TAPE_RATE) == 0, "stopped deck gives a signal");
+        CHECK(!tape_deck_signal(), "stopped deck says it gives a signal");
         tape_deck_get_status(&st);
         CHECK(st.loaded && st.pos == 0 && st.counter == 0 && st.block == 1, "fresh deck: pos %llu counter %d block %d",
               (unsigned long long)st.pos, st.counter, st.block);
 
         /* Play: the signal changes, and the deck stops by itself at the stop mark. */
         tape_deck_play();
+        CHECK(tape_deck_signal(), "playing deck gives no signal");
         int edges = 0, last = tape_deck_sample(0), k;
         for (k = 0; k < 20000; k++) {
                 int l = tape_deck_sample(1000);
@@ -251,6 +253,7 @@ static void test_deck(void) {
         CHECK(edges > 1000, "playing: %d edges", edges);
         CHECK(st.mode == TAPE_MODE_STOP && st.pos == stop, "stop mark: mode %d pos %llu want %llu", st.mode,
               (unsigned long long)st.pos, (unsigned long long)stop);
+        CHECK(!tape_deck_signal(), "deck stopped at the mark gives a signal");
 
         /* Pause holds the tape; play goes on past the mark. */
         tape_deck_play();
@@ -258,6 +261,7 @@ static void test_deck(void) {
         tape_deck_sample(TAPE_RATE);
         tape_deck_get_status(&st);
         CHECK(st.pos == stop && st.paused, "paused deck moved");
+        CHECK(!tape_deck_signal(), "paused deck gives a signal");
         tape_deck_pause();
         tape_deck_sample(TAPE_RATE / 2);
         tape_deck_get_status(&st);
@@ -289,6 +293,7 @@ static void test_deck(void) {
         CHECK(!st.loaded && st.path[0] == 0, "eject");
         tape_deck_play();
         CHECK(tape_deck_sample(TAPE_RATE) == 0, "empty deck gives a signal");
+        CHECK(!tape_deck_signal(), "empty deck says it gives a signal");
 }
 
 int main(void) {

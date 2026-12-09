@@ -84,10 +84,19 @@ static int lpt_tape_level(lpt_tape_t *t) {
         return level ^ t->invert;
 }
 
+/* The data lines read what the port drives unless the tape is playing: a
+   silent earphone output cannot pull the line. So a BIOS that looks for the
+   port by writing patterns to it and reading them back finds it, and calls
+   it LPT1, with the tape stopped (AMI BIOSes write patterns with D4 set,
+   and found no port at 0x378 while the cable forced the stopped tape's low
+   level onto D4). */
 static uint8_t lpt_tape_read_data(uint8_t latched, void *p) {
         lpt_tape_t *t = (lpt_tape_t *)p;
         uint8_t mask = 1 << t->line;
-        return (latched & ~mask) | (lpt_tape_level(t) ? mask : 0);
+        int level = lpt_tape_level(t);
+        if (!tape_deck_signal())
+                return latched;
+        return (latched & ~mask) | (level ? mask : 0);
 }
 
 static uint8_t lpt_tape_read_status(void *p) {
