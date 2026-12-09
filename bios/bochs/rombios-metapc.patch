@@ -1,6 +1,6 @@
---- rombios.c.orig	2026-12-06 20:23:47.647633500 +0100
-+++ rombios.c	2026-12-06 20:23:47.737998400 +0100
-@@ -18,6 +18,14 @@
+--- rombios.c.orig	2026-12-09 13:10:10.427806000 +0100
++++ rombios.c	2026-12-09 13:10:10.565382100 +0100
+@@ -18,6 +18,17 @@
  //  License along with this library; if not, write to the Free Software
  //  Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301 USA
  
@@ -10,12 +10,15 @@
 +//  also programs PIT counter 1 for the DRAM refresh request (port 61h bit 4
 +//  toggles with it on an AT), as an AT BIOS does, and puts the diskette
 +//  controller in reset, so a warm boot (Ctrl+Alt+Del) in the middle of a
-+//  diskette operation does not leave it busy.
++//  diskette operation does not leave it busy. POST programs PIT counter 2
++//  as a square wave too, as a BIOS that beeps leaves it: its output is then
++//  high while the gate (port 61h bit 0) is off, so a program that drives
++//  the speaker with port 61h bit 1 alone is heard.
 +
  // ROM BIOS for use with Bochs/Plex86/QEMU emulation environment
  
  
-@@ -891,6 +899,7 @@
+@@ -891,6 +902,7 @@
  static void           determine_floppy_media();
  static bx_bool        floppy_drive_exists();
  static bx_bool        floppy_drive_recal();
@@ -23,7 +26,7 @@
  static bx_bool        floppy_media_known();
  static bx_bool        floppy_media_sense();
  static bx_bool        set_enable_a20();
-@@ -7353,6 +7362,45 @@
+@@ -7353,6 +7365,45 @@
    return(1);
  }
  
@@ -69,7 +72,7 @@
    bx_bool
  floppy_drive_exists(drive)
    Bit16u drive;
-@@ -7534,6 +7582,7 @@
+@@ -7534,6 +7585,7 @@
          // set up floppy controller for transfer
          //--------------------------------------
          floppy_prepare_controller(drive);
@@ -77,7 +80,7 @@
  
          // send read-normal-data command (9 bytes) to controller
          outb(PORT_FD_DATA, 0xe6); // e6: read normal data
-@@ -7555,6 +7604,7 @@
+@@ -7555,6 +7607,7 @@
          // set up floppy controller for transfer
          //--------------------------------------
          floppy_prepare_controller(drive);
@@ -85,7 +88,7 @@
  
          // send write-normal-data command (9 bytes) to controller
          outb(PORT_FD_DATA, 0xc5); // c5: write normal data
-@@ -7715,6 +7765,7 @@
+@@ -7715,6 +7768,7 @@
  
        // set up floppy controller for transfer
        floppy_prepare_controller(drive);
@@ -93,7 +96,7 @@
  
        // send format-track command (6 bytes) to controller
        outb(PORT_FD_DATA, 0x4d); // 4d: format track
-@@ -9120,6 +9171,15 @@
+@@ -9120,6 +9174,15 @@
  
    mov  0x043f, al  ;; diskette motor status: read op, drive0, motors off
  
@@ -109,7 +112,7 @@
    mov  0x0440, al  ;; diskette motor timeout counter: not active
    mov  0x0441, al  ;; diskette controller status return code
  
-@@ -11105,6 +11165,10 @@
+@@ -11105,6 +11168,16 @@
    mov al, #0x00 ; maximum count of 0000H = 18.2Hz
    out PORT_PIT_COUNTER0, al
    out PORT_PIT_COUNTER0, al
@@ -117,6 +120,12 @@
 +  out PORT_PIT_MODE, al
 +  mov al, #0x12 ; count of 18 = 15 us, the DRAM refresh request
 +  out 0x41, al
++  mov al, #0xb6 ; timer2: binary count, 16bit count, mode 3, the speaker tone
++  out PORT_PIT_MODE, al
++  mov al, #0x33 ; count of 0533H = 896 Hz
++  out 0x42, al
++  mov al, #0x05
++  out 0x42, al
  
    ;; Keyboard
    SET_INT_VECTOR(0x09, #0xF000, #int09_handler)

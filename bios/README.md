@@ -51,6 +51,11 @@ quite:
   The original BIOS resets the controller only when DOR bit 2 is clear, and
   Ctrl+Alt+Del jumps to POST even in the middle of a diskette operation: the
   controller kept that operation's result and the boot hung.
+- POST programs PIT counter 2 as a square wave (mode 3, count 0533h, about
+  900 Hz), as a BIOS that beeps leaves it. The original BIOS never programs
+  it, so its output stayed low and programs that drive the speaker with port
+  61h bit 1 alone (the gate, bit 0, off) were silent: the ZX Spectrum
+  emulators of the time, for example.
 
 The BIOS has no SETUP: like in Bochs, it reads the drive types, the memory
 size and the boot order from the CMOS (0x10 diskette types, 0x12 hard disk

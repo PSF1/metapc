@@ -24,7 +24,10 @@
 //  also programs PIT counter 1 for the DRAM refresh request (port 61h bit 4
 //  toggles with it on an AT), as an AT BIOS does, and puts the diskette
 //  controller in reset, so a warm boot (Ctrl+Alt+Del) in the middle of a
-//  diskette operation does not leave it busy.
+//  diskette operation does not leave it busy. POST programs PIT counter 2
+//  as a square wave too, as a BIOS that beeps leaves it: its output is then
+//  high while the gate (port 61h bit 0) is off, so a program that drives
+//  the speaker with port 61h bit 1 alone is heard.
 
 // ROM BIOS for use with Bochs/Plex86/QEMU emulation environment
 
@@ -11169,6 +11172,12 @@ normal_post:
   out PORT_PIT_MODE, al
   mov al, #0x12 ; count of 18 = 15 us, the DRAM refresh request
   out 0x41, al
+  mov al, #0xb6 ; timer2: binary count, 16bit count, mode 3, the speaker tone
+  out PORT_PIT_MODE, al
+  mov al, #0x33 ; count of 0533H = 896 Hz
+  out 0x42, al
+  mov al, #0x05
+  out 0x42, al
 
   ;; Keyboard
   SET_INT_VECTOR(0x09, #0xF000, #int09_handler)

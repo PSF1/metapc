@@ -19,7 +19,7 @@ printf '#define VERSION       "2.8"\n#define VER_DEVFLAG   0\n#define REL_STRING
 cd "$W/bios"
 gcc -O2 -o biossums biossums.c
 # LF only: bcc-cc1 built for Windows reads its input in text mode
-gcc -m32 -march=i386 -fno-stack-protector '-DBIOS_BUILD_DATE="12/06/26"' -DLEGACY -E -P -x c rombios.c \
+gcc -m32 -march=i386 -fno-stack-protector '-DBIOS_BUILD_DATE="12/09/26"' -DLEGACY -E -P -x c rombios.c \
         | tr -d '\r' > _rombiosl_.c
 "$BCC_CC1" -0 -c -D__i86__ < _rombiosl_.c > rombiosl.s
 if grep -q '^fail' rombiosl.s; then grep '^fail' rombiosl.s; exit 1; fi
