@@ -41,7 +41,6 @@ uint8_t ad1848_read(uint16_t addr, void *p) {
 void ad1848_write(uint16_t addr, uint8_t val, void *p) {
         ad1848_t *ad1848 = (ad1848_t *)p;
         double freq;
-        uint32_t new_cd_vol_l, new_cd_vol_r;
         //        if ((addr & 3) == 0 && (val & 0x1f) > 0x0f)
         //                pclog("ad1848_write_EXTENDED - addr %04X val %02X  %04X(%08X):%08X\n", addr, val, CS, cs, cpu_state.pc);
         //        else
@@ -122,23 +121,6 @@ void ad1848_write(uint16_t addr, uint8_t val, void *p) {
                         // TODO: see which of the extended registers should be read only
                 }
                 ad1848->regs[ad1848->index] = val;
-
-                if (ad1848->type == AD1848_TYPE_CS4231) // TODO: configure CD volume for CS4248/AD1848 too
-                {
-                        if (ad1848->regs[0x12] & 0x80)
-                                new_cd_vol_l = 0;
-                        else
-                                new_cd_vol_l = ad1848_vols_5bits_aux_gain[ad1848->regs[0x12] & 0x1f];
-                        if (ad1848->regs[0x13] & 0x80)
-                                new_cd_vol_r = 0;
-                        else
-                                new_cd_vol_r = ad1848_vols_5bits_aux_gain[ad1848->regs[0x13] & 0x1f];
-
-                        // Apparently there is no master volume to modulate here
-                        // (The windows mixer just adjusts all registers at the same
-                        // time when the master slider is adjusted)
-                        sound_set_cd_volume(new_cd_vol_l, new_cd_vol_r);
-                }
 
                 break;
         case 2:
@@ -259,7 +241,6 @@ static void ad1848_poll(void *p) {
                 //                ad1848->out_r[1]);
         } else {
                 ad1848->out_l = ad1848->out_r = 0;
-                sound_set_cd_volume(0, 0);
                 //                pclog("ad1848_poll : not enable\n");
         }
 
@@ -300,7 +281,7 @@ void ad1848_inputs(ad1848_t *ad1848, int32_t *buffer, int len) {
         int cs4231 = ad1848->type == AD1848_TYPE_CS4231;
         int c;
 
-        if (!ad1848->capture && !ad1848->mix_inputs)
+        if (!ad1848->capture && !ad1848->mix_inputs && !ad1848->mix_line)
                 return;
         line = audio_input_frame(ad1848->in_line, len);
         aux1 = audio_input_frame(ad1848->in_aux1, len);
@@ -315,8 +296,14 @@ void ad1848_inputs(ad1848_t *ad1848, int32_t *buffer, int len) {
                 int32_t mix_r = ad1848_mix_aux(aux1[c * 2 + 1], ad1848->regs[3]) + ad1848_mix_aux(aux2[c * 2 + 1], ad1848->regs[5]);
                 if (cs4231) {
                         if (ad1848->in_line) {
-                                mix_l += ad1848_mix_aux(line[c * 2], ad1848->regs[0x12]);
-                                mix_r += ad1848_mix_aux(line[c * 2 + 1], ad1848->regs[0x13]);
+                                int32_t line_l = ad1848_mix_aux(line[c * 2], ad1848->regs[0x12]);
+                                int32_t line_r = ad1848_mix_aux(line[c * 2 + 1], ad1848->regs[0x13]);
+                                mix_l += line_l;
+                                mix_r += line_r;
+                                if (ad1848->mix_line && !ad1848->mix_inputs) {
+                                        buffer[c * 2] += line_l / 2;
+                                        buffer[c * 2 + 1] += line_r / 2;
+                                }
                         }
                         if (!(ad1848->regs[0x1a] & 0x80)) {
                                 int32_t mm = (int32_t)(((int64_t)m * ad1848_vols_mono_atten[ad1848->regs[0x1a] & 0x0f]) >> 16);

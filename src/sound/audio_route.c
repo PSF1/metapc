@@ -33,8 +33,9 @@ void audio_route_reset(void) {
 }
 
 const char *audio_connection_get(const char *source_id) {
-        /* Machines from before the registry had the tape only on the parallel port cable. */
-        const char *def = !strcmp(source_id, "tape") ? "lpt1.cassette" : "";
+        /* Machines from before the registry had the tape only on the parallel port
+           cable; a CD drive goes to the sound card's CD connector, as it was heard. */
+        const char *def = !strcmp(source_id, "tape") ? "lpt1.cassette" : !strncmp(source_id, "cdrom", 5) ? "sound.cd" : "";
         const char *v = config_get_string(CFG_MACHINE, CONNECTIONS_SECTION, (char *)source_id, (char *)def);
         return v ? v : def;
 }
@@ -64,6 +65,8 @@ static void resolve(audio_source_t *src) {
                         return;
                 }
 }
+
+int audio_source_unplaced(audio_source_t *src) { return !src->input && audio_connection_get(src->id)[0]; }
 
 void audio_source_add(audio_source_t *src) {
         if (nsources >= MAX_SOURCES)
@@ -102,8 +105,9 @@ void audio_source_update(audio_source_t *src) {
         }
 }
 
-const int16_t *audio_input_frame(audio_input_t *in, int len) {
-        audio_source_t *src = in ? in->source : NULL;
+const int16_t *audio_input_frame(audio_input_t *in, int len) { return audio_source_frame(in ? in->source : NULL, len); }
+
+const int16_t *audio_source_frame(audio_source_t *src, int len) {
         if (!src)
                 return silence;
         audio_source_update(src);

@@ -50,7 +50,7 @@ static const char *launcher_instructions =
         "MetaPC, a PC emulator. list_machines shows the machines; start_machine starts one (its window opens on the "
         "desktop) and the other tools then drive it: read_text_screen and screenshot to see it, send_keys to type, mouse_move and mouse_click for the mouse, "
         "wait_for_text to wait in emulated time, run_for to run a fixed time, insert_floppy, insert_cdrom and insert_tape for media (tape drives the cassette recorder), "
-        "read_memory, read_registers and read_cmos to look inside, stop to shut it down cleanly. ui_windows, ui_tree, "
+        "read_memory, read_registers, read_cmos and read_sound to look inside, stop to shut it down cleanly. ui_windows, ui_tree, "
         "ui_act and ui_screenshot see and use the machine's own windows (its Settings dialog, message boxes, file "
         "dialogs). One machine at a time.";
 

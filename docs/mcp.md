@@ -65,6 +65,7 @@ nothing waits for someone to click OK.
 | `read_registers` | General registers, EIP, flags, segments with their base and limit, control registers, mode |
 | `read_memory` / `write_memory` | Physical memory, as the CPU sees it (`0xF0000`, `F0000h` or `F000:FFF0`) |
 | `read_port` / `write_port` | I/O port accesses, as the CPU would make them: 8 bits (`bytes`), or 16 or 32 with `width` (`values`; PCI configuration through 0xCF8/0xCFC needs 32) |
+| `read_sound` | The machine's output over the last `ms` (up to 2000) of emulated time, as its sound devices mixed it: 48 kHz stereo 16-bit in base64, and the peaks |
 | `read_cmos` / `write_cmos` | The 128 bytes of CMOS; `fix_checksum` recomputes the AT checksum (0x10-0x2D, at 0x2E) |
 | `log_tail` | The end of the machine's log |
 | `ui_windows` | The machine's own windows on the host: its main window, the settings dialog, message boxes, file dialogs, each with an id and whether a dialog blocks it |

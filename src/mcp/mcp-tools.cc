@@ -875,6 +875,29 @@ static Json tool_write_memory(const Json &args) {
         return mcp_text_result(strf("Wrote %u byte(s) at %08X.", (unsigned)bytes.size(), addr));
 }
 
+static Json tool_read_sound(const Json &args) {
+        int64_t ms = args["ms"].as_int(100);
+        if (ms < 1 || ms > 2000)
+                return mcp_error_result("ms must be 1 to 2000.");
+        std::vector<int16_t> buf((size_t)(ms * 48) * 2);
+        mcp_sound_op_t op = {(int)(ms * 48), buf.data()};
+        std::string err = emu_call(mcp_emu_read_sound, &op);
+        if (!err.empty())
+                return mcp_error_result(err);
+        std::vector<uint8_t> bytes;
+        bytes.reserve(op.frames * 4);
+        for (int i = 0; i < op.frames * 2; i++) {
+                bytes.push_back((uint8_t)(buf[i] & 0xff));
+                bytes.push_back((uint8_t)((uint16_t)buf[i] >> 8));
+        }
+        int peak[2] = {0, 0};
+        for (int i = 0; i < op.frames * 2; i++)
+                if (abs(buf[i]) > peak[i & 1])
+                        peak[i & 1] = abs(buf[i]);
+        return mcp_text_result(strf("%d frames, 48000 Hz, stereo 16-bit little endian, peak %d/%d\n", op.frames, peak[0], peak[1]) +
+                               base64(bytes.data(), bytes.size()));
+}
+
 /* The width of a port access: 8 (default), 16 or 32 bits. */
 static bool parse_port_width(const Json &args, int &width) {
         width = (int)args["width"].as_int(8);
@@ -1147,6 +1170,11 @@ const McpTool mcp_machine_tools[] = {
          "\"enum\":[8,16,32]},\"values\":{\"type\":[\"integer\",\"string\",\"array\"],\"description\":\"One value or an array, "
          "numbers or strings (\\\"0x80001000\\\"), each width bits.\"}},\"required\":[\"port\"]}",
          tool_write_port},
+        {"read_sound",
+         "What the machine sent to its speakers in the last ms of emulated time (as its sound devices mixed it, before the "
+         "host's volume): the first line says the size and the peaks, the second is the samples in base64.",
+         "{\"type\":\"object\",\"properties\":{\"ms\":{\"type\":\"integer\",\"description\":\"1 to 2000 (default 100).\"}}}",
+         tool_read_sound},
         {"read_cmos", "The 128 bytes of CMOS (NVR) memory, and whether the standard AT checksum matches.", NO_ARGS, tool_read_cmos},
         {"write_cmos",
          "Writes CMOS bytes and/or recomputes the AT checksum (bytes 0x10-0x2D, stored at 0x2E-0x2F), then saves the NVR file.",

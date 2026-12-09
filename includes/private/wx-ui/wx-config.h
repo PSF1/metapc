@@ -61,6 +61,7 @@ class ConfigDialog : public wxDialog {
                 NODE_UNPLACED,
                 NODE_PORTS,
                 NODE_TAPE,
+                NODE_CD_AUDIO,
                 NODE_MOUSE,
                 NODE_JOYSTICK
         };
@@ -111,6 +112,8 @@ class ConfigDialog : public wxDialog {
         int cdrom_channel, zip_channel, cd_model, cd_speed;
         int lpt, mouse, joystick;
         wxString tape_to; /* the input the cassette recorder is plugged into (audio_route.h), "" for none */
+        wxString cd_to;   /* the input the CD drive's audio goes to, "" for none */
+        bool cd_direct;   /* with no card taking it, the machine mixes the CD itself */
         int slot_of[CAT_COUNT]; /* slot of each kind of card, -1 if it has none */
         DeviceConfigChanges device_changes;
         bool hd_changed;
@@ -204,8 +207,10 @@ class ConfigDialog : public wxDialog {
         void ShowUnplaced(wxSizer *s);
         void ShowPorts(wxSizer *s);
         void ShowTape(wxSizer *s);
+        void ShowCdAudio(wxSizer *s);
         int TapeCable() const;
         wxString TapePlace() const;
+        wxString CdPlace() const;
         bool MoveTapeTo(const wxString &to);
         void ShowMouse(wxSizer *s);
         void ShowJoystick(wxSizer *s);

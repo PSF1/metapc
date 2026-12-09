@@ -106,8 +106,9 @@ typedef struct sb_t {
 
         int opl_emu;
 
-        /* The jacks: what is plugged in (audio_route.h). in_line is NULL on cards without line in. */
-        audio_input_t *in_mic, *in_line;
+        /* The jacks: what is plugged in (audio_route.h). in_line is NULL on cards
+           without line in, in_cd on cards without a CD audio connector. */
+        audio_input_t *in_mic, *in_line, *in_cd;
 } sb_t;
 
 // exported for clone cards
@@ -119,6 +120,8 @@ void sb_ct1345_mixer_reset(sb_t *sb);
 /* Registers the card's microphone and, if it has one, line in; heard: its
    mixer plays them on its output. */
 void sb_add_inputs(sb_t *sb, int line, int heard);
+/* The CD audio connector (the cards with a mixer that has a CD volume). */
+void sb_add_cd_input(sb_t *sb);
 
 void sb_close(void *p);
 void sb_speed_changed(void *p);

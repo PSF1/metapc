@@ -44,6 +44,7 @@ typedef struct ad1848_t {
            another mixer in front, as the Aztech cards' SB Pro mixer, does that). */
         audio_input_t *in_line, *in_aux1, *in_aux2, *in_mic;
         int mix_inputs;
+        int mix_line; /* the CS4231's line input to the output, even without mix_inputs (an Aztech card's CD in WSS mode) */
 } ad1848_t;
 
 void ad1848_setirq(ad1848_t *ad1848, int irq);

@@ -18,7 +18,16 @@ lost or doubled (the wave goes on unbroken), at the rate the card was given.
   python tests/machine/audio_inputs.py build/dist/bin/pcem.exe
   python tests/machine/audio_inputs.py build/dist/bin/pcem.exe --only wss gus --keep
 
+The cd-* cases put a CD image in the machine (an audio track the test
+makes: a 1 kHz sine), play it through ATAPI commands and check the card's
+CD connector: the CD heard through the card's CD volume (read_sound, what
+the machine sends to its speakers), muted at volume 0, silent when the drive
+is disconnected, mixed by the machine itself when no card takes it (and not
+when that is turned off), and recorded through the card's CD input.
+
 It drives MetaPC through the MCP server (see cplugin_machines.py)."""
+
+import base64
 
 import argparse
 import os
@@ -50,15 +59,44 @@ def make_tape(path, seconds=8, rate=44100):
                                for i in range(seconds * rate)))
 
 
-def write_config(path, board, bios, tape, plug, sndcard="none", gus=0, lpt="none", devices=None):
+CD_TONE = 1000
+CD_SECONDS = 12
+
+
+def make_cd(folder):
+    """An audio CD: one track, a 1 kHz sine (left at full size, right at half), as .bin and .cue."""
+    frames = CD_SECONDS * 44100
+    import math
+    data = bytearray()
+    for i in range(frames):
+        v = int(20000 * math.sin(2 * math.pi * CD_TONE * i / 44100))
+        data += struct.pack("<hh", v, v // 2)
+    data += bytes(-len(data) % 2352)
+    with open(os.path.join(folder, "tone-cd.bin"), "wb") as f:
+        f.write(data)
+    cue = os.path.join(folder, "tone-cd.cue")
+    with open(cue, "w") as f:
+        f.write('FILE "tone-cd.bin" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n')
+    return cue.replace("\\", "/")
+
+
+def write_config(path, board, bios, tape, plug, sndcard="none", gus=0, lpt="none", devices=None, cd=None,
+                 cd_plug=None, cd_direct=None):
     model, table, cpu, gfx, mem = board
     with open(path, "w") as f:
         f.write(f"model = {model}\ncpu_manufacturer = {table}\ncpu = {cpu}\nfpu = builtin\n"
                 f"cpu_use_dynarec = 0\ngfxcard = {gfx}\nsndcard = {sndcard}\ngus = {gus}\nmem_size = {mem}\n"
-                f"hdd_controller = none\ndrive_sounds = 0\ndisc_a = \ndisc_b = \n"
+                f"hdd_controller = {'ide' if cd else 'none'}\ndrive_sounds = 0\ndisc_a = \ndisc_b = \n"
                 f"custom_bios = {bios}\ncustom_bios_model = {model}\nlpt1_device = {lpt}\n"
-                f"tape_image = {tape}\n\n[Cassette recorder]\nsound = 0\nvolume = 40\n\n"
-                f"[Audio connections]\ntape = {plug}\n")
+                f"tape_image = {tape}\n")
+        if cd:
+            # the secondary IDE channel's master: ports 170h-177h
+            f.write(f"cdrom_drive = 200\ncdrom_channel = 2\ncdrom_path = {cd}\n")
+        if cd_direct is not None:
+            f.write(f"cdrom_direct_audio = {cd_direct}\n")
+        f.write(f"\n[Cassette recorder]\nsound = 0\nvolume = 40\n\n[Audio connections]\ntape = {plug}\n")
+        if cd_plug is not None:
+            f.write(f"cdrom = {cd_plug}\n")
         for section, keys in (devices or {}).items():
             f.write(f"\n[{section}]\n" + "".join(f"{k} = {v}\n" for k, v in keys.items()))
 
@@ -109,6 +147,16 @@ class Machine:
         port = 0x20 if irq < 8 else 0xA0
         self.out(port, 0x0A)
         return bool(self.inp(port) & (1 << (irq & 7)))
+
+    def outw(self, port, val):
+        self.c.tool("write_port", port=port, values=val, width=16)
+
+    def sound(self, ms):
+        """What the machine sent to its speakers in the last ms: (left, right) lists of 16-bit samples."""
+        text = self.c.tool("read_sound", ms=ms)
+        raw = base64.b64decode(text.split("\n", 1)[1])
+        vals = struct.unpack(f"<{len(raw) // 2}h", raw)
+        return list(vals[0::2]), list(vals[1::2])
 
     def memory(self, addr, length):
         return bytes.fromhex(self.c.tool("read_memory", address=addr, length=length, format="hex"))
@@ -309,6 +357,176 @@ def lpt_record(m):
     return bytes(vals), None
 
 
+# The CD drive on the cards' CD connectors.
+ATAPI = 0x170  # the secondary IDE channel
+
+
+def atapi(m, packet):
+    """Sends a 12-byte ATAPI packet to the master of the secondary channel; returns the status after it."""
+    m.out(ATAPI + 6, 0xA0)
+    m.out(ATAPI + 1, 0)
+    m.out(ATAPI + 4, 0x00)
+    m.out(ATAPI + 5, 0x08)
+    m.out(ATAPI + 7, 0xA0)
+    m.run(2)
+    packet = bytes(packet) + bytes(12 - len(packet))
+    for i in range(0, 12, 2):
+        m.outw(ATAPI, packet[i] | packet[i + 1] << 8)
+    m.run(20)
+    st = m.inp(ATAPI + 7)
+    while st & 0x08:  # data for the host: read it (a word at a time)
+        for _ in range((m.inp(ATAPI + 4) | m.inp(ATAPI + 5) << 8) // 2):
+            m.inp(ATAPI, 16)
+        m.run(2)
+        st = m.inp(ATAPI + 7)
+    return st
+
+
+def cd_play(m):
+    """Plays the CD from its start as a driver does: REQUEST SENSE takes the drive's unit attention (the disc
+    is new to it), then PLAY AUDIO MSF."""
+    for _ in range(4):
+        atapi(m, [0x03, 0, 0, 0, 18])
+        if not atapi(m, [0x00]) & 0x01:  # TEST UNIT READY: no error once the disc is ready
+            break
+        m.run(50)
+    st = atapi(m, [0x47, 0, 0, 0, 2, 0, CD_SECONDS + 2, 0, 0])  # 00:02:00 to the end
+    if st & 0x01:
+        raise RuntimeError(f"the drive refused PLAY AUDIO (status {st:02X})")
+    m.run(300)
+
+
+def to8(samples):
+    """16-bit samples as unsigned 8-bit, what the analysis takes."""
+    return bytes((v >> 8) + 128 for v in samples)
+
+
+def heard(m, ms=300):
+    """The left channel, and the size of each channel's sound: half its peak to peak (the PC speaker at rest
+    leaves a constant on the output, which is no sound)."""
+    left, right = m.sound(ms)
+    return left, (max(left) - min(left)) // 2, (max(right) - min(right)) // 2
+
+
+def cd_heard_case(loud, quiet, quiet_ratio=None):
+    """The CD heard through the card at its CD volume (loud), and not (or quiet_ratio times less, for mixers whose
+    lowest volume is no mute: -46 dB on the SB Pro, -62 dB on the SB16) once turned down (quiet)."""
+    def record(m):
+        p = []
+        loud(m)
+        cd_play(m)
+        left, peak_l, peak_r = heard(m)
+        print(f"   CD volume up: peaks {peak_l}/{peak_r}")
+        quiet(m)
+        m.run(200)
+        _, ql, qr = heard(m, 100)
+        print(f"   CD volume down: peaks {ql}/{qr}")
+        if quiet_ratio is None and max(ql, qr):
+            p.append(f"the CD heard at its card's volume 0 (peaks {ql}/{qr})")
+        if quiet_ratio is not None and max(ql, qr) * quiet_ratio > max(peak_l, 1):
+            p.append(f"the CD barely quieter at its card's lowest volume ({ql} for {peak_l})")
+        if peak_l < 2 * max(peak_r, 1) * 0.8 and peak_l > 0:
+            p.append(f"left and right are not the CD's (left twice the right): {peak_l}/{peak_r}")
+        return to8(left), 48000, p, CD_TONE
+    return record
+
+
+def cd_silent_case(setup=None):
+    """The CD playing, and the machine silent."""
+    def record(m):
+        if setup:
+            setup(m)
+        cd_play(m)
+        left, peak_l, peak_r = heard(m)
+        print(f"   peaks {peak_l}/{peak_r}")
+        return to8(left), 48000, ([f"the CD heard (peaks {peak_l}/{peak_r})"] if max(peak_l, peak_r) else []), CD_TONE
+    return record
+
+
+def cd_direct_record(m):
+    """No card takes the CD: the machine mixes it itself, as it always did."""
+    cd_play(m)
+    left, peak_l, peak_r = heard(m)
+    print(f"   peaks {peak_l}/{peak_r}")
+    return to8(left), 48000, [], CD_TONE
+
+
+def sb16_mixer(m, *pairs):
+    for reg, val in pairs:
+        m.out(0x224, reg)
+        m.out(0x225, val)
+
+
+def sb16_cd_up(m):
+    sb16_mixer(m, (0x30, 0xF8), (0x31, 0xF8), (0x36, 0xF8), (0x37, 0xF8))
+
+
+def sb16_cd_down(m):
+    sb16_mixer(m, (0x36, 0x00), (0x37, 0x00))  # -62 dB
+
+
+def sb16_cd_switch_off(m):
+    sb16_mixer(m, (0x3C, 0x18))  # output switches: line on, CD off, mic off
+
+
+def sbpro_cd_up(m):
+    sb16_mixer(m, (0x22, 0xFF), (0x28, 0xFF))
+
+
+def sbpro_cd_down(m):
+    sb16_mixer(m, (0x28, 0x00))
+
+
+def es1371_cd(val):
+    def f(m):
+        io = es1371_pci(m)
+        for reg, v in ((0x02, 0x0000), (0x12, val)):
+            m.outl(io + 0x14, (reg << 16) | v)
+    return f
+
+
+def cd_record_case(select, record):
+    """The CD recorded through the card's CD input: select picks it as the recording source."""
+    def rec(m):
+        select(m)
+        cd_play(m)
+        got = record(m)
+        return got[0], got[1], list(got[2]) if len(got) > 2 else [], CD_TONE
+    return rec
+
+
+def sb16_select_cd(m):
+    sb16_mixer(m, (0x36, 0xF8), (0x37, 0xF8), (0x3D, 0x04), (0x3E, 0x02))  # recording: CD left, CD right
+
+
+def sbpro_select_cd(m):
+    sb16_mixer(m, (0x0C, 0x02))  # input: CD
+
+
+def sb16_select_mic(m):
+    sb16_mixer(m, (0x3D, 0x01), (0x3E, 0x01))  # recording: the microphone only
+
+
+def es1371_cd_record(m):
+    io = es1371_setup(m)
+    m.outl(io + 0x14, (0x12 << 16) | 0x0808)  # CD at 0 dB
+    m.outl(io + 0x14, (0x1A << 16) | 0x0101)  # record select: CD
+    m.out(io + 0x00, 0x10)
+    m.run(1500)
+    return m.memory(BUF + 4096, 22000), 48000 * 32768 / ES_VF
+
+
+def cs4231_cd_record(m):
+    """The Aztech card's CS4231: its line input (I18/I19, recorded with I0/I1 = 0) is the CD connector."""
+    m.out(0x530, 0x02)
+    m.dma8(1, BUF, 0x10000)
+    for index, val in ((0, 0x00), (1, 0x00), (8, 0x07), (9, 0x02)):
+        codec(m, 0x534, index, val)
+    m.out(0x534, 0)
+    m.run(1500)
+    return m.memory(BUF + 4096, 22000), 16934400 / 768
+
+
 # What drivers lean on besides the samples: the interrupt after a count of
 # samples, the end of a DMA block, the formats, 16-bit DMA, the frame in
 # memory going round. Each returns (samples, rate, problems).
@@ -494,6 +712,29 @@ CASES = [
                  flags=ES_VF & 0x7FFF, setup=es1371_pci), True),
     ("drv-ps1", PS1, {}, "sound.mic",
      driver_case(CARD_PS1, 0x200, 7, 0, 45, 1000000 / 45, blocks=3, per_sample=True), True),
+    # a recording selector set to another input records nothing of the tape
+    ("sb16-select-mic", K6, {"sndcard": "sb16"}, "sound.line",
+     lambda m: (sb16_select_mic(m), sb_record(m))[1], False),
+    ("sbpro-select-cd", K6, {"sndcard": "sbprov2"}, "sound.line",
+     lambda m: (sbpro_select_cd(m), sb_record(m))[1], False),
+    # the CD drive on the cards' CD connectors (cd: the test's CD in the drive)
+    ("cd-sb16-heard", K6, {"sndcard": "sb16", "cd": True}, "", cd_heard_case(sb16_cd_up, sb16_cd_down, quiet_ratio=500),
+     True),
+    ("cd-sb16-switch", K6, {"sndcard": "sb16", "cd": True}, "", cd_heard_case(sb16_cd_up, sb16_cd_switch_off), True),
+    ("cd-sbpro-heard", K6, {"sndcard": "sbprov2", "cd": True}, "",
+     cd_heard_case(sbpro_cd_up, sbpro_cd_down, quiet_ratio=50), True),
+    ("cd-es1371-heard", K6, {"sndcard": "es1371", "cd": True}, "",
+     cd_heard_case(es1371_cd(0x0808), es1371_cd(0x8000)), True),
+    ("cd-disconnected", K6, {"sndcard": "sb16", "cd": True, "cd_plug": ""}, "", cd_silent_case(sb16_cd_up), False),
+    ("cd-no-card", K6, {"cd": True}, "", cd_direct_record, True),
+    ("cd-no-card-not-mixed", K6, {"cd": True, "cd_direct": 0}, "", cd_silent_case(), False),
+    ("cd-sb16-record", K6, {"sndcard": "sb16", "cd": True}, "", cd_record_case(sb16_select_cd, sb_record), True),
+    ("cd-sbpro-record", K6, {"sndcard": "sbprov2", "cd": True}, "", cd_record_case(sbpro_select_cd, sb_record), True),
+    ("cd-es1371-record", K6, {"sndcard": "es1371", "cd": True}, "", cd_record_case(lambda m: None, es1371_cd_record),
+     True),
+    ("cd-cs4231-record", K6, {"sndcard": "azt2316a", "cd": True,
+                              "devices": {"Aztech Sound Galaxy Pro 16 AB (Washington)": {"codec": 2}}}, "",
+     cd_record_case(lambda m: None, cs4231_cd_record), True),
 ]
 
 
@@ -503,6 +744,9 @@ def run_case(exe, bios, work, tape, case):
     shutil.rmtree(data, ignore_errors=True)
     os.makedirs(data)
     cfg = os.path.join(data, f"{name}.cfg")
+    card = dict(card)
+    if card.get("cd"):
+        card["cd"] = make_cd(data)
     write_config(cfg, board, bios, tape, plug, **card)
     log = open(os.path.join(data, "stderr.txt"), "w")
     client = McpClient([exe, "--config", cfg, "--data-dir", data, "--mcp", "--mcp-paused"], log)
@@ -517,13 +761,14 @@ def run_case(exe, bios, work, tape, case):
         got = record(m)
         samples, rate = got[0], got[1]
         problems += got[2] if len(got) > 2 else []
+        tone = got[3] if len(got) > 3 else TONE
         with open(os.path.join(data, "recorded.bin"), "wb") as f:
             f.write(samples)
         if rate:
             amp, freq = analyse(samples, rate)
             print(f"   {len(samples)} samples at {rate:.0f} Hz: size {amp:.0f}, {freq:.1f} Hz")
-            if wave_expected and (amp < 20 or abs(freq - TONE) > TONE * 0.03):
-                problems.append(f"expected a {TONE} Hz wave")
+            if wave_expected and (amp < 20 or abs(freq - tone) > tone * 0.03):
+                problems.append(f"expected a {tone} Hz wave")
             if not wave_expected and amp >= 4:
                 problems.append("expected silence")
         else:

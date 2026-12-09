@@ -88,6 +88,12 @@ typedef struct mcp_port_op_t {
         int write;
 } mcp_port_op_t;
 void mcp_emu_port_op(void *op); /* mcp_port_op_t */
+/* The machine's last output: frames stereo samples at 48 kHz into buf. */
+typedef struct mcp_sound_op_t {
+        int frames;
+        int16_t *buf;
+} mcp_sound_op_t;
+void mcp_emu_read_sound(void *op); /* mcp_sound_op_t */
 int mcp_cmos_fix_checksum(void); /* the AT checksum over 0x10-0x2D, at 0x2E-0x2F; on the emu thread */
 
 /* Media. */

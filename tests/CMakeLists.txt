@@ -276,6 +276,19 @@ target_include_directories(test-audio-route PRIVATE ${CMAKE_SOURCE_DIR}/includes
 target_compile_definitions(test-audio-route PRIVATE AUDIO_ROUTE_TEST)
 add_test(NAME audio-route COMMAND test-audio-route)
 
+# A CD drive as an audio source: 44.1 kHz from the drive into 48 kHz frames.
+add_executable(test-cd-source
+        ${CMAKE_SOURCE_DIR}/src/sound/audio_route.c
+        ${CMAKE_SOURCE_DIR}/src/sound/cd_source.c
+        audio/test_cd_source.c
+        )
+target_include_directories(test-cd-source PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/sound)
+target_compile_definitions(test-cd-source PRIVATE AUDIO_ROUTE_TEST)
+if(NOT WIN32)
+        target_link_libraries(test-cd-source m)
+endif()
+add_test(NAME cd-source COMMAND test-cd-source)
+
 # The data paths in pcem.cfg: relative to the program in its folder, so the
 # folder can be moved; a folder that was moved falls back to the data
 # folder's own.

@@ -28,6 +28,7 @@
 #include "disc.h"
 #include "ide.h"
 #include "ide_atapi.h"
+#include "sound.h"
 #include "cdrom-image.h"
 #include "cdrom-ioctl.h"
 #include "cdrom-host.h"
@@ -328,6 +329,11 @@ void mcp_emu_mem_op(void *p) {
                 else
                         op->buf[i] = mem_readb_phys(op->addr + i);
         }
+}
+
+void mcp_emu_read_sound(void *p) {
+        mcp_sound_op_t *op = (mcp_sound_op_t *)p;
+        op->frames = sound_output_history(op->buf, op->frames);
 }
 
 void mcp_emu_port_op(void *p) {

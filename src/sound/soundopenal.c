@@ -20,8 +20,7 @@
 FILE *allog;
 #ifdef USE_OPENAL
 ALuint buffers[4];       // front and back buffers
-ALuint buffers_cd[4];    // front and back buffers
-static ALuint source[2]; // audio source
+static ALuint source[1]; // audio source
 #endif
 #define FREQ 48000
 
@@ -88,7 +87,6 @@ void inital() {
 #ifdef USE_OPENAL
         int c;
         int16_t buf[MAXSOUNDBUFLEN * 2];
-        int16_t cd_buf[CD_BUFLEN * 2];
 
         assert(sound_buf_len_al <= MAXSOUNDBUFLEN);
 
@@ -98,11 +96,9 @@ void inital() {
         //        printf("2\n");
         alGenBuffers(4, buffers);
         check();
-        alGenBuffers(4, buffers_cd);
-        check();
 
         //        printf("3\n");
-        alGenSources(2, source);
+        alGenSources(1, source);
         check();
 
         //        printf("4\n");
@@ -112,30 +108,18 @@ void inital() {
         alSourcef(source[0], AL_ROLLOFF_FACTOR, 0.0);
         alSourcei(source[0], AL_SOURCE_RELATIVE, AL_TRUE);
         check();
-        alSource3f(source[1], AL_POSITION, 0.0, 0.0, 0.0);
-        alSource3f(source[1], AL_VELOCITY, 0.0, 0.0, 0.0);
-        alSource3f(source[1], AL_DIRECTION, 0.0, 0.0, 0.0);
-        alSourcef(source[1], AL_ROLLOFF_FACTOR, 0.0);
-        alSourcei(source[1], AL_SOURCE_RELATIVE, AL_TRUE);
-        check();
 
         memset(buf, 0, sound_buf_len_al * 4);
-        memset(cd_buf, 0, CD_BUFLEN * 4);
 
         //        printf("5\n");
         for (c = 0; c < 4; c++) {
                 alBufferData(buffers[c], AL_FORMAT_STEREO16, buf, sound_buf_len_al * 2 * 2, FREQ);
-                alBufferData(buffers_cd[c], AL_FORMAT_STEREO16, cd_buf, CD_BUFLEN * 2 * 2, CD_FREQ);
         }
 
         alSourceQueueBuffers(source[0], 4, buffers);
         check();
-        alSourceQueueBuffers(source[1], 4, buffers_cd);
-        check();
         //        printf("6 %08X\n",source);
         alSourcePlay(source[0]);
-        check();
-        alSourcePlay(source[1]);
         check();
 //        printf("InitAL!!! %08X\n",source);
 #endif
@@ -196,61 +180,6 @@ void givealbuffer(int32_t *buf) {
                 check();
 
                 alSourceQueueBuffers(source[0], 1, &buffer);
-                //                printf("Q ");
-                check();
-
-                //                printf("\n");
-
-                //                if (!allog) allog=fopen("al.pcm","wb");
-                //                fwrite(buf,sound_buf_len_al*2,1,allog);
-        }
-//        printf("\n");
-#endif
-}
-
-void givealbuffer_cd(int16_t *buf) {
-#ifdef USE_OPENAL
-        int processed;
-        int state;
-
-        // return;
-
-        //        printf("Start\n");
-        check();
-
-        //        printf("GiveALBuffer %08X\n",source);
-
-        alGetSourcei(source[1], AL_SOURCE_STATE, &state);
-
-        check();
-
-        if (state == 0x1014) {
-                alSourcePlay(source[1]);
-                //                printf("Resetting sound\n");
-        }
-        //        printf("State - %i %08X\n",state,state);
-        alGetSourcei(source[1], AL_BUFFERS_PROCESSED, &processed);
-
-        //        printf("P ");
-        check();
-        //        printf("Processed - %i\n",processed);
-
-        if (processed >= 1) {
-                ALuint buffer;
-                double gain = pow(10.0, (double)sound_gain / 20.0) * sound_volume / 100.0;
-
-                alListenerf(AL_GAIN, gain);
-
-                alSourceUnqueueBuffers(source[1], 1, &buffer);
-                //                printf("U ");
-                check();
-
-                //                for (c=0;c<sound_buf_len_al*2;c++) buf[c]^=0x8000;
-                alBufferData(buffer, AL_FORMAT_STEREO16, buf, CD_BUFLEN * 2 * 2, CD_FREQ);
-                //                printf("B ");
-                check();
-
-                alSourceQueueBuffers(source[1], 1, &buffer);
                 //                printf("Q ");
                 check();
 

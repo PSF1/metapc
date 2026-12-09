@@ -77,7 +77,7 @@ typedef struct es1371_t {
         /* Recording: the ADC takes what the codec selects (AC97 registers 1Ah, 1Ch)
            at the rate of the sample rate converter's ADC registers, and writes it to
            the ADC frame in memory as the DACs read theirs. */
-        audio_input_t *in_line, *in_mic;
+        audio_input_t *in_line, *in_mic, *in_cd;
         audio_capture_t capture;
         int adc_rate, adc_acc;
         int adc_byte;       /*bytes of the current longword written*/
@@ -615,12 +615,7 @@ static void es1371_outl(uint16_t port, uint32_t val, void *p) {
                                 if (es1371->in_line)
                                         es1371->in_line->heard = !(val & 0x8000);
                                 break;
-                        case 0x12: /*CD volume*/
-                                if (val & 0x8000)
-                                        sound_set_cd_volume(0, 0);
-                                else
-                                        sound_set_cd_volume(codec_attn[0x1f - ((val >> 8) & 0x1f)] * 2,
-                                                            codec_attn[0x1f - (val & 0x1f)] * 2);
+                        case 0x12: /*CD volume: mixed in es1371_get_buffer*/
                                 break;
                         }
                 }
@@ -1300,7 +1295,7 @@ static void es1371_poll(void *p) {
         }
 }
 
-/* AC97 mixer input gain (mic 0Eh, line 10h): +12 dB to -34.5 dB in 1.5 dB steps, 8 is 0 dB. */
+/* AC97 mixer input gain (mic 0Eh, CD 12h, line 10h): +12 dB to -34.5 dB in 1.5 dB steps, 8 is 0 dB. */
 static int32_t es1371_mix_gain(int32_t v, int steps) { return (int32_t)(v * pow(10, (12.0 - 1.5 * steps) / 20)); }
 
 /* AC97 record gain (1Ch): 0 to 22.5 dB in 1.5 dB steps. */
@@ -1309,16 +1304,18 @@ static int16_t es1371_rec_gain(int32_t v, int steps) {
         return v > 32767 ? 32767 : (v < -32768 ? -32768 : v);
 }
 
-static int32_t es1371_rec_select(int sel, int32_t mic, int32_t line, int32_t mix) {
+static int32_t es1371_rec_select(int sel, int32_t mic, int32_t cd, int32_t line, int32_t mix) {
         switch (sel & 7) {
         case 0:
                 return mic;
+        case 1:
+                return cd;
         case 4:
                 return line;
         case 5: /*Stereo mix*/
         case 6: /*Mono mix*/
                 return mix;
-        default: /*CD, video, aux, phone: nothing wired*/
+        default: /*video, aux, phone: nothing wired*/
                 return 0;
         }
 }
@@ -1326,10 +1323,10 @@ static int32_t es1371_rec_select(int sel, int32_t mic, int32_t line, int32_t mix
 static void es1371_get_buffer(int32_t *buffer, int len, void *p) {
         es1371_t *es1371 = (es1371_t *)p;
         static int16_t adc[AUDIO_FRAME_MAX * 2];
-        uint16_t mic_reg = es1371->codec_regs[0x0e], line_reg = es1371->codec_regs[0x10];
+        uint16_t mic_reg = es1371->codec_regs[0x0e], line_reg = es1371->codec_regs[0x10], cd_reg = es1371->codec_regs[0x12];
         uint16_t sel = es1371->codec_regs[0x1a], gain = es1371->codec_regs[0x1c];
         int recording = es1371->int_ctrl & INT_ADC_EN;
-        const int16_t *line, *mic;
+        const int16_t *line, *mic, *cd;
         int c;
 
         es1371_update(es1371);
@@ -1337,12 +1334,13 @@ static void es1371_get_buffer(int32_t *buffer, int len, void *p) {
         for (c = 0; c < len * 2; c++)
                 buffer[c] += (es1371->buffer[c] / 2);
 
-        /* Microphone and line in: through the codec's mixer to the output, and to the ADC. */
+        /* Microphone, CD and line in: through the codec's mixer to the output, and to the ADC. */
         if (len > AUDIO_FRAME_MAX)
                 len = AUDIO_FRAME_MAX;
-        if (recording || !(mic_reg & 0x8000) || !(line_reg & 0x8000)) {
+        if (recording || !(mic_reg & 0x8000) || !(line_reg & 0x8000) || !(cd_reg & 0x8000)) {
                 line = audio_input_frame(es1371->in_line, len);
                 mic = audio_input_frame(es1371->in_mic, len);
+                cd = audio_input_frame(es1371->in_cd, len);
                 for (c = 0; c < len; c++) {
                         int32_t m = (mic[c * 2] + mic[c * 2 + 1]) / 2;
                         int32_t mix_l = 0, mix_r = 0;
@@ -1357,6 +1355,10 @@ static void es1371_get_buffer(int32_t *buffer, int len, void *p) {
                                 mix_l += es1371_mix_gain(line[c * 2], (line_reg >> 8) & 0x1f);
                                 mix_r += es1371_mix_gain(line[c * 2 + 1], line_reg & 0x1f);
                         }
+                        if (!(cd_reg & 0x8000)) {
+                                mix_l += es1371_mix_gain(cd[c * 2], (cd_reg >> 8) & 0x1f);
+                                mix_r += es1371_mix_gain(cd[c * 2 + 1], cd_reg & 0x1f);
+                        }
                         buffer[c * 2] += ((mix_l * es1371->master_vol_l) >> 15) / 2;
                         buffer[c * 2 + 1] += ((mix_r * es1371->master_vol_r) >> 15) / 2;
                         if (recording) {
@@ -1364,9 +1366,9 @@ static void es1371_get_buffer(int32_t *buffer, int len, void *p) {
                                         adc[c * 2] = adc[c * 2 + 1] = 0;
                                 else {
                                         adc[c * 2] = es1371_rec_gain(
-                                                es1371_rec_select(sel >> 8, m, line[c * 2], mix_l + es1371->buffer[c * 2]), (gain >> 8) & 0xf);
+                                                es1371_rec_select(sel >> 8, m, cd[c * 2], line[c * 2], mix_l + es1371->buffer[c * 2]), (gain >> 8) & 0xf);
                                         adc[c * 2 + 1] = es1371_rec_gain(
-                                                es1371_rec_select(sel, m, line[c * 2 + 1], mix_r + es1371->buffer[c * 2 + 1]), gain & 0xf);
+                                                es1371_rec_select(sel, m, cd[c * 2 + 1], line[c * 2 + 1], mix_r + es1371->buffer[c * 2 + 1]), gain & 0xf);
                                 }
                         }
                 }
@@ -1422,9 +1424,12 @@ static void *es1371_init() {
         /* The codec's inputs as an AC97 codec has them after reset: muted. */
         es1371->codec_regs[0x0e] = 0x8008;
         es1371->codec_regs[0x10] = 0x8808;
+        /* The CD at 0 dB, not muted as AC97 says: machines heard their CD before any driver set the mixer. */
+        es1371->codec_regs[0x12] = 0x0808;
         es1371->codec_regs[0x1c] = 0x8000;
         es1371->in_line = audio_input_add("sound.line", "Line in", 0);
         es1371->in_mic = audio_input_add("sound.mic", "Microphone", 0);
+        es1371->in_cd = audio_input_add("sound.cd", "CD audio", 1);
         audio_capture_reset(&es1371->capture);
         es1371->adc_rate = 48000;
 

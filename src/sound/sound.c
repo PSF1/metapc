@@ -14,6 +14,7 @@
 #include "model.h"
 #include "sound.h"
 #include "audio_route.h"
+#include "cd_source.h"
 #include "sound_adlib.h"
 #include "sound_adlibgold.h"
 #include "sound_audiopci.h"
@@ -120,10 +121,15 @@ int sound_pos_global = 0;
 
 int soundon = 1;
 
-static int16_t cd_buffer[CD_BUFLEN * 2];
+/* The CD drive's analog output (cd_source.h): the CD thread reads the drive
+   and keeps the source a little ahead; a sound card mixes it through its CD
+   connector, or the machine itself when no card takes it (cdrom_direct_audio). */
+static cd_source_t sound_cd;
+static int sound_cd_on; /* the machine has a CD drive: the source is registered */
+int cdrom_direct_audio = 1;
 static thread_t *sound_cd_thread_h;
-static event_t *sound_cd_event;
-static unsigned int cd_vol_l, cd_vol_r;
+static event_t *sound_cd_event;  /* the source wants more */
+static event_t *sound_cd_filled; /* the thread gave more */
 
 int sound_buf_len = 48000 / 10;
 int sound_gain = 0;
@@ -143,71 +149,100 @@ void sound_update_buf_length() {
         sound_buf_len_al = new_buf_len;
 }
 
-void sound_set_cd_volume(unsigned int vol_l, unsigned int vol_r) {
-        cd_vol_l = vol_l;
-        cd_vol_r = vol_r;
-}
+/* A sector of CD audio: 588 stereo samples. */
+#define CD_SECTOR_FRAMES 588
+
+/* How far ahead of the source the thread keeps: two sound frames of drive
+   samples and a sector. More is heard late (a stop, a volume change at the
+   drive); less runs dry when the host is slow. */
+static int sound_cd_target(void) { return (sound_buf_len_al * 2 * CD_FREQ) / 48000 + CD_SECTOR_FRAMES; }
 
 static void sound_cd_thread(void *param) {
+        static int16_t buf[CD_SECTOR_FRAMES * 2];
         while (1) {
-                int c;
-
                 thread_wait_event(sound_cd_event, -1);
                 thread_reset_event(sound_cd_event);
-                memset(cd_buffer, 0, CD_BUFLEN * 2 * 2);
-                ioctl_audio_callback(cd_buffer, CD_BUFLEN * 2);
-                image_audio_callback(cd_buffer, CD_BUFLEN * 2);
-                if (soundon) {
-                        int32_t atapi_vol_l = atapi_get_cd_volume(0);
-                        int32_t atapi_vol_r = atapi_get_cd_volume(1);
-                        int channel_select[2];
-
-                        channel_select[0] = atapi_get_cd_channel(0);
-                        channel_select[1] = atapi_get_cd_channel(1);
-
-                        for (c = 0; c < CD_BUFLEN * 2; c += 2) {
-                                int32_t cd_buffer_temp[2] = {0, 0};
-
-                                /*First, adjust input from drive according to ATAPI volume.*/
-                                cd_buffer[c] = ((int32_t)cd_buffer[c] * atapi_vol_l) / 255;
-                                cd_buffer[c + 1] = ((int32_t)cd_buffer[c + 1] * atapi_vol_r) / 255;
-
-                                /*Apply ATAPI channel select*/
-                                if (channel_select[0] & 1)
-                                        cd_buffer_temp[0] += cd_buffer[c];
-                                if (channel_select[0] & 2)
-                                        cd_buffer_temp[1] += cd_buffer[c];
-                                if (channel_select[1] & 1)
-                                        cd_buffer_temp[0] += cd_buffer[c + 1];
-                                if (channel_select[1] & 2)
-                                        cd_buffer_temp[1] += cd_buffer[c + 1];
-
-                                /*Apply sound card CD volume*/
-                                cd_buffer_temp[0] = (cd_buffer_temp[0] * (int)cd_vol_l) / 65535;
-                                cd_buffer_temp[1] = (cd_buffer_temp[1] * (int)cd_vol_r) / 65535;
-
-                                if (cd_buffer_temp[0] > 32767)
-                                        cd_buffer_temp[0] = 32767;
-                                if (cd_buffer_temp[0] < -32768)
-                                        cd_buffer_temp[0] = -32768;
-                                if (cd_buffer_temp[1] > 32767)
-                                        cd_buffer_temp[1] = 32767;
-                                if (cd_buffer_temp[1] < -32768)
-                                        cd_buffer_temp[1] = -32768;
-
-                                cd_buffer[c] = cd_buffer_temp[0];
-                                cd_buffer[c + 1] = cd_buffer_temp[1];
-                        }
-
-                        if (emu_speed_effective() != 1)
-                                memset(cd_buffer, 0, sizeof(cd_buffer));
-
-                        givealbuffer_cd(cd_buffer);
+                while (cd_source_buffered(&sound_cd) < sound_cd_target()) {
+                        /* A stopped drive gives nothing: silence. */
+                        memset(buf, 0, sizeof(buf));
+                        ioctl_audio_callback(buf, CD_SECTOR_FRAMES * 2);
+                        image_audio_callback(buf, CD_SECTOR_FRAMES * 2);
+                        cd_source_push(&sound_cd, buf, CD_SECTOR_FRAMES);
                 }
+                thread_set_event(sound_cd_filled);
         }
 }
 
+/* The source is short (the thread did not keep up, or a flush emptied it):
+   the emulation waits a little for the drive, so it is not heard late. */
+static void sound_cd_refill(cd_source_t *cd) {
+        int tries;
+        for (tries = 0; tries < 10 && cd_source_buffered(cd) < 2; tries++) {
+                thread_reset_event(sound_cd_filled);
+                thread_set_event(sound_cd_event);
+                thread_wait_event(sound_cd_filled, 10);
+        }
+}
+
+/* The drive started, stopped or moved: what it gave before is not heard. */
+void sound_cd_audio_changed(void) {
+        if (sound_cd_on)
+                cd_source_flush(&sound_cd);
+}
+
+/* The source and its thread, once: on the first sound_reset (the machine's
+   setup) or sound_init (the emulation's start), whichever comes first. */
+static void sound_cd_setup(void) {
+        if (sound_cd_thread_h)
+                return;
+        sound_cd_event = thread_create_event();
+        sound_cd_filled = thread_create_event();
+        cd_source_init(&sound_cd, "cdrom", "CD-ROM drive");
+        sound_cd.refill = sound_cd_refill;
+        sound_cd_thread_h = thread_create(sound_cd_thread, NULL);
+}
+
+/* No sound card takes the CD: the machine mixes it itself (as it always did), unless told not to. */
+static void sound_cd_direct_get_buffer(int32_t *buffer, int len, void *p) {
+        const int16_t *cd;
+        int c;
+        if (!cdrom_direct_audio || !audio_source_unplaced(&sound_cd.src))
+                return;
+        cd = audio_source_frame(&sound_cd.src, len);
+        for (c = 0; c < len * 2; c++)
+                buffer[c] += cd[c];
+}
+
 static int32_t *outbuffer;
+
+/* The machine's last second or two of output, as its sound handlers mixed it
+   (before the host's volume, at any speed): for the MCP server's read_sound. */
+#define SOUND_HISTORY_LEN 131072 /* stereo samples, a power of two: 2.7 s */
+static int16_t sound_history[SOUND_HISTORY_LEN * 2];
+static int sound_history_wr;
+
+static void sound_history_add(const int32_t *buf, int len) {
+        int c;
+        for (c = 0; c < len * 2; c++) {
+                int32_t v = buf[c];
+                sound_history[sound_history_wr * 2 + (c & 1)] = v > 32767 ? 32767 : (v < -32768 ? -32768 : v);
+                if (c & 1)
+                        sound_history_wr = (sound_history_wr + 1) & (SOUND_HISTORY_LEN - 1);
+        }
+}
+
+int sound_output_history(int16_t *buf, int frames) {
+        int c, rd;
+        if (frames > SOUND_HISTORY_LEN)
+                frames = SOUND_HISTORY_LEN;
+        rd = (sound_history_wr - frames) & (SOUND_HISTORY_LEN - 1);
+        for (c = 0; c < frames; c++) {
+                buf[c * 2] = sound_history[rd * 2];
+                buf[c * 2 + 1] = sound_history[rd * 2 + 1];
+                rd = (rd + 1) & (SOUND_HISTORY_LEN - 1);
+        }
+        return frames;
+}
 
 void sound_init() {
         initalmain(0, NULL);
@@ -215,8 +250,7 @@ void sound_init() {
 
         outbuffer = malloc(MAXSOUNDBUFLEN * 2 * sizeof(int32_t));
 
-        sound_cd_event = thread_create_event();
-        sound_cd_thread_h = thread_create(sound_cd_thread, NULL);
+        sound_cd_setup();
 }
 
 void sound_add_handler(void (*get_buffer)(int32_t *buffer, int len, void *p), void *p) {
@@ -229,15 +263,8 @@ void sound_add_handler(void (*get_buffer)(int32_t *buffer, int len, void *p), vo
         sound_handlers_num++;
 }
 
-static int cd_pos = 0;
 void sound_poll(void *priv) {
         timer_advance_u64(&sound_poll_timer, sound_poll_latch);
-
-        cd_pos++;
-        if (cd_pos == (CD_BUFLEN * 48000) / CD_FREQ) {
-                cd_pos = 0;
-                thread_set_event(sound_cd_event);
-        }
 
         sound_pos_global++;
         if (sound_pos_global == sound_buf_len_al) {
@@ -246,9 +273,19 @@ void sound_poll(void *priv) {
 
                 memset(outbuffer, 0, sound_buf_len_al * 2 * sizeof(int32_t));
 
+                if (sound_cd_on) {
+                        /* The drive's own volume and channel select (ATAPI mode page 0Eh). */
+                        sound_cd.vol[0] = atapi_get_cd_volume(0);
+                        sound_cd.vol[1] = atapi_get_cd_volume(1);
+                        sound_cd.chan[0] = atapi_get_cd_channel(0);
+                        sound_cd.chan[1] = atapi_get_cd_channel(1);
+                }
                 for (c = 0; c < sound_handlers_num; c++)
                         sound_handlers[c].get_buffer(outbuffer, sound_buf_len_al, sound_handlers[c].priv);
                 audio_route_frame_end();
+                sound_history_add(outbuffer, sound_buf_len_al);
+                if (sound_cd_on)
+                        thread_set_event(sound_cd_event); /* the thread tops the source up for the next frame */
 
                 /*                for (c=0;c<sound_buf_len_al*2;c++)
                                 {
@@ -284,9 +321,18 @@ void sound_reset() {
         sound_handlers_num = 0;
         audio_route_reset();
 
-        sound_set_cd_volume(65535, 65535);
         ioctl_audio_stop();
         image_audio_stop();
+        /* A machine with a CD drive (on an IDE channel, with a disc or not: one
+           can be inserted later; SCSI drives are not sources yet): its analog
+           output is a source, mixed here if no card takes it. */
+        sound_cd_on = cdrom_channel >= 0;
+        if (sound_cd_on) {
+                sound_cd_setup();
+                cd_source_flush(&sound_cd);
+                audio_source_add(&sound_cd.src);
+                sound_add_handler(sound_cd_direct_get_buffer, NULL);
+        }
 }
 
 /* The audio inputs of a sound card (as audio_route.h names them), for the
@@ -299,16 +345,16 @@ static const struct {
                    {"sb1.5", "sound.mic"},
                    {"sbmcv", "sound.mic"},
                    {"sb2.0", "sound.mic"},
-                   {"sbprov1", "sound.line sound.mic"},
-                   {"sbprov2", "sound.line sound.mic"},
-                   {"sbpromcv", "sound.line sound.mic"},
-                   {"sb16", "sound.line sound.mic"},
-                   {"sbawe32", "sound.line sound.mic"},
-                   {"azt2316a", "sound.line sound.mic"},
-                   {"azt1605", "sound.line sound.mic"},
+                   {"sbprov1", "sound.line sound.mic sound.cd"},
+                   {"sbprov2", "sound.line sound.mic sound.cd"},
+                   {"sbpromcv", "sound.line sound.mic sound.cd"},
+                   {"sb16", "sound.line sound.mic sound.cd"},
+                   {"sbawe32", "sound.line sound.mic sound.cd"},
+                   {"azt2316a", "sound.line sound.mic sound.cd"},
+                   {"azt1605", "sound.line sound.mic sound.cd"},
                    {"wss", "sound.line sound.mic"},
-                   {"es1371", "sound.line sound.mic"},
-                   {"sbpci128", "sound.line sound.mic"}};
+                   {"es1371", "sound.line sound.mic sound.cd"},
+                   {"sbpci128", "sound.line sound.mic sound.cd"}};
 
 int sound_card_has_input(int card, const char *input_id) {
         const char *name = sound_card_get_internal_name(card);
@@ -340,6 +386,8 @@ const char *audio_input_name(const char *input_id) {
                 return "Line in";
         if (!strcmp(input_id, "sound.mic"))
                 return "Microphone";
+        if (!strcmp(input_id, "sound.cd"))
+                return "CD audio";
         if (!strcmp(input_id, "lpt1.cassette"))
                 return "Cassette interface on LPT1";
         return input_id;

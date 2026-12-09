@@ -38,6 +38,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
 
 set(PCEM_SRC ${PCEM_SRC}
         sound/audio_route.c
+        sound/cd_source.c
         sound/sound.c
         sound/sound_ad1848.c
         sound/sound_adlib.c

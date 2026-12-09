@@ -116,5 +116,30 @@ lost, doubled or out of order breaks the square wave's half periods).
 | `drv-es1371` | Ensoniq AudioPCI | the ADC frame as the buffer, its count interrupt polled (status bit 0) and acknowledged through 21h |
 | `drv-ps1` | IBM PS/1 audio card | IRQ 7 for every sample, read from 200h |
 
+A recording selector set to another input records none of the tape:
+`sb16-select-mic` (SB16 3Dh/3Eh on the microphone, the tape on line in) and
+`sbpro-select-cd` (SB Pro 0Ch on the CD).
+
+## The CD drive on the cards' CD connectors
+
+The cd-* cases put a CD image the test makes in the machine's CD drive (an
+audio track: a 1 kHz sine, the right channel at half the left's size), start
+it with ATAPI commands (REQUEST SENSE for the new disc's unit attention, then
+PLAY AUDIO MSF) and listen to the machine through the MCP server's
+`read_sound` (what it sends to its speakers):
+
+| Case | Card | Checks |
+|---|---|---|
+| `cd-sb16-heard` | SB16 | the CD at its CD volume (36h/37h); 1/500 of it at the lowest (-62 dB) |
+| `cd-sb16-switch` | SB16 | silent with the CD's output switch (3Ch) off |
+| `cd-sbpro-heard` | SB Pro 2 | the CD at its CD volume (28h); 1/50 of it at the lowest (-46 dB) |
+| `cd-es1371-heard` | Ensoniq AudioPCI | the CD at the AC97 CD volume (12h); silent muted |
+| `cd-disconnected` | SB16 | the drive not connected (`cdrom =` in `[Audio connections]`): silent |
+| `cd-no-card` | none | no card takes the CD: the machine mixes it itself |
+| `cd-no-card-not-mixed` | none | the same with `cdrom_direct_audio = 0`: silent |
+| `cd-sb16-record`, `cd-sbpro-record` | SB16, SB Pro 2 | the CD recorded through the CD input (3Dh/3Eh, 0Ch) |
+| `cd-es1371-record` | Ensoniq AudioPCI | recorded with the AC97 record select on the CD (1Ah) |
+| `cd-cs4231-record` | Aztech card's CS4231 | recorded through its line input (I18/I19), the card's CD connector |
+
 The whole run takes a few minutes; GitHub Actions runs it after
 `cplugin_machines.py`.

@@ -7,6 +7,7 @@
 #include "ide_atapi.h"
 #include "scsi.h"
 #include "scsi_cd.h"
+#include "sound.h"
 #include "sound_drives.h"
 #include "timer.h"
 
@@ -609,6 +610,7 @@ static int atapi_event_status(uint8_t *buffer) {
         if (buffer[5]) {
                 media_status = MS_TRAY_OPEN;
                 atapi->stop();
+                sound_cd_audio_changed();
         } else {
                 media_status = MS_MEDIA_PRESENT;
         }
@@ -1587,6 +1589,7 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
                 }
 
                 atapi->playaudio(pos, len, (cdb[0] == GPCMD_PLAY_AUDIO_MSF) ? 1 : 0);
+                sound_cd_audio_changed();
                 drivesnd_cd_audio(1);
                 data->cmd_pos = CMD_POS_IDLE;
                 return SCSI_PHASE_STATUS;
@@ -1615,6 +1618,7 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
         case GPCMD_START_STOP_UNIT:
                 if (!cdb[4]) {
                         atapi->stop();
+                        sound_cd_audio_changed();
                         drivesnd_cd_audio(0);
                 } else if (cdb[4] == 2) {
                         atapi->eject();
@@ -1720,6 +1724,7 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
                         atapi->resume();
                 else
                         atapi->pause();
+                sound_cd_audio_changed();
                 drivesnd_cd_audio(cdb[8] & 1);
                 data->cmd_pos = CMD_POS_IDLE;
                 return SCSI_PHASE_STATUS;
@@ -1764,6 +1769,7 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
 
         case GPCMD_STOP_PLAY_SCAN:
                 atapi->stop();
+                sound_cd_audio_changed();
                 drivesnd_cd_audio(0);
                 data->cmd_pos = CMD_POS_IDLE;
                 return SCSI_PHASE_STATUS;

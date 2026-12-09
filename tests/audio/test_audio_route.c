@@ -230,7 +230,36 @@ static void test_capture(void) {
                 }
 }
 
+/* The CD drive goes to the sound card's CD connector unless the configuration
+   says otherwise; a source whose input is not in the machine is "unplaced"
+   (the machine mixes it itself, if it is set to), one disconnected on purpose
+   is not. */
+static void test_cd_default_and_unplaced(void) {
+        counter_t cnt = {0};
+        audio_source_t cd = {"cdrom", "CD-ROM drive", counter_render, NULL, &cnt};
+        audio_input_t *in;
+
+        audio_route_reset();
+        nconf = 0;
+        CHECK(!strcmp(audio_connection_get("cdrom"), "sound.cd"), "the CD drive defaults to %s",
+              audio_connection_get("cdrom"));
+        audio_source_add(&cd);
+        CHECK(audio_source_unplaced(&cd), "no CD connector in the machine: unplaced");
+        in = audio_input_add("sound.cd", "CD audio", 1);
+        CHECK(cd.input == in, "plugged into the card's CD connector once it appears");
+        CHECK(!audio_source_unplaced(&cd), "plugged in: not unplaced");
+
+        audio_route_reset();
+        audio_connection_set("cdrom", "");
+        audio_source_add(&cd);
+        CHECK(!audio_source_unplaced(&cd), "disconnected on purpose: not unplaced");
+        audio_input_add("sound.cd", "CD audio", 1);
+        CHECK(cd.input == NULL, "disconnected on purpose: not plugged in");
+        nconf = 0;
+}
+
 int main(void) {
+        test_cd_default_and_unplaced();
         test_default_and_silence();
         test_one_render_per_frame();
         test_one_place();

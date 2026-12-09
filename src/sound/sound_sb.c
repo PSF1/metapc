@@ -70,6 +70,7 @@ static void sb_get_buffer_sb2_mixer(int32_t *buffer, int len, void *p) {
 
         int c;
         const int16_t *mic = audio_input_frame(sb->in_mic, len);
+        const int16_t *cd = audio_input_frame(sb->in_cd, len);
         const int rec_pos = sb->dsp.record_pos_write;
 
         opl2_update2(&sb->opl);
@@ -83,6 +84,8 @@ static void sb_get_buffer_sb2_mixer(int32_t *buffer, int len, void *p) {
                 out = ((((sb->opl.buffer[c] * mixer->fm) >> 16) * 51000) >> 15);
                 /* It is unclear from the docs if it has a filter, but it probably does */
                 out += (int32_t)(((sb_iir(0, (float)sb->dsp.buffer[c]) / 1.3) * mixer->voice) / 3) >> 15;
+                /* The CD (register 08h): the mixer is mono. */
+                out += (((cd[c] + cd[c + 1]) / 2) * mixer->cd) >> 15;
 
                 out = (out * mixer->master) >> 15;
 
@@ -103,6 +106,7 @@ void sb_get_buffer_sbpro(int32_t *buffer, int len, void *p) {
         int c;
         const int16_t *mic = audio_input_frame(sb->in_mic, len);
         const int16_t *line = audio_input_frame(sb->in_line, len);
+        const int16_t *cd = audio_input_frame(sb->in_cd, len);
         const int rec_pos = sb->dsp.record_pos_write;
 
         if (sb->dsp.sb_type == SBPRO)
@@ -128,20 +132,21 @@ void sb_get_buffer_sbpro(int32_t *buffer, int len, void *p) {
                 {
                         int32_t m = (mic[c] + mic[c + 1]) / 2;
 
-                        /* Line in and the microphone on the output, at their mixer volumes. */
+                        /* Line in, the CD and the microphone on the output, at their mixer volumes. */
                         out_l += (line[c] * mixer->line_l) >> 15;
                         out_r += (line[c + 1] * mixer->line_r) >> 15;
+                        out_l += (cd[c] * mixer->cd_l) >> 15;
+                        out_r += (cd[c + 1] * mixer->cd_r) >> 15;
                         out_l += (m * mixer->mic) >> 15;
                         out_r += (m * mixer->mic) >> 15;
 
-                        /* Recording: register 0x0C picks the source; the mic volume does not
-                           affect it. CD audio does not reach the card yet: silence. */
+                        /* Recording: register 0x0C picks the source; the mic volume does not affect it. */
                         if (mixer->input_selector == INPUT_MIC)
                                 sb_dsp_record(&sb->dsp, rec_pos, c / 2, m, m);
                         else if (mixer->input_selector & INPUT_LINE_L)
                                 sb_dsp_record(&sb->dsp, rec_pos, c / 2, line[c], line[c + 1]);
                         else
-                                sb_dsp_record(&sb->dsp, rec_pos, c / 2, 0, 0);
+                                sb_dsp_record(&sb->dsp, rec_pos, c / 2, cd[c], cd[c + 1]);
                 }
 
                 out_l = (out_l * mixer->master_l) >> 15;
@@ -158,10 +163,14 @@ void sb_get_buffer_sbpro(int32_t *buffer, int len, void *p) {
 }
 
 /* One side of the SB16's recording: the sum of the sources its input switch
-   (register 0x3D left, 0x3E right) turns on. The microphone is mono. CD
-   audio does not reach the card yet. */
-static int32_t sb16_record_input(int sel, int32_t midi_l, int32_t midi_r, const int16_t *mic, const int16_t *line, int c) {
+   (register 0x3D left, 0x3E right) turns on. The microphone is mono. */
+static int32_t sb16_record_input(int sel, int32_t midi_l, int32_t midi_r, const int16_t *mic, const int16_t *line,
+                                 const int16_t *cd, int c) {
         int32_t in = 0;
+        if (sel & INPUT_CD_L)
+                in += cd[c];
+        if (sel & INPUT_CD_R)
+                in += cd[c + 1];
         if (sel & INPUT_MIDI_L)
                 in += midi_l;
         if (sel & INPUT_MIDI_R)
@@ -186,18 +195,21 @@ static void sb_get_buffer_sb16(int32_t *buffer, int len, void *p) {
         const int dsp_rec_pos = sb->dsp.record_pos_write;
         const int16_t *mic = audio_input_frame(sb->in_mic, len);
         const int16_t *line = audio_input_frame(sb->in_line, len);
+        const int16_t *cd = audio_input_frame(sb->in_cd, len);
         for (c = 0; c < len * 2; c += 2) {
                 int32_t out_l, out_r, in_l, in_r;
 
                 out_l = ((((sb->opl.buffer[c] * mixer->fm_l) >> 16) * (sb->opl_emu ? 47000 : 51000)) >> 15);
                 out_r = ((((sb->opl.buffer[c + 1] * mixer->fm_r) >> 16) * (sb->opl_emu ? 47000 : 51000)) >> 15);
 
-                in_l = sb16_record_input(mixer->input_selector_left, out_l, out_r, mic, line, c);
-                in_r = sb16_record_input(mixer->input_selector_right, out_l, out_r, mic, line, c);
+                in_l = sb16_record_input(mixer->input_selector_left, out_l, out_r, mic, line, cd, c);
+                in_r = sb16_record_input(mixer->input_selector_right, out_l, out_r, mic, line, cd, c);
 
-                /* Line in and the microphone on the output (register 0x3C switches them, in line_l/r and here). */
+                /* Line in, the CD and the microphone on the output (register 0x3C switches them, in line_l/r, cd_l/r and here). */
                 out_l += (line[c] * mixer->line_l) >> 15;
                 out_r += (line[c + 1] * mixer->line_r) >> 15;
+                out_l += (cd[c] * mixer->cd_l) >> 15;
+                out_r += (cd[c + 1] * mixer->cd_r) >> 15;
                 if (mixer->output_selector & OUTPUT_MIC) {
                         out_l += (((mic[c] + mic[c + 1]) / 2) * mixer->mic) >> 15;
                         out_r += (((mic[c] + mic[c + 1]) / 2) * mixer->mic) >> 15;
@@ -256,6 +268,7 @@ static void sb_get_buffer_emu8k(int32_t *buffer, int len, void *p) {
         const int dsp_rec_pos = sb->dsp.record_pos_write;
         const int16_t *mic = audio_input_frame(sb->in_mic, len);
         const int16_t *line = audio_input_frame(sb->in_line, len);
+        const int16_t *cd = audio_input_frame(sb->in_cd, len);
         for (c = 0; c < len * 2; c += 2) {
                 int32_t out_l, out_r, in_l, in_r;
                 int c_emu8k = (((c / 2) * 44100) / 48000) * 2;
@@ -266,12 +279,14 @@ static void sb_get_buffer_emu8k(int32_t *buffer, int len, void *p) {
                 out_l += ((sb->emu8k.buffer[c_emu8k] * mixer->fm_l) >> 15);
                 out_r += ((sb->emu8k.buffer[c_emu8k + 1] * mixer->fm_r) >> 15);
 
-                in_l = sb16_record_input(mixer->input_selector_left, out_l, out_r, mic, line, c);
-                in_r = sb16_record_input(mixer->input_selector_right, out_l, out_r, mic, line, c);
+                in_l = sb16_record_input(mixer->input_selector_left, out_l, out_r, mic, line, cd, c);
+                in_r = sb16_record_input(mixer->input_selector_right, out_l, out_r, mic, line, cd, c);
 
-                /* Line in and the microphone on the output (register 0x3C switches them, in line_l/r and here). */
+                /* Line in, the CD and the microphone on the output (register 0x3C switches them, in line_l/r, cd_l/r and here). */
                 out_l += (line[c] * mixer->line_l) >> 15;
                 out_r += (line[c + 1] * mixer->line_r) >> 15;
+                out_l += (cd[c] * mixer->cd_l) >> 15;
+                out_r += (cd[c + 1] * mixer->cd_r) >> 15;
                 if (mixer->output_selector & OUTPUT_MIC) {
                         out_l += (((mic[c] + mic[c + 1]) / 2) * mixer->mic) >> 15;
                         out_r += (((mic[c] + mic[c + 1]) / 2) * mixer->mic) >> 15;
@@ -355,8 +370,6 @@ void sb_ct1335_mixer_write(uint16_t addr, uint8_t val, void *p) {
                 mixer->cd = sb_att_4dbstep_3bits[(mixer->regs[0x08] >> 1) & 0x7];
                 mixer->voice = sb_att_7dbstep_2bits[(mixer->regs[0x0A] >> 1) & 0x3];
 
-                sound_set_cd_volume(((uint32_t)mixer->master * (uint32_t)mixer->cd) / 65535,
-                                    ((uint32_t)mixer->master * (uint32_t)mixer->cd) / 65535);
         }
 }
 
@@ -476,10 +489,6 @@ void sb_ct1345_mixer_write(uint16_t addr, uint8_t val, void *p) {
                         mixer->input_selector = INPUT_MIC;
                         break;
                 }
-
-                /* TODO: pcspeaker volume? Or is it not worth? */
-                sound_set_cd_volume(((uint32_t)mixer->master_l * (uint32_t)mixer->cd_l) / 65535,
-                                    ((uint32_t)mixer->master_r * (uint32_t)mixer->cd_r) / 65535);
         }
 }
 
@@ -653,10 +662,6 @@ void sb_ct1745_mixer_write(uint16_t addr, uint8_t val, void *p) {
                 mixer->bass_r = mixer->regs[0x47] >> 4;
                 mixer->treble_l = mixer->regs[0x44] >> 4;
                 mixer->treble_r = mixer->regs[0x45] >> 4;
-
-                /*TODO: pcspeaker volume, with "output_selector" check? or better not? */
-                sound_set_cd_volume(((uint32_t)mixer->master_l * (uint32_t)mixer->cd_l) / 65535,
-                                    ((uint32_t)mixer->master_r * (uint32_t)mixer->cd_r) / 65535);
                 //                pclog("sb_ct1745: Received register WRITE: %02X\t%02X\n", mixer->index,
                 //                mixer->regs[mixer->index]);
         }
@@ -954,6 +959,7 @@ void *sb_2_init() {
         if (mixer_addr > 0) {
                 io_sethandler(mixer_addr + 4, 0x0002, sb_ct1335_mixer_read, NULL, NULL, sb_ct1335_mixer_write, NULL, NULL, sb);
                 sound_add_handler(sb_get_buffer_sb2_mixer, sb);
+                sb_add_cd_input(sb);
         } else
                 sound_add_handler(sb_get_buffer_sb2, sb);
         sb_add_inputs(sb, 0, 0);
@@ -986,6 +992,7 @@ void *sb_pro_v1_init() {
         io_sethandler(addr + 4, 0x0002, sb_ct1345_mixer_read, NULL, NULL, sb_ct1345_mixer_write, NULL, NULL, sb);
         sound_add_handler(sb_get_buffer_sbpro, sb);
         sb_add_inputs(sb, 1, 1);
+        sb_add_cd_input(sb);
 
         return sb;
 }
@@ -1015,6 +1022,7 @@ void *sb_pro_v2_init() {
         io_sethandler(addr + 4, 0x0002, sb_ct1345_mixer_read, NULL, NULL, sb_ct1345_mixer_write, NULL, NULL, sb);
         sound_add_handler(sb_get_buffer_sbpro, sb);
         sb_add_inputs(sb, 1, 1);
+        sb_add_cd_input(sb);
 
         return sb;
 }
@@ -1035,6 +1043,7 @@ void *sb_pro_mcv_init() {
         /* I/O handlers activated in sb_mcv_write */
         sound_add_handler(sb_get_buffer_sbpro, sb);
         sb_add_inputs(sb, 1, 1);
+        sb_add_cd_input(sb);
 
         /* I/O handlers activated in sb_pro_mcv_write */
         mca_add(sb_pro_mcv_read, sb_pro_mcv_write, NULL, sb);
@@ -1061,6 +1070,7 @@ void *sb_16_init() {
         io_sethandler(addr + 4, 0x0002, sb_ct1745_mixer_read, NULL, NULL, sb_ct1745_mixer_write, NULL, NULL, sb);
         sound_add_handler(sb_get_buffer_sb16, sb);
         sb_add_inputs(sb, 1, 1);
+        sb_add_cd_input(sb);
         mpu401_uart_init(&sb->mpu, 0x330, -1, 0);
 
         return sb;
@@ -1087,6 +1097,7 @@ void *sb_awe32_init() {
         io_sethandler(addr + 4, 0x0002, sb_ct1745_mixer_read, NULL, NULL, sb_ct1745_mixer_write, NULL, NULL, sb);
         sound_add_handler(sb_get_buffer_emu8k, sb);
         sb_add_inputs(sb, 1, 1);
+        sb_add_cd_input(sb);
         mpu401_uart_init(&sb->mpu, 0x330, -1, 0);
         emu8k_init(&sb->emu8k, emu_addr, onboard_ram);
 
@@ -1097,6 +1108,8 @@ void sb_add_inputs(sb_t *sb, int line, int heard) {
         sb->in_mic = audio_input_add("sound.mic", "Microphone", heard);
         sb->in_line = line ? audio_input_add("sound.line", "Line in", heard) : NULL;
 }
+
+void sb_add_cd_input(sb_t *sb) { sb->in_cd = audio_input_add("sound.cd", "CD audio", 1); }
 
 void sb_close(void *p) {
         sb_t *sb = (sb_t *)p;

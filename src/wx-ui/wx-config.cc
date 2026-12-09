@@ -233,6 +233,8 @@ void ConfigDialog::LoadFromConfig() {
         cd_speed = ::cd_speed;
         lpt = lpt1_current;
         tape_to = wxString(audio_connection_get("tape"));
+        cd_to = wxString(audio_connection_get("cdrom"));
+        cd_direct = ::cdrom_direct_audio;
         mouse = mouse_type;
         joystick = joystick_type;
         hd_changed = false;
@@ -936,6 +938,8 @@ void ConfigDialog::BuildTree() {
 
         AddNode(root, wxString("Port devices: LPT1 ") + lpt_device_get_name(lpt), ICON_PORT, NODE_PORTS, 0);
         AddNode(root, "Cassette recorder: " + TapePlace(), ICON_PORT, NODE_TAPE, 0);
+        if (cdrom_channel >= 0)
+                AddNode(root, "CD drive's audio: " + CdPlace(), ICON_PORT, NODE_CD_AUDIO, 0);
         AddNode(root, wxString("Mouse: ") + mouse_get_name(mouse), ICON_MOUSE, NODE_MOUSE, 0);
         AddNode(root, wxString("GamePad/Joystick: ") + joystick_get_name(joystick), ICON_JOYSTICK, NODE_JOYSTICK, 0);
 
@@ -1091,6 +1095,9 @@ void ConfigDialog::ShowDetail() {
                 break;
         case NODE_TAPE:
                 ShowTape(s);
+                break;
+        case NODE_CD_AUDIO:
+                ShowCdAudio(s);
                 break;
         case NODE_MOUSE:
                 ShowMouse(s);
@@ -1904,6 +1911,15 @@ wxString ConfigDialog::TapePlace() const {
         return "not connected";
 }
 
+/* Where the CD drive's audio goes, with what the dialog has now. */
+wxString ConfigDialog::CdPlace() const {
+        if (!cd_to.empty() && machine_has_audio_input(model, sound, gus, cd_to.mb_str()))
+                return wxString("sound card, ") + audio_input_name(cd_to.mb_str());
+        if (!cd_to.empty() && cd_direct)
+                return "the machine's output";
+        return "not connected";
+}
+
 /* Plugs the recorder into another input. There is one recorder: it leaves the
    place it was plugged into, and the cable on LPT1 goes with it. */
 bool ConfigDialog::MoveTapeTo(const wxString &to) {
@@ -1983,6 +1999,40 @@ void ConfigDialog::ShowTape(wxSizer *s) {
                         true);
         if (tape_to == "lpt1.cassette" || (sel && places[sel] == "lpt1.cassette"))
                 AddText(s, "The cassette interface's settings (the pin the signal goes to) are under Port devices.", true);
+}
+
+void ConfigDialog::ShowCdAudio(wxSizer *s) {
+        AddTitle(s, "CD drive's audio");
+        AddText(s, "The CD drive plays audio CDs through its analog output, which a cable takes to the sound card's CD "
+                   "audio connector: the card mixes it at its CD volume and can record it.");
+        bool has = machine_has_audio_input(model, sound, gus, "sound.cd");
+        wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+        row->Add(new wxStaticText(detail, wxID_ANY, "Connected to:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+        wxChoice *choice = new wxChoice(detail, wxID_ANY);
+        choice->Append("Not connected");
+        /* Kept as the place to go to even on a card without the connector: the default, "sound.cd". */
+        choice->Append(has ? wxString("Sound card: ") + audio_input_name("sound.cd") : wxString("The sound card's CD audio connector"));
+        choice->SetSelection(cd_to.empty() ? 0 : 1);
+        choice->Bind(wxEVT_CHOICE, [this, choice](wxCommandEvent &) {
+                cd_to = choice->GetSelection() ? "sound.cd" : "";
+                Refresh(true);
+        });
+        row->Add(choice, 1);
+        s->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        if (!has)
+                AddText(s, "The sound card has no CD audio connector (the Sound Blaster Pro and later, their clones and "
+                           "the Ensoniq AudioPCI have one).",
+                        true);
+        wxCheckBox *direct = new wxCheckBox(detail, wxID_ANY, "With no sound card to take it, the machine plays the CD itself");
+        direct->SetValue(cd_direct);
+        direct->Bind(wxEVT_CHECKBOX, [this, direct](wxCommandEvent &) {
+                cd_direct = direct->GetValue();
+                Refresh(true);
+        });
+        s->Add(direct, 0, wxBOTTOM, FromDIP(4));
+        AddText(s, "As MetaPC always did. Off, a machine without a sound card with a CD connector is silent when it plays "
+                   "a CD, as the real one was (but for the drive's headphone socket).",
+                true);
 }
 
 void ConfigDialog::ShowMouse(wxSizer *s) {
@@ -2347,7 +2397,8 @@ void ConfigDialog::Save() {
             fdd_type[1] != fdd_get_type(1) || mouse != mouse_type || hdd_changed || drives_changed ||
             cdrom_channel != ::cdrom_channel || zip_channel != ::zip_channel || lpt != lpt1_current || bios_changed ||
             trw_changed || buses_changed || parts_changed || device_changes.Changed() ||
-            tape_to != wxString(audio_connection_get("tape"))
+            tape_to != wxString(audio_connection_get("tape")) || cd_to != wxString(audio_connection_get("cdrom")) ||
+            cd_direct != (bool)::cdrom_direct_audio
 #ifdef USE_NETWORKING
             || net != network_card_current || macaddr_changed
 #endif
@@ -2382,6 +2433,8 @@ void ConfigDialog::Save() {
                 mouse_type = mouse;
                 strcpy(lpt1_device_name, lpt_device_get_internal_name(lpt));
                 audio_connection_set("tape", tape_to.mb_str());
+                audio_connection_set("cdrom", cd_to.mb_str());
+                ::cdrom_direct_audio = cd_direct;
 #ifdef USE_NETWORKING
                 network_card_current = net;
                 wx_config_set_string(CFG_MACHINE, NULL, "macaddr", new_macaddr.mb_str());

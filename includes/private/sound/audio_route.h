@@ -84,6 +84,9 @@ audio_input_t *audio_input_add(const char *id, const char *name, int heard);
 /* What comes in through the input in the current sound frame, len frames
    (stereo interleaved); silence if nothing is plugged in. */
 const int16_t *audio_input_frame(audio_input_t *in, int len);
+/* The source's signal in the current sound frame, as an input would read it
+   (for the machine to mix a source no input takes). */
+const int16_t *audio_source_frame(audio_source_t *src, int len);
 /* The signal now as a level (0/1), or -1 if there is none. */
 int audio_input_level(audio_input_t *in);
 
@@ -96,6 +99,10 @@ void audio_route_frame_end(void);
 /* The input a source is configured to go to ("" for none). The default is
    the cassette cable for the tape, as machines had before. */
 const char *audio_connection_get(const char *source_id);
+/* The source is to go to an input the machine does not have (the CD drive
+   with no sound card, or one with no CD connector): the machine may mix it
+   into its output itself. Not so for one disconnected on purpose (""). */
+int audio_source_unplaced(audio_source_t *src);
 void audio_connection_set(const char *source_id, const char *input_id);
 
 /* Empties the capture. */

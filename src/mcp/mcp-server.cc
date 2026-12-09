@@ -244,7 +244,7 @@ static int activity_kind(const std::string &tool) {
                      {"mouse_click", MCP_ACT_CLICK},    {"mouse_button", MCP_ACT_CLICK},     {"run_for", MCP_ACT_RUN},
                      {"resume", MCP_ACT_RUN},           {"speed", MCP_ACT_RUN},              {"pause", MCP_ACT_PAUSE},
                      {"read_memory", MCP_ACT_INSPECT},  {"read_registers", MCP_ACT_INSPECT}, {"read_port", MCP_ACT_INSPECT},
-                     {"read_cmos", MCP_ACT_INSPECT},    {"write_memory", MCP_ACT_POKE},      {"write_port", MCP_ACT_POKE},
+                     {"read_cmos", MCP_ACT_INSPECT},    {"read_sound", MCP_ACT_INSPECT},    {"write_memory", MCP_ACT_POKE},      {"write_port", MCP_ACT_POKE},
                      {"write_cmos", MCP_ACT_POKE},      {"insert_floppy", MCP_ACT_MEDIA},    {"eject_floppy", MCP_ACT_MEDIA},
                      {"insert_cdrom", MCP_ACT_MEDIA},   {"eject_cdrom", MCP_ACT_MEDIA},      {"insert_tape", MCP_ACT_MEDIA},
                      {"eject_tape", MCP_ACT_MEDIA},     {"tape", MCP_ACT_MEDIA},      {"reset", MCP_ACT_RESET},

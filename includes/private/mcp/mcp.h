@@ -41,7 +41,7 @@ enum {
         MCP_ACT_CLICK,   /* mouse_click, mouse_button */
         MCP_ACT_RUN,     /* run_for, resume, speed */
         MCP_ACT_PAUSE,   /* pause */
-        MCP_ACT_INSPECT, /* read_memory, read_registers, read_port, read_cmos */
+        MCP_ACT_INSPECT, /* read_memory, read_registers, read_port, read_cmos, read_sound */
         MCP_ACT_POKE,    /* write_memory, write_port, write_cmos */
         MCP_ACT_MEDIA,   /* insert/eject floppy and CD-ROM */
         MCP_ACT_RESET,   /* reset */

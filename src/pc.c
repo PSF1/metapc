@@ -853,6 +853,7 @@ void loadconfig(char *fn) {
 
         cdrom_drive = config_get_int(CFG_MACHINE, NULL, "cdrom_drive", 0);
         cdrom_channel = config_get_int(CFG_MACHINE, NULL, "cdrom_channel", 2);
+        cdrom_direct_audio = config_get_int(CFG_MACHINE, NULL, "cdrom_direct_audio", 1);
 
         zip_channel = config_get_int(CFG_MACHINE, NULL, "zip_channel", -1);
 
@@ -1073,6 +1074,7 @@ void saveconfig(char *fn) {
         config_set_int(CFG_MACHINE, NULL, "mem_size", mem_size);
         config_set_int(CFG_MACHINE, NULL, "cdrom_drive", cdrom_drive);
         config_set_int(CFG_MACHINE, NULL, "cdrom_channel", cdrom_channel);
+        config_set_int(CFG_MACHINE, NULL, "cdrom_direct_audio", cdrom_direct_audio);
         config_set_string(CFG_MACHINE, NULL, "cdrom_path", image_path);
         config_set_string(CFG_MACHINE, NULL, "cdrom_device_path", cdrom_device_path);
         config_set_string(CFG_MACHINE, NULL, "cdrom_host_id", cdrom_host_id);
