@@ -2,6 +2,9 @@
 
 #include <wx/xml/xml.h>
 #include <wx/filename.h>
+#include <wx/display.h>
+
+#include <algorithm>
 
 int confirm() {
         if (emulation_state != EMULATION_STOPPED)
@@ -24,6 +27,20 @@ void wx_show_about(wxWindow *parent) {
         dlg.FindWindow("VERSION_TEXT")->SetLabel(text);
         dlg.Fit();
         dlg.ShowModal();
+}
+
+void wx_place_window(wxTopLevelWindow *w, int x, int y) {
+        /* The part of the title bar to grab: past the icon, as wide as the window allows. */
+        int width = w->GetSize().GetWidth();
+        int grab = std::max(1, std::min(width - 160, w->FromDIP(200)));
+        wxRect bar(x + w->FromDIP(40), y + w->FromDIP(4), grab, w->FromDIP(16));
+        unsigned int n = wxDisplay::GetCount();
+        for (unsigned int i = 0; i < n; i++)
+                if (wxDisplay(i).GetClientArea().Contains(bar)) {
+                        w->SetPosition(wxPoint(x, y));
+                        return;
+                }
+        w->CenterOnScreen();
 }
 
 int wx_messagebox(wxWindow *parent, const wxString &message, const wxString &title, int style) {

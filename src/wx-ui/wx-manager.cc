@@ -888,8 +888,8 @@ void ManagerFrame::LoadGeometry() {
                 SetSize(w, h);
         else
                 SetSize(FromDIP(wxSize(860, 560)));
-        if (x != INT_MIN && y != INT_MIN && wxDisplay::GetFromPoint(wxPoint(x + 40, y + 20)) != wxNOT_FOUND)
-                SetPosition(wxPoint(x, y));
+        if (x != INT_MIN && y != INT_MIN)
+                wx_place_window(this, x, y);
         else
                 CenterOnScreen();
         if (sash > 0)

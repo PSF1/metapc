@@ -246,7 +246,7 @@ StatusFrame::StatusFrame(wxWindow *parent)
         statusTimer->Start();
 
         if (window_remember)
-                SetPosition(wxPoint(wx_window_x, wx_window_y));
+                wx_place_window(this, wx_window_x, wx_window_y);
         else
                 CenterOnScreen();
 

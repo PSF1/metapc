@@ -1273,6 +1273,20 @@ void window_setup() {
         }
 }
 
+/* Whether a window put at x, y could be grabbed: the start of its title bar
+   inside the usable area of a display. A remembered place may come from
+   another desktop or a display that is gone. */
+static int window_place_visible(int x, int y) {
+        int i, n = SDL_GetNumVideoDisplays();
+        for (i = 0; i < n; i++) {
+                SDL_Rect a;
+                if (SDL_GetDisplayUsableBounds(i, &a) == 0 && x + 40 >= a.x && x + 120 <= a.x + a.w && y >= a.y &&
+                    y + 20 <= a.y + a.h)
+                        return 1;
+        }
+        return 0;
+}
+
 static SDL_Window *own_window_create(int opengl) {
         Uint32 flags = opengl ? SDL_WINDOW_OPENGL : 0;
         int x = SDL_WINDOWPOS_CENTERED, y = SDL_WINDOWPOS_CENTERED;
@@ -1296,6 +1310,8 @@ static SDL_Window *own_window_create(int opengl) {
                 w = window_w;
                 h = window_h;
         }
+        if (x != SDL_WINDOWPOS_CENTERED && !window_place_visible(x, y))
+                x = y = SDL_WINDOWPOS_CENTERED;
         if (display_fullscreen)
                 flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
 

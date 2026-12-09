@@ -1185,15 +1185,16 @@ void DisplayFrame::HostGetRect(void *frame, int *x, int *y, int *width, int *hei
         *height = size.y;
 }
 
-void DisplayFrame::HostSetPosition(void *frame, int x, int y) { ((DisplayFrame *)frame)->SetPosition(wxPoint(x, y)); }
+/* The remembered place ("Remember size & position"), if the window can be grabbed there. */
+void DisplayFrame::HostSetPosition(void *frame, int x, int y) { wx_place_window((DisplayFrame *)frame, x, y); }
 
 /* Places a new window where this machine's window was last time, else centred. */
 void DisplayFrame::HostCenter(void *frame) {
         DisplayFrame *f = (DisplayFrame *)frame;
         int x = wx_config_get_int(CFG_MACHINE, WINDOW_SECTION, "x", INT_MIN);
         int y = wx_config_get_int(CFG_MACHINE, WINDOW_SECTION, "y", INT_MIN);
-        if (x != INT_MIN && y != INT_MIN && wxDisplay::GetFromPoint(wxPoint(x + 40, y + 20)) != wxNOT_FOUND)
-                f->SetPosition(wxPoint(x, y));
+        if (x != INT_MIN && y != INT_MIN)
+                wx_place_window(f, x, y);
         else
                 f->CenterOnScreen();
         if (wx_config_get_int(CFG_MACHINE, WINDOW_SECTION, "maximized", 0))

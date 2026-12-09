@@ -53,6 +53,10 @@ bool wx_filedialog(wxWindow *parent, const wxString &title, const wxString &path
                    const wxString &default_ext, bool open, wxString &result);
 int confirm();
 void wx_fit_dialog(wxDialog *dlg);
+/* Puts a window at a saved place if its title bar is then inside the usable
+   area of a display (it can be grabbed), else centres it on the screen: the
+   place may come from another desktop or a display that is gone. */
+void wx_place_window(wxTopLevelWindow *w, int x, int y);
 void wx_show_about(wxWindow *parent);
 
 void wx_combobox_clear(wxComboBox *cb);
