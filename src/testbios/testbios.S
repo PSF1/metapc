@@ -35,6 +35,13 @@
     +48  CPUID vendor (12 bytes) +60 CPUID features (EDX)
     +64  CPUID extended features (EDX)
 
+  Once done it runs programs a test puts in RAM (devices are tested this way,
+  with drivers of the test's own, tests/machine/audio_inputs.py): it waits
+  with interrupts off for 0000:07F4 (PROG_GO) to be 1, then calls the far
+  pointer at 0000:07F0 (PROG_PTR) with DS = SS = 0, interrupts off, and sets
+  PROG_GO to 2 when it returns. The program may use the timer: IRQ 0 counts
+  R_TICKS at 1 kHz once it unmasks it.
+
   Assembled with GNU as by make-testbios.sh into metapc-test-bios.bin. The
   image is the 64 KB at F0000h; all code runs from it with CS = F000h, so a
   label is its offset in that segment (and label + F0000h its address).
@@ -77,6 +84,8 @@
         .set V_CRTC, 0x732
         .set V_LOGP, 0x734              /* next free byte of the hash log */
         .set V_SAVESP, 0x736            /* real mode SP while in protected mode */
+        .set PROG_PTR, 0x7f0            /* a program to run once done: far pointer */
+        .set PROG_GO, 0x7f4             /* 1: run it; 2: it returned (cleared at start with the results) */
         .set HASHLOG, 0x6000            /* segment: the first 32767 values hashed */
 
         .set PM_RECOVER, 0x740          /* protected mode: where a fault resumes */
@@ -241,9 +250,8 @@ start:
         call print_hex16
         call newline
         POST 0xee
-5:      cli
-        hlt
-        jmp 5b
+5:      jmp prog_wait                   /* (4 bytes, as the parts' hashes take code addresses) */
+        nop
 
 /* ============================================================ interrupts */
 int_unexpected:
@@ -2099,7 +2107,7 @@ expect_mmx:     .long 0x532a9725
 expect_3dnow:   .long 0x4b60d345
 expect_pm:      .long 0x4c1ba2eb
 
-s_title:        .asciz "MetaPC test BIOS 1.0"
+s_title:        .asciz "MetaPC test BIOS 1.1"
 s_title2:       .asciz "Checks the CPU core of this machine. No PC BIOS: boots nothing."
 s_cpu:          .asciz "CPU: "
 s_8086:         .asciz "8086/8088"
@@ -2132,8 +2140,26 @@ s_fail:         .asciz " FAIL"
 s_passed:       .asciz "ALL TESTS PASSED"
 s_failed:       .asciz "TESTS FAILED: "
 
+/* ============================================================ programs
+   The test's programs in RAM (see the top). Here at the end, so adding it
+   moved no code the parts hash the addresses of. */
+prog_wait:
+        cli
+        cmpw $1, PROG_GO
+        jne prog_wait
+        xor %ax, %ax
+        mov %ax, %ds
+        lcall *PROG_PTR
+        cli
+        xor %ax, %ax
+        mov %ax, %ds
+        mov %ax, %ss
+        mov $0x7000, %sp
+        movw $2, PROG_GO
+        jmp prog_wait
+
 /* ============================================================ reset */
         .org 0xfff0, 0xff
         ljmp $0xf000, $start
-        .ascii "12/05/26"
+        .ascii "12/09/26"
         .byte 0xff, 0xfc, 0x00

@@ -40,6 +40,16 @@ the screen shows OK or FAIL for each part, and `ALL TESTS PASSED` at the
 end. The 8086 part gives the same hash on the 8088, the 80188, the V20 and
 the K6-2; the 186 part the same on the 80188, the V20 and the K6-2.
 
+## Programs run once done
+
+When its checks are done the BIOS waits, interrupts off, for a test to put
+a program in RAM: the far pointer at 0000:07F0 and 1 in the word at
+0000:07F4. It calls the program with DS = SS = 0 and sets the word to 2
+when it returns; then it waits for the next one. The program may unmask
+IRQ 0: the PIT still ticks at 1 kHz and the BIOS's routine counts the ticks
+at 0000:060E. `tests/machine/audio_inputs.py` runs its recording driver
+this way.
+
 ## Results in memory
 
 At 0000:0600 (what `tests/machine/cplugin_machines.py` reads):
