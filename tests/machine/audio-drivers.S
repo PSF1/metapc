@@ -11,7 +11,9 @@
   while the card fills the other one. The ES1371 is polled (its interrupt is
   a PCI one, and the test BIOS routes none): the same status and
   acknowledgement, from the main loop. The PS/1 card interrupts for every
-  sample, which the routine reads from the ADC.
+  sample, which the routine reads from the ADC. The Sound Blaster's direct
+  input (DSP 20h) is read a sample at a time from the timer interrupt, the
+  timer set to the recording rate, as programs without DMA did.
 
   What it records goes to RESULT (30000h), a block after another; the test
   checks the wave, the counts and the time it took.
@@ -35,6 +37,7 @@
         .set CARD_GUS, 4
         .set CARD_ES1371, 5
         .set CARD_PS1, 6
+        .set CARD_SB_DIRECT, 7
 
         .text
         .org 0
@@ -230,9 +233,9 @@ card_stop:
         shl $1, %bx
         jmp *%cs:stop_table - 2(%bx)
 
-start_table:    .word sb_start, wss_start, wss_start, gus_start, es1371_start, ps1_start
-isr_table:      .word sb_isr, wss_isr, wss_isr, gus_isr, ret_only, ps1_isr
-stop_table:     .word sb_stop, wss_stop, wss_stop, gus_stop, es1371_stop, ps1_stop
+start_table:    .word sb_start, wss_start, wss_start, gus_start, es1371_start, ps1_start, sbd_start
+isr_table:      .word sb_isr, wss_isr, wss_isr, gus_isr, ret_only, ps1_isr, sbd_isr
+stop_table:     .word sb_stop, wss_stop, wss_stop, gus_stop, es1371_stop, ps1_stop, sbd_stop
 ret_only:       ret
 
 /* ---- 8-bit DMA, device to memory: AL mode bits (10h autoinit), BX buffer offset in DMA_PHYS, CX length ---- */
@@ -643,6 +646,68 @@ ps1_isr:
         ret
 1:      mov p_io, %dx
         inb %dx, %al
+        jmp store_byte
+
+/* ============================================================ Sound Blaster, direct input
+   p_irq 0: the timer's interrupt is the routine's. p_rate: the PIT's
+   divisor (1193182 / rate). p_flags: interrupts a millisecond, to keep the
+   test BIOS's tick count. Each tick: DSP 20h, then the sample from 2xAh. */
+sbd_start:
+        call sb_reset
+        cmpw $0, p_flags
+        je 1f
+        mov p_io, %dx
+        add $4, %dx
+        mov $0x0c, %al                  /* SB Pro: input select */
+        outb %al, %dx
+        inc %dx
+        mov p_flags + 1, %al
+        outb %al, %dx
+1:      movw $0, v_half
+        movb $0x34, %al
+        outb %al, $0x43
+        mov p_rate, %ax
+        outb %al, $0x40
+        mov %ah, %al
+        outb %al, $0x40
+        ret
+
+sbd_isr:
+        incw v_half                     /* the test BIOS's millisecond count goes on */
+        mov v_half, %ax
+        cmpb p_flags, %al
+        jb 1f
+        movw $0, v_half
+        xor %ax, %ax
+        mov %ax, %es
+        incw %es:R_TICKS
+1:      mov $0x20, %al
+        call sb_write
+        mov p_io, %dx
+        add $0x0e, %dx
+        mov $0x400, %cx
+2:      inb %dx, %al
+        test $0x80, %al
+        loopz 2b
+        jnz 3f
+        incw r_spurious                 /* no sample came */
+        ret
+3:      sub $4, %dx
+        inb %dx, %al
+        jmp store_byte
+
+sbd_stop:
+        movb $0x34, %al                 /* the timer back to 1 kHz */
+        outb %al, $0x43
+        movb $0xa9, %al
+        outb %al, $0x40
+        movb $0x04, %al
+        outb %al, $0x40
+        call sb_reset
+        ret
+
+/* AL: the next byte of RESULT; a block counted every BLOCK bytes. */
+store_byte:
         mov p_blocks, %cx
         cmp %cx, r_blocks
         jae 2f

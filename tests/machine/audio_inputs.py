@@ -188,7 +188,8 @@ DRV = 0x10000      # where the driver goes (1000:0000)
 DRV_RESULT = 0x30000
 DRV_BLOCK = 4096
 PROG_PTR, PROG_GO = 0x7F0, 0x7F4  # the test BIOS runs a program once done (testbios.S)
-CARD_SB, CARD_WSS, CARD_CS4231, CARD_GUS, CARD_ES1371, CARD_PS1 = range(1, 7)
+CARD_SB, CARD_WSS, CARD_CS4231, CARD_GUS, CARD_ES1371, CARD_PS1, CARD_SB_DIRECT = range(1, 8)
+SBD_DIVISOR = 149  # the timer at 1193182 / 149 = 8008 Hz: 8 interrupts a millisecond
 
 
 def edges_regular(samples, rate):
@@ -710,6 +711,12 @@ CASES = [
     ("drv-es1371", K6, {"sndcard": "es1371"}, "sound.line",
      driver_case(CARD_ES1371, 0, 0xFFFF, 0, (ES_VF >> 5) & 0xFC00, 48000 * 32768 / ES_VF,
                  flags=ES_VF & 0x7FFF, setup=es1371_pci), True),
+    ("drv-sb16-direct", K6, {"sndcard": "sb16"}, "sound.line",
+     driver_case(CARD_SB_DIRECT, 0x220, 0, 0, SBD_DIVISOR, 1193182 / SBD_DIVISOR, blocks=2, flags=8, per_sample=True),
+     True),
+    ("drv-sb2-direct", K6, {"sndcard": "sb2.0"}, "sound.mic",
+     driver_case(CARD_SB_DIRECT, 0x220, 0, 0, SBD_DIVISOR, 1193182 / SBD_DIVISOR, blocks=2, flags=8, per_sample=True),
+     True),
     ("drv-ps1", PS1, {}, "sound.mic",
      driver_case(CARD_PS1, 0x200, 7, 0, 45, 1000000 / 45, blocks=3, per_sample=True), True),
     # a recording selector set to another input records nothing of the tape

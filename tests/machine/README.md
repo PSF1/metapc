@@ -115,6 +115,7 @@ lost, doubled or out of order breaks the square wave's half periods).
 | `drv-gus` | Gravis UltraSound | one DMA block at a time (not autoinit), IRQ 5 at its end, 49h read, sampling started again on the other half |
 | `drv-es1371` | Ensoniq AudioPCI | the ADC frame as the buffer, its count interrupt polled (status bit 0) and acknowledged through 21h |
 | `drv-ps1` | IBM PS/1 audio card | IRQ 7 for every sample, read from 200h |
+| `drv-sb16-direct`, `drv-sb2-direct` | Sound Blaster 16, 2.0 | direct input (DSP 20h), a sample at a time from the timer interrupt, the PIT at 8008 Hz |
 
 A recording selector set to another input records none of the tape:
 `sb16-select-mic` (SB16 3Dh/3Eh on the microphone, the tape on line in) and
