@@ -16,6 +16,10 @@ void sound_card_init();
 void sound_set_cd_volume(unsigned int vol_l, unsigned int vol_r);
 /* Whether the card has an audio input ("sound.line", "sound.mic": see audio_route.h). */
 int sound_card_has_input(int card, const char *input_id);
+/* The card's inputs, the Gravis UltraSound's (gus: it is in the machine) and the
+   ones of the board's own audio (the PS/1's audio card's microphone); model is an
+   index in models[], -1 for none. */
+int machine_has_audio_input(int model, int card, int gus, const char *input_id);
 /* The name of an audio input, for people. */
 const char *audio_input_name(const char *input_id);
 

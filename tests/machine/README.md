@@ -54,3 +54,67 @@ the plugins' copies:
 
 To find where two machines part, compare the BIOS's hash logs (see
 `src/testbios/README.md`).
+
+# The cassette recorder through the sound cards' inputs
+
+`audio_inputs.py` checks that what plays on the cassette recorder reaches
+each input a machine has: it boots the test BIOS with one card and the
+recorder plugged into one input (`[Audio connections]`), plays a WAV it
+makes (a 440 Hz square wave), programs the card's recording through its
+ports as a driver would, and reads what came in.
+
+```
+python tests/machine/audio_inputs.py build/dist/bin/pcem.exe
+python tests/machine/audio_inputs.py build/dist/bin/pcem.exe --only wss-line gus-line --keep
+```
+
+| Case | Card | Input | Recorded through |
+|---|---|---|---|
+| `sb16-line` | Sound Blaster 16 | line in | DSP 24h, DMA 1 |
+| `sbpro-line` | Sound Blaster Pro 2 | line in (mixer 0Ch) | DSP 24h, DMA 1 |
+| `sb2-mic` | Sound Blaster 2.0 | microphone | DSP 24h, DMA 1 |
+| `sb16-unplugged` | Sound Blaster 16 | none: silence | DSP 24h, DMA 1 |
+| `wss-line` | Windows Sound System (AD1848) | line in | capture, DMA 1 |
+| `gus-line` | Gravis UltraSound | line in | sampling (49h), DMA 1 |
+| `es1371-line` | Ensoniq AudioPCI | line in (AC97 1Ah) | ADC frame in memory |
+| `ps1-mic` | IBM PS/1 audio card | microphone | the ADC port, 200h |
+| `lpt-cable` | cassette interface on LPT1 | D4 | the data port, 378h |
+
+A recording passes when it holds a wave of some size at 440 Hz (within 3%),
+measured at the rate the card was given; the unplugged one when it is
+silent. The PS/1 and the cable are read a few at a time through their
+ports, so there the test only asks the value to follow the tape.
+
+What drivers lean on besides the samples, driven through the ports:
+
+| Case | Card | Checks |
+|---|---|---|
+| `wss-count` | AD1848, mode 1 | the count (I14/I15) counts captured samples: status, IRQ 7, acknowledgement |
+| `cs4231-mode2` | Aztech card's CS4231, mode 2 | capture's own format (I28) and count (I30/I31), I24 says capture's interrupt |
+| `gus-dma-end` | Gravis UltraSound | the end of a record DMA block: 2X6 bit 7, 49h bit 6, cleared by reading 49h |
+| `gus-dma16-stereo` | Gravis UltraSound | stereo on a 16-bit DMA channel (5) |
+| `es1371-count-frame` | Ensoniq AudioPCI | the sample count interrupt; the ADC frame goes round, nothing written past it |
+| `ps1-irq` | IBM PS/1 audio card | ADC data ready (202h bit 4), IRQ 7, cleared by reading 200h |
+
+And a recording driver run in the machine, as the drivers of the time
+record: `audio-drivers.S`, assembled by `make-audio-drivers.sh` into
+`audio-drivers.bin` (committed, so the test needs no assembler). The test
+BIOS calls it once done (`PROG_PTR`/`PROG_GO`, see `src/testbios/testbios.S`).
+It puts an interrupt routine on the card's IRQ, records into a DMA buffer of
+two 4 KB halves, acknowledges each interrupt the card's own way and copies
+the half just filled while the card fills the other. The test asks for
+every block, one interrupt each, none the card did not claim, in the time
+the rate gives (within 10%), and a wave that goes on unbroken (a block
+lost, doubled or out of order breaks the square wave's half periods).
+
+| Case | Card | The driver |
+|---|---|---|
+| `drv-sb16`, `drv-sbpro`, `drv-sb2-mic` | Sound Blaster 16, Pro 2, 2.0 | DSP 2Ch (8-bit autoinit input), block size 48h, IRQ 7, acknowledged at 2xEh |
+| `drv-wss` | AD1848 | capture, autoinit DMA, the count in I14/I15, IRQ 7, status acknowledged |
+| `drv-cs4231` | CS4231, mode 2 | I28, I30/I31, IRQ 10, I24 bit 5 checked in the routine |
+| `drv-gus` | Gravis UltraSound | one DMA block at a time (not autoinit), IRQ 5 at its end, 49h read, sampling started again on the other half |
+| `drv-es1371` | Ensoniq AudioPCI | the ADC frame as the buffer, its count interrupt polled (status bit 0) and acknowledged through 21h |
+| `drv-ps1` | IBM PS/1 audio card | IRQ 7 for every sample, read from 200h |
+
+The whole run takes a few minutes; GitHub Actions runs it after
+`cplugin_machines.py`.

@@ -7,6 +7,7 @@
 #include "dma.h"
 #include "io.h"
 #include "pic.h"
+#include "audio_route.h"
 #include "sound.h"
 #include "sound_gus.h"
 #include "timer.h"
@@ -70,6 +71,20 @@ typedef struct gus_t {
         uint16_t gp1_addr, gp2_addr;
 
         uint8_t usrr;
+
+        /* Mix control (2X0): bit 0 line in off, bit 2 microphone on. */
+        uint8_t mix_ctrl;
+        audio_input_t *in_line, *in_mic;
+
+        /* Sampling: the ADC records line in and microphone (as on) at the rate of
+           register 48h, to the record DMA channel. */
+        uint8_t samp_ctrl, samp_freq;
+        int samp_pending; /*a record DMA reached its count: 49h bit 6*/
+        int dma2;
+        int rec_word, rec_half; /*two 8-bit samples a transfer on a 16-bit channel*/
+        pc_timer_t rec_timer;
+        uint64_t rec_latch;
+        audio_capture_t capture;
 } gus_t;
 
 static int gus_irqs[8] = {-1, 2, 5, 3, 7, 11, 12, 15};
@@ -88,6 +103,8 @@ enum { MIDI_CTRL_TRANSMIT_MASK = 0x60, MIDI_CTRL_TRANSMIT = 0x20, MIDI_CTRL_RECE
 enum { GUS_INT_MIDI_TRANSMIT = 0x01, GUS_INT_MIDI_RECEIVE = 0x02 };
 
 enum { GUS_TIMER_CTRL_AUTO = 0x01 };
+
+static void gus_rec_latch(gus_t *gus);
 
 void gus_update_int_status(gus_t *gus) {
         int c;
@@ -120,8 +137,8 @@ void gus_update_int_status(gus_t *gus) {
                 irq_pending = 1; /*Timer 1 interrupt pending*/
         if ((gus->tctrl & 8) && (gus->irqstatus & 0x08))
                 irq_pending = 1; /*Timer 2 interrupt pending*/
-        if ((gus->irqstatus & 0x80) && (gus->dmactrl & 0x20))
-                irq_pending = 1; /*DMA TC interrupt pending*/
+        if ((gus->irqstatus & 0x80) && ((gus->dmactrl & 0x20) || (gus->samp_ctrl & 0x20)))
+                irq_pending = 1; /*DMA TC interrupt pending (playback or sampling)*/
 
         midi_irq_pending = gus->midi_status & MIDI_INT_MASTER;
 
@@ -490,6 +507,20 @@ void writegus(uint16_t addr, uint8_t val, void *p) {
                         //                        printf("GUS timer 2 %i\n",val);
                         break;
 
+                case 0x48: /*Sampling frequency*/
+                        gus->samp_freq = val;
+                        gus_rec_latch(gus);
+                        break;
+                case 0x49: /*Sampling control*/
+                        if ((val & 1) && !(gus->samp_ctrl & 1)) {
+                                gus->rec_half = 0;
+                                timer_set_delay_u64(&gus->rec_timer, gus->rec_latch);
+                        } else if (!(val & 1))
+                                timer_disable(&gus->rec_timer);
+                        gus->samp_ctrl = val & ~0x40;
+                        gus_update_int_status(gus);
+                        break;
+
                 case 0x4c: /*Reset*/
                         gus->reset = val;
                         break;
@@ -536,6 +567,12 @@ void writegus(uint16_t addr, uint8_t val, void *p) {
                 break;
 
         case 0x240:
+                gus->mix_ctrl = val;
+                /* What the card passes to its output is heard through it. */
+                if (gus->in_line)
+                        gus->in_line->heard = !(val & 0x01);
+                if (gus->in_mic)
+                        gus->in_mic->heard = !!(val & 0x04);
                 gus->midi_loopback = val & 0x20;
                 gus->latch_enable = (val & 0x40) ? 2 : 1;
                 break;
@@ -543,8 +580,11 @@ void writegus(uint16_t addr, uint8_t val, void *p) {
         case 0x24b:
                 switch (gus->reg_ctrl & 0x07) {
                 case 0:
-                        if (gus->latch_enable == 1)
+                        if (gus->latch_enable == 1) {
                                 gus->dma = gus_dmas[val & 7];
+                                /* Record DMA: bits 3-5, or the same channel (bit 6). */
+                                gus->dma2 = (val & 0x40) ? gus->dma : gus_dmas[(val >> 3) & 7];
+                        }
                         if (gus->latch_enable == 2) {
                                 gus->irq = gus_irqs[val & 7];
 
@@ -740,7 +780,13 @@ uint8_t readgus(uint16_t addr, void *p) {
                 case 0x45: /*Timer control*/
                         return gus->tctrl;
                 case 0x49: /*Sampling control*/
-                        return 0;
+                        val = gus->samp_ctrl | (gus->samp_pending ? 0x40 : 0);
+                        if (gus->samp_pending) {
+                                gus->samp_pending = 0;
+                                gus->irqstatus &= ~0x80;
+                                gus_update_int_status(gus);
+                        }
+                        return val;
 
                 case 0x00:
                 case 0x01:
@@ -1064,8 +1110,51 @@ void gus_poll_wave(void *p) {
                 gus_update_int_status(gus);
 }
 
+static int gus_rec_rate(gus_t *gus) { return 9878400 / (16 * (gus->samp_freq + 2)); }
+
+static void gus_rec_latch(gus_t *gus) { gus->rec_latch = (uint64_t)(TIMER_USEC * (1000000.0 / gus_rec_rate(gus))); }
+
+static void gus_record_byte(gus_t *gus, int16_t v) {
+        uint8_t b = (uint8_t)((uint16_t)v >> 8);
+        int res;
+
+        if (gus->samp_ctrl & 0x80) /*Invert MSB: unsigned*/
+                b ^= 0x80;
+        if (gus->dma2 >= 4) {
+                if (!gus->rec_half) {
+                        gus->rec_word = b;
+                        gus->rec_half = 1;
+                        return;
+                }
+                res = dma_channel_write(gus->dma2, gus->rec_word | (b << 8));
+                gus->rec_half = 0;
+        } else
+                res = dma_channel_write(gus->dma2, b);
+        if (res != DMA_NODATA && (res & DMA_OVER)) {
+                gus->samp_pending = 1;
+                gus->irqstatus |= 0x80;
+                gus_update_int_status(gus);
+        }
+}
+
+static void gus_poll_record(void *p) {
+        gus_t *gus = (gus_t *)p;
+        int16_t l, r;
+
+        timer_advance_u64(&gus->rec_timer, gus->rec_latch);
+        if (!(gus->samp_ctrl & 1) || gus->dma2 < 0)
+                return;
+        audio_capture_read(&gus->capture, &l, &r);
+        gus_record_byte(gus, l);
+        if (gus->samp_ctrl & 0x02) /*Stereo*/
+                gus_record_byte(gus, r);
+}
+
 static void gus_get_buffer(int32_t *buffer, int len, void *p) {
         gus_t *gus = (gus_t *)p;
+        static int16_t adc[AUDIO_FRAME_MAX * 2];
+        const int16_t *line, *mic;
+        int line_on = !(gus->mix_ctrl & 0x01), mic_on = gus->mix_ctrl & 0x04;
         int c;
 
         gus_update(gus);
@@ -1075,6 +1164,25 @@ static void gus_get_buffer(int32_t *buffer, int len, void *p) {
         }
 
         gus->pos = 0;
+
+        /* Line in and microphone: to the output, and to the ADC. */
+        if (!line_on && !mic_on)
+                return;
+        if (len > AUDIO_FRAME_MAX)
+                len = AUDIO_FRAME_MAX;
+        line = audio_input_frame(gus->in_line, len);
+        mic = audio_input_frame(gus->in_mic, len);
+        for (c = 0; c < len; c++) {
+                int32_t m = mic_on ? (mic[c * 2] + mic[c * 2 + 1]) / 2 : 0;
+                int32_t l = (line_on ? line[c * 2] : 0) + m;
+                int32_t r = (line_on ? line[c * 2 + 1] : 0) + m;
+                buffer[c * 2] += l;
+                buffer[c * 2 + 1] += r;
+                adc[c * 2] = l > 32767 ? 32767 : (l < -32768 ? -32768 : l);
+                adc[c * 2 + 1] = r > 32767 ? 32767 : (r < -32768 ? -32768 : r);
+        }
+        if (gus->samp_ctrl & 1)
+                audio_capture_write(&gus->capture, adc, len, gus_rec_rate(gus));
 }
 
 void *gus_init() {
@@ -1113,6 +1221,14 @@ void *gus_init() {
         timer_add(&gus->samp_timer, gus_poll_wave, gus, 1);
         timer_add(&gus->timer_1, gus_poll_timer_1, gus, 1);
         timer_add(&gus->timer_2, gus_poll_timer_2, gus, 1);
+        timer_add(&gus->rec_timer, gus_poll_record, gus, 0);
+
+        gus->dma2 = -1;
+        gus_rec_latch(gus);
+        audio_capture_reset(&gus->capture);
+        /* At power up the mix control is clear: line in on, microphone off. */
+        gus->in_line = audio_input_add("sound.line", "Line in", 1);
+        gus->in_mic = audio_input_add("sound.mic", "Microphone", 0);
 
         sound_add_handler(gus_get_buffer, gus);
 
@@ -1129,6 +1245,7 @@ void gus_close(void *p) {
 void gus_speed_changed(void *p) {
         gus_t *gus = (gus_t *)p;
 
+        gus_rec_latch(gus);
         if (gus->voices < 14)
                 gus->samp_latch = (uint64_t)(TIMER_USEC * (1000000.0 / 44100.0));
         else

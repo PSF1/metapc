@@ -4,6 +4,7 @@
 #include "io.h"
 #include "pic.h"
 #include "sound.h"
+#include "audio_route.h"
 #include "sound_ps1.h"
 #include "sound_sn76489.h"
 
@@ -23,6 +24,11 @@ typedef struct ps1_audio_t {
 
         int16_t buffer[MAXSOUNDBUFLEN];
         int pos;
+
+        /* The microphone, sampled by the ADC at each FIFO timer tick. */
+        audio_input_t *in_mic;
+        audio_capture_t capture;
+        uint8_t adc_val;
 } ps1_audio_t;
 
 static void ps1_update_irq_status(ps1_audio_t *ps1) {
@@ -42,7 +48,7 @@ static uint8_t ps1_audio_read(uint16_t port, void *p) {
         case 0: /*ADC data*/
                 ps1->status &= ~0x10;
                 ps1_update_irq_status(ps1);
-                return 0;
+                return ps1->adc_val;
         case 2: /*Status*/
                 temp = ps1->status;
                 temp |= (ps1->ctrl & 0x01);
@@ -117,6 +123,11 @@ static void ps1_audio_callback(void *p) {
                 //                pclog("FIFO almost empty\n");
                 ps1->status |= 0x02; /*FIFO almost empty*/
         }
+        if (ps1->timer_latch) {
+                int16_t l, r;
+                audio_capture_read(&ps1->capture, &l, &r);
+                ps1->adc_val = (uint8_t)(((l + r) / 2) >> 8) ^ 0x80;
+        }
         ps1->status |= 0x10; /*ADC data ready*/
         ps1_update_irq_status(ps1);
 
@@ -132,6 +143,10 @@ static void ps1_audio_get_buffer(int32_t *buffer, int len, void *p) {
         for (c = 0; c < len * 2; c++)
                 buffer[c] += ps1->buffer[c >> 1];
 
+        /* The timer ticks every timer_latch us: the ADC's rate. */
+        if (ps1->timer_latch)
+                audio_capture_write(&ps1->capture, audio_input_frame(ps1->in_mic, len), len, 1000000 / ps1->timer_latch);
+
         ps1->pos = 0;
 }
 
@@ -144,6 +159,9 @@ static void *ps1_audio_init() {
         io_sethandler(0x0200, 0x0001, ps1_audio_read, NULL, NULL, ps1_audio_write, NULL, NULL, ps1);
         io_sethandler(0x0202, 0x0006, ps1_audio_read, NULL, NULL, ps1_audio_write, NULL, NULL, ps1);
         timer_add(&ps1->timer, ps1_audio_callback, ps1, 0);
+        ps1->in_mic = audio_input_add("sound.mic", "Microphone", 0);
+        audio_capture_reset(&ps1->capture);
+        ps1->adc_val = 0x80;
         sound_add_handler(ps1_audio_get_buffer, ps1);
 
         return ps1;

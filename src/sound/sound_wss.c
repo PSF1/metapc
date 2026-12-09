@@ -61,6 +61,7 @@ static void wss_get_buffer(int32_t *buffer, int len, void *p) {
 
         opl3_update2(&wss->opl);
         ad1848_update(&wss->ad1848);
+        ad1848_inputs(&wss->ad1848, buffer, len);
         for (c = 0; c < len * 2; c++) {
                 buffer[c] += wss->opl.buffer[c];
                 buffer[c] += (wss->ad1848.buffer[c] / 2);
@@ -81,6 +82,11 @@ void *wss_init() {
 
         ad1848_setirq(&wss->ad1848, 7);
         ad1848_setdma(&wss->ad1848, 3);
+        /* The codec's line and microphone are the card's jacks; it mixes neither into
+           the output (the AD1848's mixer has the aux inputs only). */
+        wss->ad1848.in_line = audio_input_add("sound.line", "Line in", 0);
+        wss->ad1848.in_mic = audio_input_add("sound.mic", "Microphone", 0);
+        wss->ad1848.mix_inputs = 1;
 
         io_sethandler(0x0388, 0x0004, opl3_read, NULL, NULL, opl3_write, NULL, NULL, &wss->opl);
         io_sethandler(0x0530, 0x0004, wss_read, NULL, NULL, wss_write, NULL, NULL, wss);

@@ -985,6 +985,7 @@ static void azt2316a_get_buffer(int32_t *buffer, int len, void *p) {
 
         // wss part
         ad1848_update(&azt2316a->ad1848);
+        ad1848_inputs(&azt2316a->ad1848, buffer, len);
         for (c = 0; c < len * 2; c++) {
                 buffer[c] += (azt2316a->ad1848.buffer[c] / 2);
         }
@@ -1389,6 +1390,10 @@ void *azt_common_init(const int type, char *nvr_filename) {
         sb_dsp_setdma8(&azt2316a->sb->dsp, azt2316a->cur_dma);
         sb_ct1345_mixer_reset(azt2316a->sb);
         sb_add_inputs(azt2316a->sb, 1, 1);
+        /* The WSS side records the same jacks (line in on aux 1, as the mixer's
+           defaults say); the SB Pro mixer already puts them in the output. */
+        azt2316a->ad1848.in_aux1 = azt2316a->sb->in_line;
+        azt2316a->ad1848.in_mic = azt2316a->sb->in_mic;
         /* DSP I/O handler is activated in sb_dsp_setaddr */
         io_sethandler(azt2316a->cur_addr + 0, 0x0004, opl3_read, NULL, NULL, opl3_write, NULL, NULL, &azt2316a->sb->opl);
         io_sethandler(azt2316a->cur_addr + 8, 0x0002, opl3_read, NULL, NULL, opl3_write, NULL, NULL, &azt2316a->sb->opl);

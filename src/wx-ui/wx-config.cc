@@ -1899,7 +1899,7 @@ int ConfigDialog::TapeCable() const {
 wxString ConfigDialog::TapePlace() const {
         if (tape_to == "lpt1.cassette")
                 return lpt == TapeCable() ? wxString("cassette interface on LPT1") : wxString("not connected");
-        if (!tape_to.empty() && sound_card_has_input(sound, tape_to.mb_str()))
+        if (!tape_to.empty() && machine_has_audio_input(model, sound, gus, tape_to.mb_str()))
                 return wxString("sound card, ") + audio_input_name(tape_to.mb_str());
         return "not connected";
 }
@@ -1908,7 +1908,7 @@ wxString ConfigDialog::TapePlace() const {
    place it was plugged into, and the cable on LPT1 goes with it. */
 bool ConfigDialog::MoveTapeTo(const wxString &to) {
         bool on_lpt = tape_to == "lpt1.cassette" && lpt == TapeCable();
-        bool on_card = !tape_to.empty() && tape_to != "lpt1.cassette" && sound_card_has_input(sound, tape_to.mb_str());
+        bool on_card = !tape_to.empty() && tape_to != "lpt1.cassette" && machine_has_audio_input(model, sound, gus, tape_to.mb_str());
         if (to == tape_to && (on_lpt || on_card))
                 return true;
         wxString msg;
@@ -1958,7 +1958,7 @@ void ConfigDialog::ShowTape(wxSizer *s) {
         }
         const char *jacks[] = {"sound.line", "sound.mic"};
         for (const char *jack : jacks)
-                if (sound_card_has_input(sound, jack)) {
+                if (machine_has_audio_input(model, sound, gus, jack)) {
                         choice->Append(wxString("Sound card: ") + audio_input_name(jack));
                         places.push_back(jack);
                 }

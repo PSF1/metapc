@@ -1087,7 +1087,7 @@ static bool has_tape() {
         const char *to = audio_connection_get("tape");
         if (!strcmp(to, "lpt1.cassette"))
                 return !strcmp(lpt1_device_name, "tape");
-        return to[0] && sound_card_has_input(sound_card_current, to);
+        return to[0] && machine_has_audio_input(model, sound_card_current, GUS, to);
 }
 
 static bool has_hdds() {

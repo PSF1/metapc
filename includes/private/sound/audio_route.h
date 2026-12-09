@@ -54,6 +54,20 @@ struct audio_input_t {
         audio_source_t *source;
 };
 
+/* What a device's ADC records: the input it mixes at 48 kHz, written a sound
+   frame at a time, read a sample at a time at the device's rate as it
+   samples. The reader runs a frame (and a millisecond) behind the writer, so
+   it always finds samples written: what the device records is a sound frame
+   late. */
+#define AUDIO_CAPTURE_LEN 16384 /* stereo samples, a power of two */
+
+typedef struct audio_capture_t {
+        int16_t buf[AUDIO_CAPTURE_LEN * 2];
+        int wr, rd;    /* in samples, wrapping */
+        uint32_t frac; /* the part of a sample the writer is on, in 1/48000 */
+        int margin;    /* how far behind the reader is kept: the last frame, at the device's rate */
+} audio_capture_t;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -83,6 +97,14 @@ void audio_route_frame_end(void);
    the cassette cable for the tape, as machines had before. */
 const char *audio_connection_get(const char *source_id);
 void audio_connection_set(const char *source_id, const char *input_id);
+
+/* Empties the capture. */
+void audio_capture_reset(audio_capture_t *c);
+/* One sound frame of the device's mixed input (len samples at 48 kHz, stereo
+   interleaved), resampled to rate. */
+void audio_capture_write(audio_capture_t *c, const int16_t *frame, int len, int rate);
+/* The next sample the device records. */
+void audio_capture_read(audio_capture_t *c, int16_t *l, int16_t *r);
 
 #ifdef __cplusplus
 }

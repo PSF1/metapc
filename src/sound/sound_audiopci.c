@@ -6,6 +6,7 @@
 #include "io.h"
 #include "mem.h"
 #include "pci.h"
+#include "audio_route.h"
 #include "sound.h"
 
 #define N 16
@@ -72,6 +73,16 @@ typedef struct es1371_t {
 
         int pos;
         int16_t buffer[MAXSOUNDBUFLEN * 2];
+
+        /* Recording: the ADC takes what the codec selects (AC97 registers 1Ah, 1Ch)
+           at the rate of the sample rate converter's ADC registers, and writes it to
+           the ADC frame in memory as the DACs read theirs. */
+        audio_input_t *in_line, *in_mic;
+        audio_capture_t capture;
+        int adc_rate, adc_acc;
+        int adc_byte;       /*bytes of the current longword written*/
+        uint16_t adc_samp_ct; /*ADC sample count, 2Ch*/
+        int adc_curr_samp_ct;
 } es1371_t;
 
 #define LEGACY_SB_ADDR (1 << 29)
@@ -105,15 +116,18 @@ typedef struct es1371_t {
 #define CODEC_READ (1 << 23)
 #define CODEC_READY (1 << 31)
 
+#define INT_ADC_EN (1 << 4)
 #define INT_DAC1_EN (1 << 6)
 #define INT_DAC2_EN (1 << 5)
 
+#define SI_R1_INTR_EN (1 << 10)
 #define SI_P2_INTR_EN (1 << 9)
 #define SI_P1_INTR_EN (1 << 8)
 
 #define INT_STATUS_INTR (1 << 31)
 #define INT_STATUS_DAC1 (1 << 2)
 #define INT_STATUS_DAC2 (1 << 1)
+#define INT_STATUS_ADC (1 << 0)
 
 #define FORMAT_MONO_8 0
 #define FORMAT_STEREO_8 1
@@ -134,6 +148,8 @@ static void es1371_update_irqs(es1371_t *es1371) {
                 irq = 1;
         if ((es1371->int_status & INT_STATUS_DAC2) && (es1371->si_cr & SI_P2_INTR_EN))
                 irq = 1;
+        if ((es1371->int_status & INT_STATUS_ADC) && (es1371->si_cr & SI_R1_INTR_EN))
+                irq = 1;
 
         if (irq)
                 es1371->int_status |= INT_STATUS_INTR;
@@ -149,6 +165,70 @@ static void es1371_update_irqs(es1371_t *es1371) {
         } else {
                 pci_clear_irq(es1371->card, PCI_INTA);
                 //                pclog("Drop IRQ\n");
+        }
+}
+
+/* The ADC's rate from the sample rate converter: the driver writes the ratio
+   48000 / rate in 15-bit fixed point, times n (bits 4-8 of the truncation
+   register), as for the DACs. */
+static void es1371_adc_rate(es1371_t *es1371) {
+        uint32_t vf = ((uint32_t)(es1371->sr_ram[0x79] & 0xfc00) << 5) | (es1371->sr_ram[0x7b] & 0x7fff);
+        int n = (es1371->sr_ram[0x78] >> 4) & 0x1f;
+        uint64_t rate;
+
+        if (!n)
+                n = 1;
+        rate = vf ? ((uint64_t)48000 * 32768 * n) / vf : 48000;
+        if (rate > 48000)
+                rate = 48000;
+        if (rate < 4000)
+                rate = 4000;
+        es1371->adc_rate = (int)rate;
+}
+
+static void es1371_adc_byte(es1371_t *es1371, uint8_t val) {
+        mem_writeb_phys(es1371->adc.addr + es1371->adc_byte, val);
+        if (++es1371->adc_byte == 4) {
+                es1371->adc_byte = 0;
+                es1371->adc.addr += 4;
+                es1371->adc.count++;
+                if (es1371->adc.count > es1371->adc.size) {
+                        es1371->adc.count = 0;
+                        es1371->adc.addr = es1371->adc.addr_latch;
+                }
+        }
+}
+
+/* One sample of the ADC to the frame, in the record format (serial interface bits 4-5). */
+static void es1371_adc_sample(es1371_t *es1371) {
+        int format = (es1371->si_cr >> 4) & 3;
+        int16_t l, r;
+
+        audio_capture_read(&es1371->capture, &l, &r);
+        switch (format) {
+        case FORMAT_MONO_8:
+                es1371_adc_byte(es1371, ((uint16_t)l >> 8) ^ 0x80);
+                break;
+        case FORMAT_STEREO_8:
+                es1371_adc_byte(es1371, ((uint16_t)l >> 8) ^ 0x80);
+                es1371_adc_byte(es1371, ((uint16_t)r >> 8) ^ 0x80);
+                break;
+        case FORMAT_MONO_16:
+                es1371_adc_byte(es1371, l & 0xff);
+                es1371_adc_byte(es1371, (uint16_t)l >> 8);
+                break;
+        case FORMAT_STEREO_16:
+                es1371_adc_byte(es1371, l & 0xff);
+                es1371_adc_byte(es1371, (uint16_t)l >> 8);
+                es1371_adc_byte(es1371, r & 0xff);
+                es1371_adc_byte(es1371, (uint16_t)r >> 8);
+                break;
+        }
+        es1371->adc_curr_samp_ct--;
+        if (es1371->adc_curr_samp_ct < 0) {
+                es1371->int_status |= INT_STATUS_ADC;
+                es1371_update_irqs(es1371);
+                es1371->adc_curr_samp_ct = es1371->adc_samp_ct;
         }
 }
 
@@ -242,6 +322,12 @@ static uint16_t es1371_inw(uint16_t port, void *p) {
 
         case 0x2a:
                 ret = es1371->dac[1].curr_samp_ct;
+                break;
+        case 0x2c:
+                ret = es1371->adc_samp_ct;
+                break;
+        case 0x2e:
+                ret = es1371->adc_curr_samp_ct;
                 break;
 
         case 0x36:
@@ -349,6 +435,12 @@ static void es1371_outb(uint16_t port, uint8_t val, void *p) {
                         es1371->dac[1].buffer_pos_end = 0;
                         es1371_fetch(es1371, 1);
                 }
+                if (!(es1371->int_ctrl & INT_ADC_EN) && (val & INT_ADC_EN)) {
+                        es1371->adc.addr = es1371->adc.addr_latch;
+                        es1371->adc_byte = 0;
+                        es1371->adc_acc = 0;
+                        es1371->adc_curr_samp_ct = es1371->adc_samp_ct;
+                }
                 es1371->int_ctrl = (es1371->int_ctrl & 0xffffff00) | val;
                 break;
         case 0x01:
@@ -395,6 +487,8 @@ static void es1371_outb(uint16_t port, uint8_t val, void *p) {
                         es1371->int_status &= ~INT_STATUS_DAC1;
                 if (!(es1371->si_cr & SI_P2_INTR_EN))
                         es1371->int_status &= ~INT_STATUS_DAC2;
+                if (!(es1371->si_cr & SI_R1_INTR_EN))
+                        es1371->int_status &= ~INT_STATUS_ADC;
                 es1371_update_irqs(es1371);
                 break;
         case 0x22:
@@ -420,6 +514,9 @@ static void es1371_outw(uint16_t port, uint16_t val, void *p) {
 
         case 0x28:
                 es1371->dac[1].samp_ct = val;
+                break;
+        case 0x2c:
+                es1371->adc_samp_ct = val;
                 break;
 
         default:
@@ -468,6 +565,12 @@ static void es1371_outl(uint16_t port, uint32_t val, void *p) {
                                 es1371->dac[1].vf = (es1371->dac[1].vf & ~0x7fff) | (val & 0x7fff);
                                 break;
 
+                        case 0x78:
+                        case 0x79:
+                        case 0x7b:
+                                es1371_adc_rate(es1371);
+                                break;
+
                         case 0x7c:
                                 es1371->dac[0].vol_l = (int32_t)(int16_t)(val & 0xffff);
                                 break;
@@ -504,6 +607,14 @@ static void es1371_outl(uint16_t port, uint32_t val, void *p) {
                                                 es1371->master_vol_r = codec_attn[0x1f - (val & 0x1f)];
                                 }
                                 break;
+                        case 0x0e: /*Mic volume*/
+                                if (es1371->in_mic)
+                                        es1371->in_mic->heard = !(val & 0x8000);
+                                break;
+                        case 0x10: /*Line in volume*/
+                                if (es1371->in_line)
+                                        es1371->in_line->heard = !(val & 0x8000);
+                                break;
                         case 0x12: /*CD volume*/
                                 if (val & 0x8000)
                                         sound_set_cd_volume(0, 0);
@@ -521,6 +632,9 @@ static void es1371_outl(uint16_t port, uint32_t val, void *p) {
 
         case 0x28:
                 es1371->dac[1].samp_ct = val & 0xffff;
+                break;
+        case 0x2c:
+                es1371->adc_samp_ct = val & 0xffff;
                 break;
 
         case 0x30:
@@ -542,6 +656,9 @@ static void es1371_outl(uint16_t port, uint32_t val, void *p) {
                 case 0xc:
                         es1371->dac[0].addr_latch = val;
                         //                        pclog("DAC1 addr %08x\n", val);
+                        break;
+                case 0xd:
+                        es1371->adc.addr_latch = val;
                         break;
 
                 default:
@@ -1118,6 +1235,14 @@ static void es1371_poll(void *p) {
 
         es1371_update(es1371);
 
+        if (es1371->int_ctrl & INT_ADC_EN) {
+                es1371->adc_acc += es1371->adc_rate;
+                if (es1371->adc_acc >= 48000) {
+                        es1371->adc_acc -= 48000;
+                        es1371_adc_sample(es1371);
+                }
+        }
+
         if (es1371->int_ctrl & INT_DAC1_EN) {
                 int frac = es1371->dac[0].ac & 0x7fff;
                 int idx = es1371->dac[0].ac >> 15;
@@ -1175,14 +1300,79 @@ static void es1371_poll(void *p) {
         }
 }
 
+/* AC97 mixer input gain (mic 0Eh, line 10h): +12 dB to -34.5 dB in 1.5 dB steps, 8 is 0 dB. */
+static int32_t es1371_mix_gain(int32_t v, int steps) { return (int32_t)(v * pow(10, (12.0 - 1.5 * steps) / 20)); }
+
+/* AC97 record gain (1Ch): 0 to 22.5 dB in 1.5 dB steps. */
+static int16_t es1371_rec_gain(int32_t v, int steps) {
+        v = (int32_t)(v * pow(10, (1.5 * steps) / 20));
+        return v > 32767 ? 32767 : (v < -32768 ? -32768 : v);
+}
+
+static int32_t es1371_rec_select(int sel, int32_t mic, int32_t line, int32_t mix) {
+        switch (sel & 7) {
+        case 0:
+                return mic;
+        case 4:
+                return line;
+        case 5: /*Stereo mix*/
+        case 6: /*Mono mix*/
+                return mix;
+        default: /*CD, video, aux, phone: nothing wired*/
+                return 0;
+        }
+}
+
 static void es1371_get_buffer(int32_t *buffer, int len, void *p) {
         es1371_t *es1371 = (es1371_t *)p;
+        static int16_t adc[AUDIO_FRAME_MAX * 2];
+        uint16_t mic_reg = es1371->codec_regs[0x0e], line_reg = es1371->codec_regs[0x10];
+        uint16_t sel = es1371->codec_regs[0x1a], gain = es1371->codec_regs[0x1c];
+        int recording = es1371->int_ctrl & INT_ADC_EN;
+        const int16_t *line, *mic;
         int c;
 
         es1371_update(es1371);
 
         for (c = 0; c < len * 2; c++)
                 buffer[c] += (es1371->buffer[c] / 2);
+
+        /* Microphone and line in: through the codec's mixer to the output, and to the ADC. */
+        if (len > AUDIO_FRAME_MAX)
+                len = AUDIO_FRAME_MAX;
+        if (recording || !(mic_reg & 0x8000) || !(line_reg & 0x8000)) {
+                line = audio_input_frame(es1371->in_line, len);
+                mic = audio_input_frame(es1371->in_mic, len);
+                for (c = 0; c < len; c++) {
+                        int32_t m = (mic[c * 2] + mic[c * 2 + 1]) / 2;
+                        int32_t mix_l = 0, mix_r = 0;
+                        if (mic_reg & 0x40) /*+20 dB boost*/
+                                m *= 10;
+                        if (!(mic_reg & 0x8000)) {
+                                int32_t mm = es1371_mix_gain(m, mic_reg & 0x1f);
+                                mix_l += mm;
+                                mix_r += mm;
+                        }
+                        if (!(line_reg & 0x8000)) {
+                                mix_l += es1371_mix_gain(line[c * 2], (line_reg >> 8) & 0x1f);
+                                mix_r += es1371_mix_gain(line[c * 2 + 1], line_reg & 0x1f);
+                        }
+                        buffer[c * 2] += ((mix_l * es1371->master_vol_l) >> 15) / 2;
+                        buffer[c * 2 + 1] += ((mix_r * es1371->master_vol_r) >> 15) / 2;
+                        if (recording) {
+                                if (gain & 0x8000)
+                                        adc[c * 2] = adc[c * 2 + 1] = 0;
+                                else {
+                                        adc[c * 2] = es1371_rec_gain(
+                                                es1371_rec_select(sel >> 8, m, line[c * 2], mix_l + es1371->buffer[c * 2]), (gain >> 8) & 0xf);
+                                        adc[c * 2 + 1] = es1371_rec_gain(
+                                                es1371_rec_select(sel, m, line[c * 2 + 1], mix_r + es1371->buffer[c * 2 + 1]), gain & 0xf);
+                                }
+                        }
+                }
+                if (recording)
+                        audio_capture_write(&es1371->capture, adc, len, es1371->adc_rate);
+        }
 
         es1371->pos = 0;
 }
@@ -1228,6 +1418,15 @@ static void *es1371_init() {
         es1371->card = pci_add(es1371_pci_read, es1371_pci_write, es1371);
 
         timer_add(&es1371->dac[1].timer, es1371_poll, es1371, 1);
+
+        /* The codec's inputs as an AC97 codec has them after reset: muted. */
+        es1371->codec_regs[0x0e] = 0x8008;
+        es1371->codec_regs[0x10] = 0x8808;
+        es1371->codec_regs[0x1c] = 0x8000;
+        es1371->in_line = audio_input_add("sound.line", "Line in", 0);
+        es1371->in_mic = audio_input_add("sound.mic", "Microphone", 0);
+        audio_capture_reset(&es1371->capture);
+        es1371->adc_rate = 48000;
 
         generate_es1371_filter();
 

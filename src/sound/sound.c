@@ -11,6 +11,7 @@
 
 #include "sound_opl.h"
 
+#include "model.h"
 #include "sound.h"
 #include "audio_route.h"
 #include "sound_adlib.h"
@@ -304,7 +305,10 @@ static const struct {
                    {"sb16", "sound.line sound.mic"},
                    {"sbawe32", "sound.line sound.mic"},
                    {"azt2316a", "sound.line sound.mic"},
-                   {"azt1605", "sound.line sound.mic"}};
+                   {"azt1605", "sound.line sound.mic"},
+                   {"wss", "sound.line sound.mic"},
+                   {"es1371", "sound.line sound.mic"},
+                   {"sbpci128", "sound.line sound.mic"}};
 
 int sound_card_has_input(int card, const char *input_id) {
         const char *name = sound_card_get_internal_name(card);
@@ -320,6 +324,15 @@ int sound_card_has_input(int card, const char *input_id) {
                         }
                 }
         return 0;
+}
+
+int machine_has_audio_input(int model_index, int card, int gus, const char *input_id) {
+        if (gus && (!strcmp(input_id, "sound.line") || !strcmp(input_id, "sound.mic")))
+                return 1;
+        if (model_index >= 0 && models[model_index] && !strcmp(input_id, "sound.mic") &&
+            (!strcmp(models[model_index]->internal_name, "ibmps1es") || !strcmp(models[model_index]->internal_name, "ibmps1_2121")))
+                return 1;
+        return sound_card_has_input(card, input_id);
 }
 
 const char *audio_input_name(const char *input_id) {

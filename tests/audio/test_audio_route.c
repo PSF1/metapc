@@ -177,10 +177,65 @@ static void test_one_place(void) {
         CHECK(tape_src.input == NULL, "tape plugged into a jack the machine lacks");
 }
 
+/* Two parts of one card that register the same jack share it. */
+static void test_shared_jack(void) {
+        nconf = 0;
+        audio_route_reset();
+        audio_input_t *a = audio_input_add("sound.line", "Line in", 1);
+        audio_input_t *b = audio_input_add("sound.line", "Line in", 1);
+        CHECK(a == b, "one jack registered twice is two jacks");
+}
+
+/* The capture resamples 48 kHz frames to the device's rate, and the reader,
+   at that rate, reads every sample in order, about a frame late (never later
+   than two), over a long time, at every rate. */
+static void test_capture(void) {
+        static audio_capture_t cap;
+        static int16_t frame[AUDIO_FRAME_MAX * 2];
+        const int rates[] = {5512, 11025, 22050, 44100, 45454, 48000};
+        const int lens[] = {1200, 2400, 4800};
+        int r, k;
+        for (k = 0; k < 3; k++)
+                for (r = 0; r < (int)(sizeof(rates) / sizeof(rates[0])); r++) {
+                        int rate = rates[r], len = lens[k], f, i, n = 0, read = 0, bad = 0, max_lag = 0;
+                        int64_t written = 0;
+                        audio_capture_reset(&cap);
+                        /* A ramp, a value per 48 kHz sample, 300 s. */
+                        for (f = 0; f < 300 * 48000 / len; f++) {
+                                for (i = 0; i < len; i++) {
+                                        frame[i * 2] = (int16_t)(n & 0x7fff);
+                                        frame[i * 2 + 1] = (int16_t)-(n & 0x7fff);
+                                        n++;
+                                }
+                                audio_capture_write(&cap, frame, len, rate);
+                                written += len;
+                                /* What the device reads until the next frame. */
+                                for (; read < (int)(((written + len) * rate) / 48000); read++) {
+                                        int16_t l, rr;
+                                        int now, lag;
+                                        audio_capture_read(&cap, &l, &rr);
+                                        if (f < 2)
+                                                continue;
+                                        /* The 48 kHz sample the device's sample stands for, and how long ago it came. */
+                                        now = (int)(((int64_t)read * 48000) / rate);
+                                        lag = (now - l) & 0x7fff;
+                                        if (l != -rr || lag > 2 * len + 48000 / rate + 96)
+                                                bad++;
+                                        if (lag > max_lag)
+                                                max_lag = lag;
+                                }
+                        }
+                        CHECK(!bad, "rate %d, frames of %d: %d samples read from the wrong time (most late %d)", rate, len, bad,
+                              max_lag);
+                }
+}
+
 int main(void) {
         test_default_and_silence();
         test_one_render_per_frame();
         test_one_place();
+        test_shared_jack();
+        test_capture();
         if (failures) {
                 fprintf(stdout, "%d failures\n", failures);
                 return 1;
