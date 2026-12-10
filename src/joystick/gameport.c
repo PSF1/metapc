@@ -14,6 +14,8 @@
 #include "joystick_tm_fcs.h"
 
 int joystick_type;
+/* The game port the joystick is plugged into: "board", "sound" (see gameport.h). */
+char joystick_port[16] = "board";
 
 PCEM_API extern joystick_if_t *joystick_list[JOYSTICK_MAX];
 
@@ -70,15 +72,21 @@ typedef struct gameport_axis_t {
 } gameport_axis_t;
 
 typedef struct gameport_t {
+        char place[16];
+        uint16_t base;
+        int len;
         uint8_t state;
 
         gameport_axis_t axis[4];
 
-        joystick_if_t *joystick;
+        joystick_if_t *joystick; /* NULL: nothing plugged in */
         void *joystick_dat;
+
+        struct gameport_t *next;
 } gameport_t;
 
-static gameport_t *gameport_global = NULL;
+/* The machine's game ports, in the order they were added. */
+static gameport_t *gameports = NULL;
 
 static void gameport_time(gameport_t *gameport, int nr, int axis) {
         if (axis == AXIS_NOT_PRESENT) {
@@ -93,16 +101,18 @@ static void gameport_time(gameport_t *gameport, int nr, int axis) {
 
 void gameport_write(uint16_t addr, uint8_t val, void *p) {
         gameport_t *gameport = (gameport_t *)p;
+        int c;
 
         gameport->state |= 0x0f;
         //        pclog("gameport_write : joysticks_present=%i\n", joysticks_present);
 
-        gameport_time(gameport, 0, gameport->joystick->read_axis(gameport->joystick_dat, 0));
-        gameport_time(gameport, 1, gameport->joystick->read_axis(gameport->joystick_dat, 1));
-        gameport_time(gameport, 2, gameport->joystick->read_axis(gameport->joystick_dat, 2));
-        gameport_time(gameport, 3, gameport->joystick->read_axis(gameport->joystick_dat, 3));
+        /* An axis with nothing plugged in never times out: its bit stays high. */
+        for (c = 0; c < 4; c++)
+                gameport_time(gameport, c,
+                              gameport->joystick ? gameport->joystick->read_axis(gameport->joystick_dat, c) : AXIS_NOT_PRESENT);
 
-        gameport->joystick->write(gameport->joystick_dat);
+        if (gameport->joystick)
+                gameport->joystick->write(gameport->joystick_dat);
 
         cycles -= ISA_CYCLES(8);
 }
@@ -111,10 +121,8 @@ uint8_t gameport_read(uint16_t addr, void *p) {
         gameport_t *gameport = (gameport_t *)p;
         uint8_t ret;
 
-        //        if (joysticks_present)
-        ret = gameport->state | gameport->joystick->read(gameport->joystick_dat); // 0xf0;
-        //        else
-        //                ret = 0xff;
+        /* The buttons of an empty port read released. */
+        ret = gameport->state | (gameport->joystick ? gameport->joystick->read(gameport->joystick_dat) : 0xf0);
 
         //        pclog("gameport_read: ret=%02x %08x:%08x isa_cycles=%i  %i\n", ret, cs, cpu_state.pc, isa_cycles,
         //        gameport->axis[0].count);
@@ -130,73 +138,128 @@ void gameport_timer_over(void *p) {
 
         gameport->state &= ~(1 << axis->axis_nr);
 
-        if (axis == &gameport->axis[0])
+        if (axis == &gameport->axis[0] && gameport->joystick)
                 gameport->joystick->a0_over(gameport->joystick_dat);
 }
 
-void *gameport_init_common() {
-        gameport_t *gameport = malloc(sizeof(gameport_t));
-
-        memset(gameport, 0, sizeof(gameport_t));
-
-        gameport->axis[0].gameport = gameport;
-        gameport->axis[1].gameport = gameport;
-        gameport->axis[2].gameport = gameport;
-        gameport->axis[3].gameport = gameport;
-
-        gameport->axis[0].axis_nr = 0;
-        gameport->axis[1].axis_nr = 1;
-        gameport->axis[2].axis_nr = 2;
-        gameport->axis[3].axis_nr = 3;
-
-        timer_add(&gameport->axis[0].timer, gameport_timer_over, &gameport->axis[0], 0);
-        timer_add(&gameport->axis[1].timer, gameport_timer_over, &gameport->axis[1], 0);
-        timer_add(&gameport->axis[2].timer, gameport_timer_over, &gameport->axis[2], 0);
-        timer_add(&gameport->axis[3].timer, gameport_timer_over, &gameport->axis[3], 0);
-
+static void gameport_plug(gameport_t *gameport) {
         gameport->joystick = joystick_get(joystick_type);
         gameport->joystick_dat = gameport->joystick->init();
+}
 
-        gameport_global = gameport;
+static void gameport_unplug(gameport_t *gameport) {
+        if (gameport->joystick)
+                gameport->joystick->close(gameport->joystick_dat);
+        gameport->joystick = NULL;
+        gameport->joystick_dat = NULL;
+}
+
+void *gameport_add(const char *place, uint16_t base, int len) {
+        gameport_t *gameport = malloc(sizeof(gameport_t));
+        gameport_t **last = &gameports;
+        int c;
+
+        memset(gameport, 0, sizeof(gameport_t));
+        snprintf(gameport->place, sizeof(gameport->place), "%s", place);
+        gameport->base = base;
+        gameport->len = len;
+
+        for (c = 0; c < 4; c++) {
+                gameport->axis[c].gameport = gameport;
+                gameport->axis[c].axis_nr = c;
+                timer_add(&gameport->axis[c].timer, gameport_timer_over, &gameport->axis[c], 0);
+        }
+
+        io_sethandler(base, len, gameport_read, NULL, NULL, gameport_write, NULL, NULL, gameport);
+
+        while (*last)
+                last = &(*last)->next;
+        *last = gameport;
 
         return gameport;
+}
+
+void gameport_remove(void *p) {
+        gameport_t *gameport = (gameport_t *)p;
+        gameport_t **link = &gameports;
+
+        if (!gameport)
+                return;
+        while (*link && *link != gameport)
+                link = &(*link)->next;
+        if (*link)
+                *link = gameport->next;
+        io_removehandler(gameport->base, gameport->len, gameport_read, NULL, NULL, gameport_write, NULL, NULL, gameport);
+        gameport_unplug(gameport);
+        free(gameport);
+}
+
+void gameport_attach_joystick() {
+        gameport_t *gameport, *target = NULL;
+
+        for (gameport = gameports; gameport; gameport = gameport->next)
+                gameport_unplug(gameport);
+        for (gameport = gameports; gameport && !target; gameport = gameport->next)
+                if (!strcmp(gameport->place, joystick_port))
+                        target = gameport;
+        if (!target)
+                target = gameports;
+        if (target)
+                gameport_plug(target);
+}
+
+const char *gameport_joystick_place() {
+        gameport_t *gameport;
+
+        for (gameport = gameports; gameport; gameport = gameport->next)
+                if (gameport->joystick)
+                        return gameport->place;
+        return "";
+}
+
+int gameport_get(int n, const char **place, uint16_t *base, int *joystick) {
+        gameport_t *gameport = gameports;
+
+        while (gameport && n--)
+                gameport = gameport->next;
+        if (!gameport)
+                return 0;
+        *place = gameport->place;
+        *base = gameport->base;
+        *joystick = gameport->joystick != NULL;
+        return 1;
+}
+
+const char *gameport_description() {
+        static char text[256];
+        gameport_t *gameport;
+        int len = 0;
+
+        text[0] = 0;
+        for (gameport = gameports; gameport; gameport = gameport->next)
+                len += snprintf(text + len, sizeof(text) - len, "%s%s at %Xh%s", len ? ", " : "", gameport->place,
+                                gameport->base, gameport->joystick ? " (joystick)" : "");
+        if (!len)
+                snprintf(text, sizeof(text), "none");
+        return text;
 }
 
 void gameport_update_joystick_type() {
-        gameport_t *gameport = gameport_global;
+        gameport_t *gameport;
 
-        if (gameport) {
-                gameport->joystick->close(gameport->joystick_dat);
-                gameport->joystick = joystick_get(joystick_type);
-                gameport->joystick_dat = gameport->joystick->init();
-        }
+        for (gameport = gameports; gameport; gameport = gameport->next)
+                if (gameport->joystick) {
+                        gameport_unplug(gameport);
+                        gameport_plug(gameport);
+                }
 }
 
-void *gameport_init() {
-        gameport_t *gameport = gameport_init_common();
+/* The motherboard's game port, as a device of the board. */
+static void *gameport_init() { return gameport_add(GAMEPORT_BOARD, 0x0200, 0x0008); }
 
-        io_sethandler(0x0200, 0x0008, gameport_read, NULL, NULL, gameport_write, NULL, NULL, gameport);
+static void *gameport_201_init() { return gameport_add(GAMEPORT_BOARD, 0x0201, 0x0001); }
 
-        return gameport;
-}
-
-void *gameport_201_init() {
-        gameport_t *gameport = gameport_init_common();
-
-        io_sethandler(0x0201, 0x0001, gameport_read, NULL, NULL, gameport_write, NULL, NULL, gameport);
-
-        return gameport;
-}
-
-void gameport_close(void *p) {
-        gameport_t *gameport = (gameport_t *)p;
-
-        gameport->joystick->close(gameport->joystick_dat);
-
-        gameport_global = NULL;
-
-        free(gameport);
-}
+static void gameport_close(void *p) { gameport_remove(p); }
 
 device_t gameport_device = {"Game port", 0, gameport_init, gameport_close, NULL, NULL, NULL, NULL};
 

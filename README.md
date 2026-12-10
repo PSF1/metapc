@@ -49,6 +49,10 @@ The settings show the machine as a tree, with the settings of the item chosen be
   Ports go by connector and address, "Parallel port 2 (278h)", "Serial port 2 (2F8h)": the LPT and
   COM numbers are the ones the BIOS gives the ports it finds when it starts. Machines from before,
   with a device on LPT1 and the mouse on COM1, keep them on port 1.
+- Sound cards with a game port have it too, under the card: the Sound Blasters at 200h and the Gravis
+  UltraSound at 201h, each behind its jumper (the card's "Game port" setting), and the AudioPCI's,
+  which its driver turns on at 200h-218h. The joystick is plugged into one of the machine's game ports,
+  the board's or a card's.
 - A new machine has no motherboard: choose one MetaPC emulates, or search a real one on The Retro Web
   (below).
 - Every item of the tree has an icon: slots show their bus, cards their kind, drives whether they hold

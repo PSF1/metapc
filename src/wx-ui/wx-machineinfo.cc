@@ -191,9 +191,16 @@ std::vector<MachineInfoSection> wx_machine_info() {
                 ports.items.push_back({label, serial_mouse && mouse_serial_port == n && mouse ? wxString(mouse) : wxString("None")});
         }
         char *joystick = joystick_get_name(joystick_type);
-        if (model_gameport(model))
-                ports.items.push_back({wxString::Format("Game port (%03Xh)", model_gameport(model)),
-                                       joystick ? wxString(joystick) : wxString("None")});
+        const char *place;
+        uint16_t base;
+        int plugged;
+        for (int n = 0; gameport_get(n, &place, &base, &plugged); n++) {
+                wxString where = !strcmp(place, GAMEPORT_BOARD)   ? wxString()
+                                 : !strcmp(place, GAMEPORT_GUS) ? wxString(", Gravis UltraSound")
+                                                                : wxString(", sound card");
+                ports.items.push_back({wxString::Format("Game port (%03Xh%s)", base, where),
+                                       plugged && joystick ? wxString(joystick) : wxString("None")});
+        }
         /* The board's parallel ports, by connector, at the address each one has now. */
         uint16_t lpt_addr[LPT_PORTS];
         int lpt_count = model_lpt_ports(model, lpt_addr, LPT_PORTS);

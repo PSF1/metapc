@@ -114,6 +114,7 @@ class ConfigDialog : public wxDialog {
         std::vector<int> lpt; /* the device on each parallel port (lpt.h), by its index in the device list */
         int mouse, joystick;
         int mouse_port; /* the serial port a serial mouse is plugged into, from 0 */
+        wxString joy_port; /* the game port the joystick is plugged into: a place, as joystick_port */
         wxString tape_to; /* the input the cassette recorder is plugged into (audio_route.h), "" for none */
         wxString cd_to;   /* the input the CD drive's audio goes to, "" for none */
         bool cd_direct;   /* with no card taking it, the machine mixes the CD itself */
@@ -222,7 +223,15 @@ class ConfigDialog : public wxDialog {
         bool MouseIsSerial() const;
         void ShowSerial(wxSizer *s, int port);
         void ShowMouse(wxSizer *s);
-        void ShowJoystick(wxSizer *s);
+        /* The machine's game ports, as the settings stand: the motherboard's ("board"), the sound card's
+           ("sound"), the Gravis UltraSound's ("gus"). Index n of a NODE_JOYSTICK is GamePortPlaces()[n]. */
+        static const char *const *GamePortPlaces();
+        bool HasGamePort(int n) const;
+        wxString GamePortName(int n) const;
+        /* Where the joystick is: its own port, else the first there is (as gameport_attach_joystick does); -1 none. */
+        int JoystickAt() const;
+        void AddGamePort(const wxTreeItemId &parent, int n);
+        void ShowJoystick(wxSizer *s, int n);
         wxStaticText *AddTitle(wxSizer *s, const wxString &title);
         wxStaticText *AddText(wxSizer *s, const wxString &text, bool grey = false);
         void AddDeviceSettings(wxSizer *s, device_t *device, const wxString &heading = "Settings");

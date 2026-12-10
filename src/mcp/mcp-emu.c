@@ -37,6 +37,7 @@
 #include "mcp.h"
 #include "mcp-emu.h"
 #include "tape_deck.h"
+#include "gameport.h"
 #include "logging-internal.h"
 
 
@@ -465,6 +466,7 @@ void mcp_get_status(mcp_status_t *s) {
         s->ticks = ticks;
         s->speed = emu_speed_effective();
         s->video_mode = ram ? (ram[0x449] & 0x7f) : -1;
+        snprintf(s->gameports, sizeof(s->gameports), "%s", gameport_description());
 }
 
 const char *mcp_log_path(void) { return pclog_path(); }

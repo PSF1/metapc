@@ -304,6 +304,16 @@ target_compile_definitions(test-lpt PRIVATE AUDIO_ROUTE_TEST)
 target_compile_options(test-lpt PRIVATE -fno-common)
 add_test(NAME parallel-ports COMMAND test-lpt)
 
+# Game ports (src/joystick/gameport.c): the motherboard's and the sound
+# card's; the joystick on the one the configuration names, or the first.
+add_executable(test-gameport
+        ${CMAKE_SOURCE_DIR}/src/io.c
+        ${CMAKE_SOURCE_DIR}/src/joystick/gameport.c
+        gameport/test_gameport.c
+        )
+target_compile_options(test-gameport PRIVATE -fno-common)
+add_test(NAME game-ports COMMAND test-gameport)
+
 # The data paths in pcem.cfg: relative to the program in its folder, so the
 # folder can be moved; a folder that was moved falls back to the data
 # folder's own.

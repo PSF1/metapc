@@ -7,6 +7,7 @@
 #include "mem.h"
 #include "pci.h"
 #include "audio_route.h"
+#include "gameport.h"
 #include "sound.h"
 
 #define N 16
@@ -25,6 +26,8 @@ typedef struct es1371_t {
         uint16_t pmcsr;
 
         uint32_t int_ctrl;
+        void *gameport;         /* the game port, while JYSTK_EN is set */
+        uint16_t gameport_addr; /* where it is: 200h + 8 * JOY_ASEL */
         uint32_t int_status;
 
         uint32_t legacy_ctrl;
@@ -116,6 +119,8 @@ typedef struct es1371_t {
 #define CODEC_READ (1 << 23)
 #define CODEC_READY (1 << 31)
 
+#define INT_JYSTK_EN (1 << 2)
+#define INT_JOY_ASEL_SHIFT 24
 #define INT_ADC_EN (1 << 4)
 #define INT_DAC1_EN (1 << 6)
 #define INT_DAC2_EN (1 << 5)
@@ -416,6 +421,22 @@ static uint32_t es1371_inl(uint16_t port, void *p) {
         return ret;
 }
 
+/* The legacy game port follows JYSTK_EN and JOY_ASEL. The joystick, when the
+   configuration plugs it in here, follows the port once it is there. */
+static void es1371_update_gameport(es1371_t *es1371) {
+        uint16_t addr = (es1371->int_ctrl & INT_JYSTK_EN) ? 0x200 + 8 * ((es1371->int_ctrl >> INT_JOY_ASEL_SHIFT) & 3) : 0;
+
+        if (addr == es1371->gameport_addr)
+                return;
+        gameport_remove(es1371->gameport);
+        es1371->gameport = NULL;
+        es1371->gameport_addr = addr;
+        if (addr) {
+                es1371->gameport = gameport_add(GAMEPORT_SOUND, addr, 8);
+                gameport_attach_joystick();
+        }
+}
+
 static void es1371_outb(uint16_t port, uint8_t val, void *p) {
         es1371_t *es1371 = (es1371_t *)p;
         uint32_t old_legacy_ctrl;
@@ -442,6 +463,7 @@ static void es1371_outb(uint16_t port, uint8_t val, void *p) {
                         es1371->adc_curr_samp_ct = es1371->adc_samp_ct;
                 }
                 es1371->int_ctrl = (es1371->int_ctrl & 0xffffff00) | val;
+                es1371_update_gameport(es1371);
                 break;
         case 0x01:
                 es1371->int_ctrl = (es1371->int_ctrl & 0xffff00ff) | (val << 8);
@@ -451,6 +473,7 @@ static void es1371_outb(uint16_t port, uint8_t val, void *p) {
                 break;
         case 0x03:
                 es1371->int_ctrl = (es1371->int_ctrl & 0x00ffffff) | (val << 24);
+                es1371_update_gameport(es1371);
                 break;
 
         case 0x09:
@@ -528,6 +551,12 @@ static void es1371_outl(uint16_t port, uint32_t val, void *p) {
 
         //        pclog("es1371_outl: port=%04x val=%08x %04x:%08x\n", port, val, CS, cpu_state.pc);
         switch (port & 0x3f) {
+        case 0x00: /* the control register, a byte at a time */
+                es1371_outb(port, val, p);
+                es1371_outb(port + 1, val >> 8, p);
+                es1371_outb(port + 2, val >> 16, p);
+                es1371_outb(port + 3, val >> 24, p);
+                break;
         case 0x04:
                 break;
 
@@ -1441,6 +1470,7 @@ static void *es1371_init() {
 static void es1371_close(void *p) {
         es1371_t *es1371 = (es1371_t *)p;
 
+        gameport_remove(es1371->gameport);
         free(es1371);
 }
 

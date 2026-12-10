@@ -109,6 +109,7 @@ typedef struct sb_t {
         /* The jacks: what is plugged in (audio_route.h). in_line is NULL on cards
            without line in, in_cd on cards without a CD audio connector. */
         audio_input_t *in_mic, *in_line, *in_cd;
+        void *gameport; /* the card's game port, NULL when its jumper is off */
 } sb_t;
 
 // exported for clone cards

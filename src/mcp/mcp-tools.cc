@@ -719,7 +719,8 @@ static std::string status_text() {
 #else
                                                  getpid()
 #endif
-               );
+                                     ) +
+               strf("Game ports: %s\n", s.gameports);
 }
 
 static Json tool_status(const Json &args) { return mcp_text_result(status_text()); }
@@ -1048,7 +1049,9 @@ static Json tool_log_tail(const Json &args) {
 #define NO_ARGS "{\"type\":\"object\",\"properties\":{}}"
 
 const McpTool mcp_machine_tools[] = {
-        {"status", "The machine: name, model, CPU, memory, whether it is running or paused, emulated time, speed and video mode.",
+        {"status",
+         "The machine: name, model, CPU, memory, whether it is running or paused, emulated time, speed, video mode, and "
+         "its game ports with the one the joystick is plugged into.",
          NO_ARGS, tool_status},
         {"screenshot",
          "The current screen as a PNG image (the emulated frame, at its own resolution). Optionally also saved to a file.",

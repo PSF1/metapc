@@ -471,6 +471,8 @@ void resetpchard() {
                 device_add(&voodoo_device);
         if (drive_sounds_enabled)
                 device_add(&drivesnd_device);
+        /* Every game port is in the machine now: the joystick goes into its own. */
+        gameport_attach_joystick();
         hdd_controller_init(hdd_controller_name);
         pc_reset();
 
@@ -953,6 +955,8 @@ void loadconfig(char *fn) {
                 joystick_type = config_get_int(CFG_MACHINE, NULL, "joystick_type", 0);
         if (joystick_type < 0 || !joystick_get_name(joystick_type))
                 joystick_type = 0;
+        p = (char *)config_get_string(CFG_MACHINE, NULL, "joystick_port", GAMEPORT_BOARD);
+        snprintf(joystick_port, sizeof(joystick_port), "%s", p ? p : GAMEPORT_BOARD);
 
         p = (char *)config_get_string(CFG_MACHINE, NULL, "mouse", NULL);
         if (p)
@@ -1120,6 +1124,7 @@ void saveconfig(char *fn) {
 
         if (joystick_get_name(joystick_type))
                 config_set_string(CFG_MACHINE, NULL, "joystick", joystick_get_name(joystick_type));
+        config_set_string(CFG_MACHINE, NULL, "joystick_port", joystick_port);
         if (mouse_get_name(mouse_type))
                 config_set_string(CFG_MACHINE, NULL, "mouse", mouse_get_name(mouse_type));
         config_set_string(CFG_MACHINE, NULL, "mouse_port", mouse_serial_port ? "serial2" : "serial1");

@@ -65,7 +65,9 @@ class DeviceConfigChanges {
 /* The settings of a device, in a panel of their own: changes go to a DeviceConfigChanges. */
 class DeviceConfigPanel : public wxPanel {
     public:
-        DeviceConfigPanel(wxWindow *parent, device_t *device, DeviceConfigChanges &changes);
+        /* changed, if given, is called after each setting changes (the settings tree shows some of them). */
+        DeviceConfigPanel(wxWindow *parent, device_t *device, DeviceConfigChanges &changes,
+                          std::function<void()> changed = nullptr);
         /* Whether the device has settings to show. */
         static bool HasSettings(device_t *device);
 };

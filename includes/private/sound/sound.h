@@ -26,6 +26,11 @@ int sound_card_has_input(int card, const char *input_id);
    ones of the board's own audio (the PS/1's audio card's microphone); model is an
    index in models[], -1 for none. */
 int machine_has_audio_input(int model, int card, int gus, const char *input_id);
+/* Where the card's game port is: 0 none, SOUND_GAMEPORT_BY_DRIVER when the
+   driver turns it on and places it (200h-218h). Cards with a fixed port have
+   a "gameport" setting, their jumper. */
+#define SOUND_GAMEPORT_BY_DRIVER 0xffff
+uint16_t sound_card_gameport(int card);
 /* The name of an audio input, for people. */
 const char *audio_input_name(const char *input_id);
 

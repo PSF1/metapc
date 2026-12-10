@@ -373,6 +373,24 @@ int sound_card_has_input(int card, const char *input_id) {
         return 0;
 }
 
+/* The sound cards with a game port, for the settings dialog: where it is.
+   The cards themselves add it when they run (gameport_add). */
+static const struct {
+        const char *card;
+        uint16_t addr;
+} card_gameports[] = {{"sb", 0x200},      {"sb1.5", 0x200},   {"sb2.0", 0x200},  {"sbprov1", 0x200},
+                      {"sbprov2", 0x200}, {"sb16", 0x200},    {"sbawe32", 0x200}, {"es1371", SOUND_GAMEPORT_BY_DRIVER},
+                      {"sbpci128", SOUND_GAMEPORT_BY_DRIVER}};
+
+uint16_t sound_card_gameport(int card) {
+        const char *name = sound_card_get_internal_name(card);
+        unsigned i;
+        for (i = 0; name && i < sizeof(card_gameports) / sizeof(card_gameports[0]); i++)
+                if (!strcmp(card_gameports[i].card, name))
+                        return card_gameports[i].addr;
+        return 0;
+}
+
 int machine_has_audio_input(int model_index, int card, int gus, const char *input_id) {
         if (gus && (!strcmp(input_id, "sound.line") || !strcmp(input_id, "sound.mic")))
                 return 1;

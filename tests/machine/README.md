@@ -162,6 +162,16 @@ python tests/machine/board_ports.py build/dist/bin/pcem.exe
 | `serial-mouse-port2` | the same with `mouse_port = serial2`: the mouse at 2F8h, nothing at 3F8h |
 | `serial-mouse-missing-port` | `mouse_port = serial2` on a board with one serial port (Zenith SupersPort): the mouse goes to its port, 3F8h |
 | `parallel-2ports` | the board's two parallel ports keep what is written to them at 378h and 278h; nothing answers at 3BCh |
+| `gameport-board` | a board with a game port and no card: the joystick on the board's port, at 200h |
+| `gameport-sb16`, `-sbpro`, `-sb1` | a Sound Blaster has its own game port at 200h; `joystick_port = sound` plugs the joystick into it |
+| `gameport-sb16-board` | with the Sound Blaster's port there, the joystick stays on the board's by default |
+| `gameport-sb16-jumper-off` | the card's "Game port" setting off: no port on the card, the joystick goes to the board's |
+| `gameport-gus`, `-sb16-gus` | the Gravis UltraSound's game port at 201h, next to a Sound Blaster's (`joystick_port = gus`) |
+| `gameport-no-card` | `joystick_port = sound` with no sound card: the joystick goes to the board's port |
+| `es1371-control-dword` | a 32-bit write to the AudioPCI's control register (00h) lands, as Windows drivers write it |
+| `gameport-es1371` | the AudioPCI's game port follows its driver: off at power up, then at 200h, 208h, 218h, off again |
+| `gameport-ps2` | a board without a game port (PS/2 Model 30-286): none at all |
 
-The game port is not checked here: with no joystick on the host, its axes
-read as unplugged, the same as no port at all.
+Where the joystick is plugged in is read from the MCP `status` ("Game ports:"
+line): with no joystick on the host every game port reads FFh, so reading
+one cannot tell.

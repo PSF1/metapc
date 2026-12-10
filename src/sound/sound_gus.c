@@ -11,6 +11,7 @@
 #include "sound.h"
 #include "sound_gus.h"
 #include "timer.h"
+#include "gameport.h"
 
 typedef struct gus_t {
         int reset;
@@ -85,6 +86,7 @@ typedef struct gus_t {
         pc_timer_t rec_timer;
         uint64_t rec_latch;
         audio_capture_t capture;
+        void *gameport; /*the card's game port, at 201h; NULL when its jumper is off*/
 } gus_t;
 
 static int gus_irqs[8] = {-1, 2, 5, 3, 7, 11, 12, 15};
@@ -1232,12 +1234,16 @@ void *gus_init() {
 
         sound_add_handler(gus_get_buffer, gus);
 
+        if (device_get_config_int("gameport"))
+                gus->gameport = gameport_add(GAMEPORT_GUS, 0x0201, 0x0001);
+
         return gus;
 }
 
 void gus_close(void *p) {
         gus_t *gus = (gus_t *)p;
 
+        gameport_remove(gus->gameport);
         free(gus->ram);
         free(gus);
 }
@@ -1260,4 +1266,9 @@ static void gus_add_status_info(char *s, int max_len, void *p) {
         strncat(s, temps, max_len);
 }
 
-device_t gus_device = {"Gravis UltraSound", 0, gus_init, gus_close, NULL, gus_speed_changed, NULL, gus_add_status_info};
+static device_config_t gus_config[] = {
+        {.name = "gameport", .description = "Game port", .type = CONFIG_BINARY, .default_int = 1},
+        {.type = -1}};
+
+device_t gus_device = {"Gravis UltraSound", 0,    gus_init,           gus_close, NULL, gus_speed_changed,
+                       NULL,                gus_add_status_info, gus_config};

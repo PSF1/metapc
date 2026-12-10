@@ -10,6 +10,9 @@
 #include "sound_mpu401_uart.h"
 #include "sound_opl.h"
 #include "sound_sb.h"
+#include "gameport.h"
+
+static void sb_add_gameport(sb_t *sb);
 #include "sound_sb_dsp.h"
 
 #include "filters.h"
@@ -879,6 +882,7 @@ void *sb_1_init() {
         io_sethandler(0x0388, 0x0002, opl2_read, NULL, NULL, opl2_write, NULL, NULL, &sb->opl);
         sound_add_handler(sb_get_buffer_sb2, sb);
         sb_add_inputs(sb, 0, 0);
+        sb_add_gameport(sb);
         return sb;
 }
 void *sb_15_init() {
@@ -901,6 +905,7 @@ void *sb_15_init() {
         io_sethandler(0x0388, 0x0002, opl2_read, NULL, NULL, opl2_write, NULL, NULL, &sb->opl);
         sound_add_handler(sb_get_buffer_sb2, sb);
         sb_add_inputs(sb, 0, 0);
+        sb_add_gameport(sb);
         return sb;
 }
 
@@ -964,6 +969,7 @@ void *sb_2_init() {
                 sound_add_handler(sb_get_buffer_sb2, sb);
         sb_add_inputs(sb, 0, 0);
 
+        sb_add_gameport(sb);
         return sb;
 }
 
@@ -994,6 +1000,7 @@ void *sb_pro_v1_init() {
         sb_add_inputs(sb, 1, 1);
         sb_add_cd_input(sb);
 
+        sb_add_gameport(sb);
         return sb;
 }
 
@@ -1024,6 +1031,7 @@ void *sb_pro_v2_init() {
         sb_add_inputs(sb, 1, 1);
         sb_add_cd_input(sb);
 
+        sb_add_gameport(sb);
         return sb;
 }
 
@@ -1073,6 +1081,7 @@ void *sb_16_init() {
         sb_add_cd_input(sb);
         mpu401_uart_init(&sb->mpu, 0x330, -1, 0);
 
+        sb_add_gameport(sb);
         return sb;
 }
 
@@ -1101,6 +1110,7 @@ void *sb_awe32_init() {
         mpu401_uart_init(&sb->mpu, 0x330, -1, 0);
         emu8k_init(&sb->emu8k, emu_addr, onboard_ram);
 
+        sb_add_gameport(sb);
         return sb;
 }
 
@@ -1111,9 +1121,16 @@ void sb_add_inputs(sb_t *sb, int line, int heard) {
 
 void sb_add_cd_input(sb_t *sb) { sb->in_cd = audio_input_add("sound.cd", "CD audio", 1); }
 
+/* The game port at 200h-207h of the ISA cards, behind a jumper. */
+static void sb_add_gameport(sb_t *sb) {
+        if (device_get_config_int("gameport"))
+                sb->gameport = gameport_add(GAMEPORT_SOUND, 0x0200, 0x0008);
+}
+
 void sb_close(void *p) {
         sb_t *sb = (sb_t *)p;
         sb_dsp_close(&sb->dsp);
+        gameport_remove(sb->gameport);
 #ifdef SB_DSP_RECORD_DEBUG
         if (soundfsb != 0) {
                 fclose(soundfsb);
@@ -1174,6 +1191,7 @@ static device_config_t sb_config[] = {
          .type = CONFIG_SELECTION,
          .selection = {{.description = "DMA 1", .value = 1}, {.description = "DMA 3", .value = 3}, {.description = ""}},
          .default_int = 1},
+        {.name = "gameport", .description = "Game port", .type = CONFIG_BINARY, .default_int = 1},
         {.type = -1}};
 
 static device_config_t sb2_config[] = {
@@ -1204,6 +1222,7 @@ static device_config_t sb2_config[] = {
          .type = CONFIG_SELECTION,
          .selection = {{.description = "DMA 1", .value = 1}, {.description = "DMA 3", .value = 3}, {.description = ""}},
          .default_int = 1},
+        {.name = "gameport", .description = "Game port", .type = CONFIG_BINARY, .default_int = 1},
         {.type = -1}};
 
 static device_config_t sb_mcv_config[] = {
@@ -1242,6 +1261,7 @@ static device_config_t sb_pro_v1_config[] = {
          .type = CONFIG_SELECTION,
          .selection = {{.description = "DMA 1", .value = 1}, {.description = "DMA 3", .value = 3}, {.description = ""}},
          .default_int = 1},
+        {.name = "gameport", .description = "Game port", .type = CONFIG_BINARY, .default_int = 1},
         {.type = -1}};
 
 static device_config_t sb_pro_v2_config[] = {
@@ -1273,6 +1293,7 @@ static device_config_t sb_pro_v2_config[] = {
                          {.description = "NukedOPL", .value = OPL_NUKED},
                  },
          .default_int = OPL_DBOPL},
+        {.name = "gameport", .description = "Game port", .type = CONFIG_BINARY, .default_int = 1},
         {.type = -1}};
 
 static device_config_t sb_pro_mcv_config[] = {{.name = "opl_emu",
@@ -1306,6 +1327,7 @@ static device_config_t sb_16_config[] = {
                          {.description = "NukedOPL", .value = OPL_NUKED},
                  },
          .default_int = OPL_DBOPL},
+        {.name = "gameport", .description = "Game port", .type = CONFIG_BINARY, .default_int = 1},
         {.type = -1}};
 
 static device_config_t sb_awe32_config[] = {
@@ -1347,6 +1369,7 @@ static device_config_t sb_awe32_config[] = {
                          {.description = "NukedOPL", .value = OPL_NUKED},
                  },
          .default_int = OPL_DBOPL},
+        {.name = "gameport", .description = "Game port", .type = CONFIG_BINARY, .default_int = 1},
         {.type = -1}};
 
 device_t sb_1_device = {"Sound Blaster v1.0", 0,    sb_1_init,          sb_close, NULL,

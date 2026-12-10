@@ -8,6 +8,10 @@ the ports as a driver would:
   into (mouse_port). A mouse driver raises RTS (MCR bit 1) and the mouse
   answers "M"; the other port hears nothing.
 - parallel-*: each parallel port of the board keeps what is written to it.
+- gameport-*: the machine's game ports (the board's, the sound card's) and
+  the one the joystick is plugged into (joystick_port), as the MCP status
+  tells them: without a joystick on the host every game port reads FFh, so
+  reading one tells nothing about where the joystick is.
 
   python tests/machine/board_ports.py build/dist/bin/pcem.exe
   python tests/machine/board_ports.py build/dist/bin/pcem.exe --only serial-mouse-port2 --keep
@@ -30,12 +34,12 @@ MS_MOUSE = "Microsoft 2-button mouse (serial)"
 
 def write_config(path, board, bios, top=None, sections=None):
     model, table, cpu, gfx, mem = board
+    keys = {"model": model, "cpu_manufacturer": table, "cpu": cpu, "fpu": "builtin", "cpu_use_dynarec": 0,
+            "gfxcard": gfx, "sndcard": "none", "mem_size": mem, "hdd_controller": "none", "drive_sounds": 0,
+            "disc_a": "", "disc_b": "", "custom_bios": bios, "custom_bios_model": model}
+    keys.update(top or {})
     with open(path, "w") as f:
-        f.write(f"model = {model}\ncpu_manufacturer = {table}\ncpu = {cpu}\nfpu = builtin\n"
-                f"cpu_use_dynarec = 0\ngfxcard = {gfx}\nsndcard = none\nmem_size = {mem}\n"
-                f"hdd_controller = none\ndrive_sounds = 0\ndisc_a = \ndisc_b = \n"
-                f"custom_bios = {bios}\ncustom_bios_model = {model}\n")
-        for k, v in (top or {}).items():
+        for k, v in keys.items():
             f.write(f"{k} = {v}\n")
         for section, keys in (sections or {}).items():
             f.write(f"\n[{section}]\n" + "".join(f"{k} = {v}\n" for k, v in keys.items()))
@@ -48,8 +52,11 @@ class Machine:
     def out(self, port, val):
         self.c.tool("write_port", port=port, bytes=[val])
 
-    def inp(self, port):
-        return int(self.c.tool("read_port", port=port).split(":")[1].split()[0], 16)
+    def outl(self, port, val):
+        self.c.tool("write_port", port=port, values=val, width=32)
+
+    def inp(self, port, width=8):
+        return int(self.c.tool("read_port", port=port, width=width).split(":")[1].split()[0], 16)
 
     def run(self, ms):
         self.c.tool("run_for", ms=ms)
@@ -102,6 +109,65 @@ def parallel(addrs, absent=()):
     return check
 
 
+def gameports(expected):
+    """The MCP status's "Game ports:" line, as gameport_description() writes it."""
+    def check(m):
+        status = m.c.tool("status")
+        line = next((l for l in status.splitlines() if l.startswith("Game ports: ")), None)
+        if line is None:
+            return [f"the status has no game ports line:\n{status}"]
+        got = line[len("Game ports: "):]
+        return [] if got == expected else [f"game ports: {got!r}, not {expected!r}"]
+    return check
+
+
+def game_ports_now(m):
+    return next(l for l in m.c.tool("status").splitlines() if l.startswith("Game ports: "))[len("Game ports: "):]
+
+
+def es1371_gameport(m):
+    """The AudioPCI's game port is the driver's to turn on (JYSTK_EN, bit 2 of the control register at 00h)
+    and to place (JOY_ASEL, bits 25:24: 200h, 208h, 210h, 218h)."""
+    from audio_inputs import es1371_pci
+    io = es1371_pci(m)
+    problems = []
+    steps = [(None, "board at 200h (joystick)"),  # off at power up: the joystick waits on the board's port
+             (1 << 2, "board at 200h, sound at 200h (joystick)"),
+             ((1 << 2) | (1 << 24), "board at 200h, sound at 208h (joystick)"),
+             ((1 << 2) | (3 << 24), "board at 200h, sound at 218h (joystick)"),
+             (0, "board at 200h")]  # turned off: the joystick is on a port that is not there
+    for val, expected in steps:
+        if val is not None:
+            m.outl(io, val)
+        got = game_ports_now(m)
+        if got != expected:
+            problems.append(f"control {val if val is None else hex(val)}: game ports {got!r}, not {expected!r}")
+    m.out(io + 3, 0x02)  # the byte with JOY_ASEL alone, as a driver writing bytes does
+    m.out(io, 0x04)
+    got = game_ports_now(m)
+    if got != "board at 200h, sound at 210h (joystick)":
+        problems.append(f"byte writes: game ports {got!r}")
+    return problems
+
+
+def es1371_control_dword(m):
+    """A 32-bit write to the AudioPCI's control register (00h) lands, as Windows drivers write it; it was
+    once dropped. JOY_ASEL (bits 25:24) and the serial interface bits read back."""
+    from audio_inputs import es1371_pci
+    io = es1371_pci(m)
+    problems = []
+    for val in (0x03000000, 0x01000000, 0x00000000):
+        m.outl(io, val)
+        got = m.inp(io, 32)
+        if got & 0x03000000 != val:
+            problems.append(f"wrote {val:08X} to the control register, it reads {got:08X}")
+    return problems
+
+
+K6 = ("fic_va503p", 1, 7, "cga", 16384)
+SB16 = {"sndcard": "sb16"}
+ON_CARD = {"joystick_port": "sound"}
+
 # name, board, top keys, sections, check
 CASES = [
     ("serial-mouse-port1", AT386, {"mouse": MS_MOUSE}, {}, serial_mouse(0x3F8, 0x2F8)),
@@ -109,6 +175,20 @@ CASES = [
     ("serial-mouse-missing-port", ZENITH, {"mouse": MS_MOUSE, "mouse_port": "serial2"}, {},
      serial_mouse(0x3F8, 0x2F8)),
     ("parallel-2ports", AT386, {}, {}, parallel([0x378, 0x278], absent=[0x3BC])),
+    ("gameport-board", AT386, {}, {}, gameports("board at 200h (joystick)")),
+    ("gameport-sb16", AT386, {**SB16, **ON_CARD}, {}, gameports("board at 200h, sound at 200h (joystick)")),
+    ("gameport-sb16-board", AT386, SB16, {}, gameports("board at 200h (joystick), sound at 200h")),
+    ("gameport-sb16-jumper-off", AT386, {**SB16, **ON_CARD}, {"Sound Blaster 16": {"gameport": 0}},
+     gameports("board at 200h (joystick)")),
+    ("gameport-sbpro", AT386, {"sndcard": "sbprov2", **ON_CARD}, {}, gameports("board at 200h, sound at 200h (joystick)")),
+    ("gameport-sb1", AT386, {"sndcard": "sb", **ON_CARD}, {}, gameports("board at 200h, sound at 200h (joystick)")),
+    ("gameport-gus", AT386, {"gus": 1, "joystick_port": "gus"}, {}, gameports("board at 200h, gus at 201h (joystick)")),
+    ("gameport-sb16-gus", AT386, {**SB16, "gus": 1, "joystick_port": "gus"}, {},
+     gameports("board at 200h, sound at 200h, gus at 201h (joystick)")),
+    ("gameport-no-card", AT386, ON_CARD, {}, gameports("board at 200h (joystick)")),
+    ("es1371-control-dword", K6, {"sndcard": "es1371"}, {}, es1371_control_dword),
+    ("gameport-es1371", K6, {"sndcard": "es1371", **ON_CARD}, {}, es1371_gameport),
+    ("gameport-ps2", ("ibmps2_m30_286", 0, 0, "cga", 1024), {}, {}, gameports("none")),
 ]
 
 

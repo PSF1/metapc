@@ -131,6 +131,7 @@ typedef struct mcp_status_t {
         uint64_t ticks;
         int speed;
         int video_mode;
+        char gameports[256]; /* gameport_description() */
 } mcp_status_t;
 void mcp_get_status(mcp_status_t *status);
 

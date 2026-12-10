@@ -217,7 +217,8 @@ bool DeviceConfigPanel::HasSettings(device_t *device) {
         return false;
 }
 
-DeviceConfigPanel::DeviceConfigPanel(wxWindow *parent, device_t *device, DeviceConfigChanges &changes)
+DeviceConfigPanel::DeviceConfigPanel(wxWindow *parent, device_t *device, DeviceConfigChanges &changes,
+                                     std::function<void()> changed)
         : wxPanel(parent, wxID_ANY) {
         wxFlexGridSizer *sizer = new wxFlexGridSizer(0, 2, FromDIP(4), FromDIP(8));
         sizer->AddGrowableCol(1);
@@ -232,8 +233,10 @@ DeviceConfigPanel::DeviceConfigPanel(wxWindow *parent, device_t *device, DeviceC
                         check->SetValue(changes.Get(device, config) != 0);
                         sizer->AddSpacer(0);
                         sizer->Add(check, 0, wxALIGN_CENTER_VERTICAL);
-                        check->Bind(wxEVT_CHECKBOX, [device, config, &changes, check](wxCommandEvent &) {
+                        check->Bind(wxEVT_CHECKBOX, [device, config, &changes, check, changed](wxCommandEvent &) {
                                 changes.Set(device, config, check->GetValue() ? 1 : 0);
+                                if (changed)
+                                        changed();
                         });
                         break;
                 }
@@ -264,11 +267,13 @@ DeviceConfigPanel::DeviceConfigPanel(wxWindow *parent, device_t *device, DeviceC
                         }
                         if (choice->GetSelection() == wxNOT_FOUND && choice->GetCount())
                                 choice->SetSelection(0);
-                        choice->Bind(wxEVT_CHOICE, [device, config, &changes, choice](wxCommandEvent &) {
+                        choice->Bind(wxEVT_CHOICE, [device, config, &changes, choice, changed](wxCommandEvent &) {
                                 int c = choice->GetSelection();
                                 if (c < 0)
                                         return;
                                 changes.Set(device, config, config->type == CONFIG_MIDI ? c : config->selection[c].value);
+                                if (changed)
+                                        changed();
                         });
                         break;
                 }
@@ -276,7 +281,11 @@ DeviceConfigPanel::DeviceConfigPanel(wxWindow *parent, device_t *device, DeviceC
                         sizer->Add(new wxStaticText(this, wxID_ANY, wxString::Format("%s:", config->description)), 0,
                                    wxALIGN_CENTER_VERTICAL);
                         sizer->Add(device_config_slider(this, config, changes.Get(device, config), NULL,
-                                                        [device, config, &changes](int v) { changes.Set(device, config, v); }),
+                                                        [device, config, &changes, changed](int v) {
+                                                                changes.Set(device, config, v);
+                                                                if (changed)
+                                                                        changed();
+                                                        }),
                                    1, wxEXPAND);
                         break;
                 default:

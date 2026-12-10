@@ -241,6 +241,7 @@ void ConfigDialog::LoadFromConfig() {
         mouse = mouse_type;
         mouse_port = mouse_serial_port;
         joystick = joystick_type;
+        joy_port = wxString(joystick_port);
         hd_changed = false;
         for (int c = 0; c < CAT_COUNT; c++)
                 slot_of[c] = -1;
@@ -946,9 +947,7 @@ void ConfigDialog::BuildTree() {
         for (int n = 0; n < SerialPorts(); n++)
                 AddNode(board, SerialName(n) + ": " + (MouseIsSerial() && mouse_port == n ? wxString(mouse_get_name(mouse)) : "None"),
                         ICON_PORT, NODE_SERIAL, n);
-        if (model_gameport(model))
-                AddNode(board, wxString::Format("Game port (%03Xh): ", model_gameport(model)) + joystick_get_name(joystick),
-                        ICON_JOYSTICK, NODE_JOYSTICK, 0);
+        AddGamePort(board, 0);
 
         for (int s = 0; s < (int)layout.slots.size(); s++) {
                 wxTreeItemId slot = AddNode(board, SlotName(s), (TreeIcon)SlotIcon(s), NODE_SLOT, s);
@@ -957,6 +956,7 @@ void ConfigDialog::BuildTree() {
                         wxTreeItemId card = AddNode(slot, CurrentCard((Category)cat).name, CardIcon((Category)cat), NODE_CARD, cat);
                         if (cat == CAT_STORAGE)
                                 AddDrives(card);
+                        AddGamePort(card, cat == CAT_SOUND ? 1 : cat == CAT_GUS ? 2 : -1);
                 }
         }
 
@@ -970,6 +970,7 @@ void ConfigDialog::BuildTree() {
                                 wxTreeItemId card = AddNode(none, CurrentCard((Category)c).name, CardIcon((Category)c), NODE_CARD, c);
                                 if (c == CAT_STORAGE)
                                         AddDrives(card);
+                                AddGamePort(card, c == CAT_SOUND ? 1 : c == CAT_GUS ? 2 : -1);
                         }
         }
 
@@ -1101,7 +1102,8 @@ void ConfigDialog::AddDeviceSettings(wxSizer *s, device_t *device, const wxStrin
         wxStaticText *h = new wxStaticText(detail, wxID_ANY, heading);
         h->SetFont(h->GetFont().Bold());
         s->Add(h, 0, wxBOTTOM, FromDIP(6));
-        s->Add(new DeviceConfigPanel(detail, device, device_changes), 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        s->Add(new DeviceConfigPanel(detail, device, device_changes, [this]() { Refresh(false); }), 0, wxEXPAND | wxBOTTOM,
+               FromDIP(8));
 }
 
 void ConfigDialog::ShowDetail() {
@@ -1159,7 +1161,7 @@ void ConfigDialog::ShowDetail() {
                 ShowMouse(s);
                 break;
         case NODE_JOYSTICK:
-                ShowJoystick(s);
+                ShowJoystick(s, index);
                 break;
         case NODE_SERIAL:
                 ShowSerial(s, index);
@@ -2262,10 +2264,93 @@ void ConfigDialog::ShowMouse(wxSizer *s) {
         }
 }
 
-void ConfigDialog::ShowJoystick(wxSizer *s) {
-        AddTitle(s, model >= 0 && model_gameport(model) ? wxString::Format("Game port (%03Xh)", model_gameport(model))
-                                                          : wxString("Game port"));
-        AddText(s, "The game port on the motherboard, and the gamepad or joysticks plugged into it.");
+const char *const *ConfigDialog::GamePortPlaces() {
+        static const char *const places[] = {GAMEPORT_BOARD, GAMEPORT_SOUND, GAMEPORT_GUS};
+        return places;
+}
+
+#define GAME_PORTS 3
+
+/* A card's jumper for its game port: its "gameport" setting, on when the card has none. */
+static bool gameport_jumper(const DeviceConfigChanges &changes, device_t *device) {
+        if (!device || !device->config)
+                return true;
+        for (device_config_t *c = device->config; c->type != -1; c++)
+                if (!strcmp(c->name, "gameport"))
+                        return changes.Get(device, c) != 0;
+        return true;
+}
+
+bool ConfigDialog::HasGamePort(int n) const {
+        switch (n) {
+        case 0:
+                return model >= 0 && model_gameport(model) != 0;
+        case 1:
+                return sound_card_gameport(sound) == SOUND_GAMEPORT_BY_DRIVER ||
+                       (sound_card_gameport(sound) && gameport_jumper(device_changes, sound_card_getdevice(sound)));
+        case 2:
+                return gus && gameport_jumper(device_changes, &gus_device);
+        }
+        return false;
+}
+
+wxString ConfigDialog::GamePortName(int n) const {
+        uint16_t addr = n == 0 ? model_gameport(model) : n == 1 ? sound_card_gameport(sound) : 0x201;
+        if (addr == SOUND_GAMEPORT_BY_DRIVER)
+                return "Game port (200h-218h)";
+        return wxString::Format("Game port (%03Xh)", addr);
+}
+
+int ConfigDialog::JoystickAt() const {
+        for (int n = 0; n < GAME_PORTS; n++)
+                if (joy_port == GamePortPlaces()[n] && HasGamePort(n))
+                        return n;
+        for (int n = 0; n < GAME_PORTS; n++)
+                if (HasGamePort(n))
+                        return n;
+        return -1;
+}
+
+void ConfigDialog::AddGamePort(const wxTreeItemId &parent, int n) {
+        if (n < 0 || !HasGamePort(n))
+                return;
+        AddNode(parent, GamePortName(n) + ": " + (JoystickAt() == n ? wxString(joystick_get_name(joystick)) : "None"),
+                ICON_JOYSTICK, NODE_JOYSTICK, n);
+}
+
+void ConfigDialog::ShowJoystick(wxSizer *s, int n) {
+        static const char *const where[] = {"on the motherboard", "on the sound card", "on the Gravis UltraSound"};
+        AddTitle(s, GamePortName(n));
+        if (n == 0)
+                AddText(s, "The game port on the motherboard.");
+        else if (n == 1 && sound_card_gameport(sound) == SOUND_GAMEPORT_BY_DRIVER)
+                AddText(s, "The sound card's game port. Its driver turns it on and puts it at 200h, 208h, 210h or 218h; "
+                           "until then a joystick plugged in here works from the machine's first other game port, if "
+                           "it has one.");
+        else
+                AddText(s, wxString::Format("The game port %s, at %s. A jumper on the card turns it off (its "
+                                            "\"Game port\" setting).",
+                                            where[n], n == 1 ? "200h-207h" : "201h"));
+
+        int at = JoystickAt();
+        if (at != n) {
+                AddText(s, wxString::Format("Nothing is plugged in here: the %s is plugged into the game port %s.",
+                                            joystick_get_name(joystick), where[at]));
+                wxButton *move = new wxButton(detail, wxID_ANY, "Plug the joystick in here");
+                move->Bind(wxEVT_BUTTON, [this, n](wxCommandEvent &) {
+                        joy_port = GamePortPlaces()[n];
+                        Refresh(true);
+                });
+                s->Add(move, 0, wxBOTTOM, FromDIP(8));
+                return;
+        }
+
+        int others = 0;
+        for (int k = 0; k < GAME_PORTS; k++)
+                others += k != n && HasGamePort(k);
+        if (others)
+                AddText(s, "The machine has other game ports: to move the joystick, open the one it should go into.");
+        s->Add(new wxStaticText(detail, wxID_ANY, "Plugged in here:"), 0, wxBOTTOM, FromDIP(4));
         wxChoice *choice = new wxChoice(detail, wxID_ANY);
         for (int c = 0; joystick_get_name(c); c++)
                 choice->Append(joystick_get_name(c));
@@ -2697,13 +2782,15 @@ void ConfigDialog::Save() {
         ::cd_model = cd_get_model(cd_model);
         cd_set_model(::cd_model);
 
+        joystick_type = joystick;
+        wx_strlcpy(joystick_port, joy_port.mb_str(), sizeof(joystick_port));
+
         if (has_been_inited)
                 saveconfig(NULL);
 
         speedchanged();
 
-        joystick_type = joystick;
-        gameport_update_joystick_type();
+        gameport_attach_joystick();
 }
 
 void ConfigDialog::OnOk(wxCommandEvent &event) {
