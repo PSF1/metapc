@@ -41,5 +41,9 @@ void model_init();
 void model_init_builtin();
 int model_has_fixed_gfx(int model);
 int model_has_optional_gfx(int model);
+/* The parallel ports the board has, as its emulation sets them up: how many,
+   and each one's address (0 where the BIOS sets it, through the Super I/O or
+   a board register). */
+int model_lpt_ports(int model, uint16_t *addr, int max);
 
 #endif /* _MODEL_H_ */

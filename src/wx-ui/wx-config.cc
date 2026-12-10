@@ -231,7 +231,9 @@ void ConfigDialog::LoadFromConfig() {
                 if (::cd_model && !strncmp(cd_get_model(c), ::cd_model, 40))
                         cd_model = c;
         cd_speed = ::cd_speed;
-        lpt = lpt1_current;
+        lpt.assign(LPT_PORTS, 0);
+        for (int n = 0; n < LPT_PORTS; n++)
+                lpt[n] = lpt_device_get_from_internal_name(lpt_port_device[n]);
         tape_to = wxString(audio_connection_get("tape"));
         cd_to = wxString(audio_connection_get("cdrom"));
         cd_direct = ::cdrom_direct_audio;
@@ -412,6 +414,14 @@ void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
         }
         PlaceCards();
 
+        /* Devices on parallel ports the new board does not have come off. */
+        wxString ports_gone;
+        for (int n = LptPorts(); n < LPT_PORTS; n++)
+                if (lpt[n] > 0) {
+                        ports_gone += wxString::Format("\nParallel port %d: %s", n + 1, lpt_device_get_name(lpt[n]));
+                        lpt[n] = 0;
+                }
+
         if (old_model >= 0) {
                 wxString gone;
                 for (const wxString &name : before) {
@@ -422,9 +432,15 @@ void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
                         if (!kept)
                                 gone += "\n" + name;
                 }
+                wxString msg;
                 if (!gone.empty())
-                        wx_messagebox(this, "These cards do not fit the new motherboard and were taken out:" + gone,
-                                      "Machine settings", wxOK | wxICON_INFORMATION);
+                        msg = "These cards do not fit the new motherboard and were taken out:" + gone;
+                if (!ports_gone.empty())
+                        msg += wxString(msg.empty() ? "" : "\n\n") +
+                               "The new motherboard does not have these parallel ports; their devices were disconnected:" +
+                               ports_gone;
+                if (!msg.empty())
+                        wx_messagebox(this, msg, "Machine settings", wxOK | wxICON_INFORMATION);
         }
 }
 
@@ -912,6 +928,8 @@ void ConfigDialog::BuildTree() {
                 if (!CardPresent(CAT_STORAGE))
                         AddDrives(ide);
         }
+        for (int n = 0; n < LptPorts() && n < LPT_PORTS; n++)
+                AddNode(board, PortName(n) + ": " + lpt_device_get_name(lpt[n]), ICON_PORT, NODE_PORTS, n);
 
         for (int s = 0; s < (int)layout.slots.size(); s++) {
                 wxTreeItemId slot = AddNode(board, SlotName(s), (TreeIcon)SlotIcon(s), NODE_SLOT, s);
@@ -936,7 +954,6 @@ void ConfigDialog::BuildTree() {
                         }
         }
 
-        AddNode(root, wxString("Port devices: LPT1 ") + lpt_device_get_name(lpt), ICON_PORT, NODE_PORTS, 0);
         AddNode(root, "Cassette recorder: " + TapePlace(), ICON_PORT, NODE_TAPE, 0);
         if (cdrom_channel >= 0)
                 AddNode(root, "CD drive's audio: " + CdPlace(), ICON_PORT, NODE_CD_AUDIO, 0);
@@ -1109,7 +1126,7 @@ void ConfigDialog::ShowDetail() {
                 ShowUnplaced(s);
                 break;
         case NODE_PORTS:
-                ShowPorts(s);
+                ShowPort(s, index);
                 break;
         case NODE_TAPE:
                 ShowTape(s);
@@ -1883,32 +1900,66 @@ void ConfigDialog::ShowDrive(wxSizer *s, int drive) {
                         true);
 }
 
-void ConfigDialog::ShowPorts(wxSizer *s) {
-        AddTitle(s, "Port devices");
+/* The parallel ports the board has (model_lpt_ports): how many, and where each one is. */
+int ConfigDialog::LptPorts(uint16_t *addr) const {
+        uint16_t a[LPT_PORTS];
+        if (model < 0)
+                return 0;
+        int n = model_lpt_ports(model, addr ? addr : a, LPT_PORTS);
+        return n < LPT_PORTS ? n : LPT_PORTS;
+}
+
+/* A port by its connector, not by the LPT number the BIOS gives it: "Parallel port 1 (378h)". */
+wxString ConfigDialog::PortName(int port) const {
+        uint16_t addr[LPT_PORTS] = {0};
+        LptPorts(addr);
+        if (!addr[port])
+                return wxString::Format("Parallel port %d", port + 1);
+        return wxString::Format("Parallel port %d (%03Xh)", port + 1, addr[port]);
+}
+
+static wxString cassette_id(int port) {
+        char id[32];
+        lpt_cassette_input_id(port, id, sizeof(id));
+        return id;
+}
+
+void ConfigDialog::ShowPort(wxSizer *s, int port) {
+        uint16_t addr[LPT_PORTS] = {0};
+        LptPorts(addr);
+        AddTitle(s, PortName(port));
+        if (addr[port])
+                AddText(s, wxString::Format("A parallel port on the motherboard, at %03Xh. When it starts, the BIOS "
+                                            "gives the ports it finds their LPT numbers, in the order it looks for them: "
+                                            "the number is the BIOS's, not the connector's.",
+                                            addr[port]));
+        else
+                AddText(s, "A parallel port of the motherboard's I/O chip: its address (378h, 278h or 3BCh) is set by "
+                           "the BIOS, in its setup on most boards. When it starts, the BIOS gives the ports it finds "
+                           "their LPT numbers, in the order it looks for them.");
         wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
-        row->Add(new wxStaticText(detail, wxID_ANY, "LPT1:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+        row->Add(new wxStaticText(detail, wxID_ANY, "Device:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
         wxChoice *dev = new wxChoice(detail, wxID_ANY);
         for (int c = 0; lpt_device_get_name(c); c++)
                 dev->Append(lpt_device_get_name(c));
-        dev->SetSelection(lpt);
-        dev->Bind(wxEVT_CHOICE, [this, dev](wxCommandEvent &) {
+        dev->SetSelection(lpt[port]);
+        dev->Bind(wxEVT_CHOICE, [this, dev, port](wxCommandEvent &) {
                 int sel = dev->GetSelection();
-                if (sel == TapeCable() && sel != lpt && !MoveTapeTo("lpt1.cassette")) {
-                        dev->SetSelection(lpt);
+                if (sel == TapeCable() && sel != lpt[port] && !MoveTapeTo(cassette_id(port))) {
+                        dev->SetSelection(lpt[port]);
                         return;
                 }
-                lpt = sel;
+                lpt[port] = sel;
                 Refresh(true);
         });
         row->Add(dev, 1);
         s->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
-        const char *internal = lpt_device_get_internal_name(lpt);
-        if (internal && !strcmp(internal, "tape"))
+        if (lpt[port] == TapeCable())
                 AddText(s, "A cable that brings the earphone signal of a cassette recorder to one pin of the port, as "
                            "the home-made cables used to load ZX Spectrum tapes into Spectrum emulators for the PC. "
                            "The recorder is the Tape panel of the machine window: insert a tape image (TAP, TZX, PZX "
                            "or WAV) there and press play.");
-        AddDeviceSettings(s, (device_t *)lpt_get_device(lpt));
+        AddDeviceSettings(s, (device_t *)lpt_get_device(lpt[port]));
 }
 
 /* The cassette interface among the LPT devices. */
@@ -1923,8 +1974,11 @@ int ConfigDialog::TapeCable() const {
 
 /* Where the cassette recorder is plugged in, with what the dialog has now. */
 wxString ConfigDialog::TapePlace() const {
-        if (tape_to == "lpt1.cassette")
-                return lpt == TapeCable() ? wxString("cassette interface on LPT1") : wxString("not connected");
+        int port = lpt_cassette_port(tape_to.mb_str());
+        if (port >= 0)
+                return port < LptPorts() && lpt[port] == TapeCable()
+                               ? wxString::Format("cassette interface on parallel port %d", port + 1)
+                               : wxString("not connected");
         if (!tape_to.empty() && machine_has_audio_input(model, sound, gus, tape_to.mb_str()))
                 return wxString("sound card, ") + audio_input_name(tape_to.mb_str());
         return "not connected";
@@ -1940,37 +1994,51 @@ wxString ConfigDialog::CdPlace() const {
 }
 
 /* Plugs the recorder into another input. There is one recorder: it leaves the
-   place it was plugged into, and the cable on LPT1 goes with it. */
+   place it was plugged into, and the cassette interface goes with it from the
+   port it was on. A machine has one cassette interface. */
 bool ConfigDialog::MoveTapeTo(const wxString &to) {
-        bool on_lpt = tape_to == "lpt1.cassette" && lpt == TapeCable();
-        bool on_card = !tape_to.empty() && tape_to != "lpt1.cassette" && machine_has_audio_input(model, sound, gus, tape_to.mb_str());
+        int from_port = lpt_cassette_port(tape_to.mb_str());
+        int to_port = lpt_cassette_port(to.mb_str());
+        bool on_lpt = from_port >= 0 && from_port < LptPorts() && lpt[from_port] == TapeCable();
+        bool on_card = !tape_to.empty() && from_port < 0 && machine_has_audio_input(model, sound, gus, tape_to.mb_str());
         if (to == tape_to && (on_lpt || on_card))
                 return true;
         wxString msg;
-        if (on_lpt && to != "lpt1.cassette")
-                msg = to.empty() ? wxString("The cassette recorder is connected to the parallel port. Disconnecting it takes "
-                                            "the cassette interface off LPT1.")
-                                 : wxString::Format("The cassette recorder is connected to the parallel port. Connecting it to "
-                                                    "the sound card's %s takes the cassette interface off LPT1.",
-                                                    audio_input_name(to.mb_str()));
+        if (on_lpt)
+                msg = wxString::Format("The cassette recorder is connected to the cassette interface on parallel port %d. ",
+                                       from_port + 1) +
+                      (to.empty() ? wxString("Disconnecting it takes the cassette interface off the port.")
+                       : to_port >= 0
+                               ? wxString::Format("Connecting it to parallel port %d moves the cassette interface there.",
+                                                  to_port + 1)
+                               : wxString::Format("Connecting it to the sound card's %s takes the cassette interface off "
+                                                  "the port.",
+                                                  audio_input_name(to.mb_str())));
         else if (on_card)
                 msg = wxString::Format("The cassette recorder is connected to the sound card's %s. %s",
                                        audio_input_name(tape_to.mb_str()),
                                        to.empty() ? wxString("Disconnect it?")
-                                                  : to == "lpt1.cassette"
-                                                            ? wxString("Connecting it to the parallel port takes it from there.")
-                                                            : wxString::Format("Connecting it to the %s takes it from there.",
-                                                                               audio_input_name(to.mb_str())));
-        if (to == "lpt1.cassette" && lpt > 0 && lpt != TapeCable())
+                                       : to_port >= 0
+                                               ? wxString::Format("Connecting it to parallel port %d takes it from there.",
+                                                                  to_port + 1)
+                                               : wxString::Format("Connecting it to the %s takes it from there.",
+                                                                  audio_input_name(to.mb_str())));
+        if (to_port >= 0 && lpt[to_port] > 0 && lpt[to_port] != TapeCable())
                 msg += wxString(msg.empty() ? "" : " ") +
-                       wxString::Format("LPT1 has %s now: the cassette interface replaces it.", lpt_device_get_name(lpt));
+                       wxString::Format("Parallel port %d has %s now: the cassette interface replaces it.", to_port + 1,
+                                        lpt_device_get_name(lpt[to_port]));
         if (!msg.empty() &&
             wx_messagebox(this, msg + "\n\nGo on?", "Machine settings", wxYES_NO | wxICON_QUESTION) != wxYES)
                 return false;
-        if (on_lpt && to != "lpt1.cassette")
-                lpt = 0;
-        if (to == "lpt1.cassette")
-                lpt = TapeCable();
+        if (on_lpt)
+                lpt[from_port] = 0;
+        if (to_port >= 0) {
+                /* One cassette interface: one left on another port, with nothing plugged into it, goes. */
+                for (int n = 0; n < LPT_PORTS; n++)
+                        if (lpt[n] == TapeCable())
+                                lpt[n] = 0;
+                lpt[to_port] = TapeCable();
+        }
         tape_to = to;
         return true;
 }
@@ -1978,7 +2046,7 @@ bool ConfigDialog::MoveTapeTo(const wxString &to) {
 void ConfigDialog::ShowTape(wxSizer *s) {
         AddTitle(s, "Cassette recorder");
         AddText(s, "The recorder is the Tape panel of the machine window: insert a tape image (TAP, TZX, PZX or WAV) "
-                   "there and press play. Its earphone output goes to one place: the cassette interface on the parallel "
+                   "there and press play. Its earphone output goes to one place: the cassette interface on a parallel "
                    "port (the home-made cables used to load ZX Spectrum tapes into Spectrum emulators for the PC), or the "
                    "line in or microphone of the sound card, for programs that load tapes through the card.");
         wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
@@ -1987,10 +2055,11 @@ void ConfigDialog::ShowTape(wxSizer *s) {
         std::vector<wxString> places;
         choice->Append("Not connected");
         places.push_back("");
-        if (TapeCable() >= 0) {
-                choice->Append("Cassette interface on LPT1");
-                places.push_back("lpt1.cassette");
-        }
+        if (TapeCable() >= 0)
+                for (int n = 0; n < LptPorts(); n++) {
+                        choice->Append("Cassette interface on " + PortName(n).Lower());
+                        places.push_back(cassette_id(n));
+                }
         const char *jacks[] = {"sound.line", "sound.mic"};
         for (const char *jack : jacks)
                 if (machine_has_audio_input(model, sound, gus, jack)) {
@@ -2012,12 +2081,14 @@ void ConfigDialog::ShowTape(wxSizer *s) {
         });
         row->Add(choice, 1);
         s->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
-        if (places.size() <= 2)
+        if (places.size() <= 1 + (size_t)(TapeCable() >= 0 ? LptPorts() : 0))
                 AddText(s, "The sound card has no input the recorder can be plugged into (Sound Blaster cards and their "
                            "clones have a microphone, the Pro and later a line in too).",
                         true);
-        if (tape_to == "lpt1.cassette" || (sel && places[sel] == "lpt1.cassette"))
-                AddText(s, "The cassette interface's settings (the pin the signal goes to) are under Port devices.", true);
+        if (lpt_cassette_port(tape_to.mb_str()) >= 0)
+                AddText(s, "The cassette interface's settings (the pin the signal goes to) are under its parallel port, "
+                           "on the motherboard.",
+                        true);
 }
 
 void ConfigDialog::ShowCdAudio(wxSizer *s) {
@@ -2406,6 +2477,9 @@ void ConfigDialog::Save() {
         for (int k = 0; k < BOARD_PART_KINDS; k++)
                 parts_changed |= board_parts[k] != wxString(board_part_chosen[k]);
         bool drives_changed = hd_changed;
+        bool lpt_changed = false;
+        for (int n = 0; n < LPT_PORTS; n++)
+                lpt_changed |= lpt[n] != lpt_device_get_from_internal_name(lpt_port_device[n]);
         for (int c = 0; c < NUM_DRIVES; c++)
                 drives_changed |= drives[c].fn != wxString(ide_fn[c]) || drives[c].spt != hdc[c].spt ||
                                   drives[c].hpc != hdc[c].hpc || drives[c].cyl != hdc[c].tracks;
@@ -2414,7 +2488,7 @@ void ConfigDialog::Save() {
             gus != (bool)GUS || ssi != (bool)SSI2001 || drive_sounds != (bool)drive_sounds_enabled || sound != sound_card_current ||
             voodoo != (bool)voodoo_enabled || dynarec != (bool)cpu_use_dynarec || fdd_type[0] != fdd_get_type(0) ||
             fdd_type[1] != fdd_get_type(1) || mouse != mouse_type || hdd_changed || drives_changed ||
-            cdrom_channel != ::cdrom_channel || zip_channel != ::zip_channel || lpt != lpt1_current || bios_changed ||
+            cdrom_channel != ::cdrom_channel || zip_channel != ::zip_channel || lpt_changed || bios_changed ||
             trw_changed || buses_changed || parts_changed || device_changes.Changed() ||
             tape_to != wxString(audio_connection_get("tape")) || cd_to != wxString(audio_connection_get("cdrom")) ||
             cd_direct != (bool)::cdrom_direct_audio
@@ -2446,11 +2520,11 @@ void ConfigDialog::Save() {
                 SSI2001 = ssi;
                 drive_sounds_enabled = drive_sounds;
                 sound_card_current = sound;
-                lpt1_current = lpt;
                 voodoo_enabled = voodoo;
                 cpu_use_dynarec = dynarec;
                 mouse_type = mouse;
-                strcpy(lpt1_device_name, lpt_device_get_internal_name(lpt));
+                for (int n = 0; n < LPT_PORTS; n++)
+                        wx_strlcpy(lpt_port_device[n], lpt_device_get_internal_name(lpt[n]), sizeof(lpt_port_device[n]));
                 audio_connection_set("tape", tape_to.mb_str());
                 audio_connection_set("cdrom", cd_to.mb_str());
                 ::cdrom_direct_audio = cd_direct;

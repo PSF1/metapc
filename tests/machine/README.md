@@ -78,7 +78,9 @@ python tests/machine/audio_inputs.py build/dist/bin/pcem.exe --only wss-line gus
 | `gus-line` | Gravis UltraSound | line in | sampling (49h), DMA 1 |
 | `es1371-line` | Ensoniq AudioPCI | line in (AC97 1Ah) | ADC frame in memory |
 | `ps1-mic` | IBM PS/1 audio card | microphone | the ADC port, 200h |
-| `lpt-cable` | cassette interface on LPT1 | D4 | the data port, 378h |
+| `lpt-cable` | cassette interface on parallel port 1, set as old machines did (`lpt1_device`) | D4 | the data port, 378h |
+| `lpt2-cable` | cassette interface on parallel port 2 (`[Parallel ports] port2`) | D4 | the data port, 278h |
+| `lpt2-cable-port1-quiet` | the same: port 1 has none of the tape | D4 | the data port, 378h: no wave |
 
 A recording passes when it holds a wave of some size at 440 Hz (within 3%),
 measured at the rate the card was given; the unplugged one when it is

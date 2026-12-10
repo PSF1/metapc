@@ -19,7 +19,7 @@
    Input ids name the place, not the device that has it, so a connection
    survives a change of sound card: "sound.line", "sound.mic" (the sound
    card's line in and microphone), "lpt1.cassette" (the cassette cable on
-   LPT1). */
+   parallel port 1; "lpt2.cassette" on port 2...). */
 
 #include <stdint.h>
 

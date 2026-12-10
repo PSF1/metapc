@@ -74,9 +74,9 @@ static wxString hdd_controller_display_name() {
         return hdd_controller_name;
 }
 
-static wxString lpt1_display_name() {
+static wxString lpt_display_name(int port) {
         for (int c = 0; lpt_device_get_name(c); c++)
-                if (!strcmp(lpt1_device_name, lpt_device_get_internal_name(c)))
+                if (!strcmp(lpt_port_device[port], lpt_device_get_internal_name(c)))
                         return lpt_device_get_name(c);
         return "None";
 }
@@ -182,7 +182,15 @@ std::vector<MachineInfoSection> wx_machine_info() {
         ports.items.push_back({"Mouse", mouse ? wxString(mouse) : wxString("None")});
         char *joystick = joystick_get_name(joystick_type);
         ports.items.push_back({"Joystick", joystick ? wxString(joystick) : wxString("None")});
-        ports.items.push_back({"LPT1", lpt1_display_name()});
+        /* The board's parallel ports, by connector, at the address each one has now. */
+        uint16_t lpt_addr[LPT_PORTS];
+        int lpt_count = model_lpt_ports(model, lpt_addr, LPT_PORTS);
+        for (int n = 0; n < lpt_count && n < LPT_PORTS; n++) {
+                uint16_t addr = lpt_port_addr(n);
+                wxString label = addr ? wxString::Format("Parallel port %d (%03Xh)", n + 1, addr)
+                                      : wxString::Format("Parallel port %d (off)", n + 1);
+                ports.items.push_back({label, lpt_display_name(n)});
+        }
         sections.push_back(ports);
 
         char *board = config_get_string(CFG_MACHINE, (char *)TRW_CONFIG_SECTION, (char *)"board", NULL);

@@ -110,7 +110,8 @@ class ConfigDialog : public wxDialog {
         Drive drives[NUM_DRIVES];
         bool hd_chosen[NUM_DRIVES]; /* made a hard disk here, its image not chosen yet */
         int cdrom_channel, zip_channel, cd_model, cd_speed;
-        int lpt, mouse, joystick;
+        std::vector<int> lpt; /* the device on each parallel port (lpt.h), by its index in the device list */
+        int mouse, joystick;
         wxString tape_to; /* the input the cassette recorder is plugged into (audio_route.h), "" for none */
         wxString cd_to;   /* the input the CD drive's audio goes to, "" for none */
         bool cd_direct;   /* with no card taking it, the machine mixes the CD itself */
@@ -205,9 +206,11 @@ class ConfigDialog : public wxDialog {
         void ShowCard(wxSizer *s, Category cat);
         void ShowDrive(wxSizer *s, int drive);
         void ShowUnplaced(wxSizer *s);
-        void ShowPorts(wxSizer *s);
+        void ShowPort(wxSizer *s, int port);
         void ShowTape(wxSizer *s);
         void ShowCdAudio(wxSizer *s);
+        int LptPorts(uint16_t *addr = nullptr) const;
+        wxString PortName(int port) const;
         int TapeCable() const;
         wxString TapePlace() const;
         wxString CdPlace() const;

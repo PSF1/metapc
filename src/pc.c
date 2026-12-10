@@ -421,7 +421,7 @@ void resetpchard() {
         mem_mapping_clear();
         device_close_all();
         mouse_emu_close();
-        lpt1_device_close();
+        lpt_devices_close();
         viewer_close_all();
         device_init();
         viewer_reset();
@@ -447,7 +447,7 @@ void resetpchard() {
         speaker_init();
         /* The cassette recorder's output, before the inputs it can be plugged into appear. */
         tape_source_init();
-        lpt1_device_init();
+        lpt_devices_init();
 
 #ifdef USE_NETWORKING
         vlan_reset(); // NETWORK
@@ -680,7 +680,7 @@ void closepc() {
         disc_close(1);
         dumpregs();
         closevideo();
-        lpt1_device_close();
+        lpt_devices_close();
         mouse_emu_close();
         device_close_all();
         zip_eject();
@@ -980,15 +980,7 @@ void loadconfig(char *fn) {
 
         enable_sync = config_get_int(CFG_MACHINE, NULL, "enable_sync", 1);
 
-        p = (char *)config_get_string(CFG_MACHINE, NULL, "lpt1_device", "");
-        if (p)
-                strcpy(lpt1_device_name, p);
-        else
-                strcpy(lpt1_device_name, "");
-        if (p)
-                lpt1_current = lpt_device_get_from_internal_name(p);
-        else
-                lpt1_current = 0;
+        lpt_config_load();
 
 #ifdef USE_NETWORKING
         // network
@@ -1153,7 +1145,7 @@ void saveconfig(char *fn) {
         config_set_string(CFG_MACHINE, NULL, "netcard", network_card_get_internal_name(network_card_current));
 #endif
 
-        config_set_string(CFG_MACHINE, NULL, "lpt1_device", lpt1_device_name);
+        lpt_config_save();
 
         for (d = 0; d < num_config_callbacks; ++d)
                 if (config_callbacks[d].saveconfig)

@@ -1785,3 +1785,34 @@ void model_init_builtin() {
         pcem_add_model(&m_ga686bx);
 }
 
+int model_lpt_ports(int model, uint16_t *addr, int max) {
+        static void (*const one_set_by_bios[])() = {
+                pc5086_init,        at_cbm_init,       ps1_m2011_init,     ps1_m2121_init,     ps1_m2133_init,
+                ps2_m30_286_init,   ps2_model_50_init, ps2_model_55sx_init, ps2_model_70_init, ps2_model_80_init,
+                at_acer386sx_init,  at_pb410a_init,    at_batman_init,     at_pb520r_init,     at_endeavor_init,
+                at_pb570_init,      at_zappa_init,     at_p55va_init,      at_p55tvp4_init,    at_i430vx_init,
+                at_p55t2p4_init,    at_mvp3_init,      at_vs440fx_init,    at_ga686bx_init};
+        void (*init)() = models[model]->init;
+        uint16_t found[2] = {0x378, 0x278};
+        int n = 2, c;
+
+        if (init == pcjr_init)
+                n = 0;
+        else if (init == compaq_xt_init) {
+                n = 1;
+                found[0] = 0x3bc;
+        } else if (init == xt_zenith_init)
+                n = 1;
+        else if (models[model]->device == &f82c710_upc_device) {
+                n = 1;
+                found[0] = 0;
+        } else
+                for (c = 0; c < (int)(sizeof(one_set_by_bios) / sizeof(one_set_by_bios[0])); c++)
+                        if (init == one_set_by_bios[c]) {
+                                n = 1;
+                                found[0] = 0;
+                        }
+        for (c = 0; c < n && c < max; c++)
+                addr[c] = found[c];
+        return n;
+}

@@ -1082,11 +1082,12 @@ static bool has_cdrom() { return !hdd_controller_current_is_mfm() && cdrom_chann
 
 static bool has_zip() { return !hdd_controller_current_is_mfm() && zip_channel >= 0 && zip_channel < 7; }
 
-/* The cassette recorder is there when it is plugged in: into the cable on LPT1 or a sound card's input. */
+/* The cassette recorder is there when it is plugged in: into the cable on a parallel port or a sound card's input. */
 static bool has_tape() {
         const char *to = audio_connection_get("tape");
-        if (!strcmp(to, "lpt1.cassette"))
-                return !strcmp(lpt1_device_name, "tape");
+        int port = lpt_cassette_port(to);
+        if (port >= 0)
+                return !strcmp(lpt_port_device[port], "tape");
         return to[0] && machine_has_audio_input(model, sound_card_current, GUS, to);
 }
 

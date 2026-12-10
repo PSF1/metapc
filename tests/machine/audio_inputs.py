@@ -350,12 +350,18 @@ def ps1_record(m):
     return bytes(vals), None
 
 
-def lpt_record(m):
-    vals = []
-    for _ in range(60):
-        m.run(7)
-        vals.append(0xC0 if m.inp(0x378) & 0x10 else 0x40)  # the cable's default pin: D4
-    return bytes(vals), None
+def lpt_reader(port):
+    """The cable's default pin, D4, read through a port's data register."""
+    def record(m):
+        vals = []
+        for _ in range(60):
+            m.run(7)
+            vals.append(0xC0 if m.inp(port) & 0x10 else 0x40)
+        return bytes(vals), None
+    return record
+
+
+lpt_record = lpt_reader(0x378)
 
 
 # The CD drive on the cards' CD connectors.
@@ -688,6 +694,9 @@ CASES = [
     ("es1371-line", K6, {"sndcard": "es1371"}, "sound.line", es1371_record, True),
     ("ps1-mic", PS1, {}, "sound.mic", ps1_record, True),
     ("lpt-cable", AT386, {"lpt": "tape"}, "lpt1.cassette", lpt_record, True),
+    ("lpt2-cable", AT386, {"devices": {"Parallel ports": {"port2": "tape"}}}, "lpt2.cassette", lpt_reader(0x278), True),
+    ("lpt2-cable-port1-quiet", AT386, {"devices": {"Parallel ports": {"port2": "tape"}}}, "lpt2.cassette",
+     lpt_reader(0x378), False),
     ("wss-count", K6, {"sndcard": "wss"}, "sound.line", wss_count_record, True),
     ("cs4231-mode2", K6, {"sndcard": "azt2316a", "devices": {"Aztech Sound Galaxy Pro 16 AB (Washington)": {"codec": 2}}},
      "sound.line", cs4231_record, True),
@@ -783,6 +792,8 @@ def run_case(exe, bios, work, tape, case):
             print(f"   {len(samples)} reads: {lo:02X} to {hi:02X}")
             if wave_expected and hi - lo < 40:
                 problems.append("the input does not follow the tape")
+            if not wave_expected and hi != lo:
+                problems.append("the input follows the tape")
     except (RuntimeError, OSError) as e:
         problems.append(str(e))
     finally:

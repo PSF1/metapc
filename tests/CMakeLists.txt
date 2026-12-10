@@ -289,6 +289,21 @@ if(NOT WIN32)
 endif()
 add_test(NAME cd-source COMMAND test-cd-source)
 
+# The parallel ports (src/lpt/lpt.c): each port at its own address with its
+# own device, moved by a Super I/O with its device; the cassette interface
+# on whichever port it is plugged into; old configurations (lpt1_device).
+add_executable(test-lpt
+        ${CMAKE_SOURCE_DIR}/src/io.c
+        ${CMAKE_SOURCE_DIR}/src/lpt/lpt.c
+        ${CMAKE_SOURCE_DIR}/src/lpt/lpt_tape.c
+        ${CMAKE_SOURCE_DIR}/src/sound/audio_route.c
+        lpt/test_lpt.c
+        )
+target_include_directories(test-lpt PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/sound)
+target_compile_definitions(test-lpt PRIVATE AUDIO_ROUTE_TEST)
+target_compile_options(test-lpt PRIVATE -fno-common)
+add_test(NAME parallel-ports COMMAND test-lpt)
+
 # The data paths in pcem.cfg: relative to the program in its folder, so the
 # folder can be moved; a folder that was moved falls back to the data
 # folder's own.

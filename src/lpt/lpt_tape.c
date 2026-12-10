@@ -1,7 +1,8 @@
 /* A cassette interface on the parallel port: a cable that brings the
    recorder's earphone signal to one pin of the port, as home-made cables of
    the 1990s did to load ZX Spectrum tapes into Spectrum emulators running on
-   a PC. The cable is an audio input ("lpt1.cassette", see audio_route.h);
+   a PC. The cable is an audio input ("lpt1.cassette" on parallel port 1,
+   "lpt2.cassette" on port 2..., see audio_route.h);
    the recorder (tape_source.c) is plugged into it unless the machine's
    configuration plugs it into a sound card instead.
 
@@ -25,6 +26,7 @@
 enum { LINE_ERROR = 8, LINE_SELECT, LINE_PAPER, LINE_ACK, LINE_BUSY };
 
 typedef struct lpt_tape_t {
+        int port;
         int line;
         int invert;
         audio_input_t *input;
@@ -68,20 +70,24 @@ static void lpt_tape_write_ctrl(uint8_t val, void *p) {}
 
 static void *lpt_tape_init() {
         lpt_tape_t *t = malloc(sizeof(lpt_tape_t));
+        char id[32], name[64];
         memset(t, 0, sizeof(lpt_tape_t));
         t->line = config_get_int(CFG_MACHINE, LPT_TAPE_NAME, "line", 4);
         if (t->line < 0 || t->line > LINE_BUSY)
                 t->line = 4;
         t->invert = config_get_int(CFG_MACHINE, LPT_TAPE_NAME, "invert", 0) ? 1 : 0;
-        t->input = audio_input_add("lpt1.cassette", "Cassette interface on LPT1", 0);
+        t->port = lpt_device_port() < 0 ? 0 : lpt_device_port();
+        lpt_cassette_input_id(t->port, id, sizeof(id));
+        snprintf(name, sizeof(name), "Cassette interface on parallel port %d", t->port + 1);
+        t->input = audio_input_add(id, name, 0);
         if (t->line < LINE_ERROR)
-                lpt1_set_data_input(lpt_tape_read_data, t);
+                lpt_set_data_input(t->port, lpt_tape_read_data, t);
         return t;
 }
 
 static void lpt_tape_close(void *p) {
         lpt_tape_t *t = (lpt_tape_t *)p;
-        lpt1_set_data_input(NULL, NULL);
+        lpt_set_data_input(t->port, NULL, NULL);
         free(t);
 }
 

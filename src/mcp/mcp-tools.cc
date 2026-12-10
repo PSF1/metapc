@@ -1115,7 +1115,7 @@ const McpTool mcp_machine_tools[] = {
         {"eject_cdrom", "Empties the CD-ROM drive.", NO_ARGS, tool_eject_cdrom},
         {"insert_tape",
          "Puts a tape image (.tap, .tzx, .pzx or .wav) in the cassette recorder, stopped at the start. The recorder "
-         "reaches the machine through the cassette interface on LPT1 (Settings, Port devices).",
+         "reaches the machine through the cassette interface on a parallel port, or a sound card's input (Settings, Cassette recorder).",
          "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}",
          tool_insert_tape},
         {"eject_tape", "Takes the tape out of the cassette recorder.", NO_ARGS, tool_eject_tape},

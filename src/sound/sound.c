@@ -14,6 +14,7 @@
 #include "model.h"
 #include "sound.h"
 #include "audio_route.h"
+#include "lpt.h"
 #include "cd_source.h"
 #include "sound_adlib.h"
 #include "sound_adlibgold.h"
@@ -388,8 +389,11 @@ const char *audio_input_name(const char *input_id) {
                 return "Microphone";
         if (!strcmp(input_id, "sound.cd"))
                 return "CD audio";
-        if (!strcmp(input_id, "lpt1.cassette"))
-                return "Cassette interface on LPT1";
+        if (lpt_cassette_port(input_id) >= 0) {
+                static char name[64];
+                snprintf(name, sizeof(name), "Cassette interface on parallel port %d", lpt_cassette_port(input_id) + 1);
+                return name;
+        }
         return input_id;
 }
 
