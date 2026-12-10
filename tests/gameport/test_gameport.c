@@ -13,6 +13,7 @@
 #include "timer.h"
 #include "device.h"
 #include "gameport.h"
+#include "x86.h"
 
 #include <pcem/devices.h>
 #include <pcem/defines.h>
@@ -32,7 +33,8 @@ static int failures;
 /* ---------------------------------------------------------------- what gameport.c and io.c take from the emulator */
 
 int amstrad_latch;
-int cycles, isa_cycles;
+cpu_state_t cpu_state; /* cycles is cpu_state._cycles */
+int isa_cycles;
 uint64_t tsc;
 uint64_t TIMER_USEC;
 
