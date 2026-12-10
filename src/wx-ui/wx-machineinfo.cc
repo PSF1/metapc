@@ -15,6 +15,7 @@ extern "C" {
 #include "ide.h"
 #include "lpt.h"
 #include "model.h"
+#include "serial.h"
 #include "mouse.h"
 #include "nethandler.h"
 #include "scsi_cd.h"
@@ -180,8 +181,19 @@ std::vector<MachineInfoSection> wx_machine_info() {
         MachineInfoSection ports = {"Peripherals", "BITMAP_PORT", {}};
         char *mouse = mouse_get_name(mouse_type);
         ports.items.push_back({"Mouse", mouse ? wxString(mouse) : wxString("None")});
+        bool serial_mouse = (mouse_get_type(mouse_type) & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_SERIAL;
+        uint16_t serial_addr[SERIAL_PORTS];
+        int serial_count = model_serial_ports(model, serial_addr, SERIAL_PORTS);
+        for (int n = 0; n < serial_count && n < SERIAL_PORTS; n++) {
+                SERIAL *port = serial_port(n);
+                wxString label = wxString::Format("Serial port %d", n + 1);
+                label += port->addr ? wxString::Format(" (%03Xh, IRQ %d)", port->addr, port->irq) : wxString(" (off)");
+                ports.items.push_back({label, serial_mouse && mouse_serial_port == n && mouse ? wxString(mouse) : wxString("None")});
+        }
         char *joystick = joystick_get_name(joystick_type);
-        ports.items.push_back({"Joystick", joystick ? wxString(joystick) : wxString("None")});
+        if (model_gameport(model))
+                ports.items.push_back({wxString::Format("Game port (%03Xh)", model_gameport(model)),
+                                       joystick ? wxString(joystick) : wxString("None")});
         /* The board's parallel ports, by connector, at the address each one has now. */
         uint16_t lpt_addr[LPT_PORTS];
         int lpt_count = model_lpt_ports(model, lpt_addr, LPT_PORTS);

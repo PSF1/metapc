@@ -63,7 +63,8 @@ class ConfigDialog : public wxDialog {
                 NODE_TAPE,
                 NODE_CD_AUDIO,
                 NODE_MOUSE,
-                NODE_JOYSTICK
+                NODE_JOYSTICK,
+                NODE_SERIAL
         };
 
         struct Node : public wxTreeItemData {
@@ -112,6 +113,7 @@ class ConfigDialog : public wxDialog {
         int cdrom_channel, zip_channel, cd_model, cd_speed;
         std::vector<int> lpt; /* the device on each parallel port (lpt.h), by its index in the device list */
         int mouse, joystick;
+        int mouse_port; /* the serial port a serial mouse is plugged into, from 0 */
         wxString tape_to; /* the input the cassette recorder is plugged into (audio_route.h), "" for none */
         wxString cd_to;   /* the input the CD drive's audio goes to, "" for none */
         bool cd_direct;   /* with no card taking it, the machine mixes the CD itself */
@@ -215,6 +217,10 @@ class ConfigDialog : public wxDialog {
         wxString TapePlace() const;
         wxString CdPlace() const;
         bool MoveTapeTo(const wxString &to);
+        int SerialPorts(uint16_t *addr = nullptr) const;
+        wxString SerialName(int port) const;
+        bool MouseIsSerial() const;
+        void ShowSerial(wxSizer *s, int port);
         void ShowMouse(wxSizer *s);
         void ShowJoystick(wxSizer *s);
         wxStaticText *AddTitle(wxSizer *s, const wxString &title);

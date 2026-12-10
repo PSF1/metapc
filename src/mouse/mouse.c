@@ -21,6 +21,7 @@ void mouse_init_builtin() {
 static mouse_t *cur_mouse;
 static void *mouse_p;
 int mouse_type = 0;
+int mouse_serial_port = 0;
 
 static mouse_t *mouse_get(int mouse) {
         if (mouse < 0 || mouse >= MOUSE_MAX || !mouse_list[mouse])

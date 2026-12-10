@@ -71,9 +71,9 @@ void *mouse_serial_init() {
         mouse_serial_t *mouse = (mouse_serial_t *)malloc(sizeof(mouse_serial_t));
         memset(mouse, 0, sizeof(mouse_serial_t));
 
-        mouse->serial = &serial1;
-        serial1.rcr_callback = mouse_serial_rcr;
-        serial1.rcr_callback_p = mouse;
+        mouse->serial = serial_port(mouse_serial_port);
+        mouse->serial->rcr_callback = mouse_serial_rcr;
+        mouse->serial->rcr_callback_p = mouse;
         timer_add(&mouse->mousedelay_timer, mousecallback, mouse, 0);
 
         return mouse;
@@ -82,9 +82,8 @@ void *mouse_serial_init() {
 void mouse_serial_close(void *p) {
         mouse_serial_t *mouse = (mouse_serial_t *)p;
 
+        mouse->serial->rcr_callback = NULL;
         free(mouse);
-
-        serial1.rcr_callback = NULL;
 }
 
 mouse_t mouse_serial_microsoft = {"Microsoft 2-button mouse (serial)", mouse_serial_init, mouse_serial_close, mouse_serial_poll,

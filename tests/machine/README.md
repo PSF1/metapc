@@ -146,3 +146,22 @@ PLAY AUDIO MSF) and listen to the machine through the MCP server's
 
 The whole run takes a few minutes; GitHub Actions runs it after
 `cplugin_machines.py`.
+
+# The motherboard's ports
+
+`board_ports.py` boots the test BIOS and talks to the board's ports as a
+driver would:
+
+```
+python tests/machine/board_ports.py build/dist/bin/pcem.exe
+```
+
+| Case | Checks |
+|---|---|
+| `serial-mouse-port1` | the serial mouse, plugged into serial port 1 as machines always had it, answers "M" at 3F8h when RTS rises; 2F8h hears nothing |
+| `serial-mouse-port2` | the same with `mouse_port = serial2`: the mouse at 2F8h, nothing at 3F8h |
+| `serial-mouse-missing-port` | `mouse_port = serial2` on a board with one serial port (Zenith SupersPort): the mouse goes to its port, 3F8h |
+| `parallel-2ports` | the board's two parallel ports keep what is written to them at 378h and 278h; nothing answers at 3BCh |
+
+The game port is not checked here: with no joystick on the host, its axes
+read as unplugged, the same as no port at all.

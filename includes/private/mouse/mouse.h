@@ -13,5 +13,7 @@ int mouse_get_from_name(char *s);
 void mouse_init_builtin();
 
 extern int mouse_type;
+/* The serial port a serial mouse is plugged into: 0 is serial port 1 (serial.h). */
+extern int mouse_serial_port;
 
 #endif /* _MOUSE_H_ */

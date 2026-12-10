@@ -9,6 +9,8 @@ enum { SERIAL_INT_LSR = 1, SERIAL_INT_RECEIVE = 2, SERIAL_INT_TRANSMIT = 4, SERI
 
 SERIAL serial1, serial2;
 
+SERIAL *serial_port(int n) { return n == 1 ? &serial2 : &serial1; }
+
 void serial_reset() {
         serial1.iir = serial1.ier = serial1.lcr = 0;
         serial2.iir = serial2.ier = serial2.lcr = 0;
@@ -235,7 +237,11 @@ void serial1_set(uint16_t addr, int irq) {
         serial1.addr = addr;
 }
 void serial1_set_has_fifo(int has_fifo) { serial1.has_fifo = has_fifo; }
-void serial1_remove() { io_removehandler(serial1.addr, 0x0008, serial_read, NULL, NULL, serial_write, NULL, NULL, &serial1); }
+void serial1_remove() {
+        if (serial1.addr)
+                io_removehandler(serial1.addr, 0x0008, serial_read, NULL, NULL, serial_write, NULL, NULL, &serial1);
+        serial1.addr = 0; /* off the bus */
+}
 
 void serial2_init(uint16_t addr, int irq, int has_fifo) {
         memset(&serial2, 0, sizeof(serial2));
@@ -253,4 +259,8 @@ void serial2_set(uint16_t addr, int irq) {
         serial2.addr = addr;
 }
 void serial2_set_has_fifo(int has_fifo) { serial2.has_fifo = has_fifo; }
-void serial2_remove() { io_removehandler(serial2.addr, 0x0008, serial_read, NULL, NULL, serial_write, NULL, NULL, &serial2); }
+void serial2_remove() {
+        if (serial2.addr)
+                io_removehandler(serial2.addr, 0x0008, serial_read, NULL, NULL, serial_write, NULL, NULL, &serial2);
+        serial2.addr = 0; /* off the bus */
+}

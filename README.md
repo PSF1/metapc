@@ -41,13 +41,14 @@ The configuration selection dialog is replaced by a machine manager in the style
 ### Machine Settings, Built Around the Motherboard
 The settings show the machine as a tree, with the settings of the item chosen beside it:
 - **Machine**, holding its **Motherboard**. Under the board are the devices built into it that have
-  settings (video, floppy controller, IDE controller), its parallel ports and its expansion slots, each
-  with the card in it. The cassette recorder, the mouse and the gamepad/joystick, outside the case, sit
-  next to the machine.
-- Every parallel port the board has takes a device of its own (the cassette interface, a DAC, the
-  Disney Sound Source). Ports go by connector and address, "Parallel port 2 (278h)": the LPT number is
-  the one the BIOS gives the ports it finds when it starts. Machines from before, with one device on
-  LPT1, keep it on port 1.
+  settings (video, floppy controller, IDE controller), its parallel, serial and game ports and its
+  expansion slots, each with the card in it. The cassette recorder and the mouse, outside the case,
+  sit next to the machine.
+- Every port the board has takes a device of its own: a parallel port the cassette interface, a DAC or
+  the Disney Sound Source; a serial port the serial mouse; the game port the gamepad or joysticks.
+  Ports go by connector and address, "Parallel port 2 (278h)", "Serial port 2 (2F8h)": the LPT and
+  COM numbers are the ones the BIOS gives the ports it finds when it starts. Machines from before,
+  with a device on LPT1 and the mouse on COM1, keep them on port 1.
 - A new machine has no motherboard: choose one MetaPC emulates, or search a real one on The Retro Web
   (below).
 - Every item of the tree has an icon: slots show their bus, cards their kind, drives whether they hold

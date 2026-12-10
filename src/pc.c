@@ -440,6 +440,12 @@ void resetpchard() {
         rom_probe_phase("board");
         model_init();
         rom_probe_phase(NULL);
+        {
+                /* A serial mouse plugged into a port this board does not have goes to its first one. */
+                uint16_t serial_addr[SERIAL_PORTS];
+                if (mouse_serial_port >= model_serial_ports(model, serial_addr, SERIAL_PORTS))
+                        mouse_serial_port = 0;
+        }
         mouse_emu_init();
         rom_probe_phase(model_has_fixed_gfx(model) || gfxcard == GFX_BUILTIN ? "video" : NULL);
         video_init();
@@ -955,6 +961,9 @@ void loadconfig(char *fn) {
                 mouse_type = config_get_int(CFG_MACHINE, NULL, "mouse_type", 0);
         if (mouse_type < 0 || !mouse_get_name(mouse_type))
                 mouse_type = 0;
+        /* The serial port a serial mouse is plugged into: "serial2" is serial port 2. */
+        p = (char *)config_get_string(CFG_MACHINE, NULL, "mouse_port", "serial1");
+        mouse_serial_port = (p && !strcmp(p, "serial2")) ? 1 : 0;
 
         for (c = 0; c < joystick_get_max_joysticks(joystick_type); c++) {
                 sprintf(s, "joystick_%i_nr", c);
@@ -1113,6 +1122,7 @@ void saveconfig(char *fn) {
                 config_set_string(CFG_MACHINE, NULL, "joystick", joystick_get_name(joystick_type));
         if (mouse_get_name(mouse_type))
                 config_set_string(CFG_MACHINE, NULL, "mouse", mouse_get_name(mouse_type));
+        config_set_string(CFG_MACHINE, NULL, "mouse_port", mouse_serial_port ? "serial2" : "serial1");
 
         for (c = 0; c < joystick_get_max_joysticks(joystick_type); c++) {
                 char s[80];

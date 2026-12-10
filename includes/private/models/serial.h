@@ -12,9 +12,13 @@ void serial1_remove();
 void serial2_remove();
 void serial_reset();
 
+/* The board's serial ports by connector, from 0: serial1 is "Serial port 1",
+   wherever its BIOS puts it and whatever COM number the BIOS gives it. */
+#define SERIAL_PORTS 2
+
 struct SERIAL;
 
-typedef struct {
+typedef struct SERIAL {
         uint8_t lsr, thr, mctrl, rcr, iir, ier, lcr, msr;
         uint8_t dlab1, dlab2;
         uint8_t dat;
@@ -37,5 +41,8 @@ typedef struct {
 void serial_write_fifo(SERIAL *serial, uint8_t dat);
 
 extern SERIAL serial1, serial2;
+
+/* A serial port by connector: 0 is serial1. */
+SERIAL *serial_port(int n);
 
 #endif /* _SERIAL_H_ */

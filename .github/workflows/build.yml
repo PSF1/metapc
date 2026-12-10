@@ -206,6 +206,9 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x1024x24" \
             python3 tests/machine/audio_inputs.py "$RUNNER_TEMP/package/squashfs-root/AppRun" \
             --work "$RUNNER_TEMP/machines/audio"
+          xvfb-run -a -s "-screen 0 1280x1024x24" \
+            python3 tests/machine/board_ports.py "$RUNNER_TEMP/package/squashfs-root/AppRun" \
+            --work "$RUNNER_TEMP/machines/ports"
 
       - name: Upload machine test data
         if: failure()
@@ -341,6 +344,9 @@ jobs:
           PATH="/c/Windows/System32:/c/Windows:/c/Windows/System32/Wbem" \
             "$PYTHON" tests/machine/audio_inputs.py "$PKG/bin/pcem.exe" \
             --work "$(cygpath -m '${{ runner.temp }}')/machines/audio"
+          PATH="/c/Windows/System32:/c/Windows:/c/Windows/System32/Wbem" \
+            "$PYTHON" tests/machine/board_ports.py "$PKG/bin/pcem.exe" \
+            --work "$(cygpath -m '${{ runner.temp }}')/machines/ports"
 
       - name: Upload machine test data
         if: failure()
@@ -431,6 +437,7 @@ jobs:
           [ "$BAD" = 0 ]
           python3 tests/machine/cplugin_machines.py "$APP/Contents/MacOS/MetaPC" --work "$RUNNER_TEMP/machines"
           python3 tests/machine/audio_inputs.py "$APP/Contents/MacOS/MetaPC" --work "$RUNNER_TEMP/machines/audio"
+          python3 tests/machine/board_ports.py "$APP/Contents/MacOS/MetaPC" --work "$RUNNER_TEMP/machines/ports"
 
       - name: Upload machine test data
         if: failure()

@@ -45,5 +45,9 @@ int model_has_optional_gfx(int model);
    and each one's address (0 where the BIOS sets it, through the Super I/O or
    a board register). */
 int model_lpt_ports(int model, uint16_t *addr, int max);
+/* The same for its serial ports. */
+int model_serial_ports(int model, uint16_t *addr, int max);
+/* Where the board's game port answers: 200h (200h-207h), 201h (201h only), or 0 if it has none. */
+uint16_t model_gameport(int model);
 
 #endif /* _MODEL_H_ */

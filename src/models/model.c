@@ -1785,34 +1785,75 @@ void model_init_builtin() {
         pcem_add_model(&m_ga686bx);
 }
 
+#define IN_LIST(init, list) init_in_list(init, list, sizeof(list) / sizeof(list[0]))
+
+static int init_in_list(void (*init)(), void (*const *list)(), int n) {
+        int c;
+
+        for (c = 0; c < n; c++)
+                if (init == list[c])
+                        return 1;
+        return 0;
+}
+
+/* Boards whose Super I/O (or board registers) has two serial ports and one parallel port, which the BIOS sets up. */
+static void (*const super_io_boards[])() = {
+        at_acer386sx_init, at_pb410a_init, at_batman_init, at_pb520r_init,  at_endeavor_init, at_pb570_init,
+        at_zappa_init,     at_p55va_init,  at_p55tvp4_init, at_i430vx_init, at_p55t2p4_init,  at_mvp3_init,
+        at_vs440fx_init,   at_ga686bx_init, ps1_m2133_init};
+
+/* Boards with one serial port and one parallel port, which the BIOS sets up. */
+static void (*const one_port_boards[])() = {pc5086_init,       at_cbm_init,         ps1_m2011_init,
+                                            ps1_m2121_init,    ps2_m30_286_init,    ps2_model_50_init,
+                                            ps2_model_55sx_init, ps2_model_70_init, ps2_model_80_init};
+
+static int has_82c710(int model) { return models[model]->device == &f82c710_upc_device; }
+
+static int fill(uint16_t *addr, int max, int n, uint16_t a0, uint16_t a1) {
+        int c;
+
+        for (c = 0; c < n && c < max; c++)
+                addr[c] = c ? a1 : a0;
+        return n;
+}
+
 int model_lpt_ports(int model, uint16_t *addr, int max) {
-        static void (*const one_set_by_bios[])() = {
-                pc5086_init,        at_cbm_init,       ps1_m2011_init,     ps1_m2121_init,     ps1_m2133_init,
-                ps2_m30_286_init,   ps2_model_50_init, ps2_model_55sx_init, ps2_model_70_init, ps2_model_80_init,
-                at_acer386sx_init,  at_pb410a_init,    at_batman_init,     at_pb520r_init,     at_endeavor_init,
-                at_pb570_init,      at_zappa_init,     at_p55va_init,      at_p55tvp4_init,    at_i430vx_init,
-                at_p55t2p4_init,    at_mvp3_init,      at_vs440fx_init,    at_ga686bx_init};
         void (*init)() = models[model]->init;
-        uint16_t found[2] = {0x378, 0x278};
-        int n = 2, c;
 
         if (init == pcjr_init)
-                n = 0;
-        else if (init == compaq_xt_init) {
-                n = 1;
-                found[0] = 0x3bc;
-        } else if (init == xt_zenith_init)
-                n = 1;
-        else if (models[model]->device == &f82c710_upc_device) {
-                n = 1;
-                found[0] = 0;
-        } else
-                for (c = 0; c < (int)(sizeof(one_set_by_bios) / sizeof(one_set_by_bios[0])); c++)
-                        if (init == one_set_by_bios[c]) {
-                                n = 1;
-                                found[0] = 0;
-                        }
-        for (c = 0; c < n && c < max; c++)
-                addr[c] = found[c];
-        return n;
+                return 0;
+        if (init == compaq_xt_init)
+                return fill(addr, max, 1, 0x3bc, 0);
+        if (init == xt_zenith_init)
+                return fill(addr, max, 1, 0x378, 0);
+        if (has_82c710(model) || IN_LIST(init, super_io_boards) || IN_LIST(init, one_port_boards))
+                return fill(addr, max, 1, 0, 0);
+        return fill(addr, max, 2, 0x378, 0x278);
+}
+
+int model_serial_ports(int model, uint16_t *addr, int max) {
+        void (*init)() = models[model]->init;
+
+        if (init == pcjr_init)
+                return fill(addr, max, 1, 0x2f8, 0);
+        if (init == xt_zenith_init)
+                return fill(addr, max, 1, 0x3f8, 0);
+        if (has_82c710(model) || IN_LIST(init, one_port_boards))
+                return fill(addr, max, 1, 0, 0);
+        if (IN_LIST(init, super_io_boards) || init == at_wd76c10_init)
+                return fill(addr, max, 2, 0, 0);
+        return fill(addr, max, 2, 0x3f8, 0x2f8);
+}
+
+uint16_t model_gameport(int model) {
+        void (*init)() = models[model]->init;
+        static void (*const without[])() = {pcjr_init,         xt_zenith_init,      xt_t1000_init,     xt_t1200_init,
+                                            ps2_m30_286_init,  ps2_model_50_init,   ps2_model_55sx_init,
+                                            ps2_model_70_init, ps2_model_80_init};
+
+        if (IN_LIST(init, without))
+                return 0;
+        if (init == ps1_m2011_init || init == ps1_m2121_init)
+                return 0x201;
+        return 0x200;
 }

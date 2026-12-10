@@ -58,9 +58,9 @@ static void *mouse_msystems_init() {
         mouse_msystems_t *mouse = (mouse_msystems_t *)malloc(sizeof(mouse_msystems_t));
         memset(mouse, 0, sizeof(mouse_msystems_t));
 
-        mouse->serial = &serial1;
-        serial1.rcr_callback = NULL;
-        serial1.rcr_callback_p = NULL;
+        mouse->serial = serial_port(mouse_serial_port);
+        mouse->serial->rcr_callback = NULL;
+        mouse->serial->rcr_callback_p = NULL;
 
         return mouse;
 }
@@ -68,9 +68,8 @@ static void *mouse_msystems_init() {
 static void mouse_msystems_close(void *p) {
         mouse_msystems_t *mouse = (mouse_msystems_t *)p;
 
+        mouse->serial->rcr_callback = NULL;
         free(mouse);
-
-        serial1.rcr_callback = NULL;
 }
 
 mouse_t mouse_serial_msystems = {"Mouse Systems 3-button mouse (serial)", mouse_msystems_init, mouse_msystems_close,

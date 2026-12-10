@@ -30,6 +30,7 @@ extern "C" {
 #include "device.h"
 #include "fdd.h"
 #include "gameport.h"
+#include "serial.h"
 #include "hdd.h"
 #include "hdd_hostdisk.h"
 #include "lpt.h"
@@ -152,7 +153,7 @@ ConfigDialog::ConfigDialog(wxWindow *parent, const wxString &name, bool is_new, 
         detail = new wxScrolledWindow(split, wxID_ANY);
         detail->SetScrollRate(0, FromDIP(10));
         split->SetMinimumPaneSize(FromDIP(180));
-        split->SplitVertically(tree, detail, FromDIP(300));
+        split->SplitVertically(tree, detail, FromDIP(340));
         split->SetSashGravity(0.0);
         root->Add(split, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
 
@@ -238,6 +239,7 @@ void ConfigDialog::LoadFromConfig() {
         cd_to = wxString(audio_connection_get("cdrom"));
         cd_direct = ::cdrom_direct_audio;
         mouse = mouse_type;
+        mouse_port = mouse_serial_port;
         joystick = joystick_type;
         hd_changed = false;
         for (int c = 0; c < CAT_COUNT; c++)
@@ -422,6 +424,15 @@ void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
                         lpt[n] = 0;
                 }
 
+        wxString mouse_moved;
+        if (mouse_port >= SerialPorts()) {
+                if (MouseIsSerial())
+                        mouse_moved = wxString::Format("The new motherboard has no serial port %d: the mouse is on serial "
+                                                       "port 1 now.",
+                                                       mouse_port + 1);
+                mouse_port = 0;
+        }
+
         if (old_model >= 0) {
                 wxString gone;
                 for (const wxString &name : before) {
@@ -439,6 +450,8 @@ void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
                         msg += wxString(msg.empty() ? "" : "\n\n") +
                                "The new motherboard does not have these parallel ports; their devices were disconnected:" +
                                ports_gone;
+                if (!mouse_moved.empty())
+                        msg += wxString(msg.empty() ? "" : "\n\n") + mouse_moved;
                 if (!msg.empty())
                         wx_messagebox(this, msg, "Machine settings", wxOK | wxICON_INFORMATION);
         }
@@ -930,6 +943,12 @@ void ConfigDialog::BuildTree() {
         }
         for (int n = 0; n < LptPorts() && n < LPT_PORTS; n++)
                 AddNode(board, PortName(n) + ": " + lpt_device_get_name(lpt[n]), ICON_PORT, NODE_PORTS, n);
+        for (int n = 0; n < SerialPorts(); n++)
+                AddNode(board, SerialName(n) + ": " + (MouseIsSerial() && mouse_port == n ? wxString(mouse_get_name(mouse)) : "None"),
+                        ICON_PORT, NODE_SERIAL, n);
+        if (model_gameport(model))
+                AddNode(board, wxString::Format("Game port (%03Xh): ", model_gameport(model)) + joystick_get_name(joystick),
+                        ICON_JOYSTICK, NODE_JOYSTICK, 0);
 
         for (int s = 0; s < (int)layout.slots.size(); s++) {
                 wxTreeItemId slot = AddNode(board, SlotName(s), (TreeIcon)SlotIcon(s), NODE_SLOT, s);
@@ -957,8 +976,10 @@ void ConfigDialog::BuildTree() {
         AddNode(root, "Cassette recorder: " + TapePlace(), ICON_PORT, NODE_TAPE, 0);
         if (cdrom_channel >= 0)
                 AddNode(root, "CD drive's audio: " + CdPlace(), ICON_PORT, NODE_CD_AUDIO, 0);
-        AddNode(root, wxString("Mouse: ") + mouse_get_name(mouse), ICON_MOUSE, NODE_MOUSE, 0);
-        AddNode(root, wxString("GamePad/Joystick: ") + joystick_get_name(joystick), ICON_JOYSTICK, NODE_JOYSTICK, 0);
+        AddNode(root,
+                wxString("Mouse: ") + mouse_get_name(mouse) +
+                        (MouseIsSerial() ? wxString::Format(", on serial port %d", mouse_port + 1) : wxString()),
+                ICON_MOUSE, NODE_MOUSE, 0);
 
         tree->ExpandAll();
         tree->Thaw();
@@ -1139,6 +1160,9 @@ void ConfigDialog::ShowDetail() {
                 break;
         case NODE_JOYSTICK:
                 ShowJoystick(s);
+                break;
+        case NODE_SERIAL:
+                ShowSerial(s, index);
                 break;
         default:
                 break;
@@ -2125,6 +2149,85 @@ void ConfigDialog::ShowCdAudio(wxSizer *s) {
                 true);
 }
 
+/* The serial ports the board has (model_serial_ports). */
+int ConfigDialog::SerialPorts(uint16_t *addr) const {
+        uint16_t a[SERIAL_PORTS];
+        if (model < 0)
+                return 0;
+        int n = model_serial_ports(model, addr ? addr : a, SERIAL_PORTS);
+        return n < SERIAL_PORTS ? n : SERIAL_PORTS;
+}
+
+/* A serial port by its connector, not by the COM number the BIOS gives it: "Serial port 1 (3F8h)". */
+wxString ConfigDialog::SerialName(int port) const {
+        uint16_t addr[SERIAL_PORTS] = {0};
+        SerialPorts(addr);
+        if (!addr[port])
+                return wxString::Format("Serial port %d", port + 1);
+        return wxString::Format("Serial port %d (%03Xh)", port + 1, addr[port]);
+}
+
+bool ConfigDialog::MouseIsSerial() const { return (mouse_get_type(mouse) & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_SERIAL; }
+
+void ConfigDialog::ShowSerial(wxSizer *s, int port) {
+        uint16_t addr[SERIAL_PORTS] = {0};
+        SerialPorts(addr);
+        AddTitle(s, SerialName(port));
+        if (addr[port])
+                AddText(s, wxString::Format("A serial port on the motherboard, at %03Xh. When it starts, the BIOS gives "
+                                            "the ports it finds their COM numbers, in the order it looks for them: the "
+                                            "number is the BIOS's, not the connector's.",
+                                            addr[port]));
+        else
+                AddText(s, "A serial port of the motherboard's I/O chip: its address and interrupt are set by the BIOS, "
+                           "in its setup on most boards. When it starts, the BIOS gives the ports it finds their COM "
+                           "numbers, in the order it looks for them.");
+        bool here = MouseIsSerial() && mouse_port == port;
+        wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+        row->Add(new wxStaticText(detail, wxID_ANY, "Device:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+        wxChoice *dev = new wxChoice(detail, wxID_ANY);
+        std::vector<int> list;
+        if (!here) {
+                dev->Append("None");
+                list.push_back(-1);
+                dev->SetSelection(0);
+        }
+        for (int c = 0; mouse_get_name(c); c++)
+                if ((mouse_get_type(c) & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_SERIAL && MouseValid(mouse_get_type(c), model)) {
+                        dev->Append(mouse_get_name(c));
+                        if (here && c == mouse)
+                                dev->SetSelection(list.size());
+                        list.push_back(c);
+                }
+        dev->Bind(wxEVT_CHOICE, [this, dev, list, port, here](wxCommandEvent &) {
+                int sel = list[dev->GetSelection()];
+                if (sel < 0)
+                        return;
+                if (!here) {
+                        wxString msg = MouseIsSerial()
+                                               ? wxString::Format("The mouse is connected to serial port %d. Move it to "
+                                                                  "serial port %d?",
+                                                                  mouse_port + 1, port + 1)
+                                               : wxString::Format("The machine has one mouse: %s. Put a %s on serial port "
+                                                                  "%d in its place?",
+                                                                  mouse_get_name(mouse), mouse_get_name(sel), port + 1);
+                        if (wx_messagebox(this, msg, "Machine settings", wxYES_NO | wxICON_QUESTION) != wxYES) {
+                                dev->SetSelection(0);
+                                return;
+                        }
+                }
+                mouse = sel;
+                mouse_port = port;
+                Refresh(true);
+        });
+        row->Add(dev, 1);
+        s->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        if (here)
+                AddText(s, "The machine has one mouse: to take it off this port, connect it to another one, or choose "
+                           "another kind of mouse under Mouse.",
+                        true);
+}
+
 void ConfigDialog::ShowMouse(wxSizer *s) {
         AddTitle(s, "Mouse device");
         wxChoice *choice = new wxChoice(detail, wxID_ANY);
@@ -2140,13 +2243,29 @@ void ConfigDialog::ShowMouse(wxSizer *s) {
                 choice->SetSelection(0);
         choice->Bind(wxEVT_CHOICE, [this, choice, list](wxCommandEvent &) {
                 mouse = list[choice->GetSelection()];
-                Refresh(false);
+                Refresh(true);
         });
-        s->Add(choice, 0, wxEXPAND);
+        s->Add(choice, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        if (MouseIsSerial() && SerialPorts() > 0) {
+                wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+                row->Add(new wxStaticText(detail, wxID_ANY, "Connected to:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+                wxChoice *port = new wxChoice(detail, wxID_ANY);
+                for (int n = 0; n < SerialPorts(); n++)
+                        port->Append(SerialName(n));
+                port->SetSelection(mouse_port < SerialPorts() ? mouse_port : 0);
+                port->Bind(wxEVT_CHOICE, [this, port](wxCommandEvent &) {
+                        mouse_port = port->GetSelection();
+                        Refresh(true);
+                });
+                row->Add(port, 1);
+                s->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        }
 }
 
 void ConfigDialog::ShowJoystick(wxSizer *s) {
-        AddTitle(s, "GamePad/Joystick");
+        AddTitle(s, model >= 0 && model_gameport(model) ? wxString::Format("Game port (%03Xh)", model_gameport(model))
+                                                          : wxString("Game port"));
+        AddText(s, "The game port on the motherboard, and the gamepad or joysticks plugged into it.");
         wxChoice *choice = new wxChoice(detail, wxID_ANY);
         for (int c = 0; joystick_get_name(c); c++)
                 choice->Append(joystick_get_name(c));
@@ -2487,7 +2606,7 @@ void ConfigDialog::Save() {
         if (model != ::model || new_gfx != gfxcard || mem != mem_size || fpu != fpu_type || cms != (bool)GAMEBLASTER ||
             gus != (bool)GUS || ssi != (bool)SSI2001 || drive_sounds != (bool)drive_sounds_enabled || sound != sound_card_current ||
             voodoo != (bool)voodoo_enabled || dynarec != (bool)cpu_use_dynarec || fdd_type[0] != fdd_get_type(0) ||
-            fdd_type[1] != fdd_get_type(1) || mouse != mouse_type || hdd_changed || drives_changed ||
+            fdd_type[1] != fdd_get_type(1) || mouse != mouse_type || mouse_port != mouse_serial_port || hdd_changed || drives_changed ||
             cdrom_channel != ::cdrom_channel || zip_channel != ::zip_channel || lpt_changed || bios_changed ||
             trw_changed || buses_changed || parts_changed || device_changes.Changed() ||
             tape_to != wxString(audio_connection_get("tape")) || cd_to != wxString(audio_connection_get("cdrom")) ||
@@ -2523,6 +2642,7 @@ void ConfigDialog::Save() {
                 voodoo_enabled = voodoo;
                 cpu_use_dynarec = dynarec;
                 mouse_type = mouse;
+                mouse_serial_port = mouse_port;
                 for (int n = 0; n < LPT_PORTS; n++)
                         wx_strlcpy(lpt_port_device[n], lpt_device_get_internal_name(lpt[n]), sizeof(lpt_port_device[n]));
                 audio_connection_set("tape", tape_to.mb_str());
