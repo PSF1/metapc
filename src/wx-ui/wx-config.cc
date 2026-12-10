@@ -1033,9 +1033,27 @@ wxStaticText *ConfigDialog::AddText(wxSizer *s, const wxString &text, bool grey)
         wxStaticText *t = new wxStaticText(detail, wxID_ANY, text);
         if (grey)
                 t->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
-        t->Wrap(FromDIP(520));
+        /* the panel scrolls only up and down: wrap to its width (less its margins) */
+        int width = FromDIP(520), room = detail->GetClientSize().x - FromDIP(24 + 8);
+        if (room > FromDIP(160) && room < width)
+                width = room;
+        t->Wrap(width);
         s->Add(t, 0, wxBOTTOM, FromDIP(8));
         return t;
+}
+
+/* A wxChoice asks for the width of its longest item (a BIOS file name, a Retro Web BIOS label...), and the
+   panel does not scroll sideways, so a long item pushed the controls out of the window on the right.
+   A choice asks for at most a fixed width: the ones that expand still fill the row, the list opens wide. */
+void ConfigDialog::LimitChoiceWidths(wxWindow *parent) {
+        for (wxWindow *w : parent->GetChildren()) {
+                if (wxChoice *c = wxDynamicCast(w, wxChoice)) {
+                        int best = c->GetBestSize().x, limit = FromDIP(160);
+                        if (best > limit)
+                                c->SetMinSize(wxSize(limit, -1));
+                }
+                LimitChoiceWidths(w);
+        }
 }
 
 void ConfigDialog::AddDeviceSettings(wxSizer *s, device_t *device, const wxString &heading) {
@@ -1108,6 +1126,7 @@ void ConfigDialog::ShowDetail() {
         default:
                 break;
         }
+        LimitChoiceWidths(detail);
         detail->SetSizer(outer, true);
         detail->FitInside();
         detail->Layout();

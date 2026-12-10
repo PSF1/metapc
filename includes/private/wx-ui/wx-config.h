@@ -217,6 +217,7 @@ class ConfigDialog : public wxDialog {
         wxStaticText *AddTitle(wxSizer *s, const wxString &title);
         wxStaticText *AddText(wxSizer *s, const wxString &text, bool grey = false);
         void AddDeviceSettings(wxSizer *s, device_t *device, const wxString &heading = "Settings");
+        void LimitChoiceWidths(wxWindow *parent);
         void InsertCard(int slot, const Card &card);
 
         /* ---- drives */
