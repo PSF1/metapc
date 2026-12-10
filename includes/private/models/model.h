@@ -47,7 +47,18 @@ int model_has_optional_gfx(int model);
 int model_lpt_ports(int model, uint16_t *addr, int max);
 /* The same for its serial ports. */
 int model_serial_ports(int model, uint16_t *addr, int max);
-/* Where the board's game port answers: 200h (200h-207h), 201h (201h only), or 0 if it has none. */
+/* Where the board's own game port answers: 200h (200h-207h), 201h (201h only),
+   or 0 if it has none (most boards had it on a card). */
 uint16_t model_gameport(int model);
+/* Where the emulated board puts a game port when it has one: every board
+   did until MetaPC knew which had their own. */
+uint16_t model_gameport_wired(int model);
+
+/* The ports the machine's motherboard has: the emulated board's, no more than
+   the real board has when it is known (io; NULL when not). */
+struct board_io_t;
+int machine_lpt_ports(int model, const struct board_io_t *io, uint16_t *addr, int max);
+int machine_serial_ports(int model, const struct board_io_t *io, uint16_t *addr, int max);
+uint16_t machine_gameport(int model, const struct board_io_t *io);
 
 #endif /* _MODEL_H_ */

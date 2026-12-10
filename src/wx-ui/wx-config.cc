@@ -36,6 +36,8 @@ extern "C" {
 #include "lpt.h"
 #include "audio_route.h"
 #include "model.h"
+#include "board_io.h"
+#include "multiio.h"
 #include "board_parts.h"
 #include "mouse.h"
 #include "mem.h"
@@ -208,6 +210,8 @@ void ConfigDialog::LoadFromConfig() {
         gfx = gfxcard;
         video_speed_sel = video_speed + 1;
         voodoo = voodoo_enabled;
+        multiio = MULTIIO;
+        board_io_load(&io);
         cms = GAMEBLASTER;
         gus = GUS;
         ssi = SSI2001;
@@ -392,8 +396,11 @@ void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
         if (trw) {
                 trw_board = *board;
                 limits = trw_board_limits(*board, model);
-        } else
+                trw_board_io(*board, &io);
+        } else {
                 limits = TrwLimits();
+                io = {BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN};
+        }
         /* A new board has its own chips, except those the real board from The Retro Web has instead. */
         for (int k = 0; k < BOARD_PART_KINDS; k++)
                 board_parts[k] = trw ? trw_board_part(*board, model, k) : wxString();
@@ -414,6 +421,15 @@ void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
                         offered |= a.cat == cur.cat && a.id == cur.id;
                 if (!offered)
                         RemoveCard((Category)c);
+        }
+        /* A real board without serial or parallel ports had them on a card. */
+        bool io_card_added = false;
+        if (trw && io.serial == 0 && io.parallel == 0 && !multiio) {
+                Card card;
+                if (FindCard(CAT_IO, 0, card)) {
+                        SetCard(card);
+                        io_card_added = true;
+                }
         }
         PlaceCards();
 
@@ -453,6 +469,11 @@ void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
                                ports_gone;
                 if (!mouse_moved.empty())
                         msg += wxString(msg.empty() ? "" : "\n\n") + mouse_moved;
+                if (io_card_added)
+                        msg += wxString(msg.empty() ? "" : "\n\n") +
+                               "The Retro Web lists no serial or parallel ports on this motherboard: machines like it had "
+                               "them on a card. A multi-I/O card was put in for them, with two serial ports, a parallel "
+                               "port and a game port; take it out if the machine should not have them.";
                 if (!msg.empty())
                         wx_messagebox(this, msg, "Machine settings", wxOK | wxICON_INFORMATION);
         }
@@ -503,13 +524,14 @@ void ConfigDialog::ChooseTrwBoard() {
 /* ---------------------------------------------------------------- cards */
 
 const char *ConfigDialog::CategoryKey(Category cat) {
-        static const char *keys[CAT_COUNT] = {"video", "sound", "storage", "network", "cms", "gus", "ssi2001", "voodoo"};
+        static const char *keys[CAT_COUNT] = {"video", "sound", "storage", "network", "cms", "gus", "ssi2001", "voodoo", "multiio"};
         return keys[cat];
 }
 
 wxString ConfigDialog::CategoryName(Category cat) {
         static const char *names[CAT_COUNT] = {"Video",          "Sound",          "Storage controller", "Network",
-                                               "Sound (add-on)", "Sound (add-on)", "Sound (add-on)",     "3D accelerator"};
+                                               "Sound (add-on)", "Sound (add-on)", "Sound (add-on)",     "3D accelerator",
+                                               "Input/output"};
         return names[cat];
 }
 
@@ -577,6 +599,7 @@ std::vector<ConfigDialog::Card> ConfigDialog::AllCards() const {
         add(CAT_GUS, 0, gus_device.name, &gus_device);
         add(CAT_SSI, 0, ssi2001_device.name, &ssi2001_device);
         add(CAT_VOODOO, 0, voodoo_device.name, &voodoo_device);
+        add(CAT_IO, 0, multiio_device.name, &multiio_device);
         return cards;
 }
 
@@ -598,6 +621,8 @@ bool ConfigDialog::CardPresent(Category cat) const {
                 return ssi;
         case CAT_VOODOO:
                 return voodoo;
+        case CAT_IO:
+                return multiio;
         default:
                 return false;
         }
@@ -690,6 +715,9 @@ void ConfigDialog::SetCard(const Card &card) {
         case CAT_VOODOO:
                 voodoo = true;
                 break;
+        case CAT_IO:
+                multiio = true;
+                break;
         default:
                 break;
         }
@@ -720,6 +748,9 @@ void ConfigDialog::RemoveCard(Category cat) {
                 break;
         case CAT_VOODOO:
                 voodoo = false;
+                break;
+        case CAT_IO:
+                multiio = false;
                 break;
         default:
                 break;
@@ -880,6 +911,8 @@ ConfigDialog::TreeIcon ConfigDialog::CardIcon(Category cat) {
                 return ICON_DRIVE;
         case CAT_NETWORK:
                 return ICON_NETWORK;
+        case CAT_IO:
+                return ICON_PORT;
         default:
                 return ICON_SOUND;
         }
@@ -942,9 +975,9 @@ void ConfigDialog::BuildTree() {
                 if (!CardPresent(CAT_STORAGE))
                         AddDrives(ide);
         }
-        for (int n = 0; n < LptPorts() && n < LPT_PORTS; n++)
+        for (int n = 0; n < BoardLptPorts(); n++)
                 AddNode(board, PortName(n) + ": " + lpt_device_get_name(lpt[n]), ICON_PORT, NODE_PORTS, n);
-        for (int n = 0; n < SerialPorts(); n++)
+        for (int n = 0; n < BoardSerialPorts(); n++)
                 AddNode(board, SerialName(n) + ": " + (MouseIsSerial() && mouse_port == n ? wxString(mouse_get_name(mouse)) : "None"),
                         ICON_PORT, NODE_SERIAL, n);
         AddGamePort(board, 0);
@@ -956,7 +989,7 @@ void ConfigDialog::BuildTree() {
                         wxTreeItemId card = AddNode(slot, CurrentCard((Category)cat).name, CardIcon((Category)cat), NODE_CARD, cat);
                         if (cat == CAT_STORAGE)
                                 AddDrives(card);
-                        AddGamePort(card, cat == CAT_SOUND ? 1 : cat == CAT_GUS ? 2 : -1);
+                        AddCardPorts(card, (Category)cat);
                 }
         }
 
@@ -970,7 +1003,7 @@ void ConfigDialog::BuildTree() {
                                 wxTreeItemId card = AddNode(none, CurrentCard((Category)c).name, CardIcon((Category)c), NODE_CARD, c);
                                 if (c == CAT_STORAGE)
                                         AddDrives(card);
-                                AddGamePort(card, c == CAT_SOUND ? 1 : c == CAT_GUS ? 2 : -1);
+                                AddCardPorts(card, (Category)c);
                         }
         }
 
@@ -1102,8 +1135,11 @@ void ConfigDialog::AddDeviceSettings(wxSizer *s, device_t *device, const wxStrin
         wxStaticText *h = new wxStaticText(detail, wxID_ANY, heading);
         h->SetFont(h->GetFont().Bold());
         s->Add(h, 0, wxBOTTOM, FromDIP(6));
-        s->Add(new DeviceConfigPanel(detail, device, device_changes, [this]() { Refresh(false); }), 0, wxEXPAND | wxBOTTOM,
-               FromDIP(8));
+        /* A setting the tree shows (a game port jumper) redraws it; the multi-I/O card's page tells about its
+           jumpers too. */
+        s->Add(new DeviceConfigPanel(detail, device, device_changes,
+                                     [this, device]() { Refresh(device == &multiio_device); }),
+               0, wxEXPAND | wxBOTTOM, FromDIP(8));
 }
 
 void ConfigDialog::ShowDetail() {
@@ -1743,6 +1779,11 @@ void ConfigDialog::ShowCard(wxSizer *s, Category cat) {
                         true);
         if (!card.device && cat != CAT_CMS && cat != CAT_GUS && cat != CAT_SSI && cat != CAT_VOODOO)
                 AddText(s, "This board cannot take this card: take it out.", true);
+        if (cat == CAT_IO) {
+                wxString notes = IoCardNotes();
+                if (!notes.empty())
+                        AddText(s, notes, true);
+        }
 
         if (cat == CAT_VIDEO) {
                 wxBoxSizer *speed_row = new wxBoxSizer(wxHORIZONTAL);
@@ -1926,13 +1967,93 @@ void ConfigDialog::ShowDrive(wxSizer *s, int drive) {
                         true);
 }
 
-/* The parallel ports the board has (model_lpt_ports): how many, and where each one is. */
-int ConfigDialog::LptPorts(uint16_t *addr) const {
+/* The parallel ports the board has (machine_lpt_ports): how many, and where each one is. */
+int ConfigDialog::BoardLptPorts(uint16_t *addr) const {
         uint16_t a[LPT_PORTS];
         if (model < 0)
                 return 0;
-        int n = model_lpt_ports(model, addr ? addr : a, LPT_PORTS);
+        int n = machine_lpt_ports(model, &io, addr ? addr : a, LPT_PORTS);
         return n < LPT_PORTS ? n : LPT_PORTS;
+}
+
+/* The machine's parallel ports: the board's, then the multi-I/O card's. */
+int ConfigDialog::LptPorts(uint16_t *addr) const {
+        uint16_t a[LPT_PORTS];
+        if (!addr)
+                addr = a;
+        int n = BoardLptPorts(addr);
+        if (multiio && CardSetting("parallel") && board_io_card_port(n, 0, LPT_PORTS) >= 0)
+                addr[n++] = (uint16_t)CardSetting("parallel");
+        return n;
+}
+
+/* What is wrong with the multi-I/O card's jumpers: ports at the board's addresses, ports MetaPC has
+   no room for. */
+wxString ConfigDialog::IoCardNotes() const {
+        wxString notes;
+        auto note = [&](const wxString &text) { notes += (notes.empty() ? "" : "\n") + text; };
+        uint16_t board_serial[SERIAL_PORTS] = {0}, board_lpt[LPT_PORTS] = {0};
+        int serial = BoardSerialPorts(board_serial), parallel = BoardLptPorts(board_lpt);
+        static const char *const serial_keys[2] = {"serial1", "serial2"};
+        static const char *const serial_names[2] = {"serial port A", "serial port B"};
+        int on = 0;
+
+        for (int k = 0; k < 2; k++) {
+                uint16_t addr = (uint16_t)CardSetting(serial_keys[k]);
+                if (!addr)
+                        continue;
+                if (board_io_card_port(serial, on++, SERIAL_PORTS) < 0) {
+                        note(wxString::Format("The card's %s is not used: MetaPC emulates %d serial ports in a machine, "
+                                              "and the motherboard has %d. Turn it off.",
+                                              serial_names[k], SERIAL_PORTS, serial));
+                        continue;
+                }
+                for (int n = 0; n < serial; n++)
+                        if (board_serial[n] == addr)
+                                note(wxString::Format("The card's %s is at %03Xh, as the motherboard's serial port %d: set "
+                                                      "another address or turn it off.",
+                                                      serial_names[k], addr, n + 1));
+        }
+        uint16_t addr = (uint16_t)CardSetting("parallel");
+        if (addr) {
+                if (board_io_card_port(parallel, 0, LPT_PORTS) < 0)
+                        note(wxString::Format("The card's parallel port is not used: MetaPC emulates %d parallel ports in "
+                                              "a machine, and the motherboard has %d. Turn it off.",
+                                              LPT_PORTS, parallel));
+                else
+                        for (int n = 0; n < parallel; n++)
+                                if (board_lpt[n] == addr)
+                                        note(wxString::Format("The card's parallel port is at %03Xh, as the motherboard's "
+                                                              "parallel port %d: set another address or turn it off.",
+                                                              addr, n + 1));
+        }
+        if (CardSetting("gameport") && model >= 0 && machine_gameport(model, &io) == 0x200)
+                note("The card's game port is at 200h, as the motherboard's: turn one of them off.");
+        return notes;
+}
+
+int ConfigDialog::CardSetting(const char *name) const {
+        for (device_config_t *c = multiio_device.config; c && c->type != -1; c++)
+                if (!strcmp(c->name, name))
+                        return device_changes.Get(&multiio_device, c);
+        return 0;
+}
+
+void ConfigDialog::AddCardPorts(const wxTreeItemId &card, Category cat) {
+        if (cat == CAT_SOUND)
+                AddGamePort(card, 1);
+        else if (cat == CAT_GUS)
+                AddGamePort(card, 2);
+        else if (cat == CAT_IO) {
+                for (int n = BoardSerialPorts(); n < SerialPorts(); n++)
+                        AddNode(card,
+                                SerialName(n) + ": " +
+                                        (MouseIsSerial() && mouse_port == n ? wxString(mouse_get_name(mouse)) : "None"),
+                                ICON_PORT, NODE_SERIAL, n);
+                for (int n = BoardLptPorts(); n < LptPorts(); n++)
+                        AddNode(card, PortName(n) + ": " + lpt_device_get_name(lpt[n]), ICON_PORT, NODE_PORTS, n);
+                AddGamePort(card, 3);
+        }
 }
 
 /* A port by its connector, not by the LPT number the BIOS gives it: "Parallel port 1 (378h)". */
@@ -1954,7 +2075,12 @@ void ConfigDialog::ShowPort(wxSizer *s, int port) {
         uint16_t addr[LPT_PORTS] = {0};
         LptPorts(addr);
         AddTitle(s, PortName(port));
-        if (addr[port])
+        if (port >= BoardLptPorts())
+                AddText(s, wxString::Format("The parallel port of the multi-I/O card, at %03Xh: its \"Parallel port\" "
+                                            "setting, a jumper on the card, sets the address or turns it off. When it "
+                                            "starts, the BIOS gives the ports it finds their LPT numbers.",
+                                            addr[port]));
+        else if (addr[port])
                 AddText(s, wxString::Format("A parallel port on the motherboard, at %03Xh. When it starts, the BIOS "
                                             "gives the ports it finds their LPT numbers, in the order it looks for them: "
                                             "the number is the BIOS's, not the connector's.",
@@ -2151,13 +2277,26 @@ void ConfigDialog::ShowCdAudio(wxSizer *s) {
                 true);
 }
 
-/* The serial ports the board has (model_serial_ports). */
-int ConfigDialog::SerialPorts(uint16_t *addr) const {
+/* The serial ports the board has (machine_serial_ports). */
+int ConfigDialog::BoardSerialPorts(uint16_t *addr) const {
         uint16_t a[SERIAL_PORTS];
         if (model < 0)
                 return 0;
-        int n = model_serial_ports(model, addr ? addr : a, SERIAL_PORTS);
+        int n = machine_serial_ports(model, &io, addr ? addr : a, SERIAL_PORTS);
         return n < SERIAL_PORTS ? n : SERIAL_PORTS;
+}
+
+/* The machine's serial ports: the board's, then the multi-I/O card's that are on, while there is room. */
+int ConfigDialog::SerialPorts(uint16_t *addr) const {
+        uint16_t a[SERIAL_PORTS];
+        if (!addr)
+                addr = a;
+        int n = BoardSerialPorts(addr);
+        if (multiio)
+                for (const char *key : {"serial1", "serial2"})
+                        if (CardSetting(key) && board_io_card_port(n, 0, SERIAL_PORTS) >= 0)
+                                addr[n++] = (uint16_t)CardSetting(key);
+        return n;
 }
 
 /* A serial port by its connector, not by the COM number the BIOS gives it: "Serial port 1 (3F8h)". */
@@ -2175,7 +2314,13 @@ void ConfigDialog::ShowSerial(wxSizer *s, int port) {
         uint16_t addr[SERIAL_PORTS] = {0};
         SerialPorts(addr);
         AddTitle(s, SerialName(port));
-        if (addr[port])
+        if (port >= BoardSerialPorts())
+                AddText(s, wxString::Format("A serial port of the multi-I/O card, at %03Xh: its \"Serial port A\" and "
+                                            "\"Serial port B\" settings, jumpers on the card, set the addresses or "
+                                            "turn them off. When it starts, the BIOS gives the ports it finds their "
+                                            "COM numbers.",
+                                            addr[port]));
+        else if (addr[port])
                 AddText(s, wxString::Format("A serial port on the motherboard, at %03Xh. When it starts, the BIOS gives "
                                             "the ports it finds their COM numbers, in the order it looks for them: the "
                                             "number is the BIOS's, not the connector's.",
@@ -2265,11 +2410,11 @@ void ConfigDialog::ShowMouse(wxSizer *s) {
 }
 
 const char *const *ConfigDialog::GamePortPlaces() {
-        static const char *const places[] = {GAMEPORT_BOARD, GAMEPORT_SOUND, GAMEPORT_GUS};
+        static const char *const places[] = {GAMEPORT_BOARD, GAMEPORT_SOUND, GAMEPORT_GUS, GAMEPORT_IO};
         return places;
 }
 
-#define GAME_PORTS 3
+#define GAME_PORTS 4
 
 /* A card's jumper for its game port: its "gameport" setting, on when the card has none. */
 static bool gameport_jumper(const DeviceConfigChanges &changes, device_t *device) {
@@ -2284,18 +2429,20 @@ static bool gameport_jumper(const DeviceConfigChanges &changes, device_t *device
 bool ConfigDialog::HasGamePort(int n) const {
         switch (n) {
         case 0:
-                return model >= 0 && model_gameport(model) != 0;
+                return model >= 0 && machine_gameport(model, &io) != 0;
         case 1:
                 return sound_card_gameport(sound) == SOUND_GAMEPORT_BY_DRIVER ||
                        (sound_card_gameport(sound) && gameport_jumper(device_changes, sound_card_getdevice(sound)));
         case 2:
                 return gus && gameport_jumper(device_changes, &gus_device);
+        case 3:
+                return multiio && CardSetting("gameport");
         }
         return false;
 }
 
 wxString ConfigDialog::GamePortName(int n) const {
-        uint16_t addr = n == 0 ? model_gameport(model) : n == 1 ? sound_card_gameport(sound) : 0x201;
+        uint16_t addr = n == 0 ? machine_gameport(model, &io) : n == 1 ? sound_card_gameport(sound) : n == 2 ? 0x201 : 0x200;
         if (addr == SOUND_GAMEPORT_BY_DRIVER)
                 return "Game port (200h-218h)";
         return wxString::Format("Game port (%03Xh)", addr);
@@ -2319,7 +2466,8 @@ void ConfigDialog::AddGamePort(const wxTreeItemId &parent, int n) {
 }
 
 void ConfigDialog::ShowJoystick(wxSizer *s, int n) {
-        static const char *const where[] = {"on the motherboard", "on the sound card", "on the Gravis UltraSound"};
+        static const char *const where[] = {"on the motherboard", "on the sound card", "on the Gravis UltraSound",
+                                            "on the multi-I/O card"};
         AddTitle(s, GamePortName(n));
         if (n == 0)
                 AddText(s, "The game port on the motherboard.");
@@ -2330,7 +2478,7 @@ void ConfigDialog::ShowJoystick(wxSizer *s, int n) {
         else
                 AddText(s, wxString::Format("The game port %s, at %s. A jumper on the card turns it off (its "
                                             "\"Game port\" setting).",
-                                            where[n], n == 1 ? "200h-207h" : "201h"));
+                                            where[n], n == 2 ? "201h" : "200h-207h"));
 
         int at = JoystickAt();
         if (at != n) {
@@ -2689,7 +2837,7 @@ void ConfigDialog::Save() {
                                   drives[c].hpc != hdc[c].hpc || drives[c].cyl != hdc[c].tracks;
 
         if (model != ::model || new_gfx != gfxcard || mem != mem_size || fpu != fpu_type || cms != (bool)GAMEBLASTER ||
-            gus != (bool)GUS || ssi != (bool)SSI2001 || drive_sounds != (bool)drive_sounds_enabled || sound != sound_card_current ||
+            gus != (bool)GUS || ssi != (bool)SSI2001 || multiio != (bool)MULTIIO || drive_sounds != (bool)drive_sounds_enabled || sound != sound_card_current ||
             voodoo != (bool)voodoo_enabled || dynarec != (bool)cpu_use_dynarec || fdd_type[0] != fdd_get_type(0) ||
             fdd_type[1] != fdd_get_type(1) || mouse != mouse_type || mouse_port != mouse_serial_port || hdd_changed || drives_changed ||
             cdrom_channel != ::cdrom_channel || zip_channel != ::zip_channel || lpt_changed || bios_changed ||
@@ -2721,6 +2869,8 @@ void ConfigDialog::Save() {
                 fpu_type = fpu;
                 GAMEBLASTER = cms;
                 GUS = gus;
+                MULTIIO = multiio;
+                board_io = io;
                 SSI2001 = ssi;
                 drive_sounds_enabled = drive_sounds;
                 sound_card_current = sound;

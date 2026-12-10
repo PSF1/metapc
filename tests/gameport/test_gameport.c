@@ -11,6 +11,7 @@
 #include "ibm.h"
 #include "io.h"
 #include "timer.h"
+#include "device.h"
 #include "gameport.h"
 
 #include <pcem/devices.h>
@@ -189,6 +190,25 @@ static void test_listing(void) {
         CHECK(!gameport_get(2, &place, &base, &joystick), "a third port");
 }
 
+/* The board's game port, as a device of the board: only when the board has one (gameport_board). */
+static void test_board_device(void) {
+        void *p;
+
+        fresh("board");
+        gameport_board = 0;
+        p = gameport_device.init();
+        CHECK(p != NULL, "device_add takes NULL for a device that failed");
+        CHECK(!strcmp(gameport_description(), "none"), "a board without a game port added one: '%s'",
+              gameport_description());
+        gameport_device.close(p);
+
+        gameport_board = 1;
+        p = gameport_device.init();
+        CHECK(!strcmp(gameport_description(), "board at 200h"), "described as '%s'", gameport_description());
+        gameport_device.close(p);
+        CHECK(!strcmp(gameport_description(), "none"), "after close: '%s'", gameport_description());
+}
+
 /* No game port at all: nothing answers and the joystick is nowhere. */
 static void test_no_port(void) {
         fresh("board");
@@ -208,6 +228,7 @@ int main(void) {
         test_no_port();
         test_description();
         test_listing();
+        test_board_device();
         fresh("board");
 
         if (failures) {

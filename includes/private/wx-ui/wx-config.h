@@ -6,6 +6,9 @@
 #include "wx-hdgeometry.h"
 #include "wx-trw.h"
 #include "board-layout.h"
+extern "C" {
+#include "board_io.h"
+}
 
 #include <wx/spinctrl.h>
 #include <wx/treectrl.h>
@@ -36,7 +39,7 @@ class ConfigDialog : public wxDialog {
 
     private:
         /* Kinds of card, each a single setting of the emulator: one card of each kind at most. */
-        enum Category { CAT_VIDEO, CAT_SOUND, CAT_STORAGE, CAT_NETWORK, CAT_CMS, CAT_GUS, CAT_SSI, CAT_VOODOO, CAT_COUNT };
+        enum Category { CAT_VIDEO, CAT_SOUND, CAT_STORAGE, CAT_NETWORK, CAT_CMS, CAT_GUS, CAT_SSI, CAT_VOODOO, CAT_IO, CAT_COUNT };
 
         /* A card MetaPC can put in a slot of the board. */
         struct Card {
@@ -102,7 +105,8 @@ class ConfigDialog : public wxDialog {
         bool dynarec, sync, drive_sounds;
         int gfx; /* old video numbering, GFX_BUILTIN, or NO_VIDEO */
         int video_speed_sel;
-        bool voodoo, cms, gus, ssi;
+        bool voodoo, cms, gus, ssi, multiio;
+        board_io_t io; /* the ports the real board has, when known (The Retro Web) */
         int sound;
         wxString hdd; /* hard disk controller, "none" for none */
         int net;
@@ -223,6 +227,16 @@ class ConfigDialog : public wxDialog {
         bool MouseIsSerial() const;
         void ShowSerial(wxSizer *s, int port);
         void ShowMouse(wxSizer *s);
+        /* The board's own ports (machine_lpt_ports, machine_serial_ports): LptPorts and SerialPorts
+           count the multi-I/O card's after them. */
+        int BoardLptPorts(uint16_t *addr = nullptr) const;
+        int BoardSerialPorts(uint16_t *addr = nullptr) const;
+        /* A jumper of the multi-I/O card, as the settings stand. */
+        int CardSetting(const char *name) const;
+        wxString IoCardNotes() const;
+        /* The ports of a card that has some, under its node. */
+        void AddCardPorts(const wxTreeItemId &card, Category cat);
+
         /* The machine's game ports, as the settings stand: the motherboard's ("board"), the sound card's
            ("sound"), the Gravis UltraSound's ("gus"). Index n of a NODE_JOYSTICK is GamePortPlaces()[n]. */
         static const char *const *GamePortPlaces();

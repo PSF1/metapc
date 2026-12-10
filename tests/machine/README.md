@@ -162,15 +162,25 @@ python tests/machine/board_ports.py build/dist/bin/pcem.exe
 | `serial-mouse-port2` | the same with `mouse_port = serial2`: the mouse at 2F8h, nothing at 3F8h |
 | `serial-mouse-missing-port` | `mouse_port = serial2` on a board with one serial port (Zenith SupersPort): the mouse goes to its port, 3F8h |
 | `parallel-2ports` | the board's two parallel ports keep what is written to them at 378h and 278h; nothing answers at 3BCh |
-| `gameport-board` | a board with a game port and no card: the joystick on the board's port, at 200h |
+| `gameport-ps1` | a board with a game port of its own (PS/1 2011): the joystick on it, at 201h |
 | `gameport-sb16`, `-sbpro`, `-sb1` | a Sound Blaster has its own game port at 200h; `joystick_port = sound` plugs the joystick into it |
-| `gameport-sb16-board` | with the Sound Blaster's port there, the joystick stays on the board's by default |
-| `gameport-sb16-jumper-off` | the card's "Game port" setting off: no port on the card, the joystick goes to the board's |
+| `gameport-sb16-jumper-off` | the card's "Game port" setting off: no game port in the machine |
 | `gameport-gus`, `-sb16-gus` | the Gravis UltraSound's game port at 201h, next to a Sound Blaster's (`joystick_port = gus`) |
-| `gameport-no-card` | `joystick_port = sound` with no sound card: the joystick goes to the board's port |
+| `gameport-no-card` | `joystick_port = sound` with no sound card, on a board without a game port: none |
 | `es1371-control-dword` | a 32-bit write to the AudioPCI's control register (00h) lands, as Windows drivers write it |
 | `gameport-es1371` | the AudioPCI's game port follows its driver: off at power up, then at 200h, 208h, 218h, off again |
-| `gameport-ps2` | a board without a game port (PS/2 Model 30-286): none at all |
+| `gameport-ps2` | a board without a game port (PS/2 Model 30-286): none at all, and no card added for it |
+| `migrated-joystick` | a machine from before (no `joystick_port`) on a board without a game port: a multi-I/O card with only its game port on; the board's serial and parallel ports stay |
+| `migrated-joystick-sb16` | the same with a Sound Blaster: the joystick goes to its game port |
+| `trw-no-ports` | a board of The Retro Web that lists no ports: no serial, parallel or game port answers |
+| `trw-ports-listed` | one that lists one serial and one parallel port: 3F8h and 378h only |
+| `multiio-card` | a multi-I/O card on a board without ports: the mouse on its serial port A at 3F8h, port B at 2F8h, its parallel port at 378h, its game port |
+| `multiio-jumpers` | its jumpers: serial port A off, the parallel port at 278h, no game port |
+| `multiio-after-board` | its ports after the board's own (one serial, one parallel) |
+
+The Tandy 1000s, the other boards with a game port of their own, are not
+here: they stop under the test BIOS (a crash of their own, before these
+changes).
 
 Where the joystick is plugged in is read from the MCP `status` ("Game ports:"
 line): with no joystick on the host every game port reads FFh, so reading

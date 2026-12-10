@@ -53,6 +53,12 @@ The settings show the machine as a tree, with the settings of the item chosen be
   UltraSound at 201h, each behind its jumper (the card's "Game port" setting), and the AudioPCI's,
   which its driver turns on at 200h-218h. The joystick is plugged into one of the machine's game ports,
   the board's or a card's.
+- Most motherboards had no game port of their own (the Tandy 1000s and the PS/1s did): it came on a
+  card. Ports a board lacks come from a **multi-I/O card** (ISA), with two serial ports, a parallel port
+  and a game port, each behind a jumper; its ports go after the board's own. A board found on The Retro
+  Web has the serial, parallel and game ports its "I/O ports" table lists; when it lists none (most 286
+  and 386 boards), a multi-I/O card goes in for them. Machines from before whose joystick was on the
+  board's game port keep it: on the sound card's, or on a multi-I/O card with only its game port on.
 - A new machine has no motherboard: choose one MetaPC emulates, or search a real one on The Retro Web
   (below).
 - Every item of the tree has an icon: slots show their bus, cards their kind, drives whether they hold

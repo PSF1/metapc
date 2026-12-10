@@ -8,6 +8,9 @@ the ports as a driver would:
   into (mouse_port). A mouse driver raises RTS (MCR bit 1) and the mouse
   answers "M"; the other port hears nothing.
 - parallel-*: each parallel port of the board keeps what is written to it.
+- trw-*, multiio-*: a board of The Retro Web has the ports its table
+  lists; the others come from a multi-I/O card, after the board's own.
+- migrated-*: machines from before keep their joystick.
 - gameport-*: the machine's game ports (the board's, the sound card's) and
   the one the joystick is plugged into (joystick_port), as the MCP status
   tells them: without a joystick on the host every game port reads FFh, so
@@ -131,11 +134,11 @@ def es1371_gameport(m):
     from audio_inputs import es1371_pci
     io = es1371_pci(m)
     problems = []
-    steps = [(None, "board at 200h (joystick)"),  # off at power up: the joystick waits on the board's port
-             (1 << 2, "board at 200h, sound at 200h (joystick)"),
-             ((1 << 2) | (1 << 24), "board at 200h, sound at 208h (joystick)"),
-             ((1 << 2) | (3 << 24), "board at 200h, sound at 218h (joystick)"),
-             (0, "board at 200h")]  # turned off: the joystick is on a port that is not there
+    steps = [(None, "none"),  # off at power up; the FIC VA-503+ has no game port of its own
+             (1 << 2, "sound at 200h (joystick)"),
+             ((1 << 2) | (1 << 24), "sound at 208h (joystick)"),
+             ((1 << 2) | (3 << 24), "sound at 218h (joystick)"),
+             (0, "none")]
     for val, expected in steps:
         if val is not None:
             m.outl(io, val)
@@ -145,7 +148,7 @@ def es1371_gameport(m):
     m.out(io + 3, 0x02)  # the byte with JOY_ASEL alone, as a driver writing bytes does
     m.out(io, 0x04)
     got = game_ports_now(m)
-    if got != "board at 200h, sound at 210h (joystick)":
+    if got != "sound at 210h (joystick)":
         problems.append(f"byte writes: game ports {got!r}")
     return problems
 
@@ -165,8 +168,39 @@ def es1371_control_dword(m):
 
 
 K6 = ("fic_va503p", 1, 7, "cga", 16384)
+PS1 = ("ibmps1es", 0, 0, "cga", 1024)
+PS2 = ("ibmps2_m30_286", 0, 0, "cga", 1024)
 SB16 = {"sndcard": "sb16"}
 ON_CARD = {"joystick_port": "sound"}
+
+def trw(serial, parallel, gameport):
+    """The section of a machine made from a board of The Retro Web, with the ports its table lists."""
+    return {"The Retro Web": {"board": "A board", "model": "ami386dx", "serial_ports": serial,
+                              "parallel_ports": parallel, "game_port": gameport}}
+
+
+def all_of(*checks):
+    def check(m):
+        problems = []
+        for c in checks:
+            problems += c(m)
+        return problems
+    return check
+
+
+def uart_absent(*bases):
+    def check(m):
+        return [f"a serial port answers at {b:03X}h" for b in bases if m.inp(b + 5) != 0xFF]
+    return check
+
+
+def uart_present(*bases):
+    def check(m):
+        return [f"no serial port at {b:03X}h" for b in bases if m.inp(b + 5) == 0xFF]
+    return check
+
+
+MULTIIO = {"multiio": 1}
 
 # name, board, top keys, sections, check
 CASES = [
@@ -175,20 +209,37 @@ CASES = [
     ("serial-mouse-missing-port", ZENITH, {"mouse": MS_MOUSE, "mouse_port": "serial2"}, {},
      serial_mouse(0x3F8, 0x2F8)),
     ("parallel-2ports", AT386, {}, {}, parallel([0x378, 0x278], absent=[0x3BC])),
-    ("gameport-board", AT386, {}, {}, gameports("board at 200h (joystick)")),
-    ("gameport-sb16", AT386, {**SB16, **ON_CARD}, {}, gameports("board at 200h, sound at 200h (joystick)")),
-    ("gameport-sb16-board", AT386, SB16, {}, gameports("board at 200h (joystick), sound at 200h")),
-    ("gameport-sb16-jumper-off", AT386, {**SB16, **ON_CARD}, {"Sound Blaster 16": {"gameport": 0}},
-     gameports("board at 200h (joystick)")),
-    ("gameport-sbpro", AT386, {"sndcard": "sbprov2", **ON_CARD}, {}, gameports("board at 200h, sound at 200h (joystick)")),
-    ("gameport-sb1", AT386, {"sndcard": "sb", **ON_CARD}, {}, gameports("board at 200h, sound at 200h (joystick)")),
-    ("gameport-gus", AT386, {"gus": 1, "joystick_port": "gus"}, {}, gameports("board at 200h, gus at 201h (joystick)")),
+    # Game ports: most boards had none of their own; the Tandy 1000s and the PS/1s did.
+    ("gameport-ps1", PS1, {}, {}, gameports("board at 201h (joystick)")),
+    ("gameport-ps2", PS2, {}, {}, gameports("none")),
+    ("gameport-sb16", AT386, {**SB16, **ON_CARD}, {}, gameports("sound at 200h (joystick)")),
+    ("gameport-sb16-jumper-off", AT386, {**SB16, **ON_CARD}, {"Sound Blaster 16": {"gameport": 0}}, gameports("none")),
+    ("gameport-sbpro", AT386, {"sndcard": "sbprov2", **ON_CARD}, {}, gameports("sound at 200h (joystick)")),
+    ("gameport-sb1", AT386, {"sndcard": "sb", **ON_CARD}, {}, gameports("sound at 200h (joystick)")),
+    ("gameport-gus", AT386, {"gus": 1, "joystick_port": "gus"}, {}, gameports("gus at 201h (joystick)")),
     ("gameport-sb16-gus", AT386, {**SB16, "gus": 1, "joystick_port": "gus"}, {},
-     gameports("board at 200h, sound at 200h, gus at 201h (joystick)")),
-    ("gameport-no-card", AT386, ON_CARD, {}, gameports("board at 200h (joystick)")),
+     gameports("sound at 200h, gus at 201h (joystick)")),
+    ("gameport-no-card", AT386, ON_CARD, {}, gameports("none")),
     ("es1371-control-dword", K6, {"sndcard": "es1371"}, {}, es1371_control_dword),
     ("gameport-es1371", K6, {"sndcard": "es1371", **ON_CARD}, {}, es1371_gameport),
-    ("gameport-ps2", ("ibmps2_m30_286", 0, 0, "cga", 1024), {}, {}, gameports("none")),
+    # Machines from before: the joystick was on the board's game port.
+    ("migrated-joystick", AT386, {"mouse": MS_MOUSE}, {},
+     all_of(gameports("io at 200h (joystick)"), serial_mouse(0x3F8, 0x2F8), parallel([0x378, 0x278]))),
+    ("migrated-joystick-sb16", AT386, SB16, {}, gameports("sound at 200h (joystick)")),
+    # Boards of The Retro Web: the ports their table lists, the others on a multi-I/O card.
+    ("trw-no-ports", AT386, {"mouse": MS_MOUSE, "joystick_port": "board"}, trw(0, 0, 0),
+     all_of(uart_absent(0x3F8, 0x2F8), parallel([], absent=[0x378, 0x278]), gameports("none"))),
+    ("trw-ports-listed", AT386, {"mouse": MS_MOUSE, "joystick_port": "board"}, trw(1, 1, 0),
+     all_of(serial_mouse(0x3F8, 0x2F8), uart_absent(0x2F8), parallel([0x378], absent=[0x278]), gameports("none"))),
+    ("multiio-card", AT386, {"mouse": MS_MOUSE, "joystick_port": "io", **MULTIIO}, trw(0, 0, 0),
+     all_of(serial_mouse(0x3F8, 0x2F8), uart_present(0x2F8), parallel([0x378], absent=[0x278]),
+            gameports("io at 200h (joystick)"))),
+    ("multiio-jumpers", AT386, {"joystick_port": "io", **MULTIIO},
+     {**trw(0, 0, 0), "Multi-I/O card": {"serial1": 0, "parallel": 0x278, "gameport": 0}},
+     all_of(uart_absent(0x3F8), uart_present(0x2F8), parallel([0x278], absent=[0x378]), gameports("none"))),
+    ("multiio-after-board", AT386, {"joystick_port": "io", **MULTIIO},
+     {**trw(1, 1, 0), "Multi-I/O card": {"serial1": 0x2F8, "serial2": 0, "parallel": 0x278}},
+     all_of(uart_present(0x3F8, 0x2F8), parallel([0x378, 0x278]), gameports("io at 200h (joystick)"))),
 ]
 
 

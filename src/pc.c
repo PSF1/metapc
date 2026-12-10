@@ -36,6 +36,8 @@
 #include "fdc.h"
 #include "fdd.h"
 #include "gameport.h"
+#include "board_io.h"
+#include "multiio.h"
 #include "sound_gus.h"
 #include "ide.h"
 #include "io.h"
@@ -438,14 +440,32 @@ void resetpchard() {
         if (!AT && models[model]->max_ram > 640 && models[model]->max_ram <= 768 && !video_is_ega_vga())
                 mem_set_704kb();
         rom_probe_phase("board");
+        gameport_board = machine_gameport(model, &board_io) != 0;
         model_init();
         rom_probe_phase(NULL);
         {
-                /* A serial mouse plugged into a port this board does not have goes to its first one. */
-                uint16_t serial_addr[SERIAL_PORTS];
-                if (mouse_serial_port >= model_serial_ports(model, serial_addr, SERIAL_PORTS))
-                        mouse_serial_port = 0;
+                /* The ports the real board has: the emulated one gives no more (when they are known). */
+                uint16_t addr[LPT_PORTS];
+                int n = machine_serial_ports(model, &board_io, addr, SERIAL_PORTS);
+                if (board_io.serial != BOARD_IO_UNKNOWN) {
+                        if (n < 2)
+                                serial2_remove();
+                        if (n < 1)
+                                serial1_remove();
+                }
+                multiio_board_serial = n;
+                n = machine_lpt_ports(model, &board_io, addr, LPT_PORTS);
+                if (board_io.parallel != BOARD_IO_UNKNOWN)
+                        for (int k = n; k < LPT_PORTS; k++)
+                                lpt_port_remove(k);
+                multiio_board_parallel = n;
         }
+        /* Its ports go after the board's, before the mouse is plugged into one. */
+        if (MULTIIO)
+                device_add(&multiio_device);
+        /* A serial mouse plugged into a port the machine does not have goes to its first one. */
+        if (mouse_serial_port >= multiio_board_serial && !multiio_serial_port(mouse_serial_port))
+                mouse_serial_port = 0;
         mouse_emu_init();
         rom_probe_phase(model_has_fixed_gfx(model) || gfxcard == GFX_BUILTIN ? "video" : NULL);
         video_init();
@@ -780,6 +800,8 @@ void loadconfig(char *fn) {
 
         GAMEBLASTER = config_get_int(CFG_MACHINE, NULL, "gameblaster", 0);
         GUS = config_get_int(CFG_MACHINE, NULL, "gus", 0);
+        MULTIIO = config_get_int(CFG_MACHINE, NULL, "multiio", 0);
+        board_io_load(&board_io);
         SSI2001 = config_get_int(CFG_MACHINE, NULL, "ssi2001", 0);
         voodoo_enabled = config_get_int(CFG_MACHINE, NULL, "voodoo", 0);
         drive_sounds_enabled = config_get_int(CFG_MACHINE, NULL, "drive_sounds", 0);
@@ -955,8 +977,34 @@ void loadconfig(char *fn) {
                 joystick_type = config_get_int(CFG_MACHINE, NULL, "joystick_type", 0);
         if (joystick_type < 0 || !joystick_get_name(joystick_type))
                 joystick_type = 0;
-        p = (char *)config_get_string(CFG_MACHINE, NULL, "joystick_port", GAMEPORT_BOARD);
+        p = (char *)config_get_string(CFG_MACHINE, NULL, "joystick_port", NULL);
         snprintf(joystick_port, sizeof(joystick_port), "%s", p ? p : GAMEPORT_BOARD);
+        {
+                /* Machines from before had their joystick on the board's game port, which most boards
+                   never had: it goes to a card's, and to a multi-I/O card with only its game port on when
+                   no card has one. */
+                device_t *snd = sound_card_getdevice(sound_card_current);
+                int sound = sound_card_gameport(sound_card_current) &&
+                            (sound_card_gameport(sound_card_current) == SOUND_GAMEPORT_BY_DRIVER ||
+                             config_get_int(CFG_MACHINE, snd ? snd->name : NULL, "gameport", 1));
+                int gus = GUS && config_get_int(CFG_MACHINE, gus_device.name, "gameport", 1);
+                switch (board_io_joystick_migration(p != NULL, model >= 0 && model_gameport_wired(model) != 0,
+                                                    model >= 0 ? machine_gameport(model, &board_io) : 0,
+                                                    sound || gus || MULTIIO)) {
+                case BOARD_IO_TO_SOUND_CARD:
+                        snprintf(joystick_port, sizeof(joystick_port), "%s",
+                                 sound ? GAMEPORT_SOUND : gus ? GAMEPORT_GUS : GAMEPORT_IO);
+                        break;
+                case BOARD_IO_ADD_CARD:
+                        MULTIIO = 1;
+                        config_set_int(CFG_MACHINE, MULTIIO_SECTION, "serial1", 0);
+                        config_set_int(CFG_MACHINE, MULTIIO_SECTION, "serial2", 0);
+                        config_set_int(CFG_MACHINE, MULTIIO_SECTION, "parallel", 0);
+                        config_set_int(CFG_MACHINE, MULTIIO_SECTION, "gameport", 1);
+                        snprintf(joystick_port, sizeof(joystick_port), "%s", GAMEPORT_IO);
+                        break;
+                }
+        }
 
         p = (char *)config_get_string(CFG_MACHINE, NULL, "mouse", NULL);
         if (p)
@@ -1049,6 +1097,7 @@ void saveconfig(char *fn) {
 
         config_set_int(CFG_MACHINE, NULL, "gameblaster", GAMEBLASTER);
         config_set_int(CFG_MACHINE, NULL, "gus", GUS);
+        config_set_int(CFG_MACHINE, NULL, "multiio", MULTIIO);
         config_set_int(CFG_MACHINE, NULL, "ssi2001", SSI2001);
         config_set_int(CFG_MACHINE, NULL, "voodoo", voodoo_enabled);
         config_set_int(CFG_MACHINE, NULL, "drive_sounds", drive_sounds_enabled);

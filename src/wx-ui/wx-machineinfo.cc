@@ -16,6 +16,7 @@ extern "C" {
 #include "lpt.h"
 #include "model.h"
 #include "serial.h"
+#include "multiio.h"
 #include "mouse.h"
 #include "nethandler.h"
 #include "scsi_cd.h"
@@ -182,12 +183,13 @@ std::vector<MachineInfoSection> wx_machine_info() {
         char *mouse = mouse_get_name(mouse_type);
         ports.items.push_back({"Mouse", mouse ? wxString(mouse) : wxString("None")});
         bool serial_mouse = (mouse_get_type(mouse_type) & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_SERIAL;
-        uint16_t serial_addr[SERIAL_PORTS];
-        int serial_count = model_serial_ports(model, serial_addr, SERIAL_PORTS);
-        for (int n = 0; n < serial_count && n < SERIAL_PORTS; n++) {
+        /* The board's serial ports, then the multi-I/O card's. */
+        for (int n = 0; n < SERIAL_PORTS && (n < multiio_board_serial || multiio_serial_port(n)); n++) {
                 SERIAL *port = serial_port(n);
                 wxString label = wxString::Format("Serial port %d", n + 1);
-                label += port->addr ? wxString::Format(" (%03Xh, IRQ %d)", port->addr, port->irq) : wxString(" (off)");
+                label += port->addr ? wxString::Format(" (%03Xh, IRQ %d%s)", port->addr, port->irq,
+                                                       multiio_serial_port(n) ? ", multi-I/O card" : "")
+                                    : wxString(" (off)");
                 ports.items.push_back({label, serial_mouse && mouse_serial_port == n && mouse ? wxString(mouse) : wxString("None")});
         }
         char *joystick = joystick_get_name(joystick_type);
@@ -197,16 +199,16 @@ std::vector<MachineInfoSection> wx_machine_info() {
         for (int n = 0; gameport_get(n, &place, &base, &plugged); n++) {
                 wxString where = !strcmp(place, GAMEPORT_BOARD)   ? wxString()
                                  : !strcmp(place, GAMEPORT_GUS) ? wxString(", Gravis UltraSound")
+                                 : !strcmp(place, GAMEPORT_IO)  ? wxString(", multi-I/O card")
                                                                 : wxString(", sound card");
                 ports.items.push_back({wxString::Format("Game port (%03Xh%s)", base, where),
                                        plugged && joystick ? wxString(joystick) : wxString("None")});
         }
-        /* The board's parallel ports, by connector, at the address each one has now. */
-        uint16_t lpt_addr[LPT_PORTS];
-        int lpt_count = model_lpt_ports(model, lpt_addr, LPT_PORTS);
-        for (int n = 0; n < lpt_count && n < LPT_PORTS; n++) {
+        /* The board's parallel ports, by connector, at the address each one has now; then the card's. */
+        for (int n = 0; n < LPT_PORTS && (n < multiio_board_parallel || multiio_parallel_port(n)); n++) {
                 uint16_t addr = lpt_port_addr(n);
-                wxString label = addr ? wxString::Format("Parallel port %d (%03Xh)", n + 1, addr)
+                wxString label = addr ? wxString::Format("Parallel port %d (%03Xh%s)", n + 1, addr,
+                                                         multiio_parallel_port(n) ? ", multi-I/O card" : "")
                                       : wxString::Format("Parallel port %d (off)", n + 1);
                 ports.items.push_back({label, lpt_display_name(n)});
         }

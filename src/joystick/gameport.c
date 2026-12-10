@@ -254,12 +254,21 @@ void gameport_update_joystick_type() {
                 }
 }
 
-/* The motherboard's game port, as a device of the board. */
-static void *gameport_init() { return gameport_add(GAMEPORT_BOARD, 0x0200, 0x0008); }
+/* The motherboard's game port, as a device of the board: the board's init
+   adds it, and it is there when the board has one (most had it on a card). */
+int gameport_board = 1;
 
-static void *gameport_201_init() { return gameport_add(GAMEPORT_BOARD, 0x0201, 0x0001); }
+/* What the device holds when the board has no game port: device_add takes NULL for a failure. */
+static int no_gameport;
 
-static void gameport_close(void *p) { gameport_remove(p); }
+static void *gameport_init() { return gameport_board ? gameport_add(GAMEPORT_BOARD, 0x0200, 0x0008) : &no_gameport; }
+
+static void *gameport_201_init() { return gameport_board ? gameport_add(GAMEPORT_BOARD, 0x0201, 0x0001) : &no_gameport; }
+
+static void gameport_close(void *p) {
+        if (p != &no_gameport)
+                gameport_remove(p);
+}
 
 device_t gameport_device = {"Game port", 0, gameport_init, gameport_close, NULL, NULL, NULL, NULL};
 

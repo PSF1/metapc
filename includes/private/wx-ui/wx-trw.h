@@ -7,6 +7,9 @@
 #endif
 
 #include <functional>
+extern "C" {
+#include "board_io.h"
+}
 #include <vector>
 
 /* Motherboard lookups on The Retro Web (https://theretroweb.com), used to create a machine
@@ -138,6 +141,8 @@ struct TrwLimits {
 TrwLimits trw_load_limits();
 /* The limits a board sets on a machine emulated with this model, before it is recorded. */
 TrwLimits trw_board_limits(const TrwBoard &board, int model_index);
+/* The serial, parallel and game ports its "I/O ports" table lists (board_io_from_trw). */
+void trw_board_io(const TrwBoard &board, board_io_t *io);
 /* The chip of a kind (BOARD_PART_*) the model has in place of its own because the board has
    it (internal name), or an empty string for the model's own. */
 wxString trw_board_part(const TrwBoard &board, int model_index, int kind);

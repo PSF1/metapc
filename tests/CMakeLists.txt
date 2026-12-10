@@ -314,6 +314,15 @@ add_executable(test-gameport
 target_compile_options(test-gameport PRIVATE -fno-common)
 add_test(NAME game-ports COMMAND test-gameport)
 
+# The ports a real motherboard has (src/models/board_io.c): The Retro Web's
+# table, the multi-I/O card's ports after the board's, old machines' joystick.
+add_executable(test-board-io
+        ${CMAKE_SOURCE_DIR}/src/models/board_io.c
+        boardio/test_board_io.c
+        )
+target_compile_options(test-board-io PRIVATE -fno-common)
+add_test(NAME board-ports COMMAND test-board-io)
+
 # The data paths in pcem.cfg: relative to the program in its folder, so the
 # folder can be moved; a folder that was moved falls back to the data
 # folder's own.

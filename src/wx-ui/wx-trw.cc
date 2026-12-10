@@ -820,6 +820,16 @@ static wxString cfg_get(const char *name) {
 
 /* What a machine made from a board records about it: its source and licence, and the limits it
    sets on the machine. */
+void trw_board_io(const TrwBoard &board, board_io_t *io) {
+        std::vector<std::string> items;
+        for (const wxString &item : board.io_ports)
+                items.push_back(std::string(item.utf8_str()));
+        std::vector<const char *> list;
+        for (const std::string &item : items)
+                list.push_back(item.c_str());
+        board_io_from_trw(list.data(), (int)list.size(), io);
+}
+
 static std::vector<std::pair<const char *, wxString>> attribution_values(const TrwBoard &board,
                                                                          const char *model_internal_name) {
         std::vector<std::pair<const char *, wxString>> v;
@@ -847,6 +857,13 @@ static std::vector<std::pair<const char *, wxString>> attribution_values(const T
         for (const wxString &slot : board.slots)
                 lines.push_back(std::string(slot.utf8_str()));
         v.push_back({"slot_layout", wxString::FromUTF8(board_layout_to_string(board_layout_from_trw(lines)).c_str())});
+
+        /* Its ports (board_io_load reads them): the emulated board gives no more. */
+        board_io_t io;
+        trw_board_io(board, &io);
+        v.push_back({"serial_ports", wxString::Format("%d", io.serial)});
+        v.push_back({"parallel_ports", wxString::Format("%d", io.parallel)});
+        v.push_back({"game_port", wxString::Format("%d", io.gameport)});
         return v;
 }
 

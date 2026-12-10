@@ -1,6 +1,7 @@
 #include "ibm.h"
 #include "cpu.h"
 #include "model.h"
+#include "board_io.h"
 #include "io.h"
 #include "mouse.h"
 
@@ -1845,7 +1846,8 @@ int model_serial_ports(int model, uint16_t *addr, int max) {
         return fill(addr, max, 2, 0x3f8, 0x2f8);
 }
 
-uint16_t model_gameport(int model) {
+/* Where the emulated board can put a game port: where its init adds one. */
+uint16_t model_gameport_wired(int model) {
         void (*init)() = models[model]->init;
         static void (*const without[])() = {pcjr_init,         xt_zenith_init,      xt_t1000_init,     xt_t1200_init,
                                             ps2_m30_286_init,  ps2_model_50_init,   ps2_model_55sx_init,
@@ -1856,4 +1858,26 @@ uint16_t model_gameport(int model) {
         if (init == ps1_m2011_init || init == ps1_m2121_init)
                 return 0x201;
         return 0x200;
+}
+
+uint16_t model_gameport(int model) {
+        void (*init)() = models[model]->init;
+        /* The boards that had one of their own: the rest had it on a card (a multi-I/O card, a sound card). */
+        static void (*const with[])() = {tandy1k_init, tandy1ksl2_init, ps1_m2011_init, ps1_m2121_init};
+
+        return IN_LIST(init, with) ? model_gameport_wired(model) : 0;
+}
+
+int machine_lpt_ports(int model, const board_io_t *io, uint16_t *addr, int max) {
+        return board_io_count(model_lpt_ports(model, addr, max), io ? io->parallel : BOARD_IO_UNKNOWN);
+}
+
+int machine_serial_ports(int model, const board_io_t *io, uint16_t *addr, int max) {
+        return board_io_count(model_serial_ports(model, addr, max), io ? io->serial : BOARD_IO_UNKNOWN);
+}
+
+uint16_t machine_gameport(int model, const board_io_t *io) {
+        if (io && io->gameport != BOARD_IO_UNKNOWN)
+                return io->gameport ? model_gameport_wired(model) : 0;
+        return model_gameport(model);
 }

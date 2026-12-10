@@ -13,6 +13,11 @@ extern int joystick_type;
 #define GAMEPORT_BOARD "board"
 #define GAMEPORT_SOUND "sound" /* the sound card's */
 #define GAMEPORT_GUS "gus"     /* the Gravis UltraSound's, a card of its own */
+#define GAMEPORT_IO "io"       /* the multi-I/O card's */
+
+/* Whether the motherboard has a game port of its own: gameport_device, which
+   the boards' init adds, is there only then. */
+extern int gameport_board;
 
 /* The game port the joystick is plugged into (a place, as above): the
    configuration's joystick_port. */

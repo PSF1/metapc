@@ -77,6 +77,7 @@ set(PCEM_SRC ${PCEM_SRC}
         models/grid.c
         models/headland.c
         models/i430fx.c
+        models/board_io.c
         models/i430hx.c
         models/i430lx.c
         models/i430vx.c
@@ -86,6 +87,7 @@ set(PCEM_SRC ${PCEM_SRC}
         models/jim.c
         models/laserxt.c
         models/model.c
+        models/multiio.c
         models/mvp3.c
         models/neat.c
         models/nmi.c
