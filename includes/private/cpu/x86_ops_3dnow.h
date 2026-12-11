@@ -54,15 +54,36 @@ static int opPF2ID(uint32_t fetchdat) {
 
         return 0;
 }
+/* What an addition or multiplication gives when an operand is a NaN: the
+   first operand's NaN, else the second's, quieted, as x86 SSE (and so the
+   recompiled PFADD and PFMUL on x86-64) gives them. On the K6-2 the result is undefined;
+   in C it is whichever operand the compiler puts first, and as these
+   operations commute gcc and TinyCC do not always put the same one first
+   (issue #5). r is the result when neither operand is a NaN. */
+static uint32_t pf_nans(uint32_t a, uint32_t b, float r) {
+        union {
+                uint32_t i;
+                float f;
+        } res;
+
+        if ((a & 0x7fffffff) > 0x7f800000)
+                return a | 0x00400000;
+        if ((b & 0x7fffffff) > 0x7f800000)
+                return b | 0x00400000;
+        res.f = r;
+        return res.i;
+}
+
 static int opPFACC(uint32_t fetchdat) {
         MMX_REG src;
-        float tempf;
+        uint32_t temp;
 
         MMX_GETSRC();
 
-        tempf = cpu_state.MM[cpu_reg].f[0] + cpu_state.MM[cpu_reg].f[1];
-        cpu_state.MM[cpu_reg].f[1] = src.f[0] + src.f[1];
-        cpu_state.MM[cpu_reg].f[0] = tempf;
+        temp = pf_nans(cpu_state.MM[cpu_reg].l[0], cpu_state.MM[cpu_reg].l[1],
+                       cpu_state.MM[cpu_reg].f[0] + cpu_state.MM[cpu_reg].f[1]);
+        cpu_state.MM[cpu_reg].l[1] = pf_nans(src.l[0], src.l[1], src.f[0] + src.f[1]);
+        cpu_state.MM[cpu_reg].l[0] = temp;
 
         return 0;
 }
@@ -71,8 +92,10 @@ static int opPFADD(uint32_t fetchdat) {
 
         MMX_GETSRC();
 
-        cpu_state.MM[cpu_reg].f[0] += src.f[0];
-        cpu_state.MM[cpu_reg].f[1] += src.f[1];
+        cpu_state.MM[cpu_reg].l[0] =
+                pf_nans(cpu_state.MM[cpu_reg].l[0], src.l[0], cpu_state.MM[cpu_reg].f[0] + src.f[0]);
+        cpu_state.MM[cpu_reg].l[1] =
+                pf_nans(cpu_state.MM[cpu_reg].l[1], src.l[1], cpu_state.MM[cpu_reg].f[1] + src.f[1]);
 
         return 0;
 }
@@ -135,8 +158,10 @@ static int opPFMUL(uint32_t fetchdat) {
 
         MMX_GETSRC();
 
-        cpu_state.MM[cpu_reg].f[0] *= src.f[0];
-        cpu_state.MM[cpu_reg].f[1] *= src.f[1];
+        cpu_state.MM[cpu_reg].l[0] =
+                pf_nans(cpu_state.MM[cpu_reg].l[0], src.l[0], cpu_state.MM[cpu_reg].f[0] * src.f[0]);
+        cpu_state.MM[cpu_reg].l[1] =
+                pf_nans(cpu_state.MM[cpu_reg].l[1], src.l[1], cpu_state.MM[cpu_reg].f[1] * src.f[1]);
 
         return 0;
 }

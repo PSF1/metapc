@@ -426,12 +426,26 @@ static int opFXCH(uint32_t fetchdat) {
         return 0;
 }
 
+/* FABS and FCHS clear and flip the sign bit, of a NaN too, whatever fabs()
+   does: in the C plugin, built by TinyCC on Windows, fabs(-0.0) is -0.0
+   (issue #5). */
+static inline double x87_sign(double d, int flip) {
+        union {
+                uint64_t i;
+                double d;
+        } u;
+
+        u.d = d;
+        u.i = flip ? u.i ^ 0x8000000000000000ull : u.i & 0x7fffffffffffffffull;
+        return u.d;
+}
+
 static int opFCHS(uint32_t fetchdat) {
         FP_ENTER();
         cpu_state.pc++;
         if (fplog)
                 pclog("FCHS\n");
-        ST(0) = -ST(0);
+        ST(0) = x87_sign(ST(0), 1);
         cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
         CLOCK_CYCLES(x87_timings.fchs);
         return 0;
@@ -442,7 +456,7 @@ static int opFABS(uint32_t fetchdat) {
         cpu_state.pc++;
         if (fplog)
                 pclog("FABS %f\n", ST(0));
-        ST(0) = fabs(ST(0));
+        ST(0) = x87_sign(ST(0), 0);
         cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
         CLOCK_CYCLES(x87_timings.fabs);
         return 0;
@@ -567,7 +581,11 @@ static int opFYL2X(uint32_t fetchdat) {
         cpu_state.pc++;
         if (fplog)
                 pclog("FYL2X\n");
-        ST(1) = ST(1) * (log(ST(0)) / log(2.0));
+        {
+                double l = log(ST(0)) / log(2.0);
+
+                ST(1) = x87_nans(ST(1), l, ST(1) * l);
+        }
         cpu_state.tag[(cpu_state.TOP + 1) & 7] = TAG_VALID;
         x87_pop();
         CLOCK_CYCLES(x87_timings.fyl2x);
@@ -579,7 +597,11 @@ static int opFYL2XP1(uint32_t fetchdat) {
         cpu_state.pc++;
         if (fplog)
                 pclog("FYL2XP1\n");
-        ST(1) = ST(1) * (log(ST(0) + 1.0) / log(2.0));
+        {
+                double l = log(ST(0) + 1.0) / log(2.0);
+
+                ST(1) = x87_nans(ST(1), l, ST(1) * l);
+        }
         cpu_state.tag[(cpu_state.TOP + 1) & 7] = TAG_VALID;
         x87_pop();
         CLOCK_CYCLES(x87_timings.fyl2xp1);

@@ -172,6 +172,9 @@ add_test(NAME cpu386-c-dynarec COMMAND test-386 hash int --core dynarec --slices
 add_test(NAME cpu386-c-interpreter COMMAND test-386 hash int --core interp --slices 2)
 # Code past the end of RAM: the dynarec interprets it (issue #6)
 add_test(NAME cpu386-c-dynarec-outside-ram COMMAND test-386 check outside-ram --core dynarec)
+# Which NaN FADD, FMUL, FYL2X, PFADD, PFMUL, ... give, and FABS, do not depend on the compiler (issue #5)
+add_test(NAME cpu386-c-dynarec-nans COMMAND test-386 check nans --core dynarec)
+add_test(NAME cpu386-c-interpreter-nans COMMAND test-386 check nans --core interp)
 # The K6-2 C plugin (plugins/c/k6) compiles and runs the same programs. It
 # carries the dynarec's x86-64 and arm64 backends.
 if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
@@ -179,6 +182,8 @@ if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
                 COMMAND test-386 hash int --core c --slices 2 --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
         add_test(NAME cpu386-c-plugin-k6-outside-ram
                 COMMAND test-386 check outside-ram --core c --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
+        add_test(NAME cpu386-c-plugin-k6-nans
+                COMMAND test-386 check nans --core c --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
 endif()
 # Chipsets as Lua plugins against C code: the OPTi 82C495 plugin
 # (plugins/lua/opti495.lua) against src/models/opti495.c, the OPTi 82C802G

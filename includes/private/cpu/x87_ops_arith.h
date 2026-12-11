@@ -1,5 +1,30 @@
 #ifndef _X87_OPS_ARITH_H_
 #define _X87_OPS_ARITH_H_
+/* What an addition or multiplication gives when an operand is a NaN: the
+   destination's NaN, else the source's, quieted, as the recompiled FADD and
+   FMUL give them on x86-64 (ADDSD, MULSD on the destination). In C it is
+   whichever operand the compiler puts first, and as these operations commute
+   gcc and TinyCC do not always put the same one first (issue #5). r is the
+   result when neither operand is a NaN. */
+static double x87_nans(double dest, double src, double r) {
+        union {
+                uint64_t i;
+                double d;
+        } a, b;
+
+        a.d = dest;
+        b.d = src;
+        if ((a.i & 0x7fffffffffffffffull) > 0x7ff0000000000000ull) {
+                a.i |= 0x0008000000000000ull;
+                return a.d;
+        }
+        if ((b.i & 0x7fffffffffffffffull) > 0x7ff0000000000000ull) {
+                b.i |= 0x0008000000000000ull;
+                return b.d;
+        }
+        return r;
+}
+
 #define opFPU(name, optype, a_size, load_var, get, use_var, cycle_postfix)                                                       \
         static int opFADD##name##_a##a_size(uint32_t fetchdat) {                                                                 \
                 optype t;                                                                                                        \
@@ -11,7 +36,10 @@
                         return 1;                                                                                                \
                 if ((cpu_state.npxc >> 10) & 3)                                                                                  \
                         fesetround(rounding_modes[(cpu_state.npxc >> 10) & 3]);                                                  \
-                ST(0) += use_var;                                                                                                \
+                {                                                                                                                \
+                        double v = use_var;                                                                                      \
+                        ST(0) = x87_nans(ST(0), v, ST(0) + v);                                                                   \
+                }                                                                                                                \
                 if ((cpu_state.npxc >> 10) & 3)                                                                                  \
                         fesetround(FE_TONEAREST);                                                                                \
                 cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;                                                                    \
@@ -79,7 +107,10 @@
                 load_var = get();                                                                                                \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
-                ST(0) *= use_var;                                                                                                \
+                {                                                                                                                \
+                        double v = use_var;                                                                                      \
+                        ST(0) = x87_nans(ST(0), v, ST(0) * v);                                                                   \
+                }                                                                                                                \
                 cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;                                                                    \
                 CLOCK_CYCLES(x87_timings.fmul##cycle_postfix);                                                                   \
                 return 0;                                                                                                        \
@@ -124,7 +155,7 @@ opFPU(s, x87_ts, 16, t.i, geteal, t.s, _32) opFPU(s, x87_ts, 32, t.i, geteal, t.
         cpu_state.pc++;
         if (fplog)
                 pclog("FADD\n");
-        ST(0) = ST(0) + ST(fetchdat & 7);
+        ST(0) = x87_nans(ST(0), ST(fetchdat & 7), ST(0) + ST(fetchdat & 7));
         cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
         CLOCK_CYCLES(x87_timings.fadd);
         return 0;
@@ -134,7 +165,7 @@ static int opFADDr(uint32_t fetchdat) {
         cpu_state.pc++;
         if (fplog)
                 pclog("FADD\n");
-        ST(fetchdat & 7) = ST(fetchdat & 7) + ST(0);
+        ST(fetchdat & 7) = x87_nans(ST(fetchdat & 7), ST(0), ST(fetchdat & 7) + ST(0));
         cpu_state.tag[(cpu_state.TOP + fetchdat) & 7] = TAG_VALID;
         CLOCK_CYCLES(x87_timings.fadd);
         return 0;
@@ -144,7 +175,7 @@ static int opFADDP(uint32_t fetchdat) {
         cpu_state.pc++;
         if (fplog)
                 pclog("FADDP\n");
-        ST(fetchdat & 7) = ST(fetchdat & 7) + ST(0);
+        ST(fetchdat & 7) = x87_nans(ST(fetchdat & 7), ST(0), ST(fetchdat & 7) + ST(0));
         cpu_state.tag[(cpu_state.TOP + fetchdat) & 7] = TAG_VALID;
         x87_pop();
         CLOCK_CYCLES(x87_timings.fadd);
@@ -305,7 +336,7 @@ static int opFMUL(uint32_t fetchdat) {
         cpu_state.pc++;
         if (fplog)
                 pclog("FMUL\n");
-        ST(0) = ST(0) * ST(fetchdat & 7);
+        ST(0) = x87_nans(ST(0), ST(fetchdat & 7), ST(0) * ST(fetchdat & 7));
         cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
         CLOCK_CYCLES(x87_timings.fmul);
         return 0;
@@ -315,7 +346,7 @@ static int opFMULr(uint32_t fetchdat) {
         cpu_state.pc++;
         if (fplog)
                 pclog("FMUL\n");
-        ST(fetchdat & 7) = ST(0) * ST(fetchdat & 7);
+        ST(fetchdat & 7) = x87_nans(ST(fetchdat & 7), ST(0), ST(0) * ST(fetchdat & 7));
         cpu_state.tag[(cpu_state.TOP + fetchdat) & 7] = TAG_VALID;
         CLOCK_CYCLES(x87_timings.fmul);
         return 0;
@@ -325,7 +356,7 @@ static int opFMULP(uint32_t fetchdat) {
         cpu_state.pc++;
         if (fplog)
                 pclog("FMULP\n");
-        ST(fetchdat & 7) = ST(0) * ST(fetchdat & 7);
+        ST(fetchdat & 7) = x87_nans(ST(fetchdat & 7), ST(0), ST(0) * ST(fetchdat & 7));
         cpu_state.tag[(cpu_state.TOP + fetchdat) & 7] = TAG_VALID;
         x87_pop();
         CLOCK_CYCLES(x87_timings.fmul);

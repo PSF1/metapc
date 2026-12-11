@@ -48,8 +48,11 @@
     test_gen.c): the C dynarec stores what a host register held.
   - NaNs: when the first difference is an x87 or MMX register holding a NaN
     in both runs, the comparison stops there. 3DNow! with NaN operands is
-    undefined on the K6-2, and the C code's result depends on the compiler
-    (the operand order gcc and TinyCC give PFADD, PFMUL, PFMIN, ...).
+    undefined on the K6-2, and in C which NaN an operation on two gives can
+    depend on the compiler. FADD, FMUL, PFADD, PFMUL and PFACC, whose
+    operands gcc and TinyCC put in different orders, choose theirs
+    explicitly (issue #5): there the compiler's choice had made other,
+    non-NaN results differ in the same slice, which this rule cannot catch.
 
   For finding where two runs part: TEST_CDIFF_FINE=N runs single blocks
   from slice N on; TEST_CDIFF_WATCH=ADDR snapshots the RAM page at ADDR in
@@ -501,9 +504,8 @@ static int is_nan64(uint64_t v) {
 /* Whether two snapshots differ only in NaNs: an x87 or MMX register that
    holds a NaN in both. Which NaN an operation on two NaNs gives is the
    host's choice: SSE gives the first operand's, and gcc and TinyCC put the
-   operands of a commutative operation (a *= b in PFMUL, ...) in different
-   orders. On the K6-2 itself, 3DNow! results with NaN operands are
-   undefined. */
+   operands of a commutative operation (a *= b, ...) in different orders.
+   On the K6-2 itself, 3DNow! results with NaN operands are undefined. */
 static int differ_in_nans_only(const snap_t *a, const snap_t *b) {
         snap_t t = *b;
         int c, l;

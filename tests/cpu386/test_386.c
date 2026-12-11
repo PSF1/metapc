@@ -93,6 +93,9 @@ void test_machine_init(const char *cpu_name) {
                 mem_ready = 1;
         }
         mem_alloc();
+        /* the CPU's FPU, as the emulator picks it (pc.c) when the configuration
+           names none: built in, for the K6-2 */
+        fpu_type = fpu_get_type(model, cpu_manufacturer, cpu, "none");
         cpu_set();
         codegen_init();
 }
@@ -122,6 +125,9 @@ void test_boot(uint32_t entry) {
         cpu_state.npxs = 0;
         cpu_state.npxc = 0x37f;
         cpu_state.ismmx = 0;
+        /* the interpreter ends a slice once a timer is due, and the tests have
+           none: the last run may have left it far below 0 */
+        cycles = 0;
         memcpy(&ram[BOOT_ADDR], boot_bin, sizeof(boot_bin));
         memcpy(&ram[WORK_ADDR], work_bin, sizeof(work_bin));
         c = entry;
@@ -269,10 +275,96 @@ static int outside_ram(exec_fn_t exec, int slice) {
         return 0;
 }
 
+/* Additions and multiplications with NaN operands (FYL2X and FYL2XP1
+   multiply too), and FABS (issue #5): which NaN
+   comes out must not depend on the compiler that built the core (gcc for
+   the C dynarec, TinyCC for the C plugin), but be the destination's, else
+   the source's, quieted, as in the recompiled code. FABS and FCHS change
+   the sign bit alone, whatever fabs() does (in the C plugin, built by
+   TinyCC on Windows, fabs(-0.0) is -0.0). Each case loads a and b
+   (8 bytes each), runs one instruction, stores the result and loops. A run
+   executes the code once: the dynarec interprets a block the first time it
+   runs it. */
+#define NAN_A 0x00, 0x00, 0x10, 0x00 /* DATA_START */
+#define NAN_B 0x08, 0x00, 0x10, 0x00
+#define NAN_RES 0x10, 0x00, 0x10, 0x00
+/* movq a, %mm7; movq b, %mm3; PFxxx %mm3, %mm7; movq %mm7, res */
+#define NAN_3DNOW(op) {0x0f, 0x6f, 0x3d, NAN_A, 0x0f, 0x6f, 0x1d, NAN_B, 0x0f, 0x0f, 0xfb, op, 0x0f, 0x7f, 0x3d, NAN_RES}
+/* fldl a; fldl b (ST(0) = b, ST(1) = a); the instruction; fstpl res */
+#define NAN_X87(m, r) {0xdd, 0x05, NAN_A, 0xdd, 0x05, NAN_B, m, r, 0xdd, 0x1d, NAN_RES}
+/* fldl a; the instruction on the double at b; fstpl res */
+#define NAN_X87_M64(m, r) {0xdd, 0x05, NAN_A, m, r, NAN_B, 0xdd, 0x1d, NAN_RES}
+static int nans(exec_fn_t exec, int slice) {
+        /* two quiet NaNs, payloads apart */
+        static const uint32_t qa[2] = {0x00000aaa, 0x7ff80000}, qb[2] = {0x00000bbb, 0xfff80000};
+        static const uint32_t mz[2] = {0x00000000, 0x80000000}; /* -0.0 */
+        /* for 3DNow!: two quiet NaNs; then a number and a signalling NaN */
+        static const uint32_t fa[2] = {0xffffffff, 0x3f800000}, fb[2] = {0xffe00000, 0x7f800002};
+        static const struct {
+                const char *name;
+                uint8_t code[32];
+                const uint32_t *a, *b;
+                uint32_t want[2];
+        } cases[] = {
+                {"PFADD", NAN_3DNOW(0x9e), fa, fb, {0xffffffff, 0x7fc00002}},
+                {"PFMUL", NAN_3DNOW(0xb4), fa, fb, {0xffffffff, 0x7fc00002}},
+                /* a's halves added, then b's */
+                {"PFACC", NAN_3DNOW(0xae), fa, fb, {0xffffffff, 0xffe00000}},
+                {"FADD ST(0), ST(1)", NAN_X87(0xd8, 0xc1), qa, qb, {0x00000bbb, 0xfff80000}},
+                {"FADDP ST(1), ST(0)", NAN_X87(0xde, 0xc1), qa, qb, {0x00000aaa, 0x7ff80000}},
+                {"FADD ST(1), ST(0) then FSTP ST(0)", {0xdd, 0x05, NAN_A, 0xdd, 0x05, NAN_B, 0xdc, 0xc1, 0xdd, 0xd8, 0xdd, 0x1d, NAN_RES},
+                 qa, qb, {0x00000aaa, 0x7ff80000}},
+                {"FMUL ST(0), ST(1)", NAN_X87(0xd8, 0xc9), qa, qb, {0x00000bbb, 0xfff80000}},
+                {"FMULP ST(1), ST(0)", NAN_X87(0xde, 0xc9), qa, qb, {0x00000aaa, 0x7ff80000}},
+                {"FMUL ST(1), ST(0) then FSTP ST(0)", {0xdd, 0x05, NAN_A, 0xdd, 0x05, NAN_B, 0xdc, 0xc9, 0xdd, 0xd8, 0xdd, 0x1d, NAN_RES},
+                 qa, qb, {0x00000aaa, 0x7ff80000}},
+                {"FADD m64", NAN_X87_M64(0xdc, 0x05), qa, qb, {0x00000aaa, 0x7ff80000}},
+                {"FMUL m64", NAN_X87_M64(0xdc, 0x0d), qa, qb, {0x00000aaa, 0x7ff80000}},
+                /* ST(1) times a logarithm of ST(0), then a pop */
+                {"FYL2X", NAN_X87(0xd9, 0xf1), qa, qb, {0x00000aaa, 0x7ff80000}},
+                {"FYL2XP1", NAN_X87(0xd9, 0xf9), qa, qb, {0x00000aaa, 0x7ff80000}},
+                /* the sign bit only, of -0.0 and of a NaN too */
+                {"FABS of -0.0", NAN_X87(0xd9, 0xe1), qa, mz, {0x00000000, 0x00000000}},
+                {"FABS of a NaN", NAN_X87(0xd9, 0xe1), qa, qb, {0x00000bbb, 0x7ff80000}},
+                {"FCHS of a NaN", NAN_X87(0xd9, 0xe0), qa, qb, {0x00000bbb, 0x7ff80000}},
+        };
+        static const uint8_t loop[] = {0xeb, 0xfe}; /* jmp . */
+        const uint32_t code = TEST_PROGRAM_ENTRY, a = DATA_START, b = DATA_START + 8, res = DATA_START + 16;
+        size_t c, len;
+        int failed = 0;
+
+        for (c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+                uint32_t got[2];
+                int s;
+
+                test_boot(code);
+                /* the code ends where its last address does */
+                for (len = sizeof(cases[c].code); len && !cases[c].code[len - 1]; len--)
+                        ;
+                len++; /* the address's last byte is 0x00 */
+                memcpy(&ram[code], cases[c].code, len);
+                memcpy(&ram[code + len], loop, sizeof(loop));
+                memcpy(&ram[a], cases[c].a, 8);
+                memcpy(&ram[b], cases[c].b, 8);
+                memset(&ram[res], 0, 8);
+                for (s = 0; s < 2; s++)
+                        exec(slice);
+                memcpy(got, &ram[res], 8);
+                if (got[0] != cases[c].want[0] || got[1] != cases[c].want[1]) {
+                        printf("%s: %08x %08x, should be %08x %08x\n", cases[c].name, got[1], got[0], cases[c].want[1],
+                               cases[c].want[0]);
+                        failed = 1;
+                }
+        }
+        if (!failed)
+                printf("ok\n");
+        return failed;
+}
+
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram [--core dynarec|interp|c]\n"
+                        "       test-386 check outside-ram|nans [--core dynarec|interp|c]\n"
                         "       test-386 cdiff-run SEED FILE [--core dynarec|c] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "--core c runs the C plugin in --cplugin DIR (or TEST_386_CPLUGIN). cdiff-run\n"
@@ -315,6 +407,8 @@ int main(int argc, char **argv) {
         slice = cpu_s->rspeed / 100;
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "outside-ram"))
                 return outside_ram(exec, slice);
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "nans"))
+                return nans(exec, slice);
         test_boot(entry_of(argv[2]));
 
         if (!strcmp(argv[1], "bench")) {
