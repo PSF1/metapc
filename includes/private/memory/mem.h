@@ -174,6 +174,12 @@ static inline uint32_t get_phys(uint32_t addr) {
         //        return mmutranslatereal(addr, 0) & rammask;
 }
 
+/* Whether a physical address is in RAM. Only there does it have a page_t
+   (pages[], byte_dirty_mask and byte_code_present_mask) to track the code
+   the dynarec compiles from it: code past the end of RAM, which the bus
+   reads as 0xff or from a device, is interpreted. */
+static inline int phys_in_ram(uint32_t phys) { return (phys >> 10) < (uint32_t)mem_size; }
+
 static inline uint32_t get_phys_noabrt(uint32_t addr) {
         uint32_t phys_addr;
 

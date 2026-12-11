@@ -649,7 +649,7 @@ void codegen_block_generate_end_mask_recompile() {
         block->next_2 = block->prev_2 = BLOCK_INVALID;
         if (block->page_mask2) {
                 block->phys_2 = get_phys_noabrt(codegen_endpc);
-                if (block->phys_2 != -1) {
+                if (block->phys_2 != -1 && phys_in_ram(block->phys_2)) {
                         page_t *page_2 = &pages[block->phys_2 >> 12];
 
                         if (block->flags & CODEBLOCK_BYTE_MASK) {
@@ -677,9 +677,10 @@ void codegen_block_generate_end_mask_recompile() {
                         }
 #endif
                 } else {
-                        /*Second page not present. page_mask2 is most likely set only because
-                          the recompiler didn't know how long the last instruction was, so
-                          clear it*/
+                        /*Second page not present, or past the end of RAM. page_mask2 is
+                          most likely set only because the recompiler didn't know how long
+                          the last instruction was, so clear it*/
+                        block->phys_2 = -1;
                         block->page_mask2 = 0;
                 }
         }
@@ -725,7 +726,7 @@ void codegen_block_generate_end_mask_mark() {
         block->next_2 = block->prev_2 = BLOCK_INVALID;
         if ((block->pc ^ codegen_endpc) & ~0xfff) {
                 block->phys_2 = get_phys_noabrt(codegen_endpc);
-                if (block->phys_2 != -1) {
+                if (block->phys_2 != -1 && phys_in_ram(block->phys_2)) {
                         page_t *page_2 = &pages[block->phys_2 >> 12];
 
                         start_pc = 0;
@@ -750,9 +751,10 @@ void codegen_block_generate_end_mask_mark() {
 #endif
                         block->dirty_mask2 = &page_2->dirty_mask;
                 } else {
-                        /*Second page not present. page_mask2 is most likely set only because
-                          the recompiler didn't know how long the last instruction was, so
-                          clear it*/
+                        /*Second page not present, or past the end of RAM. page_mask2 is
+                          most likely set only because the recompiler didn't know how long
+                          the last instruction was, so clear it*/
+                        block->phys_2 = -1;
                         block->page_mask2 = 0;
                 }
         }

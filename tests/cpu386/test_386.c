@@ -226,9 +226,53 @@ static uint64_t state_hash(void) {
         return hash_state;
 }
 
+/* Code at physical addresses past the end of RAM (issue #6): bytes the bus
+   reads as 0xff, with no page_t to track them. pages[] has entries past the
+   end of RAM (mem_alloc() makes 384 KB more), but their masks point past the
+   ends of byte_dirty_mask and byte_code_present_mask, and after them is
+   whatever the host put there: a dynarec that looks the code up in them
+   crashes or not depending on the host's addresses. Here every page_t past
+   the end of RAM, and 64 more, are zeros, so that reading one crashes every
+   time (a NULL mask), and the test checks that none was written. Two runs:
+   one starts at the first byte past RAM, the other loops on a block in the
+   last bytes of RAM that ends past it: a JMP rel32 whose last 3 bytes are
+   past RAM (0xffffff, so the jump goes back 9 bytes, to the first NOP); the
+   block is marked, then compiled, then run. */
+static int outside_ram(exec_fn_t exec, int slice) {
+        static const uint8_t cross[] = {0x90, 0x90, 0x90, 0x90, 0xe9, 0xf7};
+        uint32_t end = mem_size * 1024;
+        int ram_pages = end >> 12, all_pages = (((mem_size + 384) * 1024) >> 12) + 64;
+        int run, c, written = 0;
+
+        for (run = 0; run < 2; run++) {
+                page_t *guarded = calloc(all_pages, sizeof(page_t));
+                const uint8_t *b;
+
+                test_boot(run ? end - sizeof(cross) : end);
+                if (run)
+                        memcpy(&ram[end - sizeof(cross)], cross, sizeof(cross));
+                memcpy(guarded, pages, ram_pages * sizeof(page_t));
+                free(pages);
+                pages = guarded;
+                flushmmucache();
+                for (c = 0; c < 4; c++)
+                        exec(slice);
+                for (b = (const uint8_t *)&pages[ram_pages]; b < (const uint8_t *)&pages[all_pages]; b++)
+                        if (*b)
+                                written = 1;
+                if (written) {
+                        printf("run %d: a page_t past the end of RAM was written to\n", run);
+                        return 1;
+                }
+        }
+        printf("ok\n");
+        return 0;
+}
+
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--slices N]\n"
+                        "       test-386 check outside-ram [--core dynarec|interp|c]\n"
                         "       test-386 cdiff-run SEED FILE [--core dynarec|c] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "--core c runs the C plugin in --cplugin DIR (or TEST_386_CPLUGIN). cdiff-run\n"
@@ -267,9 +311,11 @@ int main(int argc, char **argv) {
                 return test_cdiff_compare(argv[2], argv[3]);
 #endif
         exec = core_by_name(arg(argc, argv, "--core", "dynarec"));
-        test_boot(entry_of(argv[2]));
         /* As runpc() does: 1/100 of a second of emulated time per call. */
         slice = cpu_s->rspeed / 100;
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "outside-ram"))
+                return outside_ram(exec, slice);
+        test_boot(entry_of(argv[2]));
 
         if (!strcmp(argv[1], "bench")) {
                 double seconds = atof(arg(argc, argv, "--seconds", "2")), start, wall;

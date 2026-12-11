@@ -303,6 +303,11 @@ static void __attribute__((noinline)) exec_recompiler(void) {
         codeblock_t *block = &codeblock[codeblock_hash[hash]];
         int valid_block = 0;
 
+        if (!cpu_state.abrt && !phys_in_ram(phys_addr)) {
+                /*Code past the end of RAM has no page to track it with*/
+                exec_interpreter();
+                return;
+        }
         if (!cpu_state.abrt) {
                 page_t *page = &pages[phys_addr >> 12];
 
