@@ -185,3 +185,19 @@ changes).
 Where the joystick is plugged in is read from the MCP `status` ("Game ports:"
 line): with no joystick on the host every game port reads FFh, so reading
 one cannot tell.
+
+# A boot through the MCP server
+
+`tests/mcp/boot_test.py` boots an AMI 386 on the free Bochs BIOS
+(`bios/bochs`) and the "VGA (free BIOS)" card, with no drives, and drives it
+through the MCP server as an agent would: the boot ends on "No bootable
+device"; `read_cmos` and `write_cmos` clear the BIOS's fast boot bit (CMOS
+3Fh bit 0); after a hard `reset` it offers its boot menu, F12 (`send_keys`)
+opens it, then `read_text_screen` and `stop`, and MetaPC exits with 0.
+
+```
+python tests/mcp/boot_test.py build/dist/bin/pcem.exe
+python tests/mcp/boot_test.py build/dist/bin/pcem.exe --work DIR
+```
+
+GitHub Actions runs it after `board_ports.py`, on the package.

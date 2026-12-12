@@ -2,8 +2,25 @@
 """Boot test through the MCP server: starts a machine with --mcp, waits for
 its BIOS text, presses keys and reads the screen back.
 
-It needs the machine's ROMs, so it is not part of ctest. Use a machine whose
-disk images you can lose (the test may write to them), or none.
+Without a configuration it needs no ROM: it makes an AMI 386 machine of its
+own, with the free Bochs BIOS MetaPC ships (bios/bochs) and the "VGA (free
+BIOS)" card, in a temporary folder, and checks:
+
+- the boot ends on "No bootable device" (the machine has no drives);
+- read_cmos and write_cmos: CMOS 3Fh bit 0 is the Bochs BIOS's fast boot,
+  which skips its boot menu; the test clears it and reads it back;
+- reset (hard): the CMOS keeps the change, so the BIOS offers its menu;
+- send_keys: F12 opens the menu ("Select boot device");
+- read_text_screen, then stop, and MetaPC exits with 0.
+
+The executable must be an installed MetaPC (ninja -C build install, or a
+package), which has the free video BIOS in its bios/video folder.
+
+  python tests/mcp/boot_test.py PCEM_EXE [--work DIR] [--keep]
+
+With a configuration it boots that machine instead (its ROMs are needed),
+and the steps come from the options. Use a machine whose disk images you can
+lose (the test may write to them), or none:
 
   python tests/mcp/boot_test.py PCEM_EXE MACHINE.cfg
          [--expect REGEX] [--keys KEY ...] [--then-expect REGEX]
@@ -18,34 +35,61 @@ Exit status 0 when every step passed.
 """
 import argparse
 import json
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BOCHS_BIOS = os.path.join(HERE, "..", "..", "bios", "bochs", "bochs-legacy-2.8-metapc.bin")
+
+# Wall-clock seconds MetaPC gets to answer one request: a package that lacks
+# a library can stop it on a message box before it answers anything.
+REQUEST_SECONDS = 120
 
 
 class McpClient:
-    def __init__(self, cmd):
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    def __init__(self, cmd, log=None):
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
         self.next_id = 0
+        self.timed_out = False
+
+    def _kill(self):
+        self.timed_out = True
+        self.proc.kill()
+
+    def _send(self, msg):
+        self.proc.stdin.write((json.dumps(msg) + "\n").encode())
+        self.proc.stdin.flush()
 
     def request(self, method, params=None):
         self.next_id += 1
         msg = {"jsonrpc": "2.0", "id": self.next_id, "method": method}
         if params is not None:
             msg["params"] = params
-        self.proc.stdin.write((json.dumps(msg) + "\n").encode())
-        self.proc.stdin.flush()
-        line = self.proc.stdout.readline()
+        watchdog = threading.Timer(REQUEST_SECONDS, self._kill)
+        watchdog.start()
+        try:
+            self._send(msg)
+            line = self.proc.stdout.readline()
+        except OSError:
+            line = b""
+        finally:
+            watchdog.cancel()
         if not line:
-            raise RuntimeError("the server closed its output")
+            if self.timed_out:
+                raise RuntimeError(f"MetaPC did not answer {method} in {REQUEST_SECONDS} s and was killed")
+            raise RuntimeError(f"MetaPC exited (code {self.proc.wait(10)}) during {method}")
         answer = json.loads(line)
         if "error" in answer:
             raise RuntimeError(f"{method}: {answer['error']}")
         return answer["result"]
 
     def notify(self, method):
-        self.proc.stdin.write((json.dumps({"jsonrpc": "2.0", "method": method}) + "\n").encode())
-        self.proc.stdin.flush()
+        self._send({"jsonrpc": "2.0", "method": method})
 
     def tool(self, name, **args):
         result = self.request("tools/call", {"name": name, "arguments": args})
@@ -53,76 +97,160 @@ class McpClient:
         return not result.get("isError", False), text
 
     def close(self):
-        self.proc.stdin.close()
-        return self.proc.wait(60)
+        try:
+            self.proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            return self.proc.wait(60)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            return None
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("pcem")
-    ap.add_argument("config")
-    ap.add_argument("--expect", default="BIOS", help="regex on the screen after the boot (default BIOS)")
-    ap.add_argument("--keys", nargs="*", default=[], help="keys to press then, such as F1 or Ctrl+Alt+Del")
-    ap.add_argument("--then-expect", help="regex on the screen after the keys")
-    ap.add_argument("--data-dir")
-    ap.add_argument("--timeout-ms", type=int, default=30000, help="emulated time to wait for each text")
-    a = ap.parse_args()
+def write_free_bios_config(path):
+    keys = {"model": "ami386dx", "cpu_manufacturer": 0, "cpu": 3, "fpu": "builtin", "cpu_use_dynarec": 0,
+            "gfxcard": "vga_free", "sndcard": "none", "mem_size": 4096, "hdd_controller": "none",
+            "drive_sounds": 0, "disc_a": "", "disc_b": "",
+            "custom_bios": os.path.abspath(BOCHS_BIOS).replace("\\", "/"), "custom_bios_model": "ami386dx"}
+    with open(path, "w") as f:
+        for k, v in keys.items():
+            f.write(f"{k} = {v}\n")
 
-    cmd = [a.pcem, "--config", a.config, "--mcp", "--mcp-paused"]
-    if a.data_dir:
-        cmd += ["--data-dir", a.data_dir]
-    client = McpClient(cmd)
-    ok = True
 
-    def step(what, passed, text):
-        nonlocal ok
+def cmos_byte(dump, offset):
+    """The byte at offset in read_cmos's hex dump (lines "00000030  xx xx ...")."""
+    for line in dump.splitlines():
+        parts = line.split()
+        if len(parts) > 16 and int(parts[0], 16) == offset & ~15:
+            return int(parts[1 + (offset & 15)], 16)
+    return None
+
+
+class Run:
+    def __init__(self, client):
+        self.c = client
+        self.ok = True
+
+    def step(self, what, passed, text=""):
         print(f"[{'PASS' if passed else 'FAIL'}] {what}")
         if not passed:
             print(text)
-            ok = False
+            self.ok = False
         return passed
 
-    try:
-        init = client.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+    def start(self):
+        init = self.c.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                              "clientInfo": {"name": "boot_test", "version": "1"}})
-        client.notify("notifications/initialized")
-        step("initialize", init["serverInfo"]["name"] == "metapc", json.dumps(init))
-        tools = [t["name"] for t in client.request("tools/list")["tools"]]
-        step("tools/list", {"wait_for_text", "send_keys", "read_text_screen", "stop"} <= set(tools), str(tools))
-
+        self.c.notify("notifications/initialized")
+        self.step("initialize", init["serverInfo"]["name"] == "metapc", json.dumps(init))
+        tools = [t["name"] for t in self.c.request("tools/list")["tools"]]
+        self.step("tools/list", {"wait_for_text", "send_keys", "read_text_screen", "stop"} <= set(tools), str(tools))
         # The server answers before the emulation has started: wait until it runs (paused).
-
         for _ in range(300):
-            _, status = client.tool("status")
+            _, status = self.c.tool("status")
             if "State: paused" in status:
                 break
             time.sleep(0.1)
-        step("machine started paused", "State: paused" in status, status)
+        return self.step("machine started paused", "State: paused" in status, status)
 
-        client.tool("resume")
-        passed, text = client.tool("wait_for_text", text=a.expect, regex=True, timeout_ms=a.timeout_ms)
-        step(f"screen shows /{a.expect}/", passed, text)
+    def expect(self, regex, timeout_ms):
+        passed, text = self.c.tool("wait_for_text", text=regex, regex=True, timeout_ms=timeout_ms)
+        return self.step(f"screen shows /{regex}/", passed, text)
 
-        if a.keys:
-            # Let the BIOS settle: it may flush the keyboard right after printing a prompt.
-            client.tool("run_for", ms=500)
-            client.tool("resume")
-            passed, text = client.tool("send_keys", keys=a.keys)
-            step(f"keys {a.keys} pressed", passed, text)
-        if a.then_expect:
-            passed, text = client.tool("wait_for_text", text=a.then_expect, regex=True, timeout_ms=a.timeout_ms)
-            step(f"then the screen shows /{a.then_expect}/", passed, text)
+    def keys(self, keys):
+        # Let the BIOS settle: it may flush the keyboard right after printing a prompt.
+        self.c.tool("run_for", ms=500)
+        self.c.tool("resume")
+        passed, text = self.c.tool("send_keys", keys=keys)
+        return self.step(f"keys {keys} pressed", passed, text)
 
-        passed, text = client.tool("read_text_screen")
-        step("read_text_screen", passed, text)
-        if passed:
+    def finish(self):
+        passed, text = self.c.tool("read_text_screen")
+        if self.step("read_text_screen", passed, text):
             print(text)
-        passed, text = client.tool("stop")
-        step("stop", passed, text)
+        passed, text = self.c.tool("stop")
+        self.step("stop", passed, text)
+
+
+def free_bios_steps(run, timeout_ms):
+    c = run.c
+    c.tool("speed", multiplier="unlimited")
+    c.tool("resume")
+    if not run.expect("No bootable device", timeout_ms):
+        return
+    passed, dump = c.tool("read_cmos")
+    if not run.step("read_cmos", passed and cmos_byte(dump, 0x3F) is not None, dump):
+        return
+    passed, text = c.tool("write_cmos", offset=0x3F, bytes=[cmos_byte(dump, 0x3F) & ~1])
+    run.step("write_cmos 3Fh: fast boot off", passed, text)
+    passed, dump = c.tool("read_cmos")
+    run.step("read_cmos: 3Fh bit 0 clear", passed and cmos_byte(dump, 0x3F) & 1 == 0, dump)
+    passed, text = c.tool("reset", kind="hard")
+    run.step("reset (hard)", passed, text)
+    c.tool("resume")
+    if run.expect("Press F12 for boot menu", timeout_ms):
+        c.tool("speed", multiplier=1)
+        if run.keys(["F12"]):
+            run.expect("Select boot device", timeout_ms)
+
+
+def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # the screen has box characters
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("pcem")
+    ap.add_argument("config", nargs="?", help="a machine of your own (default: one with the free Bochs BIOS)")
+    ap.add_argument("--expect", default="BIOS", help="regex on the screen after the boot (default BIOS)")
+    ap.add_argument("--keys", nargs="*", default=[], help="keys to press then, such as F1 or Ctrl+Alt+Del")
+    ap.add_argument("--then-expect", help="regex on the screen after the keys")
+    ap.add_argument("--data-dir", help="with a configuration: MetaPC's data folder")
+    ap.add_argument("--work", help="without one: the folder for the machine (default: a temporary one)")
+    ap.add_argument("--keep", action="store_true", help="keep the temporary folder")
+    ap.add_argument("--timeout-ms", type=int, default=30000, help="emulated time to wait for each text")
+    a = ap.parse_args()
+
+    pcem = os.path.abspath(a.pcem)
+    work = None
+    log = None
+    if a.config:
+        cmd = [pcem, "--config", os.path.abspath(a.config), "--mcp", "--mcp-paused"]
+        if a.data_dir:
+            cmd += ["--data-dir", os.path.abspath(a.data_dir)]
+    else:
+        work = os.path.abspath(a.work) if a.work else tempfile.mkdtemp(prefix="metapc-boot-test-")
+        os.makedirs(work, exist_ok=True)
+        config = os.path.join(work, "boot-test.cfg")
+        write_free_bios_config(config)
+        log = open(os.path.join(work, "stderr.txt"), "wb")
+        cmd = [pcem, "--config", config, "--data-dir", work, "--mcp", "--mcp-paused"]
+
+    client = McpClient(cmd, log)
+    run = Run(client)
+    try:
+        if run.start():
+            if a.config:
+                client.tool("resume")
+                if run.expect(a.expect, a.timeout_ms) and a.keys:
+                    run.keys(a.keys)
+                if a.then_expect:
+                    run.expect(a.then_expect, a.timeout_ms)
+            else:
+                free_bios_steps(run, a.timeout_ms)
+        run.finish()
+    except RuntimeError as e:
+        run.step("MCP request", False, str(e))
     finally:
         code = client.close()
-    step("process exited cleanly", code == 0, f"exit code {code}")
-    return 0 if ok else 1
+        if log:
+            log.close()
+    run.step("process exited cleanly", code == 0, f"exit code {code}")
+    if work and not a.work:
+        if run.ok and not a.keep:
+            shutil.rmtree(work, ignore_errors=True)
+        else:
+            print(f"Machine folder kept: {work}")
+    return 0 if run.ok else 1
 
 
 if __name__ == "__main__":

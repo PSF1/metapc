@@ -236,7 +236,8 @@ if(PCEM_LUA)
 endif()
 
 # The MCP server's JSON and loopback HTTP (src/mcp/). Driving a machine
-# through it needs ROMs: tests/mcp/boot_test.py does that by hand.
+# through it needs an installed MetaPC: tests/mcp/boot_test.py boots one on
+# the free Bochs BIOS, after the build, on the package (.github/workflows).
 add_executable(test-mcp
         ${CMAKE_SOURCE_DIR}/src/mcp/mcp-json.cc
         ${CMAKE_SOURCE_DIR}/src/mcp/mcp-net.cc
