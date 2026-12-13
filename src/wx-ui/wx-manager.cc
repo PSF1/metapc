@@ -6,6 +6,7 @@
 #include "wx-machinefile.h"
 #include "wx-trw.h"
 #include "wx-utils.h"
+#include "release-check.h"
 
 #include <wx/dcclient.h>
 #include <wx/dir.h>
@@ -56,7 +57,13 @@ enum {
         ID_MGR_HOSTCONFIG,
         ID_MGR_EXPORT,
         ID_MGR_IMPORT,
+        ID_MGR_CHECK_UPDATES,
+        ID_MGR_UPDATE_REQUEST,
+        ID_MGR_UPDATE_DOWNLOAD,
+        ID_MGR_UPDATE_SKIP,
 };
+
+static const char *MGR_SECTION = "Machine Manager";
 
 static wxBitmap load_bitmap(const char *name) {
         wxBitmap bitmap = wxXmlResource::Get()->LoadBitmap(name);
@@ -131,7 +138,7 @@ class MachineListBox : public wxVListBox {
 
 ManagerFrame::ManagerFrame(Frame *app_frame)
         : wxFrame(NULL, wxID_ANY, "MetaPC Machine Manager", wxDefaultPosition, wxDefaultSize), app_frame(app_frame),
-          timer(this), details_running(false) {
+          timer(this), details_running(false), update_bar(NULL) {
         wx_set_app_icon(this);
 
         BuildMenu();
@@ -145,6 +152,15 @@ ManagerFrame::ManagerFrame(Frame *app_frame)
         details->SetBackgroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW));
         splitter->SplitVertically(list, details, FromDIP(260));
         splitter->SetSashGravity(0.0);
+
+        update_bar = new wxInfoBar(this);
+        update_bar->AddButton(ID_MGR_UPDATE_DOWNLOAD, "Download page");
+        update_bar->AddButton(ID_MGR_UPDATE_SKIP, "Skip this version");
+        update_bar->Bind(wxEVT_BUTTON, &ManagerFrame::OnUpdateBarButton, this);
+        wxBoxSizer *sizer = new wxBoxSizer(wxVERTICAL);
+        sizer->Add(update_bar, 0, wxEXPAND);
+        sizer->Add(splitter, 1, wxEXPAND);
+        SetSizer(sizer);
 
         CreateStatusBar();
 
@@ -177,6 +193,14 @@ ManagerFrame::ManagerFrame(Frame *app_frame)
         Bind(wxEVT_MENU, &ManagerFrame::OnExport, this, ID_MGR_EXPORT);
         Bind(wxEVT_MENU, &ManagerFrame::OnImport, this, ID_MGR_IMPORT);
         Bind(wxEVT_MENU, &ManagerFrame::OnAbout, this, wxID_ABOUT);
+        Bind(wxEVT_MENU, [this](wxCommandEvent &event) {
+                SaveManagerSetting("check_updates", event.IsChecked() ? "1" : "0");
+                if (event.IsChecked())
+                        StartUpdateCheck();
+        }, ID_MGR_CHECK_UPDATES);
+#if wxUSE_WEBREQUEST
+        Bind(wxEVT_WEBREQUEST_STATE, &ManagerFrame::OnUpdateRequest, this, ID_MGR_UPDATE_REQUEST);
+#endif
         Bind(wxEVT_MENU, [this](wxCommandEvent &) { Close(); }, wxID_EXIT);
         Bind(wxEVT_CLOSE_WINDOW, &ManagerFrame::OnClose, this);
         Bind(wxEVT_TIMER, [this](wxTimerEvent &) { RefreshMachines(); });
@@ -185,9 +209,16 @@ ManagerFrame::ManagerFrame(Frame *app_frame)
         RefreshMachines(true);
         timer.Start(MANAGER_POLL_MS);
         list->SetFocus();
+        CallAfter(&ManagerFrame::StartUpdateCheck);
 }
 
-ManagerFrame::~ManagerFrame() { timer.Stop(); }
+ManagerFrame::~ManagerFrame() {
+        timer.Stop();
+#if wxUSE_WEBREQUEST
+        if (update_request.IsOk() && update_request.GetState() == wxWebRequest::State_Active)
+                update_request.Cancel();
+#endif
+}
 
 void ManagerFrame::BuildMenu() {
         wxMenuBar *menubar = new wxMenuBar();
@@ -217,6 +248,10 @@ void ManagerFrame::BuildMenu() {
         menubar->Append(machine, "&Machine");
 
         wxMenu *help = new wxMenu();
+        help->AppendCheckItem(ID_MGR_CHECK_UPDATES, "&Check for new versions at startup",
+                              "Ask GitHub, when the manager opens, whether a newer MetaPC has been released");
+        help->Check(ID_MGR_CHECK_UPDATES, wx_config_get_int(CFG_GLOBAL, MGR_SECTION, "check_updates", 1) != 0);
+        help->AppendSeparator();
         help->Append(wxID_ABOUT, "&About MetaPC...");
         menubar->Append(help, "&Help");
 
@@ -833,6 +868,72 @@ void ManagerFrame::OnAbout(wxCommandEvent &event) {
         wx_show_about(this);
 }
 
+/* ---------------------------------------------------------------- new versions */
+
+/* Asks GitHub for the list of releases; OnUpdateRequest tells the user if one is newer. Only the
+   notice: the user downloads the new version from its page. Builds not made from a release tag
+   ("vNext") have no version to compare, and do not ask. */
+void ManagerFrame::StartUpdateCheck() {
+#if wxUSE_WEBREQUEST
+        bool known;
+        version_compare(PCEM_VERSION_STRING, "v0.0.0", &known);
+        if (!known || !wx_config_get_int(CFG_GLOBAL, MGR_SECTION, "check_updates", 1))
+                return;
+        if (update_request.IsOk() && update_request.GetState() == wxWebRequest::State_Active)
+                return;
+        update_request = wxWebSession::GetDefault().CreateRequest(this, RELEASE_CHECK_URL, ID_MGR_UPDATE_REQUEST);
+        if (!update_request.IsOk())
+                return;
+        update_request.SetHeader("User-Agent", "MetaPC/" PCEM_VERSION_STRING " (+https://github.com/PSF1/metapc)");
+        update_request.SetHeader("Accept", "application/vnd.github+json");
+        update_request.Start();
+#endif
+}
+
+#if wxUSE_WEBREQUEST
+void ManagerFrame::OnUpdateRequest(wxWebRequestEvent &event) {
+        /* No network, GitHub's rate limit, an answer it cannot read: nothing to tell. */
+        if (event.GetState() != wxWebRequest::State_Completed)
+                return;
+        wxWebResponse response = event.GetResponse();
+        if (!response.IsOk() || response.GetStatus() != 200)
+                return;
+        ReleaseInfo release;
+        if (!release_check_newer(response.AsString().ToStdString(wxConvUTF8), PCEM_VERSION_STRING, release))
+                return;
+        update_tag = wxString::FromUTF8(release.tag);
+        update_url = wxString::FromUTF8(release.url);
+        if (update_tag == wx_config_get_string(CFG_GLOBAL, MGR_SECTION, "skip_version", ""))
+                return;
+        wxString current = wxString(PCEM_VERSION_STRING).BeforeFirst(' ');
+        update_bar->ShowMessage(wxString::Format("MetaPC %s is available (this is %s).", update_tag, current),
+                                wxICON_INFORMATION);
+        Layout();
+}
+#endif
+
+void ManagerFrame::OnUpdateBarButton(wxCommandEvent &event) {
+        if (event.GetId() == ID_MGR_UPDATE_DOWNLOAD)
+                wxLaunchDefaultBrowser(update_url);
+        else if (event.GetId() == ID_MGR_UPDATE_SKIP)
+                SaveManagerSetting("skip_version", update_tag);
+        else {
+                event.Skip();
+                return;
+        }
+        update_bar->Dismiss();
+}
+
+/* Saves one setting of the manager to pcem.cfg now. */
+void ManagerFrame::SaveManagerSetting(const char *name, const wxString &value) {
+        char global_config_file[512];
+        append_filename(global_config_file, pcem_path, (char *)"pcem.cfg", 511);
+        /* Other PCem processes write this file too: start from what is on disk now. */
+        config_load(CFG_GLOBAL, global_config_file);
+        wx_config_set_string(CFG_GLOBAL, MGR_SECTION, name, value.mb_str());
+        saveconfig_global_only();
+}
+
 void ManagerFrame::OnContextMenu(wxContextMenuEvent &event) {
         wxPoint pos = event.GetPosition();
         if (pos != wxDefaultPosition) {
@@ -872,8 +973,6 @@ void ManagerFrame::OnContextMenu(wxContextMenuEvent &event) {
 }
 
 /* ---------------------------------------------------------------- persistence */
-
-static const char *MGR_SECTION = "Machine Manager";
 
 void ManagerFrame::LoadGeometry() {
         int w = wx_config_get_int(CFG_GLOBAL, MGR_SECTION, "width", 0);

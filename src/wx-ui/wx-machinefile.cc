@@ -1,4 +1,5 @@
 #include "wx-machinefile.h"
+#include "release-check.h"
 #include "wx-utils.h"
 
 #include <wx/busyinfo.h>
@@ -149,56 +150,8 @@ static wxString format_size(wxULongLong size) {
 
 /* ---------------------------------------------------------------- versions */
 
-struct Version {
-        std::vector<long> core;
-        std::vector<wxString> pre;
-};
-
-static bool parse_version(wxString s, Version &v) {
-        s.Trim(false);
-        s = s.BeforeFirst(' ');
-        if (s.StartsWith("v") || s.StartsWith("V"))
-                s = s.Mid(1);
-        wxString core = s.BeforeFirst('-'), pre = s.AfterFirst('-');
-        for (const wxString &part : wxSplit(core, '.', 0)) {
-                long n;
-                if (part.empty() || !part.IsNumber() || !part.ToLong(&n))
-                        return false;
-                v.core.push_back(n);
-        }
-        if (!pre.empty())
-                for (const wxString &part : wxSplit(pre, '.', 0))
-                        v.pre.push_back(part);
-        return !v.core.empty();
-}
-
 int machine_file_compare_versions(const wxString &a, const wxString &b, bool *known) {
-        Version va, vb;
-        *known = parse_version(a, va) && parse_version(b, vb);
-        if (!*known)
-                return 0;
-        for (size_t i = 0; i < std::max(va.core.size(), vb.core.size()); i++) {
-                long x = i < va.core.size() ? va.core[i] : 0, y = i < vb.core.size() ? vb.core[i] : 0;
-                if (x != y)
-                        return x < y ? -1 : 1;
-        }
-        /* A pre-release comes before its release. */
-        if (va.pre.empty() || vb.pre.empty())
-                return va.pre.empty() == vb.pre.empty() ? 0 : va.pre.empty() ? 1 : -1;
-        for (size_t i = 0; i < std::min(va.pre.size(), vb.pre.size()); i++) {
-                long x, y;
-                bool nx = va.pre[i].IsNumber() && va.pre[i].ToLong(&x), ny = vb.pre[i].IsNumber() && vb.pre[i].ToLong(&y);
-                int c;
-                if (nx && ny)
-                        c = x < y ? -1 : x > y ? 1 : 0;
-                else if (nx != ny)
-                        c = nx ? -1 : 1;
-                else
-                        c = va.pre[i].Cmp(vb.pre[i]);
-                if (c)
-                        return c < 0 ? -1 : 1;
-        }
-        return va.pre.size() < vb.pre.size() ? -1 : va.pre.size() > vb.pre.size() ? 1 : 0;
+        return version_compare(a.ToStdString(), b.ToStdString(), known);
 }
 
 /* ---------------------------------------------------------------- copying with progress */

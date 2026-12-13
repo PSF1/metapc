@@ -266,6 +266,17 @@ add_executable(test-board
 target_include_directories(test-board PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/wx-ui)
 add_test(NAME board-layout COMMAND test-board)
 
+# The update notice of the machine manager (src/wx-ui/release-check.cc):
+# which GitHub release, if any, is newer than the running MetaPC.
+add_executable(test-release-check
+        ${CMAKE_SOURCE_DIR}/src/wx-ui/release-check.cc
+        ${CMAKE_SOURCE_DIR}/src/mcp/mcp-json.cc
+        release-check/test_release_check.cc
+        )
+target_include_directories(test-release-check PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/wx-ui
+        ${CMAKE_SOURCE_DIR}/includes/private/mcp)
+add_test(NAME release-check COMMAND test-release-check)
+
 # The cassette recorder (src/devices/tape_deck.c): TAP, TZX and WAV images
 # decode to the pulses the ZX Spectrum ROM reads, and the deck plays, stops
 # at the end and at TZX stop marks, winds and counts.

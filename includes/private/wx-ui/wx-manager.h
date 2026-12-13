@@ -6,10 +6,14 @@
 #include <wx/wx.h>
 #endif
 
+#include <wx/infobar.h>
 #include <wx/splitter.h>
 #include <wx/vlbox.h>
 #include <map>
 #include <vector>
+#if wxUSE_WEBREQUEST
+#include <wx/webrequest.h>
+#endif
 
 class Frame;
 class MachineListBox;
@@ -40,6 +44,13 @@ class ManagerFrame : public wxFrame {
         wxString details_shown;
         bool details_running;
 
+        /* The notice of a newer MetaPC on GitHub, shown above the list. */
+        wxInfoBar *update_bar;
+        wxString update_tag, update_url;
+#if wxUSE_WEBREQUEST
+        wxWebRequest update_request;
+#endif
+
         wxString ConfigPath(const wxString &name);
         wxString SelectedName();
         int SelectedIndex();
@@ -68,6 +79,12 @@ class ManagerFrame : public wxFrame {
         void OnExport(wxCommandEvent &event);
         void OnImport(wxCommandEvent &event);
         void OnAbout(wxCommandEvent &event);
+        void StartUpdateCheck();
+#if wxUSE_WEBREQUEST
+        void OnUpdateRequest(wxWebRequestEvent &event);
+#endif
+        void OnUpdateBarButton(wxCommandEvent &event);
+        void SaveManagerSetting(const char *name, const wxString &value);
         void OnContextMenu(wxContextMenuEvent &event);
         void OnClose(wxCloseEvent &event);
 

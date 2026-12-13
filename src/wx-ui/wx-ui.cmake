@@ -9,6 +9,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-machineinfo.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-machinefile.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-romprobe.h
+        ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/release-check.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-manager.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-panels.h
         ${CMAKE_SOURCE_DIR}/includes/private/wx-ui/wx-createdisc.h
@@ -65,6 +66,7 @@ set(PCEM_SRC ${PCEM_SRC}
         wx-ui/wx-frontend.cc
         wx-ui/wx-config.cc
         wx-ui/board-layout.cc
+        wx-ui/release-check.cc
         wx-ui/wx-hdgeometry.cc
         wx-ui/wx-hdnew.cc
         wx-ui/wx-hdsize.cc
