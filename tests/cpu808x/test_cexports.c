@@ -27,6 +27,8 @@
 #include "pic.h"
 #include "timer.h"
 #include "cpu808x.h"
+#include "io.h"
+#include "mem_window.h"
 
 #include "c-exports-table.h"
 
@@ -102,3 +104,16 @@ const c_export_t c_exports[] = {
 #undef A
 #undef FA
         {NULL, NULL, 0}};
+
+/* c-plugins.c also loads chipset plugins, and takes their port handlers and
+   RAM windows out when one fails to start. These tests load CPU plugins only:
+   stand-ins, so that it links where unused code is not dropped (lld). */
+void io_sethandler(uint16_t base, int size, uint8_t (*inb)(uint16_t addr, void *priv), uint16_t (*inw)(uint16_t addr, void *priv),
+                   uint32_t (*inl)(uint16_t addr, void *priv), void (*outb)(uint16_t addr, uint8_t val, void *priv),
+                   void (*outw)(uint16_t addr, uint16_t val, void *priv), void (*outl)(uint16_t addr, uint32_t val, void *priv),
+                   void *priv) {}
+void io_removehandler(uint16_t base, int size, uint8_t (*inb)(uint16_t addr, void *priv),
+                      uint16_t (*inw)(uint16_t addr, void *priv), uint32_t (*inl)(uint16_t addr, void *priv),
+                      void (*outb)(uint16_t addr, uint8_t val, void *priv), void (*outw)(uint16_t addr, uint16_t val, void *priv),
+                      void (*outl)(uint16_t addr, uint32_t val, void *priv), void *priv) {}
+void mem_windows_clear(void) {}
