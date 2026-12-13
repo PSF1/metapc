@@ -102,15 +102,30 @@ int mcp_emu_call(mcp_emu_fn fn, void *data, int timeout_ms) {
         return ret;
 }
 
-static int ui_pause(void *data) {
-        if (emulation_state == EMULATION_RUNNING)
-                pause_emulation();
+/* Pausing and resuming come from two threads: the server's (pause, resume)
+   and the emulation thread's (started paused, run_for reaching its end). Each
+   sets pauseEmulation at once and queues ui_sync_pause() for the UI thread,
+   which owns emulation_state. The UI calls may run in another order than the
+   flags were set: a client that saw the flag set to 1 could resume before the
+   emulation thread had queued its pause, and that pause, run last, stopped the
+   machine for good. So ui_sync_pause() does not carry a request: it applies
+   want_paused, the last one made, and the last call queued sees it. */
+static volatile int want_paused = 0;
+
+static int ui_sync_pause(void *data) {
+        if (want_paused) {
+                if (emulation_state == EMULATION_RUNNING)
+                        pause_emulation();
+        } else if (emulation_state == EMULATION_PAUSED)
+                resume_emulation();
+        pauseEmulation = want_paused;
         return 0;
 }
 
-static int ui_resume(void *data) {
-        resume_emulation();
-        return 0;
+static void request_pause(int paused) {
+        want_paused = paused;
+        pauseEmulation = paused; /* at once: a pause lets no slice run after this one */
+        sdl_host_ui_call(ui_sync_pause, NULL);
 }
 
 static int ui_stop(void *data) {
@@ -125,8 +140,7 @@ void mcp_emu_poll(void) {
                 emu_alive = 1;
                 if (start_paused) {
                         start_paused = 0;
-                        pauseEmulation = 1;
-                        sdl_host_ui_call(ui_pause, NULL);
+                        request_pause(1);
                 }
         }
         SDL_LockMutex(call_lock);
@@ -152,14 +166,10 @@ void mcp_emu_pause_at(int64_t tick) { pause_at = tick; }
 
 void mcp_emu_pause(void) {
         pause_at = -1;
-        pauseEmulation = 1; /* at once: no slice runs after this one */
-        sdl_host_ui_call(ui_pause, NULL);
+        request_pause(1);
 }
 
-void mcp_emu_resume(void) {
-        pauseEmulation = 0;
-        sdl_host_ui_call(ui_resume, NULL);
-}
+void mcp_emu_resume(void) { request_pause(0); }
 
 void mcp_emu_request_stop(void) { sdl_host_ui_call(ui_stop, NULL); }
 
@@ -248,8 +258,7 @@ void mcp_emu_tick(void) {
         keys_tick();
         if (pause_at >= 0 && (int64_t)ticks >= pause_at) {
                 pause_at = -1;
-                pauseEmulation = 1;
-                sdl_host_ui_call(ui_pause, NULL);
+                request_pause(1);
         }
 }
 
