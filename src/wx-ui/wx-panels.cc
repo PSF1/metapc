@@ -1113,6 +1113,7 @@ wxString wx_panels_signature() {
 std::vector<MachinePanel *> wx_create_panels(wxWindow *parent, PanelHost *host) {
         std::vector<MachinePanel *> panels;
         panels.push_back(new MachineInfoPanel(parent, host));
+        panels.push_back(wx_create_post_panel(parent, host));
         panels.push_back(new ControlsPanel(parent, host));
         if (MachinePanel *agent = wx_create_agent_panel(parent, host))
                 panels.push_back(agent);

@@ -16,6 +16,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/plat-keyboard.h
         ${CMAKE_SOURCE_DIR}/includes/private/plat-midi.h
         ${CMAKE_SOURCE_DIR}/includes/private/plat-mouse.h
+        ${CMAKE_SOURCE_DIR}/includes/private/post_card.h
         ${CMAKE_SOURCE_DIR}/includes/private/pzx.h
         ${CMAKE_SOURCE_DIR}/includes/private/resources.h
         ${CMAKE_SOURCE_DIR}/includes/private/rtc.h
@@ -70,6 +71,7 @@ set(PCEM_SRC ${PCEM_SRC}
         io.c
         mcr.c
         pc.c
+        post_card.c
         ppi.c
         pzx.c
         rtc.c

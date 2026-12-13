@@ -68,6 +68,7 @@ class DisplayFrame : public wxFrame, public PanelHost {
         void SetStatusField(int field, const wxString &text);
         void LayoutStatus();
         int TopSafeInset();
+        int RightColumnHeight();
 
         void CreatePanels(const wxString &layout);
         void AddPanelPane(MachinePanel *panel, int *right_pos, int *bottom_pos);

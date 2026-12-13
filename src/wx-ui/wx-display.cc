@@ -4,6 +4,7 @@
 #include "wx-common.h"
 #include "wx-frontend.h"
 
+#include <wx/aui/dockart.h>
 #include <wx/dcbuffer.h>
 #include <wx/display.h>
 #include <wx/graphics.h>
@@ -832,6 +833,7 @@ void DisplayFrame::AddPanelPane(MachinePanel *panel, int *right_pos, int *bottom
         else
                 info.Bottom().Layer(1).Row(0).Position((*bottom_pos)++).BestSize(std::max(best.x, FromDIP(200)), best.y);
         info.MinSize(panel->GetMinSize().x > 0 ? panel->GetMinSize().x : FromDIP(150), best.y);
+        info.Show(panel->DefaultShown());
         aui.AddPane(panel, info);
 }
 
@@ -876,7 +878,7 @@ void DisplayFrame::ApplyLayout(const wxString &layout) {
                         info.BestSize(info.best_size.x, best.y);
                 /* Panes the saved layout doesn't know (e.g. a drive added since) keep their default place. */
                 if (!layout.Contains("name=" + panel->PaneName() + ";"))
-                        info.Show();
+                        info.Show(panel->DefaultShown());
         }
         aui.Update();
 }
@@ -1065,6 +1067,41 @@ void DisplayFrame::SetDisplaySize(int width, int height, bool resizable) {
                 SetClientSize(GetClientSize() + (need - have));
                 aui.Update();
         }
+        /* The panes beside the screen get only its height: when they need more (the POST card
+           under the machine's), the window grows, as far as the host's screen allows, and the
+           monitor stands on the desk with room above and below. */
+        int column = RightColumnHeight();
+        int have = monitor->GetSize().y;
+        if (column > have) {
+                int display = wxDisplay::GetFromWindow(this);
+                int max_client = wxDisplay(display == wxNOT_FOUND ? 0 : display).GetClientArea().height -
+                                 (GetSize().y - GetClientSize().y);
+                int grow = std::min(column - have, max_client - GetClientSize().y);
+                if (grow > 0) {
+                        /* A screen that scales with the window grows in both directions, keeping its shape. */
+                        int grow_x = resizable ? (int)((long long)grow * width / height) : 0;
+                        SetClientSize(GetClientSize() + wxSize(grow_x, grow));
+                        aui.Update();
+                }
+        }
+}
+
+/* The height the docked panes of the right column need, captions and sashes included. */
+int DisplayFrame::RightColumnHeight() {
+        wxAuiDockArt *art = aui.GetArtProvider();
+        int caption = art->GetMetric(wxAUI_DOCKART_CAPTION_SIZE);
+        int border = art->GetMetric(wxAUI_DOCKART_PANE_BORDER_SIZE);
+        int sash = art->GetMetric(wxAUI_DOCKART_SASH_SIZE);
+        int total = 0, count = 0;
+        wxAuiPaneInfoArray &all = aui.GetAllPanes();
+        for (size_t i = 0; i < all.GetCount(); i++) {
+                const wxAuiPaneInfo &info = all[i];
+                if (!info.IsShown() || info.IsFloating() || info.dock_direction != wxAUI_DOCK_RIGHT || info.window == monitor)
+                        continue;
+                total += std::max(info.min_size.y, 0) + (info.HasCaption() ? caption : 0) + 2 * border;
+                count++;
+        }
+        return count ? total + (count - 1) * sash : 0;
 }
 
 void DisplayFrame::ShowDisplay(bool show) {

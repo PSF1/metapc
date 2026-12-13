@@ -202,6 +202,7 @@ if(PCEM_TINYCC)
                 )
         add_executable(test-chipset
                 ${CMAKE_SOURCE_DIR}/src/io.c
+                ${CMAKE_SOURCE_DIR}/src/post_card.c
                 ${CMAKE_SOURCE_DIR}/src/models/opti495.c
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
                 chipset/test_cexports.c
@@ -308,6 +309,7 @@ add_test(NAME cd-source COMMAND test-cd-source)
 # on whichever port it is plugged into; old configurations (lpt1_device).
 add_executable(test-lpt
         ${CMAKE_SOURCE_DIR}/src/io.c
+        ${CMAKE_SOURCE_DIR}/src/post_card.c
         ${CMAKE_SOURCE_DIR}/src/lpt/lpt.c
         ${CMAKE_SOURCE_DIR}/src/lpt/lpt_tape.c
         ${CMAKE_SOURCE_DIR}/src/sound/audio_route.c
@@ -322,6 +324,7 @@ add_test(NAME parallel-ports COMMAND test-lpt)
 # card's; the joystick on the one the configuration names, or the first.
 add_executable(test-gameport
         ${CMAKE_SOURCE_DIR}/src/io.c
+        ${CMAKE_SOURCE_DIR}/src/post_card.c
         ${CMAKE_SOURCE_DIR}/src/joystick/gameport.c
         gameport/test_gameport.c
         )
@@ -336,6 +339,16 @@ add_executable(test-board-io
         )
 target_compile_options(test-board-io PRIVATE -fno-common)
 add_test(NAME board-ports COMMAND test-board-io)
+
+# The POST card (src/post_card.c): the codes written to port 80h, the BIOS
+# found in the ROM and what its codes mean, on the free BIOSes MetaPC ships.
+add_executable(test-post-card
+        ${CMAKE_SOURCE_DIR}/src/post_card.c
+        postcard/test_post_card.c
+        )
+target_include_directories(test-post-card PRIVATE ${CMAKE_SOURCE_DIR}/includes/private)
+target_compile_options(test-post-card PRIVATE -fno-common)
+add_test(NAME post-card COMMAND test-post-card ${CMAKE_SOURCE_DIR})
 
 # The data paths in pcem.cfg: relative to the program in its folder, so the
 # folder can be moved; a folder that was moved falls back to the data

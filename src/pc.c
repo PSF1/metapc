@@ -63,6 +63,7 @@
 #include "tape_source.h"
 #include "sound_ssi2001.h"
 #include "timer.h"
+#include "post_card.h"
 #include "vid_voodoo.h"
 #include "video.h"
 #include "amstrad.h"
@@ -192,8 +193,13 @@ void onesec() {
         win_title_update = 1;
 }
 
+/* Emulated time for the POST card, in microseconds. */
+static uint64_t post_card_clock(void) { return TIMER_USEC ? (uint64_t)((double)tsc * 4294967296.0 / (double)TIMER_USEC) : 0; }
+
 void pc_reset() {
         resetx86();
+        if (rom)
+                post_card_reset(rom, biosmask + 1);
         // timer_reset();
         dma_reset();
         fdc_bus_reset();
@@ -216,6 +222,7 @@ static int plugins_loaded; /*the plugins have added their CPU models*/
 static void config_check_cpu(void);
 
 void initpc(int argc, char *argv[]) {
+        post_card_set_clock(post_card_clock);
         // char *p;
         //        char *config_file = NULL;
         int c;

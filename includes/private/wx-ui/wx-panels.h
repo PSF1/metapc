@@ -45,6 +45,8 @@ class MachinePanel : public wxPanel {
         virtual void UpdateStatus(const MachineStatus &status) {}
         /* Where the pane docks in the default layout. */
         virtual bool DefaultRight() const { return false; }
+        /* Whether the pane is shown in the default layout (else only from the Panels menu). */
+        virtual bool DefaultShown() const { return true; }
 
     protected:
         PanelHost *host;
@@ -70,6 +72,8 @@ class ActivityLed : public wxWindow {
 std::vector<MachinePanel *> wx_create_panels(wxWindow *parent, PanelHost *host);
 /* The Agent panel (wx-agent.cc): a face that shows what an MCP client is doing; NULL when not driven by one. */
 MachinePanel *wx_create_agent_panel(wxWindow *parent, PanelHost *host);
+/* The POST card panel (wx-postcard.cc): the codes the BIOS writes to port 80h. */
+MachinePanel *wx_create_post_panel(wxWindow *parent, PanelHost *host);
 /* Changes when the configuration's set of panes does (e.g. a floppy drive was added). */
 wxString wx_panels_signature();
 

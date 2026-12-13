@@ -4,6 +4,7 @@
 #include "io.h"
 #include "video.h"
 #include "cpu.h"
+#include "post_card.h"
 
 uint8_t (*port_inb[0x10000][2])(uint16_t addr, void *priv);
 uint16_t (*port_inw[0x10000][2])(uint16_t addr, void *priv);
@@ -124,6 +125,9 @@ uint8_t inb(uint16_t port) {
 uint8_t cpu_readport(uint32_t port) { return inb(port); }
 
 void outb(uint16_t port, uint8_t val) {
+        /* A POST card sees every write to port 80h, whoever else decodes it (the DMA page registers). */
+        if (port == POST_CARD_PORT)
+                post_card_write(val);
         if (port_outb[port][0])
                 port_outb[port][0](port, val, port_priv[port][0]);
         if (port_outb[port][1])
