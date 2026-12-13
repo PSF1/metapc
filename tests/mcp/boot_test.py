@@ -188,9 +188,12 @@ def free_bios_steps(run, timeout_ms):
     run.step("read_cmos: 3Fh bit 0 clear", passed and cmos_byte(dump, 0x3F) & 1 == 0, dump)
     passed, text = c.tool("reset", kind="hard")
     run.step("reset (hard)", passed, text)
+    # The menu waits ~3 s of emulated time for F12. Slow down before the prompt,
+    # not after it: at unlimited speed a slow host (the macOS runner) let those
+    # seconds pass between two MCP requests, and the key came too late.
+    c.tool("speed", multiplier=1)
     c.tool("resume")
     if run.expect("Press F12 for boot menu", timeout_ms):
-        c.tool("speed", multiplier=1)
         if run.keys(["F12"]):
             run.expect("Select boot device", timeout_ms)
 
