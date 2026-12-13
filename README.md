@@ -9,6 +9,12 @@ MetaPC is an independent project and is not affiliated with or endorsed by the P
 
 ![Alley Cat running in MetaPC with the green phosphor filter and the CRT effect](docs/screenshots/alley-cat-green-crt.png)
 
+## Try It
+Download the newest beta for Linux, Windows or macOS from the
+[releases page](https://github.com/PSF1/metapc/releases), no account needed: it is the first entry,
+marked **Pre-release**. It runs without installing and without ROM files of your own. See
+[Downloads](#downloads) for each system.
+
 ## Videos
 Click a picture to watch the video on YouTube.
 
@@ -282,14 +288,28 @@ Internal names are unchanged so existing setups keep working: the executable is 
 data folder is still `~/.pcem` and the plugin API is the same.
 
 ## Downloads
-Ready-to-run packages are published on the [releases page](https://github.com/PSF1/metapc/releases):
-- **Linux** x86_64 and aarch64: an AppImage that runs on Ubuntu 20.04 and newer (and other
-  distributions of the same age or newer).
-- **Windows** x64 and arm64: a zip with `pcem.exe` and the DLLs it needs.
-- **macOS** arm64 (Apple Silicon): a zip with `MetaPC.app`. It is not notarised, so the first time it
-  has to be opened with right click > **Open**.
+Ready-to-run packages are published on the [releases page](https://github.com/PSF1/metapc/releases).
+MetaPC is in beta, so every release is marked **Pre-release**: the newest is the first one on the page.
+Open its **Assets** and download the file for your system:
+- **Linux** x86_64 and aarch64: the AppImage whose name ends in `x86_64` or `aarch64`, which runs
+  on Ubuntu 20.04 and newer (and other distributions of the same age or newer). Make it executable
+  (`chmod +x MetaPC-*.AppImage`) and run it.
+- **Windows** x64 and arm64: the zip named `Windows-x64` or `Windows-arm64`, with `pcem.exe`
+  and the DLLs it needs. Unzip it to a folder of its own and run `pcem.exe`.
+- **macOS** arm64 (Apple Silicon): the zip named `macOS-arm64`, with `MetaPC.app`. It is not
+  notarised, so the first time it has to be opened with right click > **Open**.
 
-Each push to the repository also builds these packages as workflow artifacts in GitHub Actions.
+MetaPC keeps its machines and settings in `~/.pcem` (on Windows, `.pcem` in your user folder).
+
+No ROM files come with MetaPC, but a machine can start without them: choose a 386 or later AT model and,
+in the motherboard's settings, the Bochs BIOS from the **BIOS** list and the **VGA (free BIOS)** video
+card (see [BIOS of Your Choice](#bios-of-your-choice)). A machine from
+[a real motherboard](#machines-from-real-motherboards) can download its BIOS from The Retro Web.
+
+Each push to the `dev` branch also builds these packages as artifacts of the
+[Build workflow](https://github.com/PSF1/metapc/actions/workflows/build.yml) in GitHub Actions. They
+are the newest code, untested by hand, and GitHub only lets signed-in users download them, for a
+limited time.
 
 ## AI Use
 Much of the code added in MetaPC was written with Claude (an AI model made by Anthropic), under
