@@ -9,8 +9,7 @@ You will need the following libraries and buildtools (and their dependencies):
 - GTK3 Dev Package (Linux only)
 - PCap
 - LibSlirp
-- LuaJIT 2.1 (for the Lua component plugins; build with `-DPCEM_LUA=OFF` to leave them out)
-- TinyCC's libtcc (optional: for the C plugins, with `-DPCEM_TINYCC=ON`; see [c-plugins.md](c-plugins.md))
+- TinyCC's libtcc (optional: for the C plugins, with `-DPCEM_TINYCC=ON`; see [c-plugins.md](c-plugins.md); without it the OPTi 82C802G boards are left out)
 - zlib (optional: only the 80186/80188 and V20/V30 CPU tests use it)
 - Ninja (Recommended, but you can use a Makefile generator if you prefer)
 
@@ -40,7 +39,6 @@ default value.
   -DUSE_PCAP_NETWORKING=ON   : Build with pcap networking support. (Needs USE_NETWORKING to compile) Requires libpcap.
   -DFORCE_X11=ON             : Enables a hack to force X11 on Wayland systems. See #128 for details. (Linux Only)
   -DPLUGIN_ENGINE=ON         : Build with plugin support. Builds libpcem-plugin-api and links MetaPC with it.
-  -DPCEM_LUA=ON              : Build with Lua component plugins. Requires LuaJIT.
   -DPCEM_TINYCC=OFF          : Build with C component plugins, compiled at run time by TinyCC. Requires libtcc (see TINYCC_ROOT).
   -DPCEM_BUILD_TESTS=ON      : Build the unit tests, run with ctest.
   -DPCEM_MARCH=x86_64-v2     : Change the architecture used for generated instructions, by default we set it for

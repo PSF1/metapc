@@ -247,9 +247,8 @@ milliseconds. Every release package ships them. See [docs/c-plugins.md](docs/c-p
   ones, since no tests from a real V20 in 8080 mode exist yet to say which the chip does. Its
   sources are listed in the plugin's header.
 
-**Chipsets are Lua plugins** (`plugins/lua`), run by [LuaJIT](https://luajit.org/): the OPTi
-82C495 and the OPTi 82C802G, a chipset PCem has no C code for. See
-[docs/lua-plugins.md](docs/lua-plugins.md).
+**Chipsets are C plugins** too (`plugins/c`): the OPTi 82C495 and the OPTi 82C802G, a chipset
+PCem has no C code for. See [docs/c-plugins.md](docs/c-plugins.md#chipset-plugins).
 
 ### Machines Driven by an AI Agent (MCP)
 MetaPC has a built-in [MCP](https://modelcontextprotocol.io) server, so an agent such as Claude Code
@@ -330,8 +329,7 @@ Issues and pull requests go to [PSF1/metapc](https://github.com/PSF1/metapc), no
 - [Issues](https://github.com/PSF1/metapc/issues): bug reports and requests.
 - [Changelog](CHANGELOG.md).
 - [How to build MetaPC](docs/building.md).
-- Documentation: [C plugins](docs/c-plugins.md), [Lua plugins](docs/lua-plugins.md),
-  [MCP server](docs/mcp.md).
+- Documentation: [C plugins](docs/c-plugins.md), [MCP server](docs/mcp.md).
 - [The Retro Web](https://theretroweb.com): the motherboard catalogue MetaPC searches.
 - [PCem](https://pcem-emulator.co.uk/), the emulator MetaPC is based on.
 

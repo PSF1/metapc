@@ -8,10 +8,6 @@ include(${CMAKE_SOURCE_DIR}/cmake/free-bios.cmake)
 install(FILES ${PCEM_FREE_BIOS_SYSTEM} DESTINATION ${PCEM_SHARE_DIR}/bios)
 install(FILES ${PCEM_FREE_BIOS_VIDEO} DESTINATION ${PCEM_SHARE_DIR}/bios/video)
 install(FILES ${PCEM_FREE_BIOS_DOCS} DESTINATION ${PCEM_SHARE_DIR}/bios/licenses)
-if(PCEM_LUA)
-        # Lua component plugins ship as plain files, so they can be read and copied.
-        install(DIRECTORY ${CMAKE_SOURCE_DIR}/plugins/lua/ DESTINATION ${PCEM_PLUGIN_DIR}/lua FILES_MATCHING PATTERN "*.lua")
-endif()
 if(PCEM_TINYCC)
         # C component plugins ship as source, compiled when a machine needs them.
         install(DIRECTORY ${CMAKE_SOURCE_DIR}/plugins/c/ DESTINATION ${PCEM_PLUGIN_DIR}/c)

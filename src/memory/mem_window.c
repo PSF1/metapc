@@ -1,9 +1,9 @@
 /*
-  RAM windows for chipset plugins (see lua-memwin.h).
+  RAM windows for chipsets (see mem_window.h).
 
   A window is cut into pieces in which the RAM does not wrap; each piece is
   one memory mapping, so reads, writes and code fetches all go straight to
-  the RAM, with no Lua on the way. Writes go through mem_write_ram*() with
+  the RAM. Writes go through mem_write_ram*() with
   the address of the RAM itself, so the dynamic recompiler sees code being
   changed as it does for the RAM's own mapping.
 */
@@ -12,7 +12,7 @@
 
 #include "ibm.h"
 #include "mem.h"
-#include "lua-memwin.h"
+#include "mem_window.h"
 
 #include <pcem/logging.h>
 
@@ -117,12 +117,12 @@ static int add_piece(int index, uint32_t base, uint32_t size, uint32_t ram_offse
         return 0;
 }
 
-int lua_mem_window(int index, uint32_t base, uint32_t size, uint32_t ram_offset, uint32_t ram_size) {
+int mem_window(int index, uint32_t base, uint32_t size, uint32_t ram_offset, uint32_t ram_size) {
         uint64_t end = (uint64_t)base + size;
         uint64_t start;
 
         init_pieces();
-        if (index < 0 || index >= LUA_MEM_WINDOWS)
+        if (index < 0 || index >= MEM_WINDOWS)
                 return -1;
         remove_window(index);
         if (!size)
@@ -149,15 +149,15 @@ int lua_mem_window(int index, uint32_t base, uint32_t size, uint32_t ram_offset,
         }
         return 0;
 fail:
-        pclog("Lua RAM window %d: too many pieces, left out\n", index);
+        pclog("RAM window %d: too many pieces, left out\n", index);
         remove_window(index);
         return -1;
 }
 
-void lua_mem_windows_clear(void) {
+void mem_windows_clear(void) {
         int c;
 
         init_pieces();
-        for (c = 0; c < LUA_MEM_WINDOWS; c++)
+        for (c = 0; c < MEM_WINDOWS; c++)
                 remove_window(c);
 }

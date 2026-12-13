@@ -23,6 +23,7 @@
 #include "x87_timings.h"
 #include "386_common.h"
 #include "mem.h"
+#include "mem_window.h"
 #include "codegen.h"
 #include "codegen_allocator.h"
 #include "io.h"

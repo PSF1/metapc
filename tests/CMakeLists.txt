@@ -151,6 +151,7 @@ if(PCEM_TINYCC)
         target_sources(test-386 PRIVATE
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-exports.c
+                ${CMAKE_SOURCE_DIR}/src/memory/mem_window.c
                 cpu386/test_cdiff.c
                 )
         target_sources(test-386 PRIVATE ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c)
@@ -185,12 +186,12 @@ if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
         add_test(NAME cpu386-c-plugin-k6-nans
                 COMMAND test-386 check nans --core c --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
 endif()
-# Chipsets as Lua plugins against C code: the OPTi 82C495 plugin
-# (plugins/lua/opti495.lua) against src/models/opti495.c, the OPTi 82C802G
-# plugin (plugins/lua/opti802g.lua) against 86Box's code for it
-# (chipset/86box, see its README.md), the 82C802G's port 92h and DRAM
-# banks; and the chipset plugin API.
-if(PCEM_LUA)
+# Chipsets as C plugins against C code: the OPTi 82C495 plugin
+# (plugins/c/opti495) against src/models/opti495.c, the OPTi 82C802G plugin
+# (plugins/c/opti802g) against 86Box's code for it (chipset/86box, see its
+# README.md), the 82C802G's port 92h and DRAM banks; and the chipset plugin
+# API (plugins that are refused or fail).
+if(PCEM_TINYCC)
         add_library(test-chipset-86box OBJECT
                 chipset/86box/opti895.c
                 chipset/86box/shim.c
@@ -202,37 +203,40 @@ if(PCEM_LUA)
         add_executable(test-chipset
                 ${CMAKE_SOURCE_DIR}/src/io.c
                 ${CMAKE_SOURCE_DIR}/src/models/opti495.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-state.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-machine.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-io.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-board.c
-                ${CMAKE_SOURCE_DIR}/src/lua/lua-chipset.c
+                ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
+                chipset/test_cexports.c
                 chipset/test_chipset.c
                 $<TARGET_OBJECTS:test-chipset-86box>
                 )
         target_compile_options(test-chipset PRIVATE -fno-common)
+        target_include_directories(test-chipset PRIVATE ${TINYCC_INCLUDE_DIR})
         target_compile_definitions(test-chipset PRIVATE
-                PCEM_LUA
-                TEST_PLUGIN_DIR="${CMAKE_SOURCE_DIR}/plugins/lua"
+                PCEM_TINYCC
+                TEST_C_PLUGIN_SDK="${CMAKE_SOURCE_DIR}/includes"
+                TEST_C_PLUGIN_TCC="${TINYCC_RUNTIME_DIR}"
+                TEST_C_PLUGIN_DIR="${CMAKE_SOURCE_DIR}/plugins/c"
                 )
-        target_link_libraries(test-chipset PRIVATE PkgConfig::LUAJIT)
+        target_link_libraries(test-chipset PRIVATE ${TINYCC_LIBRARIES})
         if(NOT APPLE)
                 target_link_libraries(test-chipset PRIVATE m)
         endif()
-        add_test(NAME chipset-opti495-lua-vs-c COMMAND test-chipset diff opti495 500)
-        add_test(NAME chipset-opti802g-lua-vs-86box COMMAND test-chipset diff opti802g 500)
+        if(${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
+                # libtcc.dll next to the test, so that it can start.
+                add_custom_command(TARGET test-chipset POST_BUILD
+                        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TINYCC_LIBRARY} $<TARGET_FILE_DIR:test-chipset>)
+        endif()
+        add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
+        add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)
         add_test(NAME chipset-opti802g-banks COMMAND test-chipset banks)
-        foreach(plugin bad-name future-api no-start)
-                add_test(NAME lua-chipset-api-${plugin}
-                        COMMAND test-chipset load ${CMAKE_CURRENT_SOURCE_DIR}/chipset/plugins/${plugin}.lua --expect refused)
+        foreach(plugin bad-name future-api old-api)
+                add_test(NAME c-chipset-plugin-api-${plugin}
+                        COMMAND test-chipset load ${CMAKE_CURRENT_SOURCE_DIR}/chipset/plugins/${plugin} --expect refused)
         endforeach()
-        foreach(plugin start-fails bad-handler-args)
-                add_test(NAME lua-chipset-api-${plugin}
-                        COMMAND test-chipset load ${CMAKE_CURRENT_SOURCE_DIR}/chipset/plugins/${plugin}.lua --expect c)
+        foreach(plugin no-start start-fails does-not-compile init-refuses)
+                add_test(NAME c-chipset-plugin-api-${plugin}
+                        COMMAND test-chipset load ${CMAKE_CURRENT_SOURCE_DIR}/chipset/plugins/${plugin} --expect c)
         endforeach()
-        add_test(NAME lua-chipset-api-handler-fails
-                COMMAND test-chipset load ${CMAKE_CURRENT_SOURCE_DIR}/chipset/plugins/handler-fails.lua --expect handler-fails)
 endif()
 
 # The MCP server's JSON and loopback HTTP (src/mcp/). Driving a machine

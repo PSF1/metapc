@@ -46,7 +46,7 @@ static int is_file(const char *path) {
 }
 
 /*realpath() needs a PATH_MAX buffer: glibc's _FORTIFY_SOURCE check aborts
-  with a smaller one, even when the path would fit (as in lua-engine.c).*/
+  with a smaller one, even when the path would fit.*/
 #if defined(_WIN32) || !defined(PATH_MAX)
 #define CANON_MAX 1100
 #else
@@ -173,4 +173,5 @@ void c_plugins_load(void) {
                 SDL_free(base);
         }
         c_cpu_report();
+        c_chipset_report();
 }

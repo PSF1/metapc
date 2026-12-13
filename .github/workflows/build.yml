@@ -100,32 +100,6 @@ jobs:
           make -j"$(nproc)"
           make install
 
-      # Ubuntu 20.04's LuaJIT is 2.1.0-beta3 (2017): on ARM64 its JIT
-      # crashed the Lua CPU cores MetaPC had. Build the current v2.1 branch instead.
-      - name: LuaJIT revision
-        id: luajit
-        run: echo "rev=$(git ls-remote https://github.com/LuaJIT/LuaJIT.git refs/heads/v2.1 | cut -c1-12)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache LuaJIT
-        id: luajitcache
-        uses: actions/cache@v4
-        with:
-          path: /opt/luajit
-          key: luajit-${{ steps.luajit.outputs.rev }}-focal-${{ matrix.arch }}
-
-      - name: Build LuaJIT
-        if: steps.luajitcache.outputs.cache-hit != 'true'
-        run: |
-          git clone --branch v2.1 https://github.com/LuaJIT/LuaJIT.git /tmp/luajit
-          make -C /tmp/luajit -j"$(nproc)" PREFIX=/opt/luajit
-          make -C /tmp/luajit install PREFIX=/opt/luajit
-
-      - name: Use LuaJIT
-        run: |
-          echo /opt/luajit/lib > /etc/ld.so.conf.d/luajit.conf
-          ldconfig
-          echo "PKG_CONFIG_PATH=/opt/luajit/lib/pkgconfig" >> "$GITHUB_ENV"
-
       # TinyCC, for the C plugins: tools/build-tinycc.sh builds the commit it
       # names, so the cache key follows that script.
       - name: Cache TinyCC
@@ -265,7 +239,6 @@ jobs:
             libslirp:p
             libpcap:p
             ninja:p
-            luajit:p
             python:p
           install: >-
             zip
@@ -380,7 +353,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install packages
-        run: brew install cmake libslirp luajit ninja pkgconf sdl2-compat wxwidgets
+        run: brew install cmake libslirp ninja pkgconf sdl2-compat wxwidgets
 
       - name: Cache TinyCC
         id: tcccache

@@ -1,36 +1,38 @@
 /*
-  Tests for chipsets written as Lua plugins (kind "chipset").
+  Tests for chipsets written as C plugins (kind "chipset", src/cplugin).
 
-    test-chipset diff CHIPSET COUNT [--plugin FILE] [-v]
+    test-chipset diff CHIPSET COUNT [--plugin DIR] [-v]
         Runs COUNT random programs of port accesses on a chipset, once on
-        its C code and once on its Lua plugin, and compares everything the
-        chipset does: the values read, the memory states it sets and the
-        cache changes. Each program also resets the machine now and then,
-        as the emulator does, which starts the chipset again. CHIPSET is
-          opti495   plugins/lua/opti495.lua against src/models/opti495.c
-          opti802g  plugins/lua/opti802g.lua against 86Box's code for it
+        its built-in C code and once on its C plugin, and compares
+        everything the chipset does: the values read, the memory states it
+        sets and the cache changes. Each program also resets the machine
+        now and then, as the emulator does, which starts the chipset again.
+        CHIPSET is
+          opti495   plugins/c/opti495 against src/models/opti495.c
+          opti802g  plugins/c/opti802g against 86Box's code for it
                     (86box/opti895.c; see 86box/README.md)
 
-    test-chipset port92 [--plugin FILE] [-v]
+    test-chipset port92 [--plugin DIR] [-v]
         The port 92h of the OPTi 82C802G plugin: the A20 gate and the CPU
         reset (86Box's code for it is not part of the test).
 
-    test-chipset banks [--plugin FILE] [-v]
+    test-chipset banks [--plugin DIR] [-v]
         The DRAM banks of the OPTi 82C802G plugin (register 24h): for
         several amounts of RAM, sizes the memory as the IBM PS/ValuePoint
         BIOS does, through the RAM windows the plugin sets, and checks that
         it finds the banks the plugin gives the machine, and that the RAM is
         the usual one once register 24h is set for them.
 
-    test-chipset load FILE --expect refused|c|handler-fails [-v]
+    test-chipset load DIR --expect refused|c [-v]
         Loads one plugin and checks what MetaPC does with it: refused (the
-        plugin is not used), c (it loads, but the chipset ends up on its C
-        code, as when start() fails) or handler-fails (a port handler raises
-        an error: the ports then do nothing and the next start goes to the C
-        code). The plugins implement opti495.
+        plugin is not taken), or c (it is taken, but the chipset ends up on
+        its C code: it does not compile, has no start or its start fails;
+        the port handlers a failed start set are gone). The plugins
+        implement opti495.
 
   The rest of the emulator is small stand-ins below; the I/O port tables are
-  the real ones (src/io.c).
+  the real ones (src/io.c), and the plugins are compiled by TinyCC as in
+  MetaPC.
 */
 #include <stdarg.h>
 #include <stdio.h>
@@ -45,40 +47,22 @@
 #include "pic.h"
 #include "timer.h"
 #include "opti495.h"
-#include "lua-chipset.h"
-#include "lua-memwin.h"
+#include "c-plugins.h"
+#include "mem_window.h"
+#include "codegen.h"
+#include "cpu_plugins.h"
 
 /* ---- Stand-ins for the rest of the emulator ---- */
 
 static int verbose;
 
-uint8_t *ram;
-uint32_t rammask = 0xffffffff;
-uintptr_t *readlookup2, *writelookup2;
-page_t *pages;
 int mem_size = 4096;
-PIC pic, pic2;
-int pic_intpending;
-int nmi, nmi_enable, nmi_mask;
-uint64_t tsc;
-uint32_t timer_target;
-uint64_t xt_cpu_multi;
-int ins, insc;
 int amstrad_latch;
 int cpu_cache_int_enabled, cpu_cache_ext_enabled;
 int mem_a20_alt;
 
 static int a20_recalcs, cpu_resets, edx_sets;
 
-uint8_t readmembl(uint32_t addr) { return 0xff; }
-void writemembl(uint32_t addr, uint8_t val) {}
-uint16_t readmemwl(uint32_t addr) { return 0xffff; }
-void writememwl(uint32_t addr, uint16_t val) {}
-uint32_t readmemll(uint32_t addr) { return 0xffffffff; }
-void writememll(uint32_t addr, uint32_t val) {}
-uint8_t picinterrupt() { return 0xff; }
-void timer_process() {}
-void mem_flush_write_page(uint32_t addr, uint32_t virt) {}
 void mem_a20_recalc() { a20_recalcs++; }
 void softresetx86() { cpu_resets++; }
 void cpu_set_edx() { edx_sets++; }
@@ -91,6 +75,25 @@ void pclog(const char *format, ...) {
                 va_end(ap);
         }
 }
+
+void fatal(const char *format, ...) {
+        va_list ap;
+        va_start(ap, format);
+        vprintf(format, ap);
+        va_end(ap);
+        exit(1);
+}
+
+/*What the plugin loader (c-plugins.c) needs for CPU plugins, which this
+  test does not load.*/
+CPU *cpu_s;
+void (*codegen_reset_hook)(void);
+int cpu_type_from_name(const char *name) { return -1; }
+const char *cpu_type_name(int type) { return "?"; }
+int cpu_type_base(int type) { return type; }
+int cpu_type_add(const char *name, int like, const char **error) { return -1; }
+CPU *cpu_table_get(const char *table) { return NULL; }
+int cpu_table_add(const char *table, const CPU *model, const char **error) { return -1; }
 
 /* ---- What the chipset does, as a list of events ---- */
 
@@ -124,15 +127,15 @@ static void event(int kind, uint32_t a, uint32_t b, uint32_t c) {
 
 void mem_set_mem_state(uint32_t base, uint32_t size, int state) { event(EV_MEM_STATE, base, size, state); }
 
-/*RAM windows (src/lua/lua-memwin.c): kept as set, for the banks test; they
-  are not events, as neither C chipset has them.*/
+/*RAM windows (src/memory/mem_window.c): kept as set, for the banks test;
+  they are not events, as neither C chipset has them.*/
 typedef struct window_t {
         uint32_t base, size, ram_offset, ram_size;
 } window_t;
-static window_t windows[LUA_MEM_WINDOWS];
+static window_t windows[MEM_WINDOWS];
 
-int lua_mem_window(int index, uint32_t base, uint32_t size, uint32_t ram_offset, uint32_t ram_size) {
-        if (index < 0 || index >= LUA_MEM_WINDOWS)
+int mem_window(int index, uint32_t base, uint32_t size, uint32_t ram_offset, uint32_t ram_size) {
+        if (index < 0 || index >= MEM_WINDOWS)
                 return -1;
         windows[index].base = base;
         windows[index].size = size;
@@ -140,7 +143,7 @@ int lua_mem_window(int index, uint32_t base, uint32_t size, uint32_t ram_offset,
         windows[index].ram_size = ram_size;
         return 0;
 }
-void lua_mem_windows_clear(void) { memset(windows, 0, sizeof(windows)); }
+void mem_windows_clear(void) { memset(windows, 0, sizeof(windows)); }
 void cpu_update_waitstates() { event(EV_WAITSTATES, cpu_cache_ext_enabled, cpu_cache_int_enabled, 0); }
 void flushmmucache() { event(EV_FLUSH, 0, 0, 0); }
 void flushmmucache_nopc() { event(EV_FLUSH_NOPC, 0, 0, 0); }
@@ -152,7 +155,7 @@ extern void *port_priv[0x10000][2];
 void ref86box_opti802g_start(void); /*86box/shim.c*/
 
 static void opti495_c_start(void) {
-        lua_chipset_enabled = 0;
+        c_chipset_enabled = 0;
         opti495_init();
 }
 
@@ -203,27 +206,27 @@ static uint32_t next_rand(void) {
 
 /*Start the chipset as a machine start does: every port handler is taken
   out first.*/
-static void start(const chipset_t *chip, int on_lua) {
+static void start(const chipset_t *chip, int on_plugin) {
         io_init();
-        if (on_lua) {
-                lua_chipset_enabled = 1;
-                if (!lua_chipset_start(chip->name)) {
-                        fprintf(stdout, "the Lua plugin did not set %s up (run with -v to see why)\n", chip->name);
+        if (on_plugin) {
+                c_chipset_enabled = 1;
+                if (!c_chipset_start(chip->name)) {
+                        fprintf(stdout, "the C plugin did not set %s up (run with -v to see why)\n", chip->name);
                         exit(1);
                 }
         } else
                 chip->c_start();
 }
 
-static void run_program(const chipset_t *chip, int seed, int on_lua) {
+static void run_program(const chipset_t *chip, int seed, int on_plugin) {
         int c;
 
-        recording = on_lua;
+        recording = on_plugin;
         event_count[recording] = 0;
         rng = 0x9e3779b9u ^ (uint32_t)(seed * 2654435761u);
         if (!rng)
                 rng = 1;
-        start(chip, on_lua);
+        start(chip, on_plugin);
         for (c = 0; c < 400; c++) {
                 uint32_t r = next_rand() % 100, v = next_rand();
                 uint16_t port = chip->data[(v >> 12) % 4 ? 0 : (v >> 14) % chip->data_count];
@@ -252,7 +255,7 @@ static void run_program(const chipset_t *chip, int seed, int on_lua) {
                         outl(0x22, v);
                         event(EV_READ, 0x22 | 0x20000, inl(0x22), 0);
                 } else {
-                        start(chip, on_lua); /*a reset (one in 400 accesses: it clears all 65536 ports)*/
+                        start(chip, on_plugin); /*a reset (one in 400 accesses: it clears all 65536 ports)*/
                 }
         }
         /*the state at the end: every register, through every data port*/
@@ -281,15 +284,15 @@ static int diff(const chipset_t *chip, int count) {
                             memcmp(&events[0][c], &events[1][c], sizeof(event_t))) {
                                 fprintf(stdout, "%s, program %d: event %d differs\n", chip->name, seed, c);
                                 if (c < event_count[0])
-                                        print_event("C  ", &events[0][c]);
+                                        print_event("C code", &events[0][c]);
                                 if (c < event_count[1])
-                                        print_event("Lua", &events[1][c]);
+                                        print_event("plugin", &events[1][c]);
                                 return 1;
                         }
                 }
                 total += event_count[0];
         }
-        fprintf(stdout, "%s: %d programs, %d events: the Lua plugin does what the C code does\n", chip->name, count, total);
+        fprintf(stdout, "%s: %d programs, %d events: the C plugin does what the C code does\n", chip->name, count, total);
         return 0;
 }
 
@@ -333,14 +336,14 @@ static int port92(void) {
 
 static uint8_t *bank_ram;
 
-/*Where a physical address is in the RAM, as lua-memwin.c makes it: through
+/*Where a physical address is in the RAM, as mem_window.c makes it: through
   the window that has it (above 1 MB), else the RAM itself; -1 for nothing.*/
 static int64_t ram_address(uint32_t addr) {
         uint32_t ram_bytes = (uint32_t)mem_size * 1024;
         int c;
 
         if (addr >= MB) {
-                for (c = 0; c < LUA_MEM_WINDOWS; c++) {
+                for (c = 0; c < MEM_WINDOWS; c++) {
                         window_t *w = &windows[c];
 
                         if (w->size && addr >= w->base && addr - w->base < w->size) {
@@ -411,7 +414,7 @@ static uint32_t ibm_bank_probe(void) {
 static int windows_set(void) {
         int c;
 
-        for (c = 0; c < LUA_MEM_WINDOWS; c++)
+        for (c = 0; c < MEM_WINDOWS; c++)
                 if (windows[c].size)
                         return 1;
         return 0;
@@ -500,52 +503,41 @@ static int banks(void) {
 
 /* ---- Plugins MetaPC does not use, or stops using ---- */
 
-static int start_opti495(void) {
+/*The opti495 plugin under test was taken: on its C code, the chipset must
+  have started, with nothing of the plugin left in the port tables.*/
+static int expect_c(void) {
+        extern uint8_t (*port_inb[0x10000][2])(uint16_t addr, void *priv);
+
+        c_chipset_enabled = 1;
         io_init();
-        opti495_init();
-        return port_priv[0x22][0] != NULL; /*the C code gives its handlers no data*/
+        if (c_chipset_start("opti495")) {
+                fprintf(stdout, "the chipset runs on the plugin, expected the C code\n");
+                return 1;
+        }
+        if (port_inb[0x24][0] || port_inb[0x24][1]) {
+                fprintf(stdout, "the port handlers of the failed start were left in\n");
+                return 1;
+        }
+        io_init();
+        opti495_init(); /*the C code, now that the plugin is dropped*/
+        outb(0x22, 0x22);
+        if (inb(0x24) != 0x80) {
+                fprintf(stdout, "the C code did not take over\n");
+                return 1;
+        }
+        fprintf(stdout, "the chipset runs on the C code, as expected\n");
+        return 0;
 }
 
-static int expect(const char *what) {
-        if (!strcmp(what, "c")) {
-                lua_chipset_enabled = 1;
-                if (start_opti495()) {
-                        fprintf(stdout, "the chipset runs on the plugin, expected the C code\n");
-                        return 1;
-                }
-                fprintf(stdout, "the chipset runs on the C code, as expected\n");
-                return 0;
-        }
-        if (!strcmp(what, "handler-fails")) {
-                lua_chipset_enabled = 1;
-                if (!start_opti495()) {
-                        fprintf(stdout, "the chipset runs on the C code, expected the plugin\n");
-                        return 1;
-                }
-                outb(0x22, 0x22); /*the plugin's handler fails*/
-                if (inb(0x24) != 0xff) {
-                        fprintf(stdout, "a port of the failed plugin did not read FFh\n");
-                        return 1;
-                }
-                if (start_opti495()) {
-                        fprintf(stdout, "the failed plugin was started again\n");
-                        return 1;
-                }
-                outb(0x22, 0x22);
-                if (inb(0x24) != 0x80) {
-                        fprintf(stdout, "the C code did not take over\n");
-                        return 1;
-                }
-                fprintf(stdout, "the failed plugin's ports did nothing and the C code took over, as expected\n");
-                return 0;
-        }
-        fprintf(stdout, "unknown expectation '%s'\n", what);
-        return 1;
+static void set_sdk(void) {
+        c_plugins_set_sdk_dir(TEST_C_PLUGIN_SDK);
+        c_plugins_set_tcc_dir(TEST_C_PLUGIN_TCC);
 }
 
-static int load(const char *path) {
-        if (lua_chipset_load_file(path)) {
-                fprintf(stdout, "cannot load %s (run with -v to see why)\n", path);
+static int load(const char *dir) {
+        set_sdk();
+        if (c_plugins_load_dir(dir)) {
+                fprintf(stdout, "cannot load %s (run with -v to see why)\n", dir);
                 return 1;
         }
         return 0;
@@ -571,39 +563,44 @@ int main(int argc, char **argv) {
                         fprintf(stdout, "no chipset '%s'\n", argv[2]);
                         return 1;
                 }
-                snprintf(path, sizeof(path), "%s/%s.lua", TEST_PLUGIN_DIR, chip->name);
+                snprintf(path, sizeof(path), "%s/%s", TEST_C_PLUGIN_DIR, chip->name);
                 if (load(plugin ? plugin : path))
                         return 1;
                 return diff(chip, atoi(argv[3]));
         }
         if (argc >= 2 && !strcmp(argv[1], "banks")) {
-                snprintf(path, sizeof(path), "%s/opti802g.lua", TEST_PLUGIN_DIR);
+                snprintf(path, sizeof(path), "%s/opti802g", TEST_C_PLUGIN_DIR);
                 if (load(plugin ? plugin : path))
                         return 1;
                 return banks();
         }
         if (argc >= 2 && !strcmp(argv[1], "port92")) {
-                snprintf(path, sizeof(path), "%s/opti802g.lua", TEST_PLUGIN_DIR);
+                snprintf(path, sizeof(path), "%s/opti802g", TEST_C_PLUGIN_DIR);
                 if (load(plugin ? plugin : path))
                         return 1;
                 return port92();
         }
         if (argc >= 3 && !strcmp(argv[1], "load") && expectation) {
-                int loaded = !lua_chipset_load_file(argv[2]);
+                int loaded;
 
+                set_sdk();
+                loaded = !c_plugins_load_dir(argv[2]);
                 if (!strcmp(expectation, "refused")) {
-                        fprintf(stdout, loaded ? "the plugin was loaded, expected it to be refused\n" : "refused, as expected\n");
+                        fprintf(stdout, loaded ? "the plugin was taken, expected it to be refused\n" : "refused, as expected\n");
                         return loaded;
                 }
                 if (!loaded) {
                         fprintf(stdout, "cannot load %s (run with -v to see why)\n", argv[2]);
                         return 1;
                 }
-                return expect(expectation);
+                if (!strcmp(expectation, "c"))
+                        return expect_c();
+                fprintf(stdout, "unknown expectation '%s'\n", expectation);
+                return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g COUNT [--plugin FILE] [-v]\n"
-                        "       test-chipset port92 [--plugin FILE] [-v]\n"
-                        "       test-chipset banks [--plugin FILE] [-v]\n"
-                        "       test-chipset load FILE --expect refused|c|handler-fails [-v]\n");
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g COUNT [--plugin DIR] [-v]\n"
+                        "       test-chipset port92 [--plugin DIR] [-v]\n"
+                        "       test-chipset banks [--plugin DIR] [-v]\n"
+                        "       test-chipset load DIR --expect refused|c [-v]\n");
         return 1;
 }

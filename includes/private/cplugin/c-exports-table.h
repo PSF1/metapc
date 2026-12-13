@@ -25,4 +25,14 @@ extern const c_export_t c_exports[];
 int c_export_fesetround(int mode);
 #endif
 
+#include <stdint.h>
+
+/*io_sethandler() for plugins (c-plugins.c): the handlers a chipset plugin
+  sets while it starts are taken out again if the start fails.*/
+void c_export_io_sethandler(uint16_t base, int size, uint8_t (*inb)(uint16_t addr, void *priv),
+                            uint16_t (*inw)(uint16_t addr, void *priv), uint32_t (*inl)(uint16_t addr, void *priv),
+                            void (*outb)(uint16_t addr, uint8_t val, void *priv),
+                            void (*outw)(uint16_t addr, uint16_t val, void *priv),
+                            void (*outl)(uint16_t addr, uint32_t val, void *priv), void *priv);
+
 #endif /* _C_EXPORTS_TABLE_H_ */

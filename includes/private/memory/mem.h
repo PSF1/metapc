@@ -121,7 +121,7 @@ typedef struct page_t {
 
         uint16_t block, block_2;
 
-        /*Non-zero when a CPU core other than the C dynarec (a Lua plugin)
+        /*Non-zero when a CPU core other than the C dynarec (a plugin)
           has translated code from this page. Like block, it keeps writes to
           the page off the direct write path (writelookup2), so they go
           through the page's write functions and mark dirty_mask.*/

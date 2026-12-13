@@ -4,8 +4,8 @@
 #include "cpu.h"
 #include "io.h"
 #include "mem.h"
-#ifdef PCEM_LUA
-#include "lua-chipset.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
 #endif
 
 static uint8_t optiregs[0x10];
@@ -47,9 +47,9 @@ static uint8_t opti495_read(uint16_t addr, void *p) {
 }
 
 void opti495_init() {
-#ifdef PCEM_LUA
-        /*plugins/lua/opti495.lua*/
-        if (lua_chipset_start("opti495"))
+#ifdef PCEM_TINYCC
+        /*plugins/c/opti495*/
+        if (c_chipset_start("opti495"))
                 return;
 #endif
         io_sethandler(0x0022, 0x0001, opti495_read, NULL, NULL, opti495_write, NULL, NULL, NULL);

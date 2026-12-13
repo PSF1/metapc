@@ -87,8 +87,8 @@
 #include "wd76c10.h"
 #include "xi8088.h"
 #include "zenith.h"
-#ifdef PCEM_LUA
-#include "lua-chipset.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
 #endif
 
 #include <pcem/devices.h>
@@ -524,14 +524,14 @@ void at_pb410a_init() {
 
 /*A 486 board with the OPTi 82C802G (such as the IBM PS/ValuePoint
   433DX/Sp), for boards found on The Retro Web. The chipset has no C code,
-  only the Lua plugin plugins/lua/opti802g.lua (ported from 86Box).*/
+  only the C plugin plugins/c/opti802g (ported from 86Box).*/
 void at_opti802g_init() {
         at_init();
-#ifdef PCEM_LUA
-        if (lua_chipset_start("opti802g"))
+#ifdef PCEM_TINYCC
+        if (c_chipset_start("opti802g"))
                 return;
 #endif
-        pclog("OPTi 82C802G board: the chipset is the Lua plugin opti802g.lua, which is not loaded or failed: the "
+        pclog("OPTi 82C802G board: the chipset is the C plugin opti802g, which is not loaded or failed: the "
               "BIOS will not start\n");
 }
 
@@ -1495,7 +1495,7 @@ MODEL m_ibmps2_m70_type4 = {"[486] IBM PS/2 Model 70 (type 4)",
                             2,
                             ps2_model_70_init,
                             NULL};
-#ifdef PCEM_LUA
+#ifdef PCEM_TINYCC
 MODEL m_opti802g = {"[486] OPTi 82C802G board",
                     ROM_OPTI802G,
                     "opti802g",
@@ -1754,7 +1754,7 @@ void model_init_builtin() {
         pcem_add_model(&m_sis496);
         pcem_add_model(&m_elx_pc425x);
         pcem_add_model(&m_ibmps1_2133);
-#ifdef PCEM_LUA
+#ifdef PCEM_TINYCC
         pcem_add_model(&m_opti802g);
 #endif
         pcem_add_model(&m_ibmps2_m70_type4);

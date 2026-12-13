@@ -340,8 +340,8 @@ struct TrwBaseModel {
 static const char *intel_note = "This MetaPC model emulates Intel's own board logic, so BIOSes made for other "
                                 "boards may not start on it.";
 
-static const char *opti802g_note = "MetaPC emulates the chipset (the Lua plugin opti802g.lua), not the rest of the "
-                                    "board: its built-in video, if it has any, is not there, so choose a video card.";
+static const char *opti802g_note = "MetaPC emulates the chipset (the C plugin opti802g), not the rest of the board: "
+                                    "its built-in video, if it has any, is not there, so choose a video card.";
 
 static const TrwBaseModel base_models[] = {
         {"p55t2p4", "Intel 430HX", {"asuspip55t2p4"}, {"430hx"}, "w83877f", 0x20000, NULL},

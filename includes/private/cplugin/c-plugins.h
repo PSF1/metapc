@@ -5,12 +5,15 @@
   C component plugins: plain C source that MetaPC compiles with TinyCC (libtcc)
   when a machine first needs it. See c-plugins.c and docs/c-plugins.md.
 
-  CPU cores are C plugins; the Lua plugins (src/lua) are chipsets.
+  CPU cores (kind "cpu") and motherboard chipsets (kind "chipset") are C
+  plugins.
 */
 
 /*1: the first version. 2: types and model in plugin.ini; cpu808x_fpu_op()
-  takes the ModR/M byte, and the 808x core's state is exported.*/
-#define C_PLUGIN_API_VERSION 2
+  takes the ModR/M byte, and the 808x core's state is exported. 3: chipset
+  plugins (kind "chipset"); the chipset functions are exported (ports,
+  memory states, RAM windows, A20, the external cache).*/
+#define C_PLUGIN_API_VERSION 3
 
 /*Find the C plugins and read their manifests (plugin.ini). Nothing is
   compiled yet: a plugin is compiled the first time the machine needs it.*/
@@ -46,5 +49,22 @@ const char *c_cpu_name(void);
 
 /*Log which CPUs run on which C cores.*/
 void c_cpu_report(void);
+
+/* ---- Chipsets (kind "chipset") ---- */
+
+/*Run chipsets on C plugins when one is loaded for them (1, the default); 0
+  runs every chipset on its built-in C code (used by the tests).*/
+extern int c_chipset_enabled;
+
+/*Called by the C code of chipset name (one of the names in c-plugins.c)
+  when the machine starts, in place of setting the chipset up. Returns
+  non-zero when a C plugin has set the chipset up, and the C code must do
+  nothing; 0 when the C code sets it up as usual (no plugin for it, or the
+  plugin failed to compile or to start, and is dropped). The first call for
+  a plugin compiles it.*/
+int c_chipset_start(const char *name);
+
+/*Log which chipsets run on C plugins.*/
+void c_chipset_report(void);
 
 #endif /* _C_PLUGINS_H_ */

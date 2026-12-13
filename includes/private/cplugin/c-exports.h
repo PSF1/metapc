@@ -150,6 +150,18 @@ C_PLUGIN_DATA(nmi_mask)
 C_PLUGIN_DATA(pic_intpending)
 C_PLUGIN_DATA(timer_target)
 
+/* ---- The motherboard's chipset (api 3): its ports, where the memory
+   areas are read and written from, RAM windows (mem_window.h), the A20 gate
+   of port 92h, the external cache ---- */
+C_PLUGIN_FUNC_AS(io_sethandler, c_export_io_sethandler)
+C_PLUGIN_FUNC(io_removehandler)
+C_PLUGIN_FUNC(mem_set_mem_state)
+C_PLUGIN_FUNC(mem_window)
+C_PLUGIN_FUNC(flushmmucache_nopc)
+C_PLUGIN_FUNC(mem_a20_recalc)
+C_PLUGIN_DATA(mem_a20_alt)
+C_PLUGIN_DATA(cpu_cache_ext_enabled)
+
 /* ---- The x86 CPU: state ---- */
 C_PLUGIN_DATA(cpu_state)
 C_PLUGIN_DATA(cgate16)

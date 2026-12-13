@@ -1,0 +1,75 @@
+/*
+  What the chipset tests give C plugins (src/cplugin): the part of MetaPC's
+  list (c-exports.h) that the chipset plugins use, linked to the test's
+  stand-ins (test_chipset.c) and to the real port tables (src/io.c), rather
+  than the whole list (most of it belongs to parts of MetaPC this test does
+  not build).
+
+  Every name here must be in c-exports.h, with the same kind: the enum below
+  is built from that list, and an entry it does not have does not compile.
+  A plugin that uses a name of MetaPC's missing here fails to link in the
+  test (TinyCC names it with -v): add it here, and to c-exports.h if it is
+  not there either.
+*/
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ibm.h"
+#include "cpu.h"
+#include "x86.h"
+#include "io.h"
+#include "mem.h"
+#include "mem_window.h"
+
+#include "c-exports-table.h"
+
+/*One enumerator per entry of MetaPC's list, by kind.*/
+enum {
+#define C_PLUGIN_FUNC(n) listed_func_##n,
+#define C_PLUGIN_FUNC_AS(n, host) listed_func_##n,
+#define C_PLUGIN_DATA(n) listed_data_##n,
+#define C_PLUGIN_DATA_AS(n, host) listed_data_##n,
+#define C_PLUGIN_TABLE(n) listed_table_##n,
+#define C_PLUGIN_TABLE_PTR(n) listed_data_##n,
+#include "c-exports.h"
+#undef C_PLUGIN_FUNC
+#undef C_PLUGIN_FUNC_AS
+#undef C_PLUGIN_DATA
+#undef C_PLUGIN_DATA_AS
+#undef C_PLUGIN_TABLE
+#undef C_PLUGIN_TABLE_PTR
+        listed_end
+};
+
+/*The names given to the plugins: F a function, D a variable, FA a function
+  under another name.*/
+#define TEST_EXPORTS                                                                                                             \
+        /*The C library*/                                                                                                        \
+        F(malloc) F(calloc) F(realloc) F(free) F(memset) F(memcpy) F(memmove) F(memcmp) F(strlen) F(strcmp) F(strncmp)           \
+        F(strcpy) F(strncpy) F(snprintf) F(vsnprintf) F(atoi)                                                                    \
+        /*Logging*/                                                                                                              \
+        F(pclog) F(fatal)                                                                                                        \
+        /*The chipset's part of MetaPC*/                                                                                         \
+        FA(io_sethandler, c_export_io_sethandler) F(io_removehandler) F(inb) F(outb) F(mem_set_mem_state) F(mem_window)          \
+        F(flushmmucache) F(flushmmucache_nopc) F(mem_a20_recalc) D(mem_a20_alt) D(mem_size) D(cpu_cache_ext_enabled)             \
+        D(cpu_cache_int_enabled) F(cpu_update_waitstates) F(softresetx86) F(cpu_set_edx)
+
+/*Each name is in MetaPC's list, with the same kind.*/
+#define F(n) enum { checked_func_##n = listed_func_##n };
+#define D(n) enum { checked_data_##n = listed_data_##n };
+#define FA(n, host) enum { checked_func_##n = listed_func_##n };
+TEST_EXPORTS
+#undef F
+#undef D
+#undef FA
+
+const c_export_t c_exports[] = {
+#define F(n) {#n, (void *)&n, C_EXPORT_FUNC},
+#define D(n) {#n, (void *)&n, C_EXPORT_DATA},
+#define FA(n, host) {#n, (void *)&host, C_EXPORT_FUNC},
+        TEST_EXPORTS
+#undef F
+#undef D
+#undef FA
+        {NULL, NULL, 0}};

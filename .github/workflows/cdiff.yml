@@ -86,7 +86,7 @@ jobs:
       - name: Build test-386
         run: |
           # with debug information when debugging a seed, the same code
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPCEM_LUA=OFF \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPCEM_TINYCC=ON "-DTINYCC_ROOT=$RUNNER_TEMP/tinycc" \
             "-DCMAKE_C_FLAGS=${DEBUG_SEED:+-g}"
           ninja -C build test-386
@@ -196,7 +196,7 @@ jobs:
 
       - name: Build test-386
         run: |
-          cmake -S . -B build -G Ninja -DMSYS=TRUE -DCMAKE_BUILD_TYPE=Release -DPCEM_LUA=OFF \
+          cmake -S . -B build -G Ninja -DMSYS=TRUE -DCMAKE_BUILD_TYPE=Release \
             -DPCEM_TINYCC=ON "-DTINYCC_ROOT=$(cygpath -m '${{ runner.temp }}')/tinycc"
           ninja -C build test-386
 
@@ -230,7 +230,7 @@ jobs:
 
       - name: Build test-386
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPCEM_LUA=OFF \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPCEM_TINYCC=ON "-DTINYCC_ROOT=$RUNNER_TEMP/tinycc" \
             "-DCMAKE_C_FLAGS=${DEBUG_SEED:+-g}"
           ninja -C build test-386

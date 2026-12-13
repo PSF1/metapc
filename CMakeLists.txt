@@ -73,9 +73,6 @@ if(${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
         include_directories(${ALSA_INCLUDE_DIRS})
 endif()
 
-option(PCEM_LUA "Build MetaPC with Lua component plugins (needs LuaJIT)" ON)
-message("Lua Component Plugins: ${PCEM_LUA}")
-
 option(PCEM_TINYCC "Build MetaPC with C component plugins, compiled at run time by TinyCC (needs libtcc, see TINYCC_ROOT)" OFF)
 message("C Component Plugins (TinyCC): ${PCEM_TINYCC}")
 
@@ -193,11 +190,6 @@ if(USE_NETWORKING AND USE_PCAP_NETWORKING)
 endif()
 
 find_package(OpenGL REQUIRED)
-
-if(PCEM_LUA)
-        find_package(PkgConfig REQUIRED)
-        pkg_check_modules(LUAJIT REQUIRED IMPORTED_TARGET luajit)
-endif()
 
 if(PCEM_TINYCC)
         # TinyCC is not packaged everywhere: TINYCC_ROOT is where it was installed

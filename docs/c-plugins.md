@@ -5,19 +5,21 @@ MetaPC compiles with [TinyCC](https://repo.or.cz/tinycc.git) (libtcc) when a
 machine first needs it. Anyone can read a plugin and change it without a
 compiler or a rebuild of MetaPC: edit the files and start the machine again.
 
-CPU cores are C plugins; chipsets are Lua plugins
-([lua-plugins.md](lua-plugins.md)). The CPU cores were Lua plugins at first;
-why C, and the measurements behind it:
+CPU cores (`kind = cpu`) and motherboard chipsets (`kind = chipset`) are C
+plugins. Both were Lua plugins at first (MetaPC no longer runs Lua); why C,
+and the measurements behind it:
 [c-plugins-research.md](c-plugins-research.md).
 
-Only CPU cores (`kind = cpu`) exist so far. The plugins:
+The plugins:
 
-| Plugin | CPUs |
+| Plugin | What it runs |
 |---|---|
 | [`plugins/c/808x`](../plugins/c/808x/README.md) | the Intel 8088 and 8086: a copy of MetaPC's 808x core |
 | [`plugins/c/186`](../plugins/c/186/README.md) | the Intel 80186 and 80188, which PCem never had ([below](#the-80186-and-80188)) |
 | [`plugins/c/k6`](../plugins/c/k6/README.md) | the AMD K6-2 and K6-2+: a copy of the 386 dynamic recompiler |
 | [`plugins/c/nec`](../plugins/c/nec/README.md) | the NEC V20 and V30, with their 8080 emulation mode ([below](#the-nec-v20-and-v30)) |
+| [`plugins/c/opti495`](../plugins/c/opti495/README.md) | the OPTi 82C495 chipset (AMI 386DX, MR 386DX): a copy of MetaPC's C code |
+| [`plugins/c/opti802g`](../plugins/c/opti802g/README.md) | the OPTi 82C802G chipset, which PCem never had ([below](#the-opti-82c802g)) |
 
 ## Building
 
@@ -79,7 +81,8 @@ and on Linux x86_64 for comparison.
 1. `<plugin path>/c/<name>/`: the user's own. A plugin here replaces an
    installed one with the same name, so a changed copy can be tried without
    touching the installed one. A copy with `enabled = 0` turns the installed
-   plugin off: its CPUs run on the built-in cores.
+   plugin off: its CPUs run on the built-in cores, its chipsets on their
+   built-in code.
 2. `plugins/c/<name>/` next to the executable, `../share/pcem/plugins/c/` on
    Linux, or the install prefix the build was made for.
 
@@ -148,6 +151,39 @@ A CPU plugin defines:
 | `int metapc_cpu_init(void)` | Called once the plugin is loaded. Non-zero refuses the plugin. |
 | `void metapc_cpu_reset(void)` | The CPU was reset (`codegen_reset()`), or the core runs again after other cores ran. Forget translated code. |
 
+### Chipset plugins
+
+```ini
+name = opti495
+kind = chipset
+api = 3
+enabled = 1
+description = ...
+implements = opti495
+```
+
+`implements` lists the chipsets the plugin sets up in place of their C code,
+by the names in `chipset_names` in `src/cplugin/c-plugins.c`: the chipsets
+whose C code asks for a plugin when the machine starts (`opti495`), and the
+chipsets with no C code at all, which only a plugin provides (`opti802g`).
+When two plugins implement the same chipset, the first one found keeps it.
+A chipset plugin needs `api = 3` and has no `types` or `model` lines.
+
+A chipset plugin defines:
+
+| Function | What MetaPC uses it for |
+|---|---|
+| `int metapc_chipset_start(const char *name)` | The machine starts or is reset with chipset `name`, where the chipset's C code would set it up. All the ports of the machine before have been taken out: set the chipset's ports (`io_sethandler()`) and put it in its state after a reset. Non-zero if it cannot. Required. |
+| `int metapc_chipset_init(void)` | Called once the plugin is loaded. Non-zero refuses the plugin. |
+
+The plugin is compiled the first time a machine with one of its chipsets
+starts. If it does not compile, or `metapc_chipset_start()` fails, it is
+dropped and the chipset is set up by its C code from then on (a chipset with
+no C code is then missing, and the BIOS does not start); the port handlers a
+failed start had set are taken out again. Keep the chipset's registers in the
+plugin's own static variables: start from
+[`plugins/c/opti495`](../plugins/c/opti495/opti495.c), the smallest one.
+
 ## What a plugin can use
 
 [`includes/private/cplugin/c-exports.h`](../includes/private/cplugin/c-exports.h)
@@ -172,6 +208,19 @@ defines everything else itself.
 - **Opcode tables.** A plugin may have its own `ops_386`, `dynarec_ops_386`,
   and so on. While the plugin runs, any table pointer (`x86_opcodes`, ...)
   that points at MetaPC's table points at the plugin's table of the same name.
+- **Chipsets** (API 3) use what MetaPC's C chipsets use: `io_sethandler()`
+  and `io_removehandler()` for their ports, `mem_set_mem_state()` for where
+  reads and writes of a memory range go (the RAM, the bus, or nowhere),
+  `flushmmucache()`/`flushmmucache_nopc()` after a change of the memory map,
+  `cpu_cache_ext_enabled` with `cpu_update_waitstates()` for the board's
+  cache, `mem_a20_alt` with `mem_a20_recalc()` for the A20 gate of port 92h,
+  `softresetx86()` and `cpu_set_edx()` for a CPU reset, `mem_size`, and RAM
+  windows: `mem_window(index, base, size, ram_offset, ram_size)`
+  ([`mem_window.h`](../includes/private/memory/mem_window.h)) shows the RAM
+  from `ram_offset` at `[base, base + size)` above 1 MB, repeated every
+  `ram_size` bytes, or nothing there if `ram_size` is 0, the way a chipset's
+  DRAM bank decoding does; the accesses go straight to the RAM. The windows
+  go when the machine starts again.
 
 When the plugin is loaded, MetaPC checks that the plugin sees `cpu_state_t`,
 `page_t`, `x86seg` and `CPU` laid out as MetaPC does. A stale SDK, or a copy
@@ -207,6 +256,9 @@ broken plugins: `tests/cpu808x/plugins`).
   The test leaves out what the C dynarec does not define: 16-bit SHLD/SHRD
   m16,imm8 (issue #3) and NaNs (3DNow! with NaN operands, whose result
   depends on the C compiler). See `tests/cpu386/test_cdiff.c`.
+
+`tests/chipset` (`test-chipset`, built with `PCEM_TINYCC`) checks the
+chipset plugins: see [below](#testing-a-chipset-plugin).
 
 `tests/machine/cplugin_machines.py` runs the plugins in whole machines (an
 IBM XT with an 8088, 80188 or V20, a Super Socket 7 board with a K6-2)
@@ -325,3 +377,61 @@ tests/test-nec cpm TST8080.COM                   # an 8080 CP/M program, in emul
 
 These tests are built with `PCEM_TINYCC`. They load the plugins straight from `plugins/c`, with
 the part of MetaPC's exports these plugins use (`tests/cpu808x/test_cexports.c`).
+
+## The OPTi 82C802G
+
+[`plugins/c/opti802g`](../plugins/c/opti802g/opti802g.c) is a chipset PCem
+has no C code for: a port of 86Box's emulation of the OPTi 82C802G "GREEN
+PC" (`src/chipset/opti895.c` and `src/port_92.c` in 86Box, GPL version 2 or
+later), with its credits. MetaPC adds no machine for it. It is the hardware
+for the 486 boards with this chipset that the board search finds on The
+Retro Web, such as the IBM PS/ValuePoint 433DX/Sp: the search runs them on
+"OPTi 82C802G board", a 486 AT with this chipset and nothing else, with the
+board's own BIOS. That hardware is not in the list of machines and has no ROM
+set (`MODEL_BOARD_ONLY` in `model.h`), and it does not start without the
+plugin. The board's built-in video, if it has any, is not emulated: choose a
+video card.
+
+The plugin does what 86Box's code does, except that the power management
+raises no SMI (MetaPC cannot show SMRAM at another address in SMM, as the
+chipset does), register 25h does not change the ISA bus clock, and the fast
+reset of port 92h resets the CPU at once. The comments at the start of the
+plugin give the details.
+
+The plugin also decodes the DRAM banks of register 24h, which 86Box only
+stores. The board has up to eight banks of 1, 4 or 16 MB, and a BIOS sizes
+them by decoding eight 16 MB banks and seeing where each one repeats; on
+MetaPC's RAM, one block with no banks, it would always find one 16 MB bank
+(the IBM BIOS then reports error 164 with less RAM). The plugin splits the
+RAM into the banks a board could have (8 MB is two 4 MB banks) and, while
+register 24h decodes other banks, shows them through RAM windows
+(`mem_window()`). The values of register 24h come from the IBM PS/ValuePoint
+BIOS's own table, as no datasheet was at hand.
+
+The IBM PS/ValuePoint 433DX/Sp BIOS (LDJT80A) boots on it with a generic VGA
+card (with the S3 Vision864 card its error screens stay black), an IDE hard
+disk (the board always has one: without it, the BIOS waits about 90
+seconds) and a PS/2 mouse (without it, error 8603). With a new CMOS it
+reports errors 161/162 until its configuration utility (Enter at the error
+screen) saves once.
+
+## Testing a chipset plugin
+
+`tests/chipset` runs 500 random programs of port accesses (with machine
+resets among them) on a chipset, once on C code and once on the plugin, and
+compares everything the chipset does: each value read, each memory state it
+sets and each change to the caches. The OPTi 82C495 plugin is compared with
+MetaPC's C code, the OPTi 82C802G plugin with 86Box's, which the test builds
+unchanged from a copy in `tests/chipset/86box` (see its README). It also
+checks the 82C802G's port 92h and its DRAM banks (the IBM BIOS's memory
+sizing, for 2 to 128 MB), and how MetaPC deals with plugins that are refused
+or fail (`tests/chipset/plugins`). From the build folder:
+
+```
+tests/test-chipset diff opti495 500                           # the plugin against the C code
+tests/test-chipset diff opti802g 500                          # the plugin against 86Box's C code
+tests/test-chipset diff opti802g 500 --plugin path/to/copy    # a changed copy of the plugin
+tests/test-chipset port92
+tests/test-chipset banks -v
+tests/test-chipset load ../tests/chipset/plugins/start-fails --expect c -v
+```
