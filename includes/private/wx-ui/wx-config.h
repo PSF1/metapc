@@ -33,9 +33,12 @@ class ConfigDialog : public wxDialog {
 
         /* Sets up a machine of the manager: name is its name, empty for a new machine, and on OK the
            name it is to have. A new machine starts with no motherboard. */
-        static bool Open(wxWindow *parent, wxString &name, bool is_new, NameCheck check_name);
-        /* Sets up the machine that is running (config_name): its name cannot change here. */
-        static bool Open(wxWindow *parent);
+        static bool Open(wxWindow *parent, wxString &name, bool is_new, NameCheck check_name, const wxString &cfg_path);
+        /* Sets up the machine that is running (config_name): its name cannot change here. show_files opens it
+           on the machine's files. */
+        static bool Open(wxWindow *parent, bool show_files = false);
+        /* The files the loaded machine names that are not there: a line for each, what it is and its path. */
+        static wxArrayString MissingFiles();
 
     private:
         /* Kinds of card, each a single setting of the emulator: one card of each kind at most. */
@@ -67,7 +70,8 @@ class ConfigDialog : public wxDialog {
                 NODE_CD_AUDIO,
                 NODE_MOUSE,
                 NODE_JOYSTICK,
-                NODE_SERIAL
+                NODE_SERIAL,
+                NODE_FILES
         };
 
         struct Node : public wxTreeItemData {
@@ -81,7 +85,8 @@ class ConfigDialog : public wxDialog {
                 wxString fn;
         };
 
-        ConfigDialog(wxWindow *parent, const wxString &name, bool is_new, bool name_fixed, NameCheck check_name);
+        ConfigDialog(wxWindow *parent, const wxString &name, bool is_new, bool name_fixed, NameCheck check_name,
+                     const wxString &cfg_path, bool show_files);
 
         /* ---- the machine being set up, saved on OK */
         bool is_new;
@@ -125,6 +130,10 @@ class ConfigDialog : public wxDialog {
         int slot_of[CAT_COUNT]; /* slot of each kind of card, -1 if it has none */
         DeviceConfigChanges device_changes;
         bool hd_changed;
+        wxString cfg_path; /* the machine's configuration file; empty if not known */
+        /* Media and folders that only the Files page changes (the hard disks are in drives, the BIOS image in
+           bios_path): floppies in the drives, the CD image, the tape, the machine's own ROM folder. */
+        wxString disc_fn[2], cd_image, tape_file, roms_folder;
 
         /* ---- controls */
         wxTextCtrl *name_ctrl;
@@ -132,6 +141,7 @@ class ConfigDialog : public wxDialog {
         wxScrolledWindow *detail;
         wxString selected_key;
         bool rebuilding;
+        wxTreeItemId files_item;
 
         /* ---- board and cards */
         BoardClass Class() const;
@@ -227,6 +237,20 @@ class ConfigDialog : public wxDialog {
         bool MouseIsSerial() const;
         void ShowSerial(wxSizer *s, int port);
         void ShowMouse(wxSizer *s);
+        /* ---- the machine's files */
+        /* A file or folder the machine names, as the settings stand. */
+        struct MachineFile {
+                wxString label;
+                wxString *path;
+                bool folder;
+                wxString wildcard;
+                bool checked; /* false if it is not in use, so it is never missing */
+        };
+        std::vector<MachineFile> Files();
+        static bool FileMissing(const wxString &path, bool checked);
+        int MissingCount();
+        wxString FilesLabel();
+        void ShowFiles(wxSizer *s);
         /* The board's own ports (machine_lpt_ports, machine_serial_ports): LptPorts and SerialPorts
            count the multi-I/O card's after them. */
         int BoardLptPorts(uint16_t *addr = nullptr) const;

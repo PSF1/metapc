@@ -27,6 +27,7 @@ extern "C" {
 #include "paths.h"
 #include "ibm.h"
 #include "config.h"
+#include "mcp.h"
 }
 
 extern int config_override;
@@ -237,6 +238,29 @@ void Frame::Start() {
                               wxOK | wxICON_INFORMATION);
                 Quit(1);
                 return;
+        }
+        /* Files the machine names that are not there (the folders were moved): offer to find them first. Not
+           when an MCP client drives the machine: nobody may be there to answer. */
+        wxArrayString missing = ConfigDialog::MissingFiles();
+        if (!missing.empty() && !mcp_active()) {
+                pclog("UI: %d files of the machine are missing\n", (int)missing.size());
+                wxString list;
+                for (const wxString &m : missing)
+                        list += "\n" + m;
+                wxMessageDialog ask(NULL,
+                                    wxString::Format("Some files of the machine \"%s\" are not there:\n%s\n\nIf they were "
+                                                     "moved, open its settings to say where they are now.",
+                                                     config_name, list),
+                                    "MetaPC", wxYES_NO | wxCANCEL | wxICON_WARNING);
+                ask.SetYesNoCancelLabels("Open settings", "Start anyway", "Do not start");
+                int answer = ask.ShowModal();
+                if (answer == wxID_CANCEL) {
+                        pclog("UI: not started\n");
+                        Quit(false);
+                        return;
+                }
+                if (answer == wxID_YES && ConfigDialog::Open(NULL, true))
+                        saveconfig(NULL);
         }
         has_been_inited = 1;
         pclog("UI: starting the emulation\n");

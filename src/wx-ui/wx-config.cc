@@ -9,6 +9,7 @@
 #include "wx-romprobe.h"
 
 #include <wx/choicdlg.h>
+#include <wx/dirdlg.h>
 #include <wx/filename.h>
 #include <wx/hyperlink.h>
 #include <wx/imaglist.h>
@@ -55,6 +56,10 @@ extern "C" {
 #include "vid_voodoo.h"
 #include "sdl2-emu.h"
 #include "minivhd/minivhd.h"
+#include "cdrom-image.h"
+#include "disc.h"
+#include "paths.h"
+#include "tape_deck.h"
 }
 
 #if defined(__APPLE__) && defined(__MACH__)
@@ -131,10 +136,11 @@ wxString ConfigDialog::NormalizeMacaddr(const wxString &text, bool *valid) {
 
 /* ---------------------------------------------------------------- the dialog */
 
-ConfigDialog::ConfigDialog(wxWindow *parent, const wxString &name, bool is_new, bool name_fixed, NameCheck check_name)
+ConfigDialog::ConfigDialog(wxWindow *parent, const wxString &name, bool is_new, bool name_fixed, NameCheck check_name,
+                           const wxString &cfg_path, bool show_files)
         : wxDialog(parent, wxID_ANY, "Machine settings", wxDefaultPosition, wxDefaultSize,
                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER),
-          is_new(is_new), check_name(check_name), rebuilding(false) {
+          is_new(is_new), check_name(check_name), cfg_path(cfg_path), rebuilding(false) {
         trw_board_fetching = false;
         trw_bios_fetching = -1;
         pauseEmulation = 1;
@@ -159,6 +165,12 @@ ConfigDialog::ConfigDialog(wxWindow *parent, const wxString &name, bool is_new, 
         split->SetSashGravity(0.0);
         root->Add(split, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
 
+        wxStaticText *note = new wxStaticText(this, wxID_ANY,
+                                              "To move a machine to another folder or another computer, export it to a "
+                                              ".metapc file (File > Export machine) and import that file again.");
+        note->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+        root->Add(note, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+
         wxStdDialogButtonSizer *buttons = new wxStdDialogButtonSizer();
         buttons->AddButton(new wxButton(this, wxID_OK));
         buttons->AddButton(new wxButton(this, wxID_CANCEL));
@@ -180,7 +192,7 @@ ConfigDialog::ConfigDialog(wxWindow *parent, const wxString &name, bool is_new, 
 
         LoadFromConfig();
         BuildTree();
-        Select(Key(NODE_BOARD, 0));
+        Select(Key(show_files && !is_new ? NODE_FILES : NODE_BOARD, 0));
         if (is_new)
                 name_ctrl->SetFocus();
         else
@@ -247,6 +259,11 @@ void ConfigDialog::LoadFromConfig() {
         joystick = joystick_type;
         joy_port = wxString(joystick_port);
         hd_changed = false;
+        for (int c = 0; c < 2; c++)
+                disc_fn[c] = wxString(discfns[c]);
+        cd_image = wxString(image_path);
+        tape_file = wxString(tape_deck_configured_path());
+        roms_folder = wxString(machine_roms_path);
         for (int c = 0; c < CAT_COUNT; c++)
                 slot_of[c] = -1;
 
@@ -1014,6 +1031,7 @@ void ConfigDialog::BuildTree() {
                 wxString("Mouse: ") + mouse_get_name(mouse) +
                         (MouseIsSerial() ? wxString::Format(", on serial port %d", mouse_port + 1) : wxString()),
                 ICON_MOUSE, NODE_MOUSE, 0);
+        files_item = AddNode(root, FilesLabel(), ICON_FOLDER, NODE_FILES, 0);
 
         tree->ExpandAll();
         tree->Thaw();
@@ -1201,6 +1219,9 @@ void ConfigDialog::ShowDetail() {
                 break;
         case NODE_SERIAL:
                 ShowSerial(s, index);
+                break;
+        case NODE_FILES:
+                ShowFiles(s);
                 break;
         default:
                 break;
@@ -2689,6 +2710,158 @@ void ConfigDialog::DriveHostDisk(int drive) {
         Refresh(true);
 }
 
+/* ---------------------------------------------------------------- the machine's files */
+
+static const char *HD_WILDCARD = "Hard disk image (*.img;*.vhd)|*.img;*.vhd|RAM disk image (*.rdimg;*.rdvhd)|*.rdimg;*.rdvhd|"
+                                 "All files (*.*)|*.*";
+static const char *DISC_WILDCARD = "Disc image (*.img;*.ima;*.fdi)|*.img;*.ima;*.fdi|All files (*.*)|*.*";
+static const char *CD_WILDCARD = "CD-ROM image (*.iso;*.cue)|*.iso;*.cue|All files (*.*)|*.*";
+static const char *BIOS_WILDCARD = "BIOS image (*.bin;*.rom)|*.bin;*.rom|All files (*.*)|*.*";
+static const char *TAPE_WILDCARD = "Tape images (*.tap;*.tzx;*.pzx;*.wav)|*.tap;*.tzx;*.pzx;*.wav;*.TAP;*.TZX;*.PZX;*.WAV|"
+                                   "All files (*.*)|*.*";
+
+std::vector<ConfigDialog::MachineFile> ConfigDialog::Files() {
+        std::vector<MachineFile> files;
+        for (int c = 0; c < NUM_DRIVES; c++)
+                if (c != cdrom_channel && c != zip_channel && !drives[c].fn.empty())
+                        files.push_back({"Hard disk: " + DriveName(c), &drives[c].fn, false, HD_WILDCARD, true});
+        for (int c = 0; c < 2; c++)
+                if (fdd_type[c] || !disc_fn[c].empty())
+                        files.push_back({wxString::Format("Floppy disk in drive %c:", 'A' + c), &disc_fn[c], false,
+                                         DISC_WILDCARD, true});
+        /* An image the CD drive does not use (it uses a drive of this computer) is never missing. */
+        if (cdrom_channel >= 0 || !cd_image.empty())
+                files.push_back({"CD image", &cd_image, false, CD_WILDCARD, ::cdrom_drive == CDROM_IMAGE});
+        if (!bios_path.empty())
+                files.push_back({"BIOS image", &bios_path, false, BIOS_WILDCARD, true});
+        if (!roms_folder.empty())
+                files.push_back({"The machine's own ROM folder", &roms_folder, true, wxString(), true});
+        if (!tape_file.empty())
+                files.push_back({"Tape in the cassette recorder", &tape_file, false, TAPE_WILDCARD, true});
+        return files;
+}
+
+bool ConfigDialog::FileMissing(const wxString &path, bool checked) {
+        if (!checked || path.empty())
+                return false;
+        wxScopedCharBuffer local = path.mb_str();
+        return !local.data() || (!hostdisk_is_device_path(local.data()) && !machine_path_exists(local.data()));
+}
+
+int ConfigDialog::MissingCount() {
+        int n = 0;
+        for (const MachineFile &f : Files())
+                n += FileMissing(*f.path, f.checked);
+        return n;
+}
+
+wxString ConfigDialog::FilesLabel() {
+        int n = MissingCount();
+        return n ? wxString::Format("Files: %d missing", n) : wxString("Files");
+}
+
+wxArrayString ConfigDialog::MissingFiles() {
+        wxArrayString missing;
+        auto check = [&missing](const wxString &what, const char *path, bool checked) {
+                if (FileMissing(wxString(path), checked))
+                        missing.Add(what + ": " + wxString(path));
+        };
+        for (int c = 0; c < NUM_DRIVES; c++)
+                if (c != ::cdrom_channel && c != ::zip_channel)
+                        check(wxString::Format("Hard disk %c:", 'C' + c), ide_fn[c], true);
+        for (int c = 0; c < 2; c++)
+                check(wxString::Format("Floppy disk in drive %c:", 'A' + c), discfns[c], true);
+        if (::cdrom_channel >= 0)
+                check("CD image", image_path, ::cdrom_drive == CDROM_IMAGE);
+        if (custom_bios_applies(models[::model]->id))
+                check("BIOS image", custom_bios_path, true);
+        check("The machine's own ROM folder", machine_roms_path, true);
+        check("Tape in the cassette recorder", tape_deck_configured_path(), true);
+        return missing;
+}
+
+void ConfigDialog::ShowFiles(wxSizer *s) {
+        AddTitle(s, "Files");
+        AddText(s, "Where the files of this machine are. One that is not there is marked: type where it is now, or "
+                   "browse for it.");
+
+        wxStaticText *h = new wxStaticText(detail, wxID_ANY, "Configuration file");
+        h->SetFont(h->GetFont().Bold());
+        s->Add(h, 0, wxBOTTOM, FromDIP(4));
+        wxBoxSizer *cfg_row = new wxBoxSizer(wxHORIZONTAL);
+        bool cfg_saved = !cfg_path.empty() && wxFileExists(cfg_path);
+        wxTextCtrl *cfg = new wxTextCtrl(detail, wxID_ANY, cfg_saved ? cfg_path : wxString("Not saved yet"),
+                                         wxDefaultPosition, wxDefaultSize, wxTE_READONLY);
+        cfg_row->Add(cfg, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+        wxButton *open = new wxButton(detail, wxID_ANY, "Open folder");
+        open->Enable(cfg_saved);
+        open->SetToolTip("Opens the folder that holds the configuration file");
+        open->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { wxLaunchDefaultApplication(wxFileName(cfg_path).GetPath()); });
+        cfg_row->Add(open, 0, wxALIGN_CENTER_VERTICAL);
+        s->Add(cfg_row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+
+        std::vector<MachineFile> files = Files();
+        s->Add(new wxStaticLine(detail), 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(6));
+        if (files.empty()) {
+                AddText(s, "The machine uses no other files.", true);
+                return;
+        }
+        for (const MachineFile &f : files) {
+                wxStaticText *label = new wxStaticText(detail, wxID_ANY, f.label);
+                label->SetFont(label->GetFont().Bold());
+                s->Add(label, 0, wxBOTTOM, FromDIP(4));
+                wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+                wxTextCtrl *text = new wxTextCtrl(detail, wxID_ANY, *f.path);
+                text->SetHint("None");
+                row->Add(text, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+                wxButton *browse = new wxButton(detail, wxID_ANY, "Browse...");
+                row->Add(browse, 0, wxALIGN_CENTER_VERTICAL);
+                s->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(2));
+                wxStaticText *status = new wxStaticText(detail, wxID_ANY, wxEmptyString);
+                s->Add(status, 0, wxBOTTOM, FromDIP(10));
+
+                wxString *target = f.path;
+                bool checked = f.checked;
+                auto show_status = [status, target, checked]() {
+                        wxString what;
+                        wxScopedCharBuffer local = target->mb_str();
+                        if (FileMissing(*target, checked)) {
+                                what = "Missing: there is nothing there.";
+                                status->SetForegroundColour(wxColour(200, 0, 0));
+                        } else {
+                                if (!target->empty() && local.data() && hostdisk_is_device_path(local.data()))
+                                        what = "A disk of this computer.";
+                                else if (!target->empty() && !checked)
+                                        what = "Not in use: the CD drive uses a drive of this computer.";
+                                status->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+                        }
+                        status->SetLabel(what);
+                };
+                show_status();
+                text->Bind(wxEVT_TEXT, [this, text, target, show_status](wxCommandEvent &) {
+                        *target = text->GetValue().Strip(wxString::both);
+                        show_status();
+                        if (files_item.IsOk())
+                                tree->SetItemText(files_item, FilesLabel());
+                        detail->Layout();
+                });
+                wxString title = "Choose: " + f.label;
+                bool folder = f.folder;
+                wxString wildcard = f.wildcard;
+                browse->Bind(wxEVT_BUTTON, [this, text, target, folder, wildcard, title](wxCommandEvent &) {
+                        wxString result;
+                        if (folder) {
+                                wxDirDialog dlg(this, title, wxDirExists(*target) ? *target : wxString(pcem_path));
+                                if (dlg.ShowModal() != wxID_OK)
+                                        return;
+                                result = dlg.GetPath();
+                        } else if (!wx_getfile(this, wildcard, *target, result, title))
+                                return;
+                        text->SetValue(result);
+                });
+        }
+}
+
 /* ---------------------------------------------------------------- saving */
 
 /* Copies the ROM files the user chose into the machine's own ROM folder, which the machine looks in
@@ -2795,7 +2968,9 @@ bool ConfigDialog::Validate() {
 void ConfigDialog::Save() {
         bool own_roms = use_own_roms && own_rom_model == model;
         wxString configured_bios = custom_bios_applies(models[model]->id) ? wxString(custom_bios_path) : wxString();
-        bool bios_changed = model != ::model || bios_path != configured_bios || own_roms;
+        /* The machine's own ROM folder, moved on the Files page: the BIOS comes from it. */
+        bool bios_changed = model != ::model || bios_path != configured_bios || own_roms ||
+                            roms_folder != wxString(machine_roms_path);
         int new_gfx = gfx == NO_VIDEO ? 0 : gfx;
         wxString new_hdd = hdd.empty() ? wxString("none") : hdd;
         /* The emulator runs a board's built-in IDE only as the "ide" controller: without a storage card,
@@ -2852,6 +3027,7 @@ void ConfigDialog::Save() {
                         return;
 
                 savenvr();
+                wx_strlcpy(machine_roms_path, roms_folder, sizeof(machine_roms_path));
                 if (own_roms && !InstallOwnRoms(name_ctrl->GetValue().Strip(wxString::both)))
                         return;
                 ::model = model;
@@ -2935,6 +3111,31 @@ void ConfigDialog::Save() {
         joystick_type = joystick;
         wx_strlcpy(joystick_port, joy_port.mb_str(), sizeof(joystick_port));
 
+        /* The media moved on the Files page; in a running machine they go into its drives. */
+        for (int c = 0; c < 2; c++)
+                if (disc_fn[c] != wxString(discfns[c])) {
+                        if (has_been_inited)
+                                disc_close(c);
+                        wx_strlcpy(discfns[c], disc_fn[c], sizeof(discfns[c]));
+                        if (has_been_inited && discfns[c][0]) {
+                                char fn[sizeof(discfns[c])];
+                                wx_strlcpy(fn, disc_fn[c], sizeof(fn));
+                                disc_load(c, fn);
+                        }
+                }
+        if (cd_image != wxString(image_path)) {
+                if (has_been_inited && ::cdrom_drive == CDROM_IMAGE && !cd_image.empty())
+                        wx_load_cdrom_image(cd_image);
+                else
+                        wx_strlcpy(image_path, cd_image, sizeof(image_path));
+        }
+        if (tape_file != wxString(tape_deck_configured_path())) {
+                if (tape_file.empty())
+                        tape_deck_eject();
+                else if (tape_deck_load(tape_file.mb_str()))
+                        tape_deck_set_missing(tape_file.mb_str());
+        }
+
         if (has_been_inited)
                 saveconfig(NULL);
 
@@ -2956,15 +3157,15 @@ void ConfigDialog::OnCancel(wxCommandEvent &event) {
         EndModal(wxID_CANCEL);
 }
 
-bool ConfigDialog::Open(wxWindow *parent, wxString &name, bool is_new, NameCheck check_name) {
-        ConfigDialog dlg(parent, name, is_new, false, check_name);
+bool ConfigDialog::Open(wxWindow *parent, wxString &name, bool is_new, NameCheck check_name, const wxString &cfg_path) {
+        ConfigDialog dlg(parent, name, is_new, false, check_name, cfg_path, false);
         if (dlg.ShowModal() != wxID_OK)
                 return false;
         name = dlg.name_ctrl->GetValue().Strip(wxString::both);
         return true;
 }
 
-bool ConfigDialog::Open(wxWindow *parent) {
-        ConfigDialog dlg(parent, wxString(config_name), false, true, NameCheck());
+bool ConfigDialog::Open(wxWindow *parent, bool show_files) {
+        ConfigDialog dlg(parent, wxString(config_name), false, true, NameCheck(), wxString(config_file_default), show_files);
         return dlg.ShowModal() == wxID_OK;
 }

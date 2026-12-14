@@ -199,6 +199,96 @@ void path_from_config(char *out, const char *path, int size) {
                 safe_strncpy(out, path, size);
 }
 
+/* What a machine's configuration puts before a path in the program's folder.
+   '<' and '>' cannot be in a file name on Windows, and no absolute path
+   starts with it. */
+#define PROGRAM_PREFIX "<program>"
+
+int machine_path_exists(const char *path) {
+        struct stat st;
+
+        return path[0] && stat(path, &st) == 0;
+}
+
+void machine_path_to_config(char *out, const char *path, int size) {
+        size_t n;
+
+        if (!path[0] || !path_is_absolute(path)) {
+                safe_strncpy(out, path, size);
+                return;
+        }
+        n = pcem_path[0] ? path_starts_with(path, pcem_path) : 0;
+        if (n) {
+                safe_strncpy(out, path[n] ? path + n : "./", size);
+                return;
+        }
+        n = program_path[0] ? path_starts_with(path, program_path) : 0;
+        if (n)
+                snprintf(out, size, "%s/%s", PROGRAM_PREFIX, path + n);
+        else
+                safe_strncpy(out, path, size);
+}
+
+/* The folders and name at the end of a missing path under the data folder
+   or the program's folder, the longest first; at least one folder and the
+   name, so that another file of the same name is not taken for it. */
+static int machine_path_moved(char *out, const char *path, int size) {
+        size_t len = strlen(path), i;
+
+        for (i = 0; i < len; i++) {
+                const char *tail = path + i + 1;
+                const char *bases[2];
+                size_t j, parts = 0;
+                int b;
+
+                if (path[i] != '/' && path[i] != '\\')
+                        continue;
+                /* count the separators inside the tail (one at its end does not count) */
+                for (j = 0; tail[j]; j++)
+                        if ((tail[j] == '/' || tail[j] == '\\') && tail[j + 1])
+                                parts++;
+                if (parts < 1)
+                        break;
+                bases[0] = pcem_path;
+                bases[1] = program_path;
+                for (b = 0; b < 2; b++) {
+                        char s[1024];
+
+                        if (!bases[b][0])
+                                continue;
+                        snprintf(s, sizeof(s), "%s%s", bases[b], tail);
+                        if (machine_path_exists(s) && (int)strlen(s) < size) {
+                                safe_strncpy(out, s, size);
+                                return 1;
+                        }
+                }
+        }
+        return 0;
+}
+
+void machine_path_from_config(char *out, const char *path, int size) {
+        size_t n = strlen(PROGRAM_PREFIX);
+
+        if (!path[0]) {
+                out[0] = 0;
+                return;
+        }
+        if (!strncmp(path, PROGRAM_PREFIX, n) && (path[n] == '/' || path[n] == '\\' || !path[n])) {
+                snprintf(out, size, "%s%s", program_path, path[n] ? path + n + 1 : "");
+                return;
+        }
+        if (!path_is_absolute(path)) {
+                snprintf(out, size, "%s%s", pcem_path, (path[0] == '.' && (path[1] == '/' || path[1] == '\\')) ? path + 2 : path);
+                return;
+        }
+        /* a host device (\\.\PhysicalDrive0) is never looked for elsewhere */
+        if (machine_path_exists(path) || (path[0] == '\\' && path[1] == '\\') || !machine_path_moved(out, path, size)) {
+                safe_strncpy(out, path, size);
+                return;
+        }
+        pclog("%s is not there, using %s\n", path, out);
+}
+
 /* The same for a list of paths split by get_path_separator(). */
 static void path_list_convert(char *out, const char *list, int size, void (*convert)(char *, const char *, int)) {
         char sep = get_path_separator();

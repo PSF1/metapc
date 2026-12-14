@@ -296,11 +296,41 @@ static void test_deck(void) {
         CHECK(!tape_deck_signal(), "empty deck says it gives a signal");
 }
 
+/* A tape the configuration names that is not there: the deck is empty, but the configuration keeps
+   naming it until another tape goes in or the deck is emptied. */
+static void test_missing(void) {
+        uint8_t tzx[300];
+        const char *err;
+        tape_status_t st;
+        tape_image_t *img;
+
+        CHECK(tape_deck_load("no such tape.tzx") != NULL, "a missing tape loads");
+        tape_deck_set_missing("no such tape.tzx");
+        tape_deck_get_status(&st);
+        CHECK(!st.loaded && !strcmp(tape_deck_path(), ""), "missing tape: the deck is not empty");
+        CHECK(!strcmp(tape_deck_configured_path(), "no such tape.tzx"), "missing tape forgotten: '%s'",
+              tape_deck_configured_path());
+
+        img = tape_image_decode(tzx, make_tzx(tzx, 1), "other.tzx", &err);
+        tape_deck_insert(img, "other.tzx");
+        CHECK(!strcmp(tape_deck_configured_path(), "other.tzx"), "another tape in: '%s'", tape_deck_configured_path());
+
+        tape_deck_set_missing("no such tape.tzx");
+        CHECK(!strcmp(tape_deck_configured_path(), "other.tzx"), "a tape in the deck is what the configuration names");
+        tape_deck_eject();
+        CHECK(!strcmp(tape_deck_configured_path(), ""), "ejected: '%s'", tape_deck_configured_path());
+
+        tape_deck_set_missing("no such tape.tzx");
+        tape_deck_eject();
+        CHECK(!strcmp(tape_deck_configured_path(), ""), "emptied deck still names the missing tape");
+}
+
 int main(void) {
         test_tap();
         test_tzx();
         test_wav();
         test_deck();
+        test_missing();
         if (failures) {
                 fprintf(stdout, "%d failures\n", failures);
                 return 1;

@@ -36,6 +36,110 @@ static void same(const char *what, const char *got, const char *want) {
                 fprintf(stdout, "ok   %s: \"%s\"\n", what, got);
 }
 
+static void make_file(const char *path) {
+        FILE *f = fopen(path, "wb");
+
+        if (f) {
+                fputs("x", f);
+                fclose(f);
+        } else {
+                fprintf(stdout, "FAIL could not create %s\n", path);
+                failures++;
+        }
+}
+
+/* The files of a machine (disks, floppies, CD, BIOS, ROM folder, tape) in
+   its configuration: relative to the data folder when they are in it, to
+   the program's folder (<program>/) when they are in that, absolute
+   otherwise; a file named by an absolute path that is no longer there is
+   looked for where it would be now, after the data or program folder was
+   moved. */
+static void machine_paths(const char *program, const char *data) {
+        char s[512], got[512], want[512];
+
+        /* in the data folder: relative to it */
+        snprintf(s, sizeof(s), "%smachines/m/disk.img", data);
+        machine_path_to_config(got, s, sizeof(got));
+        same("machine: in the data folder", got, "machines/m/disk.img");
+        machine_path_from_config(got, "machines/m/disk.img", sizeof(got));
+        same("machine: relative, read back", got, s);
+        machine_path_from_config(got, "./machines/m/disk.img", sizeof(got));
+        same("machine: ./relative, read back", got, s);
+
+        /* in the program's folder, outside the data folder */
+        snprintf(s, sizeof(s), "%sdisks/win95.img", program);
+        machine_path_to_config(got, s, sizeof(got));
+        same("machine: in the program's folder", got, "<program>/disks/win95.img");
+        machine_path_from_config(got, "<program>/disks/win95.img", sizeof(got));
+        same("machine: <program>/, read back", got, s);
+
+        /* elsewhere, empty, a host disk: as they are */
+#ifdef _WIN32
+#define ELSEWHERE "Q:\\elsewhere\\disk.img"
+        machine_path_to_config(got, "\\\\.\\PhysicalDrive1", sizeof(got));
+        same("machine: host disk", got, "\\\\.\\PhysicalDrive1");
+        machine_path_from_config(got, "\\\\.\\PhysicalDrive1", sizeof(got));
+        same("machine: host disk, read back", got, "\\\\.\\PhysicalDrive1");
+#else
+#define ELSEWHERE "/elsewhere/disk.img"
+#endif
+        machine_path_to_config(got, ELSEWHERE, sizeof(got));
+        same("machine: elsewhere, stays absolute", got, ELSEWHERE);
+        machine_path_from_config(got, ELSEWHERE, sizeof(got));
+        same("machine: elsewhere, missing, read back", got, ELSEWHERE);
+        machine_path_to_config(got, "", sizeof(got));
+        same("machine: empty", got, "");
+        machine_path_from_config(got, "", sizeof(got));
+        same("machine: empty, read back", got, "");
+
+        /* absolute paths written before the folders were moved */
+        snprintf(s, sizeof(s), "%smachines", data);
+        pcem_create_directory(s);
+        snprintf(s, sizeof(s), "%smachines/old", data);
+        pcem_create_directory(s);
+        snprintf(s, sizeof(s), "%smachines/old/disk.img", data);
+        make_file(s);
+        snprintf(s, sizeof(s), "%spaths-program-files", program);
+        pcem_create_directory(s);
+        snprintf(s, sizeof(s), "%spaths-program-files/x.img", program);
+        make_file(s);
+#ifdef _WIN32
+        machine_path_from_config(got, "Q:\\old place\\.pcem\\machines\\old\\disk.img", sizeof(got));
+        snprintf(want, sizeof(want), "%smachines\\old\\disk.img", data);
+        same("machine: moved with the data folder", got, want);
+        machine_path_from_config(got, "Q:\\old place\\metapc\\paths-program-files\\x.img", sizeof(got));
+        snprintf(want, sizeof(want), "%spaths-program-files\\x.img", program);
+        same("machine: moved with the program's folder", got, want);
+        machine_path_from_config(got, "Q:\\old place\\.pcem\\machines\\old\\", sizeof(got));
+        snprintf(want, sizeof(want), "%smachines\\old\\", data);
+        same("machine: a folder moved with the data folder", got, want);
+        /* only the file's name matches: not taken for it */
+        machine_path_from_config(got, "Q:\\old place\\other\\x.img", sizeof(got));
+        same("machine: only the name matches", got, "Q:\\old place\\other\\x.img");
+#else
+        machine_path_from_config(got, "/old place/.pcem/machines/old/disk.img", sizeof(got));
+        snprintf(want, sizeof(want), "%smachines/old/disk.img", data);
+        same("machine: moved with the data folder", got, want);
+        machine_path_from_config(got, "/old place/metapc/paths-program-files/x.img", sizeof(got));
+        snprintf(want, sizeof(want), "%spaths-program-files/x.img", program);
+        same("machine: moved with the program's folder", got, want);
+        machine_path_from_config(got, "/old place/.pcem/machines/old/", sizeof(got));
+        snprintf(want, sizeof(want), "%smachines/old/", data);
+        same("machine: a folder moved with the data folder", got, want);
+        machine_path_from_config(got, "/old place/other/x.img", sizeof(got));
+        same("machine: only the name matches", got, "/old place/other/x.img");
+#endif
+        /* an existing file is never looked for elsewhere */
+        snprintf(s, sizeof(s), "%smachines/old/disk.img", data);
+        machine_path_from_config(got, s, sizeof(got));
+        same("machine: existing, as it is", got, s);
+        /* the file's state, for the settings window */
+        same("machine: exists", machine_path_exists(s) ? "yes" : "no", "yes");
+        same("machine: missing", machine_path_exists(ELSEWHERE) ? "yes" : "no", "no");
+        snprintf(s, sizeof(s), "%smachines/old/", data);
+        same("machine: folder exists", machine_path_exists(s) ? "yes" : "no", "yes");
+}
+
 int main(int argc, char **argv) {
         char program[512], data[512], s[4096], want[4096];
         char *base = SDL_GetBasePath();
@@ -113,6 +217,8 @@ int main(int argc, char **argv) {
         paths_saveconfig();
         snprintf(want, sizeof(want), "%s%cpaths-data/roms/", OLD "roms/", get_path_separator());
         same("saved list", config_get_string(CFG_GLOBAL, "Paths", "roms_paths", ""), want);
+
+        machine_paths(program, data);
 
         fprintf(stdout, failures ? "FAILED\n" : "ALL PASSED\n");
         return failures ? 1 : 0;

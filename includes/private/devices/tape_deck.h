@@ -75,8 +75,13 @@ void tape_deck_ffwd(void);
 void tape_deck_reset_counter(void);
 
 void tape_deck_get_status(tape_status_t *st);
-/* The tape image in the deck ("" if none), for the machine configuration. */
+/* The tape image in the deck ("" if none). */
 const char *tape_deck_path(void);
+/* A tape image the machine configuration names that is not there: the deck stays empty, but the
+   configuration keeps naming it until a tape goes in or the deck is emptied. */
+void tape_deck_set_missing(const char *path);
+/* What the machine configuration names: the tape in the deck, else the missing one ("" if none). */
+const char *tape_deck_configured_path(void);
 
 /* Moves the deck forward by ticks of emulated time and returns the signal
    level: what an interface reads. */

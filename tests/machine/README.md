@@ -186,6 +186,23 @@ Where the joystick is plugged in is read from the MCP `status` ("Game ports:"
 line): with no joystick on the host every game port reads FFh, so reading
 one cannot tell.
 
+# The machine's files
+
+`machine_paths.py` checks that a machine's configuration keeps its files
+relative to the data folder, so that the folder can be moved: the machine
+boots the test BIOS from its own folder in the data folder, named by a
+relative path; floppy A: is named by an absolute path to an old place of the
+data folder (`Q:/old place/.pcem/...`), and the machine finds it where it is
+now; after a floppy goes into B:, the configuration saved names the three
+files relative to the data folder.
+
+```
+python tests/machine/machine_paths.py build/dist/bin/pcem.exe
+python tests/machine/machine_paths.py build/dist/bin/pcem.exe --work DIR
+```
+
+GitHub Actions runs it after `board_ports.py`, on the package.
+
 # A boot through the MCP server
 
 `tests/mcp/boot_test.py` boots an AMI 386 on the free Bochs BIOS
@@ -200,4 +217,4 @@ python tests/mcp/boot_test.py build/dist/bin/pcem.exe
 python tests/mcp/boot_test.py build/dist/bin/pcem.exe --work DIR
 ```
 
-GitHub Actions runs it after `board_ports.py`, on the package.
+GitHub Actions runs it after `machine_paths.py`, on the package.

@@ -139,6 +139,44 @@ static bool host_setting(const ConfigLine &l) {
         return l.section.empty() && (l.key == "cdrom_device_path" || l.key == "cdrom_host_id");
 }
 
+/* The settings the machine keeps relative to the data or program folder (pc.c, machine_path_to_config). */
+static bool machine_path_setting(const ConfigLine &l) {
+        static const std::set<wxString> keys = {"disc_a", "disc_b", "cdrom_path", "hdc_fn", "hdd_fn", "hde_fn",
+                                                "hdf_fn", "hdg_fn", "hdh_fn", "hdi_fn", "custom_bios", "machine_roms",
+                                                "tape_image"};
+        return l.section.empty() && keys.count(l.key);
+}
+
+/* The file or folder a setting names, as a full path; empty if it names none. */
+static wxString line_path(const ConfigLine &l) {
+        if (l.key.empty() || l.value.empty() || host_setting(l))
+                return wxString();
+        if (machine_path_setting(l)) {
+                wxScopedCharBuffer local = l.value.mb_str(wxConvLibc);
+                char out[1024];
+                if (!local.data())
+                        return l.value;
+                machine_path_from_config(out, local.data(), sizeof(out));
+                return wxString(out, wxConvLibc);
+        }
+        return wxFileName(l.value).IsAbsolute() ? l.value : wxString();
+}
+
+/* Sets a setting to a full path, as the machine keeps it. */
+static void set_line_path(ConfigLine &l, const wxString &path) {
+        if (machine_path_setting(l) && !path.empty()) {
+                wxScopedCharBuffer local = path.mb_str(wxConvLibc);
+                char out[1024];
+                if (!local.data()) {
+                        l.value = path;
+                        return;
+                }
+                machine_path_to_config(out, local.data(), sizeof(out));
+                l.value = wxString(out, wxConvLibc);
+        } else
+                l.value = path;
+}
+
 static wxString format_size(wxULongLong size) {
         double s = size.ToDouble();
         if (s >= 1024.0 * 1024 * 1024)
@@ -363,9 +401,10 @@ void machine_file_export(wxWindow *parent, const wxString &name, const wxString 
         std::vector<int> line_file(lines.size(), -1);
         for (size_t i = 0; i < lines.size(); i++) {
                 const ConfigLine &l = lines[i];
-                if (l.key.empty() || l.value.empty() || host_setting(l))
+                wxString path = line_path(l);
+                if (path.empty())
                         continue;
-                wxFileName fn(l.value);
+                wxFileName fn(path);
                 if (!fn.IsAbsolute() || !fn.FileExists())
                         continue;
                 fn.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
@@ -647,9 +686,9 @@ wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxSt
                 wxString archived = l.value.Mid(strlen(FILE_PLACEHOLDER));
                 auto it = targets.find(archived);
                 if (archived + "/" == ROMS_DIR)
-                        l.value = roms_folder;
+                        set_line_path(l, roms_folder);
                 else
-                        l.value = it != targets.end() ? it->second : wxString();
+                        set_line_path(l, it != targets.end() ? it->second : wxString());
                 wxScopedCharBuffer local = l.value.mb_str(wxConvLibc);
                 if (local.data() && strlen(local.data()) > CONFIG_VALUE_MAX)
                         return fail("The path of a file of the machine would be too long:\n" + l.value +
@@ -740,15 +779,17 @@ static bool path_in(const wxString &path, const wxString &folder) {
         return ps.StartsWith(fs);
 }
 
-/* The settings of a configuration that name a file or folder (absolute paths). */
+/* The files and folders the settings of a configuration name (full paths). */
 static std::vector<wxString> config_paths(const wxString &cfg_path) {
         std::vector<wxString> paths;
         wxString text;
         if (!read_local_text(cfg_path, text))
                 return paths;
-        for (const ConfigLine &l : parse_config(text))
-                if (!l.key.empty() && !l.value.empty() && !host_setting(l) && wxFileName(l.value).IsAbsolute())
-                        paths.push_back(l.value);
+        for (const ConfigLine &l : parse_config(text)) {
+                wxString path = line_path(l);
+                if (!path.empty() && wxFileName(path).IsAbsolute())
+                        paths.push_back(path);
+        }
         return paths;
 }
 
@@ -834,12 +875,12 @@ bool machine_file_move_folder(const wxString &cfg_path, const wxString &folder, 
         old_base.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
         size_t old_len = old_base.GetPath().length();
         for (ConfigLine &l : lines) {
-                if (l.key.empty() || l.value.empty() || host_setting(l) || !wxFileName(l.value).IsAbsolute() ||
-                    !path_in(l.value, folder))
+                wxString path = line_path(l);
+                if (path.empty() || !wxFileName(path).IsAbsolute() || !path_in(path, folder))
                         continue;
-                wxFileName fn(l.value);
+                wxFileName fn(path);
                 fn.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
-                l.value = new_folder + fn.GetFullPath().Mid(old_len);
+                set_line_path(l, new_folder + fn.GetFullPath().Mid(old_len));
         }
         return write_local_text(cfg_path, config_text(lines));
 }
@@ -920,17 +961,18 @@ bool machine_file_clone(wxWindow *parent, const wxString &name, const wxString &
         std::map<wxString, wxString> outside; /* file outside the folder -> its copy */
         wxString not_copied;
         for (ConfigLine &l : lines) {
-                if (l.key.empty() || l.value.empty() || host_setting(l) || !wxFileName(l.value).IsAbsolute())
+                wxString path = line_path(l);
+                if (path.empty() || !wxFileName(path).IsAbsolute())
                         continue;
-                wxFileName fn(l.value);
+                wxFileName fn(path);
                 fn.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
-                if (!old_folder.empty() && path_in(l.value, old_folder)) {
-                        l.value = new_folder + fn.GetFullPath().Mid(old_len);
+                if (!old_folder.empty() && path_in(path, old_folder)) {
+                        set_line_path(l, new_folder + fn.GetFullPath().Mid(old_len));
                         continue;
                 }
                 if (shared_setting(l))
                         continue;
-                if (wxDirExists(l.value)) {
+                if (wxDirExists(path)) {
                         /* A folder of its own elsewhere (the ROM folder of a machine cloned before clones
                            copied everything): copied whole. */
                         wxString dir_name = fn.GetFullName().empty() ? fn.GetDirs().Last() : fn.GetFullName();
@@ -939,22 +981,22 @@ bool machine_file_clone(wxWindow *parent, const wxString &name, const wxString &
                                 file = wxString::Format("%s (%d)", dir_name, i);
                         taken.insert(file.Lower());
                         wxString target = wxFileName(new_folder, file).GetFullPath();
-                        wxFileName dir_base(l.value, "");
+                        wxFileName dir_base(path, "");
                         dir_base.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
                         size_t dir_len = dir_base.GetPath().length();
                         wxArrayString all;
-                        wxDir::GetAllFiles(l.value, &all, wxEmptyString, wxDIR_FILES | wxDIR_DIRS | wxDIR_HIDDEN);
+                        wxDir::GetAllFiles(path, &all, wxEmptyString, wxDIR_FILES | wxDIR_DIRS | wxDIR_HIDDEN);
                         for (const wxString &f : all) {
                                 wxFileName ff(f);
                                 ff.Normalize(wxPATH_NORM_DOTS | wxPATH_NORM_ABSOLUTE);
                                 copies.push_back({ff.GetFullPath(), wxFileName(target, ff.GetFullPath().Mid(dir_len + 1)).GetFullPath()});
                         }
-                        l.value = target;
+                        set_line_path(l, target);
                         continue;
                 }
                 if (!fn.FileExists()) {
                         /* A host disk (\\.\PhysicalDrive...) or a file that is not there: the clone names it too. */
-                        not_copied += "\n" + file_label(l) + ": " + l.value;
+                        not_copied += "\n" + file_label(l) + ": " + path;
                         continue;
                 }
                 wxString key = fn.GetFullPath();
@@ -969,7 +1011,7 @@ bool machine_file_clone(wxWindow *parent, const wxString &name, const wxString &
                         outside[key] = wxFileName(new_folder, file).GetFullPath();
                         copies.push_back({fn.GetFullPath(), outside[key]});
                 }
-                l.value = outside[key];
+                set_line_path(l, outside[key]);
         }
         std::vector<std::pair<wxString, wxString>> nvr;
         for (const auto &n : machine_nvr_files(name))

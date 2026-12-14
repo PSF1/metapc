@@ -763,6 +763,22 @@ static void config_check_cpu(void) {
    one is missing): saveconfig() then leaves the machine's configuration as it is. loadconfig() clears it. */
 int config_machine_locked = 0;
 
+/* A file or folder of the machine from its configuration, as a full path
+   (the configuration keeps it relative to the data or program folder). */
+static const char *machine_path_get(const char *key) {
+        static char s[512];
+
+        machine_path_from_config(s, config_get_string(CFG_MACHINE, NULL, (char *)key, ""), sizeof(s));
+        return s;
+}
+
+static void machine_path_set(const char *key, const char *path) {
+        char s[512];
+
+        machine_path_to_config(s, path, sizeof(s));
+        config_set_string(CFG_MACHINE, NULL, (char *)key, s);
+}
+
 void loadconfig(char *fn) {
         int c, d;
         char s[512];
@@ -816,9 +832,8 @@ void loadconfig(char *fn) {
                 model = model_count() - 1;
 
         romset = model_getromset();
-        custom_bios_set(config_get_string(CFG_MACHINE, NULL, "custom_bios", ""),
-                        config_get_string(CFG_MACHINE, NULL, "custom_bios_model", ""));
-        snprintf(machine_roms_path, sizeof(machine_roms_path), "%s", config_get_string(CFG_MACHINE, NULL, "machine_roms", ""));
+        custom_bios_set(machine_path_get("custom_bios"), config_get_string(CFG_MACHINE, NULL, "custom_bios_model", ""));
+        snprintf(machine_roms_path, sizeof(machine_roms_path), "%s", machine_path_get("machine_roms"));
         cpu_manufacturer = config_get_int(CFG_MACHINE, NULL, "cpu_manufacturer", 0);
         cpu = config_get_int(CFG_MACHINE, NULL, "cpu", 0);
         config_check_cpu();
@@ -840,28 +855,21 @@ void loadconfig(char *fn) {
                 sound_card_current = 0;
 
         if (!override_drive_a) {
-                p = (char *)config_get_string(CFG_MACHINE, NULL, "disc_a", "");
-                if (p)
-                        strcpy(discfns[0], p);
-                else
-                        strcpy(discfns[0], "");
+                safe_strncpy(discfns[0], machine_path_get("disc_a"), sizeof(discfns[0]));
         }
 
         if (!override_drive_b) {
-                p = (char *)config_get_string(CFG_MACHINE, NULL, "disc_b", "");
-                if (p)
-                        strcpy(discfns[1], p);
-                else
-                        strcpy(discfns[1], "");
+                safe_strncpy(discfns[1], machine_path_get("disc_b"), sizeof(discfns[1]));
         }
 
         /* The tape in the cassette recorder. It stays where it was wound to
            while the configuration is the same. */
-        p = (char *)config_get_string(CFG_MACHINE, NULL, "tape_image", "");
+        p = (char *)machine_path_get("tape_image");
         if (p && p[0]) {
-                if (strcmp(p, tape_deck_path()))
-                        tape_deck_load(p);
-        } else if (tape_deck_path()[0])
+                /* One that is not there stays named, so saving does not forget it and the settings show it. */
+                if (strcmp(p, tape_deck_path()) && tape_deck_load(p) && !machine_path_exists(p))
+                        tape_deck_set_missing(p);
+        } else if (tape_deck_configured_path()[0])
                 tape_deck_eject();
 
         p = (char *)config_get_string(CFG_MACHINE, NULL, "hdd_controller", "");
@@ -884,11 +892,7 @@ void loadconfig(char *fn) {
 
         zip_channel = config_get_int(CFG_MACHINE, NULL, "zip_channel", -1);
 
-        p = (char *)config_get_string(CFG_MACHINE, NULL, "cdrom_path", "");
-        if (p)
-                strcpy(image_path, p);
-        else
-                strcpy(image_path, "");
+        safe_strncpy(image_path, machine_path_get("cdrom_path"), sizeof(image_path));
 
         p = (char *)config_get_string(CFG_MACHINE, NULL, "cdrom_host_id", "");
         if (p) {
@@ -906,59 +910,31 @@ void loadconfig(char *fn) {
         hdc[0].spt = config_get_int(CFG_MACHINE, NULL, "hdc_sectors", 0);
         hdc[0].hpc = config_get_int(CFG_MACHINE, NULL, "hdc_heads", 0);
         hdc[0].tracks = config_get_int(CFG_MACHINE, NULL, "hdc_cylinders", 0);
-        p = (char *)config_get_string(CFG_MACHINE, NULL, "hdc_fn", "");
-        if (p)
-                strcpy(ide_fn[0], p);
-        else
-                strcpy(ide_fn[0], "");
+        safe_strncpy(ide_fn[0], machine_path_get("hdc_fn"), sizeof(ide_fn[0]));
         hdc[1].spt = config_get_int(CFG_MACHINE, NULL, "hdd_sectors", 0);
         hdc[1].hpc = config_get_int(CFG_MACHINE, NULL, "hdd_heads", 0);
         hdc[1].tracks = config_get_int(CFG_MACHINE, NULL, "hdd_cylinders", 0);
-        p = (char *)config_get_string(CFG_MACHINE, NULL, "hdd_fn", "");
-        if (p)
-                strcpy(ide_fn[1], p);
-        else
-                strcpy(ide_fn[1], "");
+        safe_strncpy(ide_fn[1], machine_path_get("hdd_fn"), sizeof(ide_fn[1]));
         hdc[2].spt = config_get_int(CFG_MACHINE, NULL, "hde_sectors", 0);
         hdc[2].hpc = config_get_int(CFG_MACHINE, NULL, "hde_heads", 0);
         hdc[2].tracks = config_get_int(CFG_MACHINE, NULL, "hde_cylinders", 0);
-        p = (char *)config_get_string(CFG_MACHINE, NULL, "hde_fn", "");
-        if (p)
-                strcpy(ide_fn[2], p);
-        else
-                strcpy(ide_fn[2], "");
+        safe_strncpy(ide_fn[2], machine_path_get("hde_fn"), sizeof(ide_fn[2]));
         hdc[3].spt = config_get_int(CFG_MACHINE, NULL, "hdf_sectors", 0);
         hdc[3].hpc = config_get_int(CFG_MACHINE, NULL, "hdf_heads", 0);
         hdc[3].tracks = config_get_int(CFG_MACHINE, NULL, "hdf_cylinders", 0);
-        p = (char *)config_get_string(CFG_MACHINE, NULL, "hdf_fn", "");
-        if (p)
-                strcpy(ide_fn[3], p);
-        else
-                strcpy(ide_fn[3], "");
+        safe_strncpy(ide_fn[3], machine_path_get("hdf_fn"), sizeof(ide_fn[3]));
         hdc[4].spt = config_get_int(CFG_MACHINE, NULL, "hdg_sectors", 0);
         hdc[4].hpc = config_get_int(CFG_MACHINE, NULL, "hdg_heads", 0);
         hdc[4].tracks = config_get_int(CFG_MACHINE, NULL, "hdg_cylinders", 0);
-        p = (char *)config_get_string(CFG_MACHINE, NULL, "hdg_fn", "");
-        if (p)
-                strcpy(ide_fn[4], p);
-        else
-                strcpy(ide_fn[4], "");
+        safe_strncpy(ide_fn[4], machine_path_get("hdg_fn"), sizeof(ide_fn[4]));
         hdc[5].spt = config_get_int(CFG_MACHINE, NULL, "hdh_sectors", 0);
         hdc[5].hpc = config_get_int(CFG_MACHINE, NULL, "hdh_heads", 0);
         hdc[5].tracks = config_get_int(CFG_MACHINE, NULL, "hdh_cylinders", 0);
-        p = (char *)config_get_string(CFG_MACHINE, NULL, "hdh_fn", "");
-        if (p)
-                strcpy(ide_fn[5], p);
-        else
-                strcpy(ide_fn[5], "");
+        safe_strncpy(ide_fn[5], machine_path_get("hdh_fn"), sizeof(ide_fn[5]));
         hdc[6].spt = config_get_int(CFG_MACHINE, NULL, "hdi_sectors", 0);
         hdc[6].hpc = config_get_int(CFG_MACHINE, NULL, "hdi_heads", 0);
         hdc[6].tracks = config_get_int(CFG_MACHINE, NULL, "hdi_cylinders", 0);
-        p = (char *)config_get_string(CFG_MACHINE, NULL, "hdi_fn", "");
-        if (p)
-                strcpy(ide_fn[6], p);
-        else
-                strcpy(ide_fn[6], "");
+        safe_strncpy(ide_fn[6], machine_path_get("hdi_fn"), sizeof(ide_fn[6]));
 
         fdd_set_type(0, config_get_int(CFG_MACHINE, NULL, "drive_a_type", 7));
         fdd_set_type(1, config_get_int(CFG_MACHINE, NULL, "drive_b_type", 7));
@@ -1099,10 +1075,10 @@ void saveconfig(char *fn) {
         config_set_int(CFG_MACHINE, NULL, "volume", sound_volume);
 
         config_set_string(CFG_MACHINE, NULL, "model", model_get_internal_name());
-        config_set_string(CFG_MACHINE, NULL, "custom_bios", custom_bios_path);
+        machine_path_set("custom_bios", custom_bios_path);
         config_set_string(CFG_MACHINE, NULL, "custom_bios_model", custom_bios_model);
         if (machine_roms_path[0])
-                config_set_string(CFG_MACHINE, NULL, "machine_roms", machine_roms_path);
+                machine_path_set("machine_roms", machine_roms_path);
         config_set_int(CFG_MACHINE, NULL, "cpu_manufacturer", cpu_manufacturer);
         config_set_int(CFG_MACHINE, NULL, "cpu", cpu);
         config_set_string(CFG_MACHINE, NULL, "fpu", (char *)fpu_get_internal_name(model, cpu_manufacturer, cpu, fpu_type));
@@ -1115,16 +1091,16 @@ void saveconfig(char *fn) {
         config_set_int(CFG_MACHINE, NULL, "video_speed", video_speed);
         config_set_string(CFG_MACHINE, NULL, "sndcard", sound_card_get_internal_name(sound_card_current));
         config_set_int(CFG_MACHINE, NULL, "cpu_speed", cpuspeed);
-        config_set_string(CFG_MACHINE, NULL, "disc_a", discfns[0]);
-        config_set_string(CFG_MACHINE, NULL, "disc_b", discfns[1]);
-        config_set_string(CFG_MACHINE, NULL, "tape_image", (char *)tape_deck_path());
+        machine_path_set("disc_a", discfns[0]);
+        machine_path_set("disc_b", discfns[1]);
+        machine_path_set("tape_image", tape_deck_configured_path());
         config_set_string(CFG_MACHINE, NULL, "hdd_controller", hdd_controller_name);
 
         config_set_int(CFG_MACHINE, NULL, "mem_size", mem_size);
         config_set_int(CFG_MACHINE, NULL, "cdrom_drive", cdrom_drive);
         config_set_int(CFG_MACHINE, NULL, "cdrom_channel", cdrom_channel);
         config_set_int(CFG_MACHINE, NULL, "cdrom_direct_audio", cdrom_direct_audio);
-        config_set_string(CFG_MACHINE, NULL, "cdrom_path", image_path);
+        machine_path_set("cdrom_path", image_path);
         config_set_string(CFG_MACHINE, NULL, "cdrom_device_path", cdrom_device_path);
         config_set_string(CFG_MACHINE, NULL, "cdrom_host_id", cdrom_host_id);
 
@@ -1133,31 +1109,31 @@ void saveconfig(char *fn) {
         config_set_int(CFG_MACHINE, NULL, "hdc_sectors", hdc[0].spt);
         config_set_int(CFG_MACHINE, NULL, "hdc_heads", hdc[0].hpc);
         config_set_int(CFG_MACHINE, NULL, "hdc_cylinders", hdc[0].tracks);
-        config_set_string(CFG_MACHINE, NULL, "hdc_fn", ide_fn[0]);
+        machine_path_set("hdc_fn", ide_fn[0]);
         config_set_int(CFG_MACHINE, NULL, "hdd_sectors", hdc[1].spt);
         config_set_int(CFG_MACHINE, NULL, "hdd_heads", hdc[1].hpc);
         config_set_int(CFG_MACHINE, NULL, "hdd_cylinders", hdc[1].tracks);
-        config_set_string(CFG_MACHINE, NULL, "hdd_fn", ide_fn[1]);
+        machine_path_set("hdd_fn", ide_fn[1]);
         config_set_int(CFG_MACHINE, NULL, "hde_sectors", hdc[2].spt);
         config_set_int(CFG_MACHINE, NULL, "hde_heads", hdc[2].hpc);
         config_set_int(CFG_MACHINE, NULL, "hde_cylinders", hdc[2].tracks);
-        config_set_string(CFG_MACHINE, NULL, "hde_fn", ide_fn[2]);
+        machine_path_set("hde_fn", ide_fn[2]);
         config_set_int(CFG_MACHINE, NULL, "hdf_sectors", hdc[3].spt);
         config_set_int(CFG_MACHINE, NULL, "hdf_heads", hdc[3].hpc);
         config_set_int(CFG_MACHINE, NULL, "hdf_cylinders", hdc[3].tracks);
-        config_set_string(CFG_MACHINE, NULL, "hdf_fn", ide_fn[3]);
+        machine_path_set("hdf_fn", ide_fn[3]);
         config_set_int(CFG_MACHINE, NULL, "hdg_sectors", hdc[4].spt);
         config_set_int(CFG_MACHINE, NULL, "hdg_heads", hdc[4].hpc);
         config_set_int(CFG_MACHINE, NULL, "hdg_cylinders", hdc[4].tracks);
-        config_set_string(CFG_MACHINE, NULL, "hdg_fn", ide_fn[4]);
+        machine_path_set("hdg_fn", ide_fn[4]);
         config_set_int(CFG_MACHINE, NULL, "hdh_sectors", hdc[5].spt);
         config_set_int(CFG_MACHINE, NULL, "hdh_heads", hdc[5].hpc);
         config_set_int(CFG_MACHINE, NULL, "hdh_cylinders", hdc[5].tracks);
-        config_set_string(CFG_MACHINE, NULL, "hdh_fn", ide_fn[5]);
+        machine_path_set("hdh_fn", ide_fn[5]);
         config_set_int(CFG_MACHINE, NULL, "hdi_sectors", hdc[6].spt);
         config_set_int(CFG_MACHINE, NULL, "hdi_heads", hdc[6].hpc);
         config_set_int(CFG_MACHINE, NULL, "hdi_cylinders", hdc[6].tracks);
-        config_set_string(CFG_MACHINE, NULL, "hdi_fn", ide_fn[6]);
+        machine_path_set("hdi_fn", ide_fn[6]);
 
         config_set_int(CFG_MACHINE, NULL, "drive_a_type", fdd_get_type(0));
         config_set_int(CFG_MACHINE, NULL, "drive_b_type", fdd_get_type(1));

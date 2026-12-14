@@ -533,7 +533,7 @@ void ManagerFrame::OnNew(wxCommandEvent &event) {
         emulator_check_roms();
         has_been_inited = 0;
         wxString name;
-        if (ConfigDialog::Open(this, name, true, [this](const wxString &n) { return NameProblem(n, wxString()); })) {
+        if (ConfigDialog::Open(this, name, true, [this](const wxString &n) { return NameProblem(n, wxString()); }, wxString())) {
                 saveconfig((char *)(const char *)ConfigPath(name).mb_str());
                 RefreshMachines(true);
                 SelectName(name);
@@ -552,7 +552,8 @@ void ManagerFrame::OnSettings(wxCommandEvent &event) {
         emulator_check_roms();
         has_been_inited = 0;
         wxString old_name = machines[sel].name, name = old_name;
-        if (ConfigDialog::Open(this, name, false, [this, old_name](const wxString &n) { return NameProblem(n, old_name); })) {
+        if (ConfigDialog::Open(this, name, false, [this, old_name](const wxString &n) { return NameProblem(n, old_name); },
+                               cfg)) {
                 saveconfig((char *)(const char *)cfg.mb_str());
                 if (name != old_name)
                         RenameMachine(old_name, name);

@@ -25,6 +25,19 @@ PCEM_API int get_roms_path(int p, char *s, int size);
 PCEM_API void path_to_config(char *out, const char *path, int size);
 PCEM_API void path_from_config(char *out, const char *path, int size);
 
+/* A file or folder of a machine (a disk, a floppy, the CD image, the BIOS,
+   its ROM folder, the tape) as its configuration keeps it: relative to the
+   data folder when it is in it, "<program>/..." when it is in the program's
+   folder, absolute otherwise; so that the folders can be moved. */
+PCEM_API void machine_path_to_config(char *out, const char *path, int size);
+/* And back. An absolute path to a file that is no longer there is looked for
+   where it would be after the data or program folder was moved: the same
+   folders and name (at least one folder) under the data folder or the
+   program's folder. */
+PCEM_API void machine_path_from_config(char *out, const char *path, int size);
+/* True if a file or folder is there. */
+PCEM_API int machine_path_exists(const char *path);
+
 /* set the default paths to make them permanent */
 PCEM_API void set_default_roms_paths(char *s);
 PCEM_API void set_default_nvr_path(char *s);

@@ -574,6 +574,7 @@ tape_image_t *tape_image_decode(const uint8_t *data, size_t len, const char *nam
 static struct {
         tape_image_t *img;
         char path[512];
+        char missing[512]; /* tape_deck_set_missing */
         int mode, paused;
         size_t idx;   /* current segment */
         uint32_t off; /* ticks into it */
@@ -695,6 +696,7 @@ void tape_deck_insert(tape_image_t *img, const char *path) {
         old = deck.img;
         deck.img = img;
         snprintf(deck.path, sizeof(deck.path), "%s", img ? path : "");
+        deck.missing[0] = 0;
         deck.mode = TAPE_MODE_STOP;
         deck.paused = 0;
         deck.idx = 0;
@@ -810,3 +812,11 @@ void tape_deck_get_status(tape_status_t *st) {
 }
 
 const char *tape_deck_path(void) { return deck.path; }
+
+void tape_deck_set_missing(const char *path) {
+        deck_lock();
+        snprintf(deck.missing, sizeof(deck.missing), "%s", path);
+        deck_unlock();
+}
+
+const char *tape_deck_configured_path(void) { return deck.path[0] ? deck.path : deck.missing; }
