@@ -405,10 +405,66 @@ static int mmx(exec_fn_t exec, int slice) {
         return failed;
 }
 
+/* The time a device sees (timer_sync_tsc()): two OUTs in one block, with
+   instructions between them, must come at different times. The dynarec
+   used to add a block's cycles to tsc only after the block, so the PIT read
+   the same count at both and the DTK 386SX BIOS stopped with "8254 ERROR".
+   Once with the cache off (CR0.CD: the dynarec interprets the block), once
+   in a loop (it compiles it). */
+static int io_time(exec_fn_t exec, int slice) {
+#define IO_TIME_BODY                                                                                                     \
+        0xe6, 0x80,                                     /* outb %al, $0x80 */                                    \
+                0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, /* nop x 16 */                                   \
+                0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x01, 0xc3, 0x01, 0xc3, /* addl %eax, %ebx x 2 */ \
+                0xe6, 0x80                                      /* outb %al, $0x80 */
+        static const uint8_t cache_off[] = {
+                0x0f, 0x20, 0xc0,                   /* movl %cr0, %eax */
+                0x0d, 0x00, 0x00, 0x00, 0x40,       /* orl $0x40000000, %eax (CD) */
+                0x0f, 0x22, 0xc0,                   /* movl %eax, %cr0 */
+                IO_TIME_BODY,
+                0xeb, 0xfe,                         /* jmp . */
+        };
+        static const uint8_t loop[] = {
+                0xb9, 0xe8, 0x03, 0x00, 0x00, /* movl $1000, %ecx */
+                IO_TIME_BODY,                 /* 1: */
+                0x49,                         /* decl %ecx */
+                0x75, 0xe5,                   /* jnz 1b */
+                0xeb, 0xfe,                   /* jmp . */
+        };
+#undef IO_TIME_BODY
+        static const struct {
+                const char *name;
+                const uint8_t *code;
+                size_t len;
+        } cases[] = {{"cache off", cache_off, sizeof(cache_off)}, {"compiled loop", loop, sizeof(loop)}};
+        size_t c;
+        int failed = 0;
+
+        for (c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+                int s;
+
+                test_boot(TEST_PROGRAM_ENTRY);
+                memcpy(&ram[TEST_PROGRAM_ENTRY], cases[c].code, cases[c].len);
+                test_out_count = 0;
+                for (s = 0; s < 2; s++)
+                        exec(slice);
+                if (test_out_count < 2 || test_out_tsc[1] <= test_out_tsc[0]) {
+                        printf("%s: %d OUTs, the last two at tsc %llu and %llu\n", cases[c].name, test_out_count,
+                               (unsigned long long)test_out_tsc[0], (unsigned long long)test_out_tsc[1]);
+                        failed = 1;
+                } else if (test_verbose)
+                        printf("%s: %d OUTs, %llu cycles apart\n", cases[c].name, test_out_count,
+                               (unsigned long long)(test_out_tsc[1] - test_out_tsc[0]));
+        }
+        if (!failed)
+                printf("ok\n");
+        return failed;
+}
+
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx [--core dynarec|interp|c]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time [--core dynarec|interp|c]\n"
                         "       test-386 cdiff-run SEED FILE [--core dynarec|c] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "--core c runs the C plugin in --cplugin DIR (or TEST_386_CPLUGIN). cdiff-run\n"
@@ -455,6 +511,8 @@ int main(int argc, char **argv) {
                 return nans(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "mmx"))
                 return mmx(exec, slice);
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "io-time"))
+                return io_time(exec, slice);
         test_boot(entry_of(argv[2]));
 
         if (!strcmp(argv[1], "bench")) {

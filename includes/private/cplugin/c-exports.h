@@ -143,12 +143,15 @@ C_PLUGIN_FUNC(checkio)
 C_PLUGIN_FUNC(picint)
 C_PLUGIN_FUNC(picinterrupt)
 C_PLUGIN_FUNC(timer_process)
+C_PLUGIN_FUNC(timer_sync_tsc)
 C_PLUGIN_DATA(nmi)
 C_PLUGIN_DATA(nmi_auto_clear)
 C_PLUGIN_DATA(nmi_enable)
 C_PLUGIN_DATA(nmi_mask)
 C_PLUGIN_DATA(pic_intpending)
 C_PLUGIN_DATA(timer_target)
+C_PLUGIN_DATA(tsc_sync_cycles)
+C_PLUGIN_DATA(tsc_sync_on)
 
 /* ---- The motherboard's chipset (api 3): its ports, where the memory
    areas are read and written from, RAM windows (mem_window.h), the A20 gate

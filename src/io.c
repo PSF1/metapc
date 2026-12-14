@@ -5,6 +5,7 @@
 #include "video.h"
 #include "cpu.h"
 #include "post_card.h"
+#include "timer.h"
 
 uint8_t (*port_inb[0x10000][2])(uint16_t addr, void *priv);
 uint16_t (*port_inw[0x10000][2])(uint16_t addr, void *priv);
@@ -104,6 +105,7 @@ int t237 = 0;
 uint8_t inb(uint16_t port) {
         uint8_t temp = 0xff;
 
+        timer_sync_tsc();
         if (port_inb[port][0])
                 temp &= port_inb[port][0](port, port_priv[port][0]);
         if (port_inb[port][1])
@@ -125,6 +127,7 @@ uint8_t inb(uint16_t port) {
 uint8_t cpu_readport(uint32_t port) { return inb(port); }
 
 void outb(uint16_t port, uint8_t val) {
+        timer_sync_tsc();
         /* A POST card sees every write to port 80h, whoever else decodes it (the DMA page registers). */
         if (port == POST_CARD_PORT)
                 post_card_write(val);
@@ -140,6 +143,7 @@ void outb(uint16_t port, uint8_t val) {
 
 uint16_t inw(uint16_t port) {
         //        pclog("INW %04X\n", port);
+        timer_sync_tsc();
         if (port_inw[port][0])
                 return port_inw[port][0](port, port_priv[port][0]);
         if (port_inw[port][1])
@@ -153,6 +157,7 @@ void outw(uint16_t port, uint16_t val) {
         /*        if ((port & ~0xf) == 0xf000)
                    pclog("OUTW %04X %04X\n", port, val);*/
 
+        timer_sync_tsc();
         if (port_outw[port][0])
                 port_outw[port][0](port, val, port_priv[port][0]);
         if (port_outw[port][1])
@@ -167,6 +172,7 @@ void outw(uint16_t port, uint16_t val) {
 
 uint32_t inl(uint16_t port) {
         //        pclog("INL %04X\n", port);
+        timer_sync_tsc();
         if (port_inl[port][0])
                 return port_inl[port][0](port, port_priv[port][0]);
         if (port_inl[port][1])
@@ -179,6 +185,7 @@ void outl(uint16_t port, uint32_t val) {
         /*        if ((port & ~0xf) == 0xf000)
                    pclog("OUTL %04X %08X\n", port, val);*/
 
+        timer_sync_tsc();
         if (port_outl[port][0])
                 port_outl[port][0](port, val, port_priv[port][0]);
         if (port_outl[port][1])

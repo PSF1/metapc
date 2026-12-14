@@ -1,9 +1,20 @@
 #include "ibm.h"
 
 #include "timer.h"
+#include "x86.h"
 
 uint64_t TIMER_USEC;
 uint32_t timer_target;
+
+int tsc_sync_on;
+int tsc_sync_cycles;
+
+void timer_sync_tsc(void) {
+        if (tsc_sync_on) {
+                tsc += tsc_sync_cycles - cycles;
+                tsc_sync_cycles = cycles;
+        }
+}
 
 /*Enabled timers are stored in a linked list, with the first timer to expire at
   the head.*/

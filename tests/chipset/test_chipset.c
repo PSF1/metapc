@@ -90,6 +90,7 @@ int cpu_iscyrix; /*the ALi M1429 hides registers 20h and C0h-FFh from a Cyrix CP
 static int a20_recalcs, cpu_resets, edx_sets;
 static int port92_events; /*port 92h is part of what the diff compares*/
 
+void timer_sync_tsc(void) {} /*io.c: no CPU runs here*/
 void pclog(const char *format, ...) {
         if (verbose) {
                 va_list ap;

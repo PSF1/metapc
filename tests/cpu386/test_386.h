@@ -47,6 +47,9 @@ extern void (*test_fatal_hook)(void);
 
 /* The port accesses since test_io_reset(), as a hash (test_stubs.c) */
 uint64_t test_io_hash(void);
+/* tsc at the last two port writes, and how many there were (test_stubs.c) */
+extern uint64_t test_out_tsc[2];
+extern int test_out_count;
 
 /* A C plugin's core against the C dynarec (test_cdiff.c). */
 int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out);

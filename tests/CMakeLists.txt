@@ -179,6 +179,10 @@ add_test(NAME cpu386-c-interpreter-nans COMMAND test-386 check nans --core inter
 # PACKUSWB and ismmx in recompiled MMX code (upstream PCem #355, arm64)
 add_test(NAME cpu386-c-dynarec-mmx COMMAND test-386 check mmx --core dynarec)
 add_test(NAME cpu386-c-interpreter-mmx COMMAND test-386 check mmx --core interp)
+# Devices see the time of the instruction that accesses a port, also in the
+# middle of a dynarec block (the DTK 386SX BIOS's 8254 test)
+add_test(NAME cpu386-c-dynarec-io-time COMMAND test-386 check io-time --core dynarec)
+add_test(NAME cpu386-c-interpreter-io-time COMMAND test-386 check io-time --core interp)
 # The K6-2 C plugin (plugins/c/k6) compiles and runs the same programs. It
 # carries the dynarec's x86-64 and arm64 backends.
 if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
@@ -190,6 +194,8 @@ if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
                 COMMAND test-386 check nans --core c --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
         add_test(NAME cpu386-c-plugin-k6-mmx
                 COMMAND test-386 check mmx --core c --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
+        add_test(NAME cpu386-c-plugin-k6-io-time
+                COMMAND test-386 check io-time --core c --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
 endif()
 # Chipsets as C plugins against C code: the OPTi 82C495 plugin
 # (plugins/c/opti495) against src/models/opti495.c, the OPTi 82C802G plugin

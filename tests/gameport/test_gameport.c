@@ -39,6 +39,7 @@ uint64_t tsc;
 uint64_t TIMER_USEC;
 
 void pclog(const char *format, ...) {}
+void timer_sync_tsc(void) {} /* io.c: no CPU runs here */
 
 /* Timers never fire here: a one-shot started stays high. */
 void timer_add(pc_timer_t *timer, void (*callback)(void *p), void *p, int start_timer) {

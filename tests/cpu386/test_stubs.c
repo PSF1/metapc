@@ -17,6 +17,7 @@
 #include "pci.h"
 #include "pic.h"
 #include "timer.h"
+#include "x86.h"
 #include "model.h"
 #include "fdc.h"
 #include "ide.h"
@@ -56,21 +57,36 @@ static void io_event(int kind, uint32_t port, uint32_t val) {
         test_hash_event(kind, port, val);
 }
 
+/* tsc at the last two port writes (check io-time) */
+uint64_t test_out_tsc[2];
+int test_out_count;
+
 void test_io_reset(void) {
         io_count = 0;
+        test_out_count = 0;
         io_hash = 0xcbf29ce484222325ull;
 }
 
 uint64_t test_io_hash(void) { return io_hash; }
 
+/* As src/io.c: a device sees the time of the instruction that accesses it. */
 uint8_t inb(uint16_t port) {
-        uint8_t v = (uint8_t)((port * 0x9e3779b1u + io_count++ * 0x85ebca6bu) >> 13);
+        uint8_t v;
+
+        timer_sync_tsc();
+        v = (uint8_t)((port * 0x9e3779b1u + io_count++ * 0x85ebca6bu) >> 13);
         io_event('i', port, v);
         return v;
 }
 uint16_t inw(uint16_t port) { return inb(port) | (inb(port + 1) << 8); }
 uint32_t inl(uint16_t port) { return inw(port) | ((uint32_t)inw(port + 2) << 16); }
-void outb(uint16_t port, uint8_t val) { io_event('o', port, val); }
+void outb(uint16_t port, uint8_t val) {
+        timer_sync_tsc();
+        test_out_tsc[0] = test_out_tsc[1];
+        test_out_tsc[1] = tsc;
+        test_out_count++;
+        io_event('o', port, val);
+}
 void outw(uint16_t port, uint16_t val) {
         outb(port, val & 0xff);
         outb(port + 1, val >> 8);
@@ -125,6 +141,16 @@ void picint(uint16_t num) {}
 
 /* Timers run when tsc passes timer_target; the tests have none. */
 void timer_process() { timer_target = (uint32_t)tsc + 0x40000000; }
+
+/* tsc during a block, as in src/timer.c. */
+int tsc_sync_on;
+int tsc_sync_cycles;
+void timer_sync_tsc(void) {
+        if (tsc_sync_on) {
+                tsc += tsc_sync_cycles - cycles;
+                tsc_sync_cycles = cycles;
+        }
+}
 
 void pclog(const char *format, ...) {
         if (test_verbose) {

@@ -41,6 +41,17 @@ void timer_disable(pc_timer_t *timer);
 /*Process any pending timers*/
 void timer_process();
 
+/*A CPU loop that adds the cycles of a block of instructions to tsc only
+  once the block has run (the dynarec's) sets tsc_sync_cycles to cycles and
+  tsc_sync_on while a block runs. timer_sync_tsc() then adds the cycles run
+  since, so that a device sees the time of the instruction that accesses it:
+  it is called before every I/O port access and, in blocks the dynarec
+  interprets, after every instruction. It does nothing while tsc_sync_on is
+  0 (the interpreter adds the cycles to tsc after every instruction).*/
+extern int tsc_sync_on;
+extern int tsc_sync_cycles;
+void timer_sync_tsc(void);
+
 /*Reset timer system*/
 void timer_reset();
 

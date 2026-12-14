@@ -282,6 +282,7 @@ static inline void exec_interpreter(void) {
 
                 ins++;
                 insc++;
+                timer_sync_tsc(); /*devices see the time of each instruction*/
         }
 
         if (trap && !cpu_state.abrt) {
@@ -577,8 +578,6 @@ int cycles_main = 0;
 void exec386_dynarec(int cycs) {
         uint8_t temp;
         int tempi;
-        int cycdiff;
-        int oldcyc;
         int cyc_period = cycs / 2000; /*5us*/
 
         cycles_main += cycs;
@@ -589,7 +588,9 @@ void exec386_dynarec(int cycs) {
                 cycles_start = cycles;
 
                 while (cycles > 0) {
-                        oldcyc = cycles;
+                        /*tsc goes forward as the block runs (timer_sync_tsc())*/
+                        tsc_sync_cycles = cycles;
+                        tsc_sync_on = 1;
                         //                        if (output && CACHE_ON()) pclog("Block %04x:%04x %04x:%08x\n", CS, pc, SS,ESP);
                         if (!CACHE_ON()) /*Interpret block*/
                                 exec_interpreter();
@@ -637,8 +638,8 @@ void exec386_dynarec(int cycs) {
                                 }
                         }
 
-                        cycdiff = oldcyc - cycles;
-                        tsc += cycdiff;
+                        timer_sync_tsc();
+                        tsc_sync_on = 0;
                 }
 
                 if (TIMER_VAL_LESS_THAN_VAL(timer_target, (uint32_t)tsc))

@@ -36,6 +36,7 @@ int amstrad_latch;
 int sound_pos_global;
 
 void pclog(const char *format, ...) {}
+void timer_sync_tsc(void) {} /* io.c: no CPU runs here */
 
 /* The configuration: [head] name = value, kept as strings. */
 #define CONF_MAX 32
