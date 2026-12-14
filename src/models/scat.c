@@ -6,6 +6,9 @@
 #include "scat.h"
 #include "x86.h"
 #include "nmi.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static uint8_t scat_regs[256];
 static int scat_index;
@@ -1225,6 +1228,11 @@ void mem_write_scatl(uint32_t addr, uint32_t val, void *priv) {
 }
 
 void scat_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/c/scat*/
+        if (c_chipset_start("scat"))
+                return;
+#endif
         int i;
 
         io_sethandler(0x0022, 0x0002, scat_read, NULL, NULL, scat_write, NULL, NULL, NULL);
@@ -1315,6 +1323,11 @@ void scat_init() {
 }
 
 void scatsx_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/c/scat*/
+        if (c_chipset_start("scatsx"))
+                return;
+#endif
         int i;
 
         io_sethandler(0x0022, 0x0002, scat_read, NULL, NULL, scat_write, NULL, NULL, NULL);

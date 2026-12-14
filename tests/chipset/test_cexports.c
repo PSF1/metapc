@@ -21,6 +21,7 @@
 #include "io.h"
 #include "mem.h"
 #include "mem_window.h"
+#include "nmi.h"
 #include "fdc.h"
 #include "ide.h"
 #include "lpt.h"
@@ -68,7 +69,11 @@ enum {
         F(pci_add_specific) D(smram_enable) D(smram_disable)                                                                     \
         /*Memory of the board's own*/                                                                                            \
         F(mem_mapping_add) F(addreadlookup) F(addwritelookup) D(mem_logical_addr) F(mem_write_ramb_page)                         \
-        F(mem_write_ramw_page) F(mem_write_raml_page) D(pages)
+        F(mem_write_ramw_page) F(mem_write_raml_page) D(pages)                                                                   \
+        /*RAM and BIOS mapped by the chipset*/                                                                                   \
+        F(mem_mapping_enable) D(ram_low_mapping) D(ram_high_mapping) D(bios_mapping) F(mem_read_bios) F(mem_read_biosw)          \
+        F(mem_read_biosl) F(mem_write_null) F(mem_write_nullw) F(mem_write_nulll) D(rom) D(biosmask) D(romset) D(mem_a20_key)    \
+        D(cpu_waitstates) F(cpu_get_turbo) F(cpu_set_nonturbo_divider) D(nmi_mask) D(is486) D(cpu_state) F(flushmmucache_cr3)
 
 /*Each name is in MetaPC's list, with the same kind.*/
 #define F(n) enum { checked_func_##n = listed_func_##n };

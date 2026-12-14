@@ -39,6 +39,13 @@
           i430fx    plugins/c/i430fx against src/models/i430fx.c: PCI
                     configuration space, PCI bus resets (i430fx_reset()),
                     and System Management Mode entries and exits
+          scat      plugins/c/scat against src/models/scat.c (the SCAT),
+          scatsx    and the SCATsx; besides the ports, the programs read
+                    and write through the RAM mappings the chipset has on
+                    (it maps all of the RAM itself), on two boards, and the
+                    RAM at the end is compared
+          headland  plugins/c/headland against src/models/headland.c, the
+                    same way, on three boards
 
     test-chipset port92 [--plugin DIR] [-v]
         The port 92h of the OPTi 82C802G plugin: the A20 gate and the CPU
@@ -89,6 +96,9 @@
 #include "pci.h"
 #include "compaq.h"
 #include "i430fx.h"
+#include "scat.h"
+#include "headland.h"
+#include "x86.h"
 #include "fdc.h"
 #include "ide.h"
 #include "lpt.h"
@@ -164,7 +174,9 @@ enum {
         EV_MAPPING_ADD,
         EV_READ_LOOKUP,
         EV_WRITE_LOOKUP,
-        EV_RAM_WRITE
+        EV_RAM_WRITE,
+        EV_MAPPING_ENABLE,
+        EV_NONTURBO
 };
 static const char *const event_names[] = {"read",
                                           "mem_set_mem_state",
@@ -187,7 +199,9 @@ static const char *const event_names[] = {"read",
                                           "mem_mapping_add",
                                           "addreadlookup",
                                           "addwritelookup",
-                                          "mem_write_ram*_page"};
+                                          "mem_write_ram*_page",
+                                          "mem_mapping_enable",
+                                          "cpu_set_nonturbo_divider"};
 
 typedef struct event_t {
         int kind;
@@ -254,25 +268,80 @@ void cpu_set_edx() {
 }
 
 /*The RAM's mappings a chipset changes: the memory above 640 KB moved to the
-  top of the RAM (ACC 2036 register 23h), and the RAM from A0000h made
-  available (CS8230). A mapping is given by its number: 1
-  ram_remapped_mapping, 2 ram_mid_mapping, 0 any other; a place in the RAM
-  by its offset from ram. The RAM is the first 1 MB, which only the memory
-  handlers of a chipset read and write (Compaq).*/
-mem_mapping_t ram_remapped_mapping, ram_mid_mapping;
-#define RAM_STANDIN (1024 * 1024)
-static uint8_t ram_standin[RAM_STANDIN];
+  top of the RAM (ACC 2036 register 23h), the RAM from A0000h made
+  available (CS8230), MetaPC's own mappings of the RAM and the BIOS turned
+  off by a chipset that maps them itself (SCAT, Headland), and the
+  chipset's own mappings. A mapping is given by its number: 1
+  ram_remapped_mapping, 2 ram_mid_mapping, 3 ram_low_mapping, 4
+  ram_high_mapping, 10h + n bios_mapping[n], 100h + n the n-th mapping the
+  chipset added since it started, 0 any other; a place in the RAM by its
+  offset from ram. The RAM is 16 MB (and a few bytes, for a long read at
+  its end), which only the memory handlers of a chipset read and write.*/
+mem_mapping_t ram_remapped_mapping, ram_mid_mapping, ram_low_mapping, ram_high_mapping;
+mem_mapping_t bios_mapping[8];
+#define RAM_STANDIN (16 * 1024 * 1024)
+static uint8_t ram_standin[RAM_STANDIN + 16];
 uint8_t *ram = ram_standin;
+#define MAX_ADDED 256
+static mem_mapping_t *added[MAX_ADDED];
+static int added_count;
 static uint32_t mapping_number(mem_mapping_t *mapping) {
-        return mapping == &ram_remapped_mapping ? 1 : mapping == &ram_mid_mapping ? 2 : 0;
+        int c;
+
+        if (mapping == &ram_remapped_mapping)
+                return 1;
+        if (mapping == &ram_mid_mapping)
+                return 2;
+        if (mapping == &ram_low_mapping)
+                return 3;
+        if (mapping == &ram_high_mapping)
+                return 4;
+        if (mapping >= bios_mapping && mapping < bios_mapping + 8)
+                return 0x10 + (uint32_t)(mapping - bios_mapping);
+        for (c = 0; c < added_count; c++)
+                if (added[c] == mapping)
+                        return 0x100 + c;
+        return 0;
 }
-void mem_mapping_disable(mem_mapping_t *mapping) { event(EV_MAPPING_DISABLE, mapping_number(mapping), 0, 0); }
+void mem_mapping_enable(mem_mapping_t *mapping) {
+        mapping->enable = 1;
+        event(EV_MAPPING_ENABLE, mapping_number(mapping), 0, 0);
+}
+void mem_mapping_disable(mem_mapping_t *mapping) {
+        mapping->enable = 0;
+        event(EV_MAPPING_DISABLE, mapping_number(mapping), 0, 0);
+}
 void mem_mapping_set_addr(mem_mapping_t *mapping, uint32_t base, uint32_t size) {
+        mapping->base = base;
+        mapping->size = size;
         event(EV_MAPPING_SET_ADDR, mapping_number(mapping), base, size);
 }
 void mem_mapping_set_exec(mem_mapping_t *mapping, uint8_t *exec) {
+        mapping->exec = exec;
         event(EV_MAPPING_SET_EXEC, mapping_number(mapping), (uint32_t)(exec - ram), 0);
 }
+/*The BIOS: what the mappings of a chipset that maps it itself read it with
+  (SCAT).*/
+static uint8_t rom_standin[0x20000];
+uint8_t *rom = rom_standin;
+uint32_t biosmask = 0x1ffff;
+uint8_t mem_read_bios(uint32_t addr, void *priv) { return rom[addr & biosmask]; }
+uint16_t mem_read_biosw(uint32_t addr, void *priv) { return rom[addr & biosmask] | (rom[(addr + 1) & biosmask] << 8); }
+uint32_t mem_read_biosl(uint32_t addr, void *priv) { return mem_read_biosw(addr, priv) | (mem_read_biosw(addr + 2, priv) << 16); }
+void mem_write_null(uint32_t addr, uint8_t val, void *p) {}
+void mem_write_nullw(uint32_t addr, uint16_t val, void *p) {}
+void mem_write_nulll(uint32_t addr, uint32_t val, void *p) {}
+/*Which board it is (SCAT, Headland), the A20 gate of the keyboard
+  controller, the wait states and the turbo (SCAT).*/
+int romset;
+int mem_a20_key;
+int cpu_waitstates;
+int is486;
+int nmi_mask;
+cpu_state_t cpu_state; /*CS in the log of a write of a register the SCAT does not have*/
+void flushmmucache_cr3() { event(EV_FLUSH, 1, 0, 0); }
+int cpu_get_turbo() { return 1; }
+void cpu_set_nonturbo_divider(int divider) { event(EV_NONTURBO, divider, 0, 0); }
 /*Memory of the board's own, with handlers of the chipset's (Compaq): the
   last mapping added is the one a program reads and writes through. The
   accesses note pages as RAM accesses do, and write the RAM through
@@ -299,6 +368,8 @@ void mem_mapping_add(mem_mapping_t *mapping, uint32_t base, uint32_t size, uint8
         mapping->p = p;
         mapping->next = NULL;
         added_mapping = mapping;
+        if (added_count < MAX_ADDED)
+                added[added_count++] = mapping;
         event(EV_MAPPING_ADD, base, size, flags | ((uint32_t)(exec - ram) << 8));
 }
 void addreadlookup(uint32_t virt, uint32_t phys) { event(EV_READ_LOOKUP, virt, phys, 0); }
@@ -409,6 +480,18 @@ static void i430fx_c_start(void) {
         c_chipset_enabled = 0;
         i430fx_init();
 }
+static void scat_c_start(void) {
+        c_chipset_enabled = 0;
+        scat_init();
+}
+static void scatsx_c_start(void) {
+        c_chipset_enabled = 0;
+        scatsx_init();
+}
+static void headland_c_start(void) {
+        c_chipset_enabled = 0;
+        headland_init();
+}
 static void compaq_c_start(void) {
         c_chipset_enabled = 0;
         compaq_init();
@@ -469,6 +552,17 @@ static const uint8_t i430fx_indexes[] = {0x00, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0
                                          0x50, 0x52, 0x57, 0x59, 0x59, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
                                          0x5f, 0x60, 0x72, 0x72, 0x72, 0x72, 0x72, 0x73, 0xff};
 static const int i430fx_cards[] = {0};
+static const uint8_t scat_indexes[] = {0x01, 0x40, 0x41, 0x44, 0x45, 0x46, 0x48, 0x48, 0x49, 0x49, 0x4a, 0x4b, 0x4c, 0x4d,
+                                       0x4d, 0x4d, 0x4e, 0x4e, 0x4e, 0x4f, 0x4f, 0x4f, 0x60, 0x61, 0x62, 0x63, 0x64, 0xff};
+static const uint16_t scat_data[] = {0x23, 0x92, 0x209, 0x208, 0x20a, 0x219, 0x218, 0x21a};
+static const int scat_romsets[] = {ROM_AWARD286, ROM_GW286CT};
+/*The control registers through 1EDh/1EFh, the EMS map registers through
+  1EEh/1ECh, and 22h/23h (AMI 386SX only).*/
+static const uint8_t headland_indexes[] = {0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x04, 0x05, 0x06, 0x06, 0x07};
+static const uint16_t headland_data[] = {0x1ef, 0x1ec, 0x1ee, 0x92, 0x22, 0x23};
+static const int headland_romsets[] = {ROM_TG286M, ROM_AMA932J, ROM_AMI386SX};
+/*The RAM configuration the Headland reports (CR0, CR1) depends on it.*/
+static const int headland_mem_sizes[] = {512, 640, 1024, 2048, 3072, 4096, 6144, 8192, 10240, 16384};
 /*Unlocked, with the Plug and Play ports there and register 07h (the
   logical device) chosen.*/
 static const uint16_t um8669f_prologue[] = {0x108, 0xaa, 0x108, 0xc1, 0x109, 0x80, 0x279, 0x07};
@@ -509,6 +603,18 @@ typedef struct chipset_t {
         /*The chipset adds a memory mapping of its own: its programs read and
           write through it.*/
         int mapping;
+        /*The boards (romset) the chipset tells apart: the programs run on
+          each in turn (NULL: none).*/
+        const int *romsets;
+        int romset_count;
+        /*The chipset maps the RAM itself: its programs also read and write
+          through the mappings it has on, and the RAM at the end is
+          compared.*/
+        int ram_mappings;
+        /*The amounts of RAM (KB) to use in place of ram_sizes[] (NULL:
+          ram_sizes[]).*/
+        const int *mem_sizes;
+        int mem_size_count;
 } chipset_t;
 
 #define LIST(a) a, (int)sizeof(a) / (int)sizeof(a[0])
@@ -534,6 +640,13 @@ static const chipset_t chipsets[] = {
         {"i430fx", "i430fx", {"i430fx"}, i430fx_c_start, 0, LIST(i430fx_indexes), NULL, 0, 0, i430fx_reset, 0, 0, NULL, 0,
          LIST(i430fx_cards)},
         {"compaq", "compaq", {"compaq"}, compaq_c_start, 0, NULL, 0, NULL, 0, 0, NULL, 0, 0, NULL, 0, NULL, 0, NULL, 0, 1},
+        {"scat", "scat", {"scat"}, scat_c_start, 0x22, LIST(scat_indexes), LIST(scat_data), 1, NULL, 0, 1,
+         .romsets = scat_romsets, .romset_count = 2, .ram_mappings = 1},
+        {"scatsx", "scat", {"scatsx"}, scatsx_c_start, 0x22, LIST(scat_indexes), LIST(scat_data), 1, NULL, 0, 1,
+         .ram_mappings = 1},
+        {"headland", "headland", {"headland"}, headland_c_start, 0x1ed, LIST(headland_indexes), LIST(headland_data), 1, NULL,
+         1, 1, .romsets = headland_romsets, .romset_count = 3, .ram_mappings = 1, .mem_sizes = headland_mem_sizes,
+         .mem_size_count = 10},
 };
 
 static const chipset_t *find_chipset(const char *name) {
@@ -561,6 +674,7 @@ static uint32_t next_rand(void) {
   out first.*/
 static void start(const chipset_t *chip, int on_plugin) {
         io_init();
+        added_count = 0; /*mem_init()*/
         smram_enable = smram_disable = NULL; /*mem_init()*/
         memset(pci_read_fn, 0, sizeof(pci_read_fn));
         memset(pci_write_fn, 0, sizeof(pci_write_fn));
@@ -581,6 +695,68 @@ static void start(const chipset_t *chip, int on_plugin) {
                 chip->reset(); /*pc_reset(), after the machine's own start*/
 }
 
+/*A read or write through one of the mappings a chipset that maps the RAM
+  itself has on, at a random address.*/
+static void mapping_access(uint32_t v, uint32_t w) {
+        mem_mapping_t *on[MAX_ADDED];
+        mem_mapping_t *m;
+        int c, count = 0;
+        uint32_t addr;
+
+        for (c = 0; c < added_count; c++)
+                if (added[c]->enable && added[c]->size)
+                        on[count++] = added[c];
+        if (!count)
+                return;
+        m = on[v % count];
+        addr = m->base + (w % m->size);
+        switch ((v >> 16) % 6) {
+        case 0:
+                event(EV_READ, addr, m->read_b(addr, m->p), 1);
+                break;
+        case 1:
+                event(EV_READ, addr, m->read_w(addr, m->p), 2);
+                break;
+        case 2:
+                event(EV_READ, addr, m->read_l(addr, m->p), 4);
+                break;
+        case 3:
+                m->write_b(addr, v >> 8, m->p);
+                break;
+        case 4:
+                m->write_w(addr, v >> 8, m->p);
+                break;
+        default:
+                m->write_l(addr, v ^ w, m->p);
+                break;
+        }
+}
+
+/*The RAM filled from the seed, and compared at the end 64 KB at a time.*/
+static void fill_ram(uint32_t bytes) {
+        uint32_t c;
+
+        for (c = 0; c < bytes; c += 4) {
+                uint32_t v = next_rand();
+                memcpy(&ram[c], &v, 4);
+        }
+}
+static void sum_ram(uint32_t bytes, uint32_t step) {
+        uint32_t c;
+
+        for (c = 0; c < bytes; c += step) {
+                uint32_t sum = 0, d;
+
+                for (d = 0; d < step; d += 4) {
+                        uint32_t v;
+
+                        memcpy(&v, &ram[c + d], 4);
+                        sum = sum * 31 + v;
+                }
+                event(EV_READ, 0x40000000 | c, sum, 0);
+        }
+}
+
 static void run_program(const chipset_t *chip, int seed, int on_plugin) {
         int c;
 
@@ -588,11 +764,19 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
         event_count[recording] = 0;
         port92_events = chip->port92;
         mem_a20_alt = 0;
+        mem_a20_key = (seed & 2) ? 2 : 0;
+        cpu_waitstates = (seed & 4) ? 2 : 1;
         cpu_iscyrix = chip->cyrix && (seed & 1);
         mem_size = chip->ram_sizes ? ram_sizes[seed % (int)(sizeof(ram_sizes) / sizeof(ram_sizes[0]))] : 4096;
+        if (chip->mem_sizes)
+                mem_size = chip->mem_sizes[seed % chip->mem_size_count];
+        if (chip->romsets)
+                romset = chip->romsets[(seed / 8) % chip->romset_count];
         rng = 0x9e3779b9u ^ (uint32_t)(seed * 2654435761u);
         if (!rng)
                 rng = 1;
+        if (chip->ram_mappings)
+                fill_ram(mem_size << 10);
         start(chip, on_plugin);
         for (c = 0; c + 1 < chip->prologue_count; c += 2)
                 outb(chip->prologue[c], chip->prologue[c + 1]);
@@ -600,7 +784,9 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
                 uint32_t r = next_rand() % 100, v = next_rand();
                 uint16_t port = chip->data[(v >> 12) % 4 ? 0 : (v >> 14) % chip->data_count];
 
-                if (r < 30) {
+                if (chip->ram_mappings && (v >> 28) < 6) {
+                        mapping_access(v, next_rand());
+                } else if (r < 30) {
                         outb(chip->index_port, (v & 0x300) ? chip->indexes[(v & 0xff) % chip->index_count] : (v & 0xff));
                 } else if (r < 60) {
                         outb(port, (chip->values && (v & 0x800)) ? chip->values[(v >> 16) % chip->value_count] : (v & 0xff));
@@ -638,6 +824,8 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
                         event(EV_READ, chip->data[d] | (c << 16), inb(chip->data[d]), 0);
                 }
         }
+        if (chip->ram_mappings)
+                sum_ram(mem_size << 10, 0x10000);
 }
 
 /*A program of a PCI chipset: reads and writes of its cards' configuration
@@ -780,7 +968,11 @@ static int diff(const chipset_t *chip, int count) {
                 for (c = 0; c < event_count[0] || c < event_count[1]; c++) {
                         if (c >= event_count[0] || c >= event_count[1] ||
                             memcmp(&events[0][c], &events[1][c], sizeof(event_t))) {
+                                int p;
+
                                 fprintf(stdout, "%s, program %d: event %d differs\n", chip->name, seed, c);
+                                for (p = (c > 8 ? c - 8 : 0); p < c; p++)
+                                        print_event("before", &events[0][p]);
                                 if (c < event_count[0])
                                         print_event("C code", &events[0][c]);
                                 if (c < event_count[1])

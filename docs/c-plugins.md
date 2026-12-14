@@ -30,6 +30,8 @@ The plugins:
 | [`plugins/c/um866x`](../plugins/c/um866x/README.md) | the UMC UM8669F Super I/O (Award 430VX PCI) and UM8881F/UM8886F PCI bridges: a copy of MetaPC's C code |
 | [`plugins/c/compaq`](../plugins/c/compaq/README.md) | the memory remapping of the Compaq Deskpro 386: a copy of MetaPC's C code |
 | [`plugins/c/i430fx`](../plugins/c/i430fx/README.md) | the Intel 430FX chipset (Intel Advanced/EV, Advanced/ZP, Packard Bell PB570, Itautec Infoway Multimidia): a copy of MetaPC's C code |
+| [`plugins/c/scat`](../plugins/c/scat/README.md) | the C&T SCAT and SCATsx chipsets (Award 286, GW-286CT, Hyundai Super-286TR, Samsung SPC-4200P/4216P/4620P, Goldstar GDC-212M, KMX-C-02): a copy of MetaPC's C code |
+| [`plugins/c/headland`](../plugins/c/headland/README.md) | the Headland HT18 chipset (Trigem 286M, Arche AMA-932J, AMI 386SX): a copy of MetaPC's C code |
 
 ## Building
 
@@ -243,6 +245,16 @@ defines everything else itself.
   accesses do (`addreadlookup()`, `addwritelookup()` with
   `mem_logical_addr`) and write the RAM through `mem_write_ramb_page()`,
   `mem_write_ramw_page()` and `mem_write_raml_page()` (with `pages`).
+  A chipset that maps all of the RAM and the BIOS itself (SCAT, Headland)
+  turns MetaPC's own mappings off (`ram_low_mapping`, `ram_high_mapping`,
+  `bios_mapping`, with `mem_mapping_enable()` and `mem_mapping_disable()`),
+  reads the BIOS through `mem_read_bios()`, `mem_read_biosw()` and
+  `mem_read_biosl()` (with `rom` and `biosmask`) and ignores writes with
+  `mem_write_null()`, `mem_write_nullw()` and `mem_write_nulll()`. It can
+  tell the boards apart by `romset` (the `ROM_` numbers of `ibm.h`), and
+  read the keyboard controller's A20 gate (`mem_a20_key`), the wait states
+  (`cpu_waitstates`) and the turbo (`cpu_get_turbo()`), and slow the CPU
+  down when not in turbo (`cpu_set_nonturbo_divider()`).
 
 When the plugin is loaded, MetaPC checks that the plugin sees `cpu_state_t`,
 `page_t`, `x86seg` and `CPU` laid out as MetaPC does. A stale SDK, or a copy
@@ -445,11 +457,13 @@ compares everything the chipset does: each value read, each memory state it
 sets, each change to the caches, the A20 gate and CPU resets of port 92h, the
 memory remapping, and the board's devices it turns on and off (floppy, IDE,
 serial and parallel ports). The OPTi 82C495, ACC, ALi M1429, CS8230,
-NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq and i430FX plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
+NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq, i430FX, SCAT and Headland plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
 as on that board, where they share their ports; the ALi M1429's programs
 also reset the PC without starting the machine again, and half of them run
 with a Cyrix CPU; the CS8230's run with several amounts of RAM, as it maps
-the RAM from A0000h by it), the OPTi 82C802G plugin with
+the RAM from A0000h by it; the SCAT's and Headland's, on several boards and
+amounts of RAM, also read and write through the RAM mappings the chipset
+has on, and the RAM at the end is compared), the OPTi 82C802G plugin with
 86Box's, which the test builds
 unchanged from a copy in `tests/chipset/86box` (see its README). It also
 checks the 82C802G's port 92h and its DRAM banks (the IBM BIOS's memory
@@ -469,6 +483,7 @@ tests/test-chipset diff um8669f 500
 tests/test-chipset diff um8881f 500                           # PCI configuration space
 tests/test-chipset diff compaq 500                            # memory handlers
 tests/test-chipset diff i430fx 500                            # PCI, PCI bus resets, SMRAM
+tests/test-chipset diff scat 500                              # also scatsx, headland: ports and RAM mappings
 tests/test-chipset diff opti802g 500                          # the plugin against 86Box's C code
 tests/test-chipset diff opti802g 500 --plugin path/to/copy    # a changed copy of the plugin
 tests/test-chipset port92

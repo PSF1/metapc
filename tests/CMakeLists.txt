@@ -212,9 +212,11 @@ endif()
 # (plugins/c/um866x) against src/models/um8669f.c and um8881f.c (PCI
 # configuration space); the Compaq Deskpro 386 plugin (plugins/c/compaq)
 # against src/models/compaq.c (memory handlers); the i430FX plugin
-# (plugins/c/i430fx) against src/models/i430fx.c (PCI, SMRAM); and the
-# chipset plugin
-# API (plugins that are refused or fail).
+# (plugins/c/i430fx) against src/models/i430fx.c (PCI, SMRAM); the SCAT
+# plugin (plugins/c/scat) against src/models/scat.c and the Headland plugin
+# (plugins/c/headland) against src/models/headland.c (ports and the RAM they
+# map themselves); and the chipset plugin API (plugins that are refused or
+# fail).
 if(PCEM_TINYCC)
         add_library(test-chipset-86box OBJECT
                 chipset/86box/opti895.c
@@ -244,6 +246,8 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/um8881f.c
                 ${CMAKE_SOURCE_DIR}/src/models/compaq.c
                 ${CMAKE_SOURCE_DIR}/src/models/i430fx.c
+                ${CMAKE_SOURCE_DIR}/src/models/scat.c
+                ${CMAKE_SOURCE_DIR}/src/models/headland.c
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
                 chipset/test_cexports.c
                 chipset/test_chipset.c
@@ -268,7 +272,7 @@ if(PCEM_TINYCC)
         endif()
         add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
-        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f um8881f compaq i430fx)
+        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f um8881f compaq i430fx scat scatsx headland)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)

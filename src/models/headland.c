@@ -5,6 +5,9 @@
 #include "x86.h"
 
 #include "headland.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static int headland_index;
 static uint8_t headland_regs[256];
@@ -203,7 +206,6 @@ void headland_write(uint16_t addr, uint8_t val, void *priv) {
 
         case 0x1EF:
                 // pclog("Set Control Register %1X to %02X at %04X:%04X\n", headland_cri, val, CS, cpu_state.oldpc);
-                old_val = headland_regs_cr[headland_cri];
                 switch (headland_cri) {
                 case 0:
                         headland_regs_cr[0] =
@@ -347,7 +349,8 @@ uint8_t headland_read(uint16_t addr, void *priv) {
                                 val = 0;
                         break;
                 default:
-                        val = headland_regs_cr[headland_cri];
+                        /*there are 8 control registers*/
+                        val = headland_cri < 8 ? headland_regs_cr[headland_cri] : 0xff;
                         break;
                 }
                 break;
@@ -435,6 +438,11 @@ void mem_write_headlandl(uint32_t addr, uint32_t val, void *priv) {
 }
 
 void headland_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/c/headland*/
+        if (c_chipset_start("headland"))
+                return;
+#endif
         int i;
 
         for (i = 0; i < 8; i++)

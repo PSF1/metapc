@@ -204,6 +204,28 @@ C_PLUGIN_FUNC(pci_add_specific)
    starts */
 C_PLUGIN_DATA(smram_enable)
 C_PLUGIN_DATA(smram_disable)
+/* chipsets that map all of the RAM and the BIOS themselves: the mappings
+   MetaPC sets (ram_low_mapping, ram_high_mapping, bios_mapping), turned
+   on and off, the BIOS read through the usual handlers (rom, biosmask),
+   which board it is (romset, the ROM_ numbers of ibm.h), the A20 gate of the
+   keyboard controller, the wait states and the speed when not in turbo */
+C_PLUGIN_FUNC(mem_mapping_enable)
+C_PLUGIN_DATA(ram_low_mapping)
+C_PLUGIN_DATA(ram_high_mapping)
+C_PLUGIN_DATA(bios_mapping)
+C_PLUGIN_FUNC(mem_read_bios)
+C_PLUGIN_FUNC(mem_read_biosw)
+C_PLUGIN_FUNC(mem_read_biosl)
+C_PLUGIN_FUNC(mem_write_null)
+C_PLUGIN_FUNC(mem_write_nullw)
+C_PLUGIN_FUNC(mem_write_nulll)
+C_PLUGIN_DATA(rom)
+C_PLUGIN_DATA(biosmask)
+C_PLUGIN_DATA(romset)
+C_PLUGIN_DATA(mem_a20_key)
+C_PLUGIN_DATA(cpu_waitstates)
+C_PLUGIN_FUNC(cpu_get_turbo)
+C_PLUGIN_FUNC(cpu_set_nonturbo_divider)
 
 /* ---- The x86 CPU: state ---- */
 C_PLUGIN_DATA(cpu_state)
