@@ -366,7 +366,7 @@ static int add_types(c_plugin_t *p) {
   with no C code of its own (opti802g) is asked for by the hardware MetaPC
   has for boards with it (model.c), which does not start without the
   plugin.*/
-static const char *const chipset_names[] = {"opti495", "opti802g", "acc2036", "acc2168", "acc3221", "ali1429", "cs8230", "neat", "sl82c460", "vl82c480", NULL};
+static const char *const chipset_names[] = {"opti495", "opti802g", "acc2036", "acc2168", "acc3221", "ali1429", "cs8230", "neat", "sl82c460", "vl82c480", "wd76c10", NULL};
 
 static c_plugin_t *chipset_plugin(const char *name);
 

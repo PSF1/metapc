@@ -5,6 +5,9 @@
 #include "rom.h"
 #include "serial.h"
 #include "wd76c10.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static uint16_t wd76c10_0092;
 static uint16_t wd76c10_2072;
@@ -120,6 +123,11 @@ void wd76c10_writeb(uint16_t port, uint8_t val, void *priv) {
 }
 
 void wd76c10_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/c/wd76c10*/
+        if (c_chipset_start("wd76c10"))
+                return;
+#endif
         io_sethandler(0x0092, 0x0002, wd76c10_readb, wd76c10_read, NULL, wd76c10_writeb, wd76c10_write, NULL, NULL);
         io_sethandler(0x2072, 0x0002, wd76c10_readb, wd76c10_read, NULL, wd76c10_writeb, wd76c10_write, NULL, NULL);
         io_sethandler(0x2872, 0x0002, wd76c10_readb, wd76c10_read, NULL, wd76c10_writeb, wd76c10_write, NULL, NULL);

@@ -207,7 +207,8 @@ endif()
 # (plugins/c/cs8230) against src/models/cs8230.c; the NEAT plugin
 # (plugins/c/neat) against src/models/neat.c; the SL82C460 plugin
 # (plugins/c/sl82c460) against src/models/sl82c460.c; the VL82C480 plugin
-# (plugins/c/vl82c480) against src/models/vl82c480.c; and the chipset plugin
+# (plugins/c/vl82c480) against src/models/vl82c480.c; the WD76C10 plugin
+# (plugins/c/wd76c10) against src/models/wd76c10.c; and the chipset plugin
 # API (plugins that are refused or fail).
 if(PCEM_TINYCC)
         add_library(test-chipset-86box OBJECT
@@ -230,6 +231,7 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/neat.c
                 ${CMAKE_SOURCE_DIR}/src/models/sl82c460.c
                 ${CMAKE_SOURCE_DIR}/src/models/vl82c480.c
+                ${CMAKE_SOURCE_DIR}/src/models/wd76c10.c
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
                 chipset/test_cexports.c
                 chipset/test_chipset.c
@@ -254,7 +256,7 @@ if(PCEM_TINYCC)
         endif()
         add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
-        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480)
+        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)

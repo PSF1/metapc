@@ -28,6 +28,8 @@
           neat      plugins/c/neat against src/models/neat.c
           sl82c460  plugins/c/sl82c460 against src/models/sl82c460.c
           vl82c480  plugins/c/vl82c480 against src/models/vl82c480.c
+          wd76c10   plugins/c/wd76c10 against src/models/wd76c10.c (16-bit
+                    registers, each at its own port: byte and word accesses)
 
     test-chipset port92 [--plugin DIR] [-v]
         The port 92h of the OPTi 82C802G plugin: the A20 gate and the CPU
@@ -72,6 +74,7 @@
 #include "neat.h"
 #include "sl82c460.h"
 #include "vl82c480.h"
+#include "wd76c10.h"
 #include "fdc.h"
 #include "ide.h"
 #include "lpt.h"
@@ -311,6 +314,10 @@ static void vl82c480_c_start(void) {
         c_chipset_enabled = 0;
         vl82c480_init();
 }
+static void wd76c10_c_start(void) {
+        c_chipset_enabled = 0;
+        wd76c10_init();
+}
 
 /*Registers a program mostly writes to: the chipset's, and a few around them.*/
 static const uint8_t opti495_indexes[] = {0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
@@ -345,6 +352,10 @@ static const uint16_t sl82c460_data[] = {0xa9};
 static const uint8_t vl82c480_indexes[] = {0x00, 0x01, 0x0c, 0x0d, 0x0e, 0x0f, 0x0f, 0x10, 0x11, 0x12, 0x12, 0x13, 0x24, 0x25, 0xff};
 /*Port 92h and the A20 and reset ports EEh and EFh come in as data ports.*/
 static const uint16_t vl82c480_data[] = {0xed, 0x92, 0xee, 0xef};
+/*The WD76C10 has no index port: its "index port" is the serial ports'
+  register (2072h), the others come in as data ports.*/
+static const uint8_t wd76c10_indexes[] = {0x00, 0x01, 0x10, 0x11, 0x20, 0x23, 0x40, 0x45, 0x60, 0x67, 0x80, 0x89, 0xff};
+static const uint16_t wd76c10_data[] = {0x2873, 0x92, 0x93, 0x2073, 0x2872, 0x5872, 0x5873, 0x6072, 0x6073, 0x5874};
 
 /*The amounts of RAM (KB) the programs of a chipset that looks at it run
   with, one after another.*/
@@ -384,6 +395,7 @@ static const chipset_t chipsets[] = {
         {"neat", "neat", {"neat"}, neat_c_start, 0x22, LIST(neat_indexes), LIST(neat_data), 0},
         {"sl82c460", "sl82c460", {"sl82c460"}, sl82c460_c_start, 0xa8, LIST(sl82c460_indexes), LIST(sl82c460_data), 0},
         {"vl82c480", "vl82c480", {"vl82c480"}, vl82c480_c_start, 0xec, LIST(vl82c480_indexes), LIST(vl82c480_data), 1},
+        {"wd76c10", "wd76c10", {"wd76c10"}, wd76c10_c_start, 0x2072, LIST(wd76c10_indexes), LIST(wd76c10_data), 1},
 };
 
 static const chipset_t *find_chipset(const char *name) {
@@ -813,7 +825,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480 COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10 COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");
