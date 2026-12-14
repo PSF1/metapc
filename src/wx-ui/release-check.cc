@@ -2,6 +2,7 @@
 #include "mcp-json.h"
 
 #include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 #include <algorithm>
 #include <vector>
