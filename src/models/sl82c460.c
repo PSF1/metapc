@@ -2,6 +2,9 @@
 #include "io.h"
 #include "mem.h"
 #include "sl82c460.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static struct {
         int reg_idx;
@@ -63,6 +66,11 @@ static uint8_t sl82c460_read(uint16_t addr, void *p) {
 }
 
 void sl82c460_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/c/sl82c460*/
+        if (c_chipset_start("sl82c460"))
+                return;
+#endif
         memset(&sl82c460, 0, sizeof(sl82c460));
         io_sethandler(0x00a8, 0x0002, sl82c460_read, NULL, NULL, sl82c460_write, NULL, NULL, NULL);
 }

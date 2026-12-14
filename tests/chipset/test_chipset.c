@@ -26,6 +26,7 @@
                     programs run with several amounts of RAM (where the RAM
                     from A0000h goes depends on it)
           neat      plugins/c/neat against src/models/neat.c
+          sl82c460  plugins/c/sl82c460 against src/models/sl82c460.c
 
     test-chipset port92 [--plugin DIR] [-v]
         The port 92h of the OPTi 82C802G plugin: the A20 gate and the CPU
@@ -68,6 +69,7 @@
 #include "ali1429.h"
 #include "cs8230.h"
 #include "neat.h"
+#include "sl82c460.h"
 #include "fdc.h"
 #include "ide.h"
 #include "lpt.h"
@@ -299,6 +301,10 @@ static void neat_c_start(void) {
         c_chipset_enabled = 0;
         neat_init();
 }
+static void sl82c460_c_start(void) {
+        c_chipset_enabled = 0;
+        sl82c460_init();
+}
 
 /*Registers a program mostly writes to: the chipset's, and a few around them.*/
 static const uint8_t opti495_indexes[] = {0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
@@ -327,6 +333,9 @@ static const uint8_t neat_indexes[] = {0x00, 0x5f, 0x60, 0x61, 0x62, 0x63, 0x64,
 static const uint16_t cs8230_data[] = {0x23};
 /*The NEAT's EMS page registers of the four windows; they read FFh.*/
 static const uint16_t neat_data[] = {0x23, 0x208, 0x4209, 0x8208, 0xc209};
+
+static const uint8_t sl82c460_indexes[] = {0x00, 0x17, 0x18, 0x18, 0x18, 0x19, 0x19, 0x19, 0x1a, 0x1b, 0x1b, 0x1b, 0x1c, 0xff};
+static const uint16_t sl82c460_data[] = {0xa9};
 
 /*The amounts of RAM (KB) the programs of a chipset that looks at it run
   with, one after another.*/
@@ -364,6 +373,7 @@ static const chipset_t chipsets[] = {
          ali1429_reset, 1},
         {"cs8230", "cs8230", {"cs8230"}, cs8230_c_start, 0x22, LIST(cs8230_indexes), LIST(cs8230_data), 0, NULL, 0, 1},
         {"neat", "neat", {"neat"}, neat_c_start, 0x22, LIST(neat_indexes), LIST(neat_data), 0},
+        {"sl82c460", "sl82c460", {"sl82c460"}, sl82c460_c_start, 0xa8, LIST(sl82c460_indexes), LIST(sl82c460_data), 0},
 };
 
 static const chipset_t *find_chipset(const char *name) {
@@ -793,7 +803,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460 COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");
