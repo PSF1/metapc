@@ -9,6 +9,9 @@
 #include "cs8230.h"
 #include "io.h"
 #include "mem.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static struct {
         int idx;
@@ -111,6 +114,11 @@ static void cs8230_write(uint16_t port, uint8_t val, void *p) {
 }
 
 void cs8230_init(void) {
+#ifdef PCEM_TINYCC
+        /*plugins/c/cs8230*/
+        if (c_chipset_start("cs8230"))
+                return;
+#endif
         memset(&cs8230, 0, sizeof(cs8230));
 
         io_sethandler(0x0022, 0x0002, cs8230_read, NULL, NULL, cs8230_write, NULL, NULL, NULL);

@@ -22,6 +22,9 @@
                     programs also reset the PC without starting the machine
                     again (ali1429_reset(), the Reset of the menu), and half
                     of them run with a Cyrix CPU
+          cs8230    plugins/c/cs8230 against src/models/cs8230.c; the
+                    programs run with several amounts of RAM (where the RAM
+                    from A0000h goes depends on it)
 
     test-chipset port92 [--plugin DIR] [-v]
         The port 92h of the OPTi 82C802G plugin: the A20 gate and the CPU
@@ -62,6 +65,7 @@
 #include "acc2168.h"
 #include "acc3221.h"
 #include "ali1429.h"
+#include "cs8230.h"
 #include "fdc.h"
 #include "ide.h"
 #include "lpt.h"
@@ -125,6 +129,8 @@ enum {
         EV_SET_EDX,
         EV_MAPPING_DISABLE,
         EV_REMAP_TOP,
+        EV_MAPPING_SET_ADDR,
+        EV_MAPPING_SET_EXEC,
         EV_FDC,
         EV_SERIAL_SET,
         EV_SERIAL_REMOVE,
@@ -142,6 +148,8 @@ static const char *const event_names[] = {"read",
                                           "cpu_set_edx",
                                           "mem_mapping_disable",
                                           "mem_remap_top",
+                                          "mem_mapping_set_addr",
+                                          "mem_mapping_set_exec",
                                           "fdc_add/remove",
                                           "serialN_set",
                                           "serialN_remove",
@@ -213,11 +221,24 @@ void cpu_set_edx() {
                 event(EV_SET_EDX, 0, 0, 0);
 }
 
-/*The memory above 640 KB moved to the top of the RAM (ACC 2036 register 23h).
-  Which mapping is disabled: 1 for ram_remapped_mapping, the only one a
-  chipset should touch.*/
-mem_mapping_t ram_remapped_mapping;
-void mem_mapping_disable(mem_mapping_t *mapping) { event(EV_MAPPING_DISABLE, mapping == &ram_remapped_mapping, 0, 0); }
+/*The RAM's mappings a chipset changes: the memory above 640 KB moved to the
+  top of the RAM (ACC 2036 register 23h), and the RAM from A0000h made
+  available (CS8230). A mapping is given by its number: 1
+  ram_remapped_mapping, 2 ram_mid_mapping, 0 any other; a place in the RAM
+  by its offset from ram (which is never read or written).*/
+mem_mapping_t ram_remapped_mapping, ram_mid_mapping;
+static uint8_t ram_standin[1];
+uint8_t *ram = ram_standin;
+static uint32_t mapping_number(mem_mapping_t *mapping) {
+        return mapping == &ram_remapped_mapping ? 1 : mapping == &ram_mid_mapping ? 2 : 0;
+}
+void mem_mapping_disable(mem_mapping_t *mapping) { event(EV_MAPPING_DISABLE, mapping_number(mapping), 0, 0); }
+void mem_mapping_set_addr(mem_mapping_t *mapping, uint32_t base, uint32_t size) {
+        event(EV_MAPPING_SET_ADDR, mapping_number(mapping), base, size);
+}
+void mem_mapping_set_exec(mem_mapping_t *mapping, uint8_t *exec) {
+        event(EV_MAPPING_SET_EXEC, mapping_number(mapping), (uint32_t)(exec - ram), 0);
+}
 void mem_remap_top_256k() { event(EV_REMAP_TOP, 256, 0, 0); }
 void mem_remap_top_384k() { event(EV_REMAP_TOP, 384, 0, 0); }
 
@@ -267,6 +288,10 @@ static void ali1429_c_start(void) {
         c_chipset_enabled = 0;
         ali1429_init();
 }
+static void cs8230_c_start(void) {
+        c_chipset_enabled = 0;
+        cs8230_init();
+}
 
 /*Registers a program mostly writes to: the chipset's, and a few around them.*/
 static const uint8_t opti495_indexes[] = {0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
@@ -281,6 +306,8 @@ static const uint8_t acc3221_indexes[] = {0xbb, 0xbc, 0xbe, 0xbe, 0xbf, 0xbf, 0x
 static const uint8_t pb410a_indexes[] = {0x01, 0x02, 0x02, 0x02, 0x03, 0xbb, 0xbc, 0xbe, 0xbf, 0xdb,
                                          0xdc, 0xdd, 0xde, 0xde, 0xfb, 0xfb, 0xfe, 0xfe, 0xff};
 static const uint8_t ali1429_indexes[] = {0x12, 0x13, 0x13, 0x13, 0x14, 0x14, 0x14, 0x15, 0x1f, 0x20, 0x21, 0xbf, 0xc0, 0xff};
+static const uint8_t cs8230_indexes[] = {0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x09, 0x09, 0x0a, 0x0b, 0x0c,
+                                         0x0d, 0x0e, 0x0e, 0x0f, 0x0f, 0x10, 0x13, 0x14, 0x28, 0x2a, 0x2b};
 /*Its data ports; the first is the one used most. Port 92h and 78h of the
   ACC 2168 are not indexed, they come in as data ports.*/
 static const uint16_t opti495_data[] = {0x24};
@@ -288,6 +315,11 @@ static const uint16_t opti802g_data[] = {0x24, 0x23, 0xe1, 0xe2};
 static const uint16_t acc_data[] = {0xf3};
 static const uint16_t acc2168_data[] = {0xf3, 0x92, 0x78};
 static const uint16_t ali1429_data[] = {0x23};
+static const uint16_t cs8230_data[] = {0x23};
+
+/*The amounts of RAM (KB) the programs of a chipset that looks at it run
+  with, one after another.*/
+static const int ram_sizes[] = {512, 640, 768, 896, 1024, 2048, 16384};
 
 typedef struct chipset_t {
         const char *name;
@@ -305,6 +337,7 @@ typedef struct chipset_t {
           the plugin's metapc_chipset_reset() from it. NULL: nothing.*/
         void (*reset)(void);
         int cyrix; /*the chipset tells a Cyrix CPU apart: half the programs run with one*/
+        int ram_sizes; /*the chipset looks at mem_size: the programs run with each of ram_sizes[]*/
 } chipset_t;
 
 #define LIST(a) a, (int)sizeof(a) / (int)sizeof(a[0])
@@ -318,6 +351,7 @@ static const chipset_t chipsets[] = {
         {"pb410a", "acc", {"acc2168", "acc3221"}, pb410a_c_start, 0xf2, LIST(pb410a_indexes), LIST(acc2168_data), 1},
         {"ali1429", "ali1429", {"ali1429"}, ali1429_c_start, 0x22, LIST(ali1429_indexes), LIST(ali1429_data), 0,
          ali1429_reset, 1},
+        {"cs8230", "cs8230", {"cs8230"}, cs8230_c_start, 0x22, LIST(cs8230_indexes), LIST(cs8230_data), 0, NULL, 0, 1},
 };
 
 static const chipset_t *find_chipset(const char *name) {
@@ -369,6 +403,7 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
         port92_events = chip->port92;
         mem_a20_alt = 0;
         cpu_iscyrix = chip->cyrix && (seed & 1);
+        mem_size = chip->ram_sizes ? ram_sizes[seed % (int)(sizeof(ram_sizes) / sizeof(ram_sizes[0]))] : 4096;
         rng = 0x9e3779b9u ^ (uint32_t)(seed * 2654435761u);
         if (!rng)
                 rng = 1;

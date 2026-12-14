@@ -166,6 +166,11 @@ C_PLUGIN_FUNC(mem_mapping_disable)
 C_PLUGIN_DATA(ram_remapped_mapping)
 C_PLUGIN_FUNC(mem_remap_top_256k)
 C_PLUGIN_FUNC(mem_remap_top_384k)
+/* the RAM from A0000h made available (ram_mid_mapping, with mem_size and
+   ram) */
+C_PLUGIN_FUNC(mem_mapping_set_addr)
+C_PLUGIN_FUNC(mem_mapping_set_exec)
+C_PLUGIN_DATA(ram_mid_mapping)
 /* the board's devices a chipset turns on and off (fdc.h, ide.h, lpt.h,
    serial.h) */
 C_PLUGIN_FUNC(fdc_add)
