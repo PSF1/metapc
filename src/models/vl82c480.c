@@ -2,6 +2,9 @@
 #include "io.h"
 #include "mem.h"
 #include "vl82c480.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static struct {
         int cfg_index;
@@ -147,6 +150,11 @@ uint8_t vl82c480_read(uint16_t addr, void *p) {
 }
 
 void vl82c480_init(void) {
+#ifdef PCEM_TINYCC
+        /*plugins/c/vl82c480*/
+        if (c_chipset_start("vl82c480"))
+                return;
+#endif
         memset(&vl82c480, 0, sizeof(vl82c480));
         vl82c480.cfg_regs[CFG_ID] = ID_VL82C480;
 
