@@ -30,6 +30,9 @@
           vl82c480  plugins/c/vl82c480 against src/models/vl82c480.c
           wd76c10   plugins/c/wd76c10 against src/models/wd76c10.c (16-bit
                     registers, each at its own port: byte and word accesses)
+          um8669f   plugins/c/um866x against src/models/um8669f.c
+          um8881f   plugins/c/um866x against src/models/um8881f.c: PCI
+                    configuration space accesses in place of ports
 
     test-chipset port92 [--plugin DIR] [-v]
         The port 92h of the OPTi 82C802G plugin: the A20 gate and the CPU
@@ -75,6 +78,9 @@
 #include "sl82c460.h"
 #include "vl82c480.h"
 #include "wd76c10.h"
+#include "um8669f.h"
+#include "um8881f.h"
+#include "pci.h"
 #include "fdc.h"
 #include "ide.h"
 #include "lpt.h"
@@ -266,6 +272,21 @@ void lpt2_remove() { event(EV_LPT_REMOVE, 2, 0, 0); }
 void ide_pri_enable() { event(EV_IDE_PRI, 1, 0, 0); }
 void ide_pri_disable() { event(EV_IDE_PRI, 0, 0, 0); }
 
+/*PCI configuration space (pci.c): the functions a chipset gives for its
+  cards, which the programs of a PCI chipset call.*/
+#define PCI_CARDS 32
+static uint8_t (*pci_read_fn[PCI_CARDS])(int func, int addr, void *priv);
+static void (*pci_write_fn[PCI_CARDS])(int func, int addr, uint8_t val, void *priv);
+static void *pci_priv_fn[PCI_CARDS];
+void pci_add_specific(int card, uint8_t (*read)(int func, int addr, void *priv),
+                      void (*write)(int func, int addr, uint8_t val, void *priv), void *priv) {
+        if (card >= 0 && card < PCI_CARDS) {
+                pci_read_fn[card] = read;
+                pci_write_fn[card] = write;
+                pci_priv_fn[card] = priv;
+        }
+}
+
 /* ---- The chipsets ---- */
 
 extern void *port_priv[0x10000][2];
@@ -318,6 +339,14 @@ static void wd76c10_c_start(void) {
         c_chipset_enabled = 0;
         wd76c10_init();
 }
+static void um8669f_c_start(void) {
+        c_chipset_enabled = 0;
+        um8669f_init();
+}
+static void um8881f_c_start(void) {
+        c_chipset_enabled = 0;
+        um8881f_init();
+}
 
 /*Registers a program mostly writes to: the chipset's, and a few around them.*/
 static const uint8_t opti495_indexes[] = {0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
@@ -356,6 +385,19 @@ static const uint16_t vl82c480_data[] = {0xed, 0x92, 0xee, 0xef};
   register (2072h), the others come in as data ports.*/
 static const uint8_t wd76c10_indexes[] = {0x00, 0x01, 0x10, 0x11, 0x20, 0x23, 0x40, 0x45, 0x60, 0x67, 0x80, 0x89, 0xff};
 static const uint16_t wd76c10_data[] = {0x2873, 0x92, 0x93, 0x2073, 0x2872, 0x5872, 0x5873, 0x6072, 0x6073, 0x5874};
+/*The UM8669F: AAh unlocks it, 55h locks it, bit 7 of C1h puts the Plug and
+  Play ports (279h, A79h, 3E3h) there; the values its data ports are
+  written are often its Plug and Play registers and devices.*/
+static const uint8_t um8669f_indexes[] = {0xaa, 0xaa, 0xaa, 0xaa, 0x55, 0xc1, 0xc1, 0xc1, 0xc1, 0xc0, 0xc2, 0x00, 0xff};
+static const uint16_t um8669f_data[] = {0xa79, 0x109, 0x279, 0x279, 0x3e3, 0x109};
+static const uint8_t um8669f_values[] = {0x80, 0xff, 0x07, 0x30, 0x60, 0x61, 0x70, 0x74, 0x00, 0x01,
+                                         0x02, 0x03, 0x05, 0x03, 0xf8, 0x78, 0x04, 0x06};
+/*The registers of a PCI chipset's cards a program mostly writes to.*/
+static const uint8_t um8881f_indexes[] = {0x00, 0x03, 0x04, 0x05, 0x40, 0x53, 0x54, 0x54, 0x55, 0x55, 0x55, 0x56, 0xff};
+static const int um8881f_cards[] = {16, 18};
+/*Unlocked, with the Plug and Play ports there and register 07h (the
+  logical device) chosen.*/
+static const uint16_t um8669f_prologue[] = {0x108, 0xaa, 0x108, 0xc1, 0x109, 0x80, 0x279, 0x07};
 
 /*The amounts of RAM (KB) the programs of a chipset that looks at it run
   with, one after another.*/
@@ -378,6 +420,18 @@ typedef struct chipset_t {
         void (*reset)(void);
         int cyrix; /*the chipset tells a Cyrix CPU apart: half the programs run with one*/
         int ram_sizes; /*the chipset looks at mem_size: the programs run with each of ram_sizes[]*/
+        /*Values a program writes to the data ports half the time (NULL: any).*/
+        const uint8_t *values;
+        int value_count;
+        /*A PCI chipset: its cards (pci_add_specific()). Its programs access
+          their configuration space, with indexes as the registers mostly
+          written.*/
+        const int *pci_cards;
+        int pci_card_count;
+        /*Port writes each program starts with, after the machine starts:
+          port, value, port, value... (NULL: none).*/
+        const uint16_t *prologue;
+        int prologue_count;
 } chipset_t;
 
 #define LIST(a) a, (int)sizeof(a) / (int)sizeof(a[0])
@@ -396,6 +450,10 @@ static const chipset_t chipsets[] = {
         {"sl82c460", "sl82c460", {"sl82c460"}, sl82c460_c_start, 0xa8, LIST(sl82c460_indexes), LIST(sl82c460_data), 0},
         {"vl82c480", "vl82c480", {"vl82c480"}, vl82c480_c_start, 0xec, LIST(vl82c480_indexes), LIST(vl82c480_data), 1},
         {"wd76c10", "wd76c10", {"wd76c10"}, wd76c10_c_start, 0x2072, LIST(wd76c10_indexes), LIST(wd76c10_data), 1},
+        {"um8669f", "um866x", {"um8669f"}, um8669f_c_start, 0x108, LIST(um8669f_indexes), LIST(um8669f_data), 0, NULL, 0, 0,
+         LIST(um8669f_values), NULL, 0, LIST(um8669f_prologue)},
+        {"um8881f", "um866x", {"um8881f"}, um8881f_c_start, 0, LIST(um8881f_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0,
+         LIST(um8881f_cards)},
 };
 
 static const chipset_t *find_chipset(const char *name) {
@@ -423,6 +481,9 @@ static uint32_t next_rand(void) {
   out first.*/
 static void start(const chipset_t *chip, int on_plugin) {
         io_init();
+        memset(pci_read_fn, 0, sizeof(pci_read_fn));
+        memset(pci_write_fn, 0, sizeof(pci_write_fn));
+        memset(pci_priv_fn, 0, sizeof(pci_priv_fn));
         if (on_plugin) {
                 int c;
 
@@ -452,6 +513,8 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
         if (!rng)
                 rng = 1;
         start(chip, on_plugin);
+        for (c = 0; c + 1 < chip->prologue_count; c += 2)
+                outb(chip->prologue[c], chip->prologue[c + 1]);
         for (c = 0; c < 400; c++) {
                 uint32_t r = next_rand() % 100, v = next_rand();
                 uint16_t port = chip->data[(v >> 12) % 4 ? 0 : (v >> 14) % chip->data_count];
@@ -459,7 +522,7 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
                 if (r < 30) {
                         outb(chip->index_port, (v & 0x300) ? chip->indexes[(v & 0xff) % chip->index_count] : (v & 0xff));
                 } else if (r < 60) {
-                        outb(port, v & 0xff);
+                        outb(port, (chip->values && (v & 0x800)) ? chip->values[(v >> 16) % chip->value_count] : (v & 0xff));
                 } else if (r < 80) {
                         event(EV_READ, port, inb(port), 0);
                 } else if (r < 85) {
@@ -496,6 +559,60 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
         }
 }
 
+/*A program of a PCI chipset: reads and writes of its cards' configuration
+  space, and resets now and then.*/
+static uint8_t pci_read(int card, int func, int addr) {
+        return pci_read_fn[card] ? pci_read_fn[card](func, addr, pci_priv_fn[card]) : 0xff;
+}
+
+static void run_pci_program(const chipset_t *chip, int seed, int on_plugin) {
+        int c;
+
+        recording = on_plugin;
+        event_count[recording] = 0;
+        port92_events = chip->port92;
+        mem_a20_alt = 0;
+        cpu_iscyrix = 0;
+        mem_size = 4096;
+        rng = 0x9e3779b9u ^ (uint32_t)(seed * 2654435761u);
+        if (!rng)
+                rng = 1;
+        start(chip, on_plugin);
+        for (c = 0; c < 400; c++) {
+                uint32_t r = next_rand() % 100, v = next_rand();
+                int card = chip->pci_cards[(v >> 20) % chip->pci_card_count];
+                int func = (v & 0x10000000) ? (int)((v >> 29) & 7) : 0;
+                int addr = (v & 0x300) ? chip->indexes[(v & 0xff) % chip->index_count] : (int)(v & 0xff);
+                uint8_t val = (v >> 10) & 0xff;
+
+                if (r < 55) {
+                        if (pci_write_fn[card])
+                                pci_write_fn[card](func, addr, val, pci_priv_fn[card]);
+                } else if (r < 95) {
+                        event(EV_READ, (card << 16) | (func << 8) | addr, pci_read(card, func, addr), 0);
+                } else if (r < 99 || (v & 3)) {
+                        /*the same register written twice*/
+                        if (pci_write_fn[card]) {
+                                pci_write_fn[card](func, addr, val, pci_priv_fn[card]);
+                                pci_write_fn[card](func, addr, val ^ 0xff, pci_priv_fn[card]);
+                        }
+                } else if (chip->reset && (v & 4)) {
+                        chip->reset();
+                } else {
+                        start(chip, on_plugin);
+                }
+        }
+        /*the state at the end: every register of every card, functions 0 and 1*/
+        for (c = 0; c < chip->pci_card_count; c++) {
+                int func, addr;
+
+                for (func = 0; func < 2; func++)
+                        for (addr = 0; addr < 0x100; addr++)
+                                event(EV_READ, (chip->pci_cards[c] << 16) | (func << 8) | addr,
+                                      pci_read(chip->pci_cards[c], func, addr), 0);
+        }
+}
+
 static void print_event(const char *who, event_t *e) {
         fprintf(stdout, "  %s: %s %X %X %X\n", who, event_names[e->kind], e->a, e->b, e->c);
 }
@@ -504,8 +621,13 @@ static int diff(const chipset_t *chip, int count) {
         int seed, c, total = 0;
 
         for (seed = 0; seed < count; seed++) {
-                run_program(chip, seed, 0);
-                run_program(chip, seed, 1);
+                if (chip->pci_card_count) {
+                        run_pci_program(chip, seed, 0);
+                        run_pci_program(chip, seed, 1);
+                } else {
+                        run_program(chip, seed, 0);
+                        run_program(chip, seed, 1);
+                }
                 for (c = 0; c < event_count[0] || c < event_count[1]; c++) {
                         if (c >= event_count[0] || c >= event_count[1] ||
                             memcmp(&events[0][c], &events[1][c], sizeof(event_t))) {
@@ -825,7 +947,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10 COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|um8881f COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");

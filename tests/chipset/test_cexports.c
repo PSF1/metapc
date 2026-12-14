@@ -24,6 +24,7 @@
 #include "fdc.h"
 #include "ide.h"
 #include "lpt.h"
+#include "pci.h"
 #include "serial.h"
 
 #include "c-exports-table.h"
@@ -62,7 +63,9 @@ enum {
         F(mem_mapping_set_addr) F(mem_mapping_set_exec) D(ram_mid_mapping) D(ram)                                               \
         /*The board's devices*/                                                                                                  \
         F(fdc_add) F(fdc_remove) F(serial1_set) F(serial2_set) F(serial1_remove) F(serial2_remove) F(lpt1_init) F(lpt1_remove)   \
-        F(lpt2_remove) F(ide_pri_enable) F(ide_pri_disable)
+        F(lpt2_remove) F(ide_pri_enable) F(ide_pri_disable)                                                                      \
+        /*PCI*/                                                                                                                  \
+        F(pci_add_specific)
 
 /*Each name is in MetaPC's list, with the same kind.*/
 #define F(n) enum { checked_func_##n = listed_func_##n };

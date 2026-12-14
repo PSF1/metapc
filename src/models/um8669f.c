@@ -28,6 +28,9 @@ PnP registers :
 #include "lpt.h"
 #include "serial.h"
 #include "um8669f.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 typedef struct um8669f_t {
         int locked;
@@ -183,6 +186,11 @@ uint8_t um8669f_read(uint16_t port, void *p) {
 }
 
 void um8669f_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/c/um866x*/
+        if (c_chipset_start("um8669f"))
+                return;
+#endif
         memset(&um8669f_global, 0, sizeof(um8669f_t));
 
         um8669f_global.locked = 1;

@@ -118,6 +118,8 @@ void serial1_set(uint16_t addr, int irq) {}
 void serial2_set(uint16_t addr, int irq) {}
 void serial1_remove() {}
 void serial2_remove() {}
+void pci_add_specific(int card, uint8_t (*read)(int func, int addr, void *priv),
+                      void (*write)(int func, int addr, uint8_t val, void *priv), void *priv) {}
 
 /* The interrupt a test raised (test_irq_vector, with pic_intpending set),
    which the core takes by calling picinterrupt(): unless test_irq_refuse()

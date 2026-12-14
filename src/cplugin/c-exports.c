@@ -34,6 +34,7 @@
 #include "fdc.h"
 #include "ide.h"
 #include "lpt.h"
+#include "pci.h"
 #include "serial.h"
 
 #include "c-exports-table.h"
