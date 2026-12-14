@@ -65,7 +65,7 @@ enum {
         F(fdc_add) F(fdc_remove) F(serial1_set) F(serial2_set) F(serial1_remove) F(serial2_remove) F(lpt1_init) F(lpt1_remove)   \
         F(lpt2_remove) F(ide_pri_enable) F(ide_pri_disable)                                                                      \
         /*PCI*/                                                                                                                  \
-        F(pci_add_specific)                                                                                                      \
+        F(pci_add_specific) D(smram_enable) D(smram_disable)                                                                     \
         /*Memory of the board's own*/                                                                                            \
         F(mem_mapping_add) F(addreadlookup) F(addwritelookup) D(mem_logical_addr) F(mem_write_ramb_page)                         \
         F(mem_write_ramw_page) F(mem_write_raml_page) D(pages)

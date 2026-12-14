@@ -199,6 +199,11 @@ C_PLUGIN_FUNC(mem_write_ramw_page)
 C_PLUGIN_FUNC(mem_write_raml_page)
 /* the PCI configuration space of the chipset's cards (pci.h) */
 C_PLUGIN_FUNC(pci_add_specific)
+/* what the chipset does when the CPU enters and leaves System Management
+   Mode (mem.h): MetaPC calls them if set; they are cleared when the machine
+   starts */
+C_PLUGIN_DATA(smram_enable)
+C_PLUGIN_DATA(smram_disable)
 
 /* ---- The x86 CPU: state ---- */
 C_PLUGIN_DATA(cpu_state)

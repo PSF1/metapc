@@ -211,13 +211,18 @@ endif()
 # (plugins/c/wd76c10) against src/models/wd76c10.c; the UMC plugin
 # (plugins/c/um866x) against src/models/um8669f.c and um8881f.c (PCI
 # configuration space); the Compaq Deskpro 386 plugin (plugins/c/compaq)
-# against src/models/compaq.c (memory handlers); and the chipset plugin
+# against src/models/compaq.c (memory handlers); the i430FX plugin
+# (plugins/c/i430fx) against src/models/i430fx.c (PCI, SMRAM); and the
+# chipset plugin
 # API (plugins that are refused or fail).
 if(PCEM_TINYCC)
         add_library(test-chipset-86box OBJECT
                 chipset/86box/opti895.c
                 chipset/86box/shim.c
                 )
+        # 86Box's smram_enable() is not MetaPC's smram_enable (the i430FX's
+        # hook for System Management Mode), which the test also has.
+        target_compile_definitions(test-chipset-86box PRIVATE smram_enable=ref86box_smram_enable)
         target_include_directories(test-chipset-86box BEFORE PRIVATE
                 ${CMAKE_CURRENT_SOURCE_DIR}/chipset/86box
                 ${CMAKE_CURRENT_SOURCE_DIR}/chipset/86box/include
@@ -238,6 +243,7 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/um8669f.c
                 ${CMAKE_SOURCE_DIR}/src/models/um8881f.c
                 ${CMAKE_SOURCE_DIR}/src/models/compaq.c
+                ${CMAKE_SOURCE_DIR}/src/models/i430fx.c
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
                 chipset/test_cexports.c
                 chipset/test_chipset.c
@@ -262,7 +268,7 @@ if(PCEM_TINYCC)
         endif()
         add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
-        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f um8881f compaq)
+        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f um8881f compaq i430fx)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)

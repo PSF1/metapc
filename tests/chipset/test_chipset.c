@@ -36,6 +36,9 @@
           compaq    plugins/c/compaq against src/models/compaq.c: reads and
                     writes through the memory mapping it adds, in place of
                     ports
+          i430fx    plugins/c/i430fx against src/models/i430fx.c: PCI
+                    configuration space, PCI bus resets (i430fx_reset()),
+                    and System Management Mode entries and exits
 
     test-chipset port92 [--plugin DIR] [-v]
         The port 92h of the OPTi 82C802G plugin: the A20 gate and the CPU
@@ -85,6 +88,7 @@
 #include "um8881f.h"
 #include "pci.h"
 #include "compaq.h"
+#include "i430fx.h"
 #include "fdc.h"
 #include "ide.h"
 #include "lpt.h"
@@ -340,6 +344,11 @@ void pci_add_specific(int card, uint8_t (*read)(int func, int addr, void *priv),
         }
 }
 
+/*What the chipset does when the CPU enters and leaves System Management
+  Mode (i430FX); the programs of a PCI chipset call them now and then.*/
+void (*smram_enable)(void);
+void (*smram_disable)(void);
+
 /* ---- The chipsets ---- */
 
 extern void *port_priv[0x10000][2];
@@ -395,6 +404,10 @@ static void wd76c10_c_start(void) {
 static void um8669f_c_start(void) {
         c_chipset_enabled = 0;
         um8669f_init();
+}
+static void i430fx_c_start(void) {
+        c_chipset_enabled = 0;
+        i430fx_init();
 }
 static void compaq_c_start(void) {
         c_chipset_enabled = 0;
@@ -452,6 +465,10 @@ static const uint8_t um8669f_values[] = {0x80, 0xff, 0x07, 0x30, 0x60, 0x61, 0x7
 /*The registers of a PCI chipset's cards a program mostly writes to.*/
 static const uint8_t um8881f_indexes[] = {0x00, 0x03, 0x04, 0x05, 0x40, 0x53, 0x54, 0x54, 0x55, 0x55, 0x55, 0x56, 0xff};
 static const int um8881f_cards[] = {16, 18};
+static const uint8_t i430fx_indexes[] = {0x00, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0c, 0x0d, 0x0e, 0x10, 0x4e, 0x4f,
+                                         0x50, 0x52, 0x57, 0x59, 0x59, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
+                                         0x5f, 0x60, 0x72, 0x72, 0x72, 0x72, 0x72, 0x73, 0xff};
+static const int i430fx_cards[] = {0};
 /*Unlocked, with the Plug and Play ports there and register 07h (the
   logical device) chosen.*/
 static const uint16_t um8669f_prologue[] = {0x108, 0xaa, 0x108, 0xc1, 0x109, 0x80, 0x279, 0x07};
@@ -514,6 +531,8 @@ static const chipset_t chipsets[] = {
          LIST(um8669f_values), NULL, 0, LIST(um8669f_prologue)},
         {"um8881f", "um866x", {"um8881f"}, um8881f_c_start, 0, LIST(um8881f_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0,
          LIST(um8881f_cards)},
+        {"i430fx", "i430fx", {"i430fx"}, i430fx_c_start, 0, LIST(i430fx_indexes), NULL, 0, 0, i430fx_reset, 0, 0, NULL, 0,
+         LIST(i430fx_cards)},
         {"compaq", "compaq", {"compaq"}, compaq_c_start, 0, NULL, 0, NULL, 0, 0, NULL, 0, 0, NULL, 0, NULL, 0, NULL, 0, 1},
 };
 
@@ -542,6 +561,7 @@ static uint32_t next_rand(void) {
   out first.*/
 static void start(const chipset_t *chip, int on_plugin) {
         io_init();
+        smram_enable = smram_disable = NULL; /*mem_init()*/
         memset(pci_read_fn, 0, sizeof(pci_read_fn));
         memset(pci_write_fn, 0, sizeof(pci_write_fn));
         memset(pci_priv_fn, 0, sizeof(pci_priv_fn));
@@ -651,6 +671,12 @@ static void run_pci_program(const chipset_t *chip, int seed, int on_plugin) {
                                 pci_write_fn[card](func, addr, val, pci_priv_fn[card]);
                 } else if (r < 95) {
                         event(EV_READ, (card << 16) | (func << 8) | addr, pci_read(card, func, addr), 0);
+                } else if (r < 97 && smram_enable && smram_disable) {
+                        /*the CPU enters or leaves System Management Mode*/
+                        if (v & 8)
+                                smram_enable();
+                        else
+                                smram_disable();
                 } else if (r < 99 || (v & 3)) {
                         /*the same register written twice*/
                         if (pci_write_fn[card]) {
@@ -1070,7 +1096,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|um8881f|compaq COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");

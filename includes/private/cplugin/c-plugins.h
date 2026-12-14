@@ -65,10 +65,13 @@ extern int c_chipset_enabled;
 int c_chipset_start(const char *name);
 
 /*Called by the C code of chipset name where it resets the chipset without
-  the machine starting again (ali1429_reset(), on every reset of the PC):
-  the plugin's metapc_chipset_reset(), if it has one, and if the plugin is
-  loaded and not dropped. Does nothing with c_chipset_enabled 0.*/
-void c_chipset_reset(const char *name);
+  the machine starting again (ali1429_reset(), on every reset of the PC;
+  i430fx_reset(), when the PIIX resets the PCI bus): the plugin's
+  metapc_chipset_reset(), if it has one, and if the plugin is loaded and not
+  dropped. Returns non-zero when the chipset runs on a plugin, and the C
+  code must leave it alone; 0 when it runs on its C code. Does nothing (0)
+  with c_chipset_enabled 0.*/
+int c_chipset_reset(const char *name);
 
 /*Log which chipsets run on C plugins.*/
 void c_chipset_report(void);
