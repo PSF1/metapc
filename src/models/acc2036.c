@@ -2,6 +2,9 @@
 #include "acc2036.h"
 #include "io.h"
 #include "mem.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static struct {
         int reg_idx;
@@ -83,6 +86,11 @@ static uint8_t acc2036_read(uint16_t addr, void *p) {
 }
 
 void acc2036_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/c/acc*/
+        if (c_chipset_start("acc2036"))
+                return;
+#endif
         memset(&acc2036, 0, sizeof(acc2036));
         io_sethandler(0x00f2, 0x0002, acc2036_read, NULL, NULL, acc2036_write, NULL, NULL, NULL);
 }

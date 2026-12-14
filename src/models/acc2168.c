@@ -4,6 +4,9 @@
 #include "io.h"
 #include "mem.h"
 #include "x86.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static struct {
         int reg_idx;
@@ -90,6 +93,11 @@ static void port92_write(uint16_t addr, uint8_t val, void *p) {
 }
 
 void acc2168_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/c/acc*/
+        if (c_chipset_start("acc2168"))
+                return;
+#endif
         memset(&acc2168, 0, sizeof(acc2168));
         io_sethandler(0x00f2, 0x0002, acc2168_read, NULL, NULL, acc2168_write, NULL, NULL, NULL);
         io_sethandler(0x0078, 0x0001, port78_read, NULL, NULL, NULL, NULL, NULL, NULL);

@@ -5,12 +5,19 @@
         Runs COUNT random programs of port accesses on a chipset, once on
         its built-in C code and once on its C plugin, and compares
         everything the chipset does: the values read, the memory states it
-        sets and the cache changes. Each program also resets the machine
+        sets, the cache changes, the A20 gate and CPU resets, the memory
+        remapping and the board's devices it turns on and off (floppy, IDE,
+        serial and parallel ports). Each program also resets the machine
         now and then, as the emulator does, which starts the chipset again.
         CHIPSET is
           opti495   plugins/c/opti495 against src/models/opti495.c
           opti802g  plugins/c/opti802g against 86Box's code for it
                     (86box/opti895.c; see 86box/README.md)
+          acc2036   plugins/c/acc against src/models/acc2036.c
+          acc2168   plugins/c/acc against src/models/acc2168.c
+          acc3221   plugins/c/acc against src/models/acc3221.c
+          pb410a    the ACC 2168 and 3221 together, as on the Packard Bell
+                    PB410A (they share their ports)
 
     test-chipset port92 [--plugin DIR] [-v]
         The port 92h of the OPTi 82C802G plugin: the A20 gate and the CPU
@@ -47,6 +54,13 @@
 #include "pic.h"
 #include "timer.h"
 #include "opti495.h"
+#include "acc2036.h"
+#include "acc2168.h"
+#include "acc3221.h"
+#include "fdc.h"
+#include "ide.h"
+#include "lpt.h"
+#include "serial.h"
 #include "c-plugins.h"
 #include "mem_window.h"
 #include "codegen.h"
@@ -62,10 +76,7 @@ int cpu_cache_int_enabled, cpu_cache_ext_enabled;
 int mem_a20_alt;
 
 static int a20_recalcs, cpu_resets, edx_sets;
-
-void mem_a20_recalc() { a20_recalcs++; }
-void softresetx86() { cpu_resets++; }
-void cpu_set_edx() { edx_sets++; }
+static int port92_events; /*port 92h is part of what the diff compares*/
 
 void pclog(const char *format, ...) {
         if (verbose) {
@@ -97,9 +108,40 @@ int cpu_table_add(const char *table, const CPU *model, const char **error) { ret
 
 /* ---- What the chipset does, as a list of events ---- */
 
-enum { EV_READ, EV_MEM_STATE, EV_WAITSTATES, EV_FLUSH, EV_FLUSH_NOPC };
-static const char *const event_names[] = {"read", "mem_set_mem_state", "cpu_update_waitstates", "flushmmucache",
-                                          "flushmmucache_nopc"};
+enum {
+        EV_READ,
+        EV_MEM_STATE,
+        EV_WAITSTATES,
+        EV_FLUSH,
+        EV_FLUSH_NOPC,
+        EV_A20,
+        EV_CPU_RESET,
+        EV_SET_EDX,
+        EV_MAPPING_DISABLE,
+        EV_REMAP_TOP,
+        EV_FDC,
+        EV_SERIAL_SET,
+        EV_SERIAL_REMOVE,
+        EV_LPT_INIT,
+        EV_LPT_REMOVE,
+        EV_IDE_PRI
+};
+static const char *const event_names[] = {"read",
+                                          "mem_set_mem_state",
+                                          "cpu_update_waitstates",
+                                          "flushmmucache",
+                                          "flushmmucache_nopc",
+                                          "mem_a20_recalc",
+                                          "softresetx86",
+                                          "cpu_set_edx",
+                                          "mem_mapping_disable",
+                                          "mem_remap_top",
+                                          "fdc_add/remove",
+                                          "serialN_set",
+                                          "serialN_remove",
+                                          "lptN_init",
+                                          "lptN_remove",
+                                          "ide_pri_enable/disable"};
 
 typedef struct event_t {
         int kind;
@@ -148,15 +190,72 @@ void cpu_update_waitstates() { event(EV_WAITSTATES, cpu_cache_ext_enabled, cpu_c
 void flushmmucache() { event(EV_FLUSH, 0, 0, 0); }
 void flushmmucache_nopc() { event(EV_FLUSH_NOPC, 0, 0, 0); }
 
+/*Port 92h: the A20 gate and the CPU reset.*/
+void mem_a20_recalc() {
+        a20_recalcs++;
+        if (port92_events)
+                event(EV_A20, mem_a20_alt, 0, 0);
+}
+void softresetx86() {
+        cpu_resets++;
+        if (port92_events)
+                event(EV_CPU_RESET, 0, 0, 0);
+}
+void cpu_set_edx() {
+        edx_sets++;
+        if (port92_events)
+                event(EV_SET_EDX, 0, 0, 0);
+}
+
+/*The memory above 640 KB moved to the top of the RAM (ACC 2036 register 23h).
+  Which mapping is disabled: 1 for ram_remapped_mapping, the only one a
+  chipset should touch.*/
+mem_mapping_t ram_remapped_mapping;
+void mem_mapping_disable(mem_mapping_t *mapping) { event(EV_MAPPING_DISABLE, mapping == &ram_remapped_mapping, 0, 0); }
+void mem_remap_top_256k() { event(EV_REMAP_TOP, 256, 0, 0); }
+void mem_remap_top_384k() { event(EV_REMAP_TOP, 384, 0, 0); }
+
+/*The board's devices a chipset with a Super I/O part (ACC 3221) turns on
+  and off.*/
+void fdc_add() { event(EV_FDC, 1, 0, 0); }
+void fdc_remove() { event(EV_FDC, 0, 0, 0); }
+void serial1_set(uint16_t addr, int irq) { event(EV_SERIAL_SET, 1, addr, irq); }
+void serial2_set(uint16_t addr, int irq) { event(EV_SERIAL_SET, 2, addr, irq); }
+void serial1_remove() { event(EV_SERIAL_REMOVE, 1, 0, 0); }
+void serial2_remove() { event(EV_SERIAL_REMOVE, 2, 0, 0); }
+void lpt1_init(uint16_t port) { event(EV_LPT_INIT, 1, port, 0); }
+void lpt1_remove() { event(EV_LPT_REMOVE, 1, 0, 0); }
+void lpt2_remove() { event(EV_LPT_REMOVE, 2, 0, 0); }
+void ide_pri_enable() { event(EV_IDE_PRI, 1, 0, 0); }
+void ide_pri_disable() { event(EV_IDE_PRI, 0, 0, 0); }
+
 /* ---- The chipsets ---- */
 
 extern void *port_priv[0x10000][2];
 
 void ref86box_opti802g_start(void); /*86box/shim.c*/
 
+/*The C code of each chipset, with the plugins out of the way.*/
 static void opti495_c_start(void) {
         c_chipset_enabled = 0;
         opti495_init();
+}
+static void acc2036_c_start(void) {
+        c_chipset_enabled = 0;
+        acc2036_init();
+}
+static void acc2168_c_start(void) {
+        c_chipset_enabled = 0;
+        acc2168_init();
+}
+static void acc3221_c_start(void) {
+        c_chipset_enabled = 0;
+        acc3221_init();
+}
+static void pb410a_c_start(void) {
+        c_chipset_enabled = 0;
+        acc2168_init();
+        acc3221_init();
 }
 
 /*Registers a program mostly writes to: the chipset's, and a few around them.*/
@@ -165,22 +264,41 @@ static const uint8_t opti495_indexes[] = {0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x
 static const uint8_t opti802g_indexes[] = {0x00, 0x01, 0x02, 0x1f, 0x20, 0x21, 0x22, 0x22, 0x23, 0x23, 0x24, 0x25, 0x26,
                                            0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2d, 0x2e, 0x2f, 0x30, 0xdf,
                                            0xe0, 0xe0, 0xe1, 0xe1, 0xe2, 0xe3, 0xe8, 0xeb, 0xef, 0xf0};
-/*Its data ports; the first is the one used most.*/
+static const uint8_t acc2036_indexes[] = {0x20, 0x21, 0x22, 0x22, 0x22, 0x23, 0x23, 0x23, 0x2b, 0x2c, 0x2c, 0x2c, 0x2d, 0xbb, 0xbc};
+static const uint8_t acc2168_indexes[] = {0x00, 0x01, 0x02, 0x02, 0x02, 0x02, 0x03, 0x04};
+static const uint8_t acc3221_indexes[] = {0xbb, 0xbc, 0xbe, 0xbe, 0xbf, 0xbf, 0xdb, 0xdb, 0xdc,
+                                          0xdd, 0xde, 0xde, 0xfb, 0xfb, 0xfe, 0xfe, 0xff};
+static const uint8_t pb410a_indexes[] = {0x01, 0x02, 0x02, 0x02, 0x03, 0xbb, 0xbc, 0xbe, 0xbf, 0xdb,
+                                         0xdc, 0xdd, 0xde, 0xde, 0xfb, 0xfb, 0xfe, 0xfe, 0xff};
+/*Its data ports; the first is the one used most. Port 92h and 78h of the
+  ACC 2168 are not indexed, they come in as data ports.*/
 static const uint16_t opti495_data[] = {0x24};
 static const uint16_t opti802g_data[] = {0x24, 0x23, 0xe1, 0xe2};
+static const uint16_t acc_data[] = {0xf3};
+static const uint16_t acc2168_data[] = {0xf3, 0x92, 0x78};
 
 typedef struct chipset_t {
         const char *name;
-        void (*c_start)(void);
+        const char *plugin;      /*its directory in plugins/c*/
+        const char *starts[3];   /*the chipsets the machine starts (c_chipset_start)*/
+        void (*c_start)(void);   /*the same on the C code*/
+        uint16_t index_port;     /*the port that takes a register's number*/
         const uint8_t *indexes;
         int index_count;
         const uint16_t *data;
         int data_count;
+        int port92; /*port 92h is compared (86Box's port 92h is not part of the test)*/
 } chipset_t;
 
+#define LIST(a) a, (int)sizeof(a) / (int)sizeof(a[0])
+
 static const chipset_t chipsets[] = {
-        {"opti495", opti495_c_start, opti495_indexes, sizeof(opti495_indexes), opti495_data, 1},
-        {"opti802g", ref86box_opti802g_start, opti802g_indexes, sizeof(opti802g_indexes), opti802g_data, 4},
+        {"opti495", "opti495", {"opti495"}, opti495_c_start, 0x22, LIST(opti495_indexes), LIST(opti495_data), 0},
+        {"opti802g", "opti802g", {"opti802g"}, ref86box_opti802g_start, 0x22, LIST(opti802g_indexes), LIST(opti802g_data), 0},
+        {"acc2036", "acc", {"acc2036"}, acc2036_c_start, 0xf2, LIST(acc2036_indexes), LIST(acc_data), 1},
+        {"acc2168", "acc", {"acc2168"}, acc2168_c_start, 0xf2, LIST(acc2168_indexes), LIST(acc2168_data), 1},
+        {"acc3221", "acc", {"acc3221"}, acc3221_c_start, 0xf2, LIST(acc3221_indexes), LIST(acc_data), 1},
+        {"pb410a", "acc", {"acc2168", "acc3221"}, pb410a_c_start, 0xf2, LIST(pb410a_indexes), LIST(acc2168_data), 1},
 };
 
 static const chipset_t *find_chipset(const char *name) {
@@ -209,10 +327,14 @@ static uint32_t next_rand(void) {
 static void start(const chipset_t *chip, int on_plugin) {
         io_init();
         if (on_plugin) {
+                int c;
+
                 c_chipset_enabled = 1;
-                if (!c_chipset_start(chip->name)) {
-                        fprintf(stdout, "the C plugin did not set %s up (run with -v to see why)\n", chip->name);
-                        exit(1);
+                for (c = 0; c < 3 && chip->starts[c]; c++) {
+                        if (!c_chipset_start(chip->starts[c])) {
+                                fprintf(stdout, "the C plugin did not set %s up (run with -v to see why)\n", chip->starts[c]);
+                                exit(1);
+                        }
                 }
         } else
                 chip->c_start();
@@ -223,6 +345,8 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
 
         recording = on_plugin;
         event_count[recording] = 0;
+        port92_events = chip->port92;
+        mem_a20_alt = 0;
         rng = 0x9e3779b9u ^ (uint32_t)(seed * 2654435761u);
         if (!rng)
                 rng = 1;
@@ -232,28 +356,28 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
                 uint16_t port = chip->data[(v >> 12) % 4 ? 0 : (v >> 14) % chip->data_count];
 
                 if (r < 30) {
-                        outb(0x22, (v & 0x300) ? chip->indexes[(v & 0xff) % chip->index_count] : (v & 0xff));
+                        outb(chip->index_port, (v & 0x300) ? chip->indexes[(v & 0xff) % chip->index_count] : (v & 0xff));
                 } else if (r < 60) {
                         outb(port, v & 0xff);
                 } else if (r < 80) {
                         event(EV_READ, port, inb(port), 0);
                 } else if (r < 85) {
-                        event(EV_READ, 0x22, inb(0x22), 0);
+                        event(EV_READ, chip->index_port, inb(chip->index_port), 0);
                 } else if (r < 90) {
                         /*ports next to the chipset's*/
-                        port = 0x20 + (v & 7);
+                        port = (chip->index_port & ~7) + (v & 7);
                         event(EV_READ, port, inb(port), 0);
                         outb(port, (v >> 8) & 0xff);
                 } else if (r < 95) {
                         /*word accesses go to the byte handlers*/
-                        port = (v & 1) ? 0x22 : port;
+                        port = (v & 1) ? chip->index_port : port;
                         if (v & 2)
                                 event(EV_READ, port | 0x10000, inw(port), 0);
                         else
                                 outw(port, (v >> 8) & 0xffff);
                 } else if (r < 99 || (v & 3)) {
-                        outl(0x22, v);
-                        event(EV_READ, 0x22 | 0x20000, inl(0x22), 0);
+                        outl(chip->index_port, v);
+                        event(EV_READ, chip->index_port | 0x20000, inl(chip->index_port), 0);
                 } else {
                         start(chip, on_plugin); /*a reset (one in 400 accesses: it clears all 65536 ports)*/
                 }
@@ -263,7 +387,7 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
                 int d;
 
                 for (d = 0; d < chip->data_count; d++) {
-                        outb(0x22, c);
+                        outb(chip->index_port, c);
                         event(EV_READ, chip->data[d] | (c << 16), inb(chip->data[d]), 0);
                 }
         }
@@ -563,7 +687,7 @@ int main(int argc, char **argv) {
                         fprintf(stdout, "no chipset '%s'\n", argv[2]);
                         return 1;
                 }
-                snprintf(path, sizeof(path), "%s/%s", TEST_C_PLUGIN_DIR, chip->name);
+                snprintf(path, sizeof(path), "%s/%s", TEST_C_PLUGIN_DIR, chip->plugin);
                 if (load(plugin ? plugin : path))
                         return 1;
                 return diff(chip, atoi(argv[3]));
@@ -598,7 +722,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");

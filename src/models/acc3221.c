@@ -5,6 +5,9 @@
 #include "io.h"
 #include "lpt.h"
 #include "serial.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static struct {
         int reg_idx;
@@ -103,6 +106,11 @@ static uint8_t acc3221_read(uint16_t addr, void *p) {
 }
 
 void acc3221_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/c/acc*/
+        if (c_chipset_start("acc3221"))
+                return;
+#endif
         memset(&acc3221, 0, sizeof(acc3221));
         io_sethandler(0x00f2, 0x0002, acc3221_read, NULL, NULL, acc3221_write, NULL, NULL, NULL);
 }

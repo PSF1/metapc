@@ -161,6 +161,24 @@ C_PLUGIN_FUNC(flushmmucache_nopc)
 C_PLUGIN_FUNC(mem_a20_recalc)
 C_PLUGIN_DATA(mem_a20_alt)
 C_PLUGIN_DATA(cpu_cache_ext_enabled)
+/* the memory above 640 KB moved to the top of the RAM */
+C_PLUGIN_FUNC(mem_mapping_disable)
+C_PLUGIN_DATA(ram_remapped_mapping)
+C_PLUGIN_FUNC(mem_remap_top_256k)
+C_PLUGIN_FUNC(mem_remap_top_384k)
+/* the board's devices a chipset turns on and off (fdc.h, ide.h, lpt.h,
+   serial.h) */
+C_PLUGIN_FUNC(fdc_add)
+C_PLUGIN_FUNC(fdc_remove)
+C_PLUGIN_FUNC(ide_pri_enable)
+C_PLUGIN_FUNC(ide_pri_disable)
+C_PLUGIN_FUNC(lpt1_init)
+C_PLUGIN_FUNC(lpt1_remove)
+C_PLUGIN_FUNC(lpt2_remove)
+C_PLUGIN_FUNC(serial1_set)
+C_PLUGIN_FUNC(serial2_set)
+C_PLUGIN_FUNC(serial1_remove)
+C_PLUGIN_FUNC(serial2_remove)
 
 /* ---- The x86 CPU: state ---- */
 C_PLUGIN_DATA(cpu_state)

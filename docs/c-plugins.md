@@ -20,6 +20,7 @@ The plugins:
 | [`plugins/c/nec`](../plugins/c/nec/README.md) | the NEC V20 and V30, with their 8080 emulation mode ([below](#the-nec-v20-and-v30)) |
 | [`plugins/c/opti495`](../plugins/c/opti495/README.md) | the OPTi 82C495 chipset (AMI 386DX, MR 386DX): a copy of MetaPC's C code |
 | [`plugins/c/opti802g`](../plugins/c/opti802g/README.md) | the OPTi 82C802G chipset, which PCem never had ([below](#the-opti-82c802g)) |
+| [`plugins/c/acc`](../plugins/c/acc/README.md) | the ACC Micro 2036, 2168 and 3221 chipsets (Packard Bell Legend 300SX, PB410A): a copy of MetaPC's C code |
 
 ## Building
 
@@ -166,7 +167,9 @@ implements = opti495
 by the names in `chipset_names` in `src/cplugin/c-plugins.c`: the chipsets
 whose C code asks for a plugin when the machine starts (`opti495`), and the
 chipsets with no C code at all, which only a plugin provides (`opti802g`).
-When two plugins implement the same chipset, the first one found keeps it.
+One plugin can implement several chipsets (`plugins/c/acc` has three):
+`metapc_chipset_start()` is told which one starts. When two plugins
+implement the same chipset, the first one found keeps it.
 A chipset plugin needs `api = 3` and has no `types` or `model` lines.
 
 A chipset plugin defines:
@@ -420,8 +423,12 @@ screen) saves once.
 `tests/chipset` runs 500 random programs of port accesses (with machine
 resets among them) on a chipset, once on C code and once on the plugin, and
 compares everything the chipset does: each value read, each memory state it
-sets and each change to the caches. The OPTi 82C495 plugin is compared with
-MetaPC's C code, the OPTi 82C802G plugin with 86Box's, which the test builds
+sets, each change to the caches, the A20 gate and CPU resets of port 92h, the
+memory remapping, and the board's devices it turns on and off (floppy, IDE,
+serial and parallel ports). The OPTi 82C495 and ACC plugins are compared
+with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together, as on
+that board, where they share their ports), the OPTi 82C802G plugin with
+86Box's, which the test builds
 unchanged from a copy in `tests/chipset/86box` (see its README). It also
 checks the 82C802G's port 92h and its DRAM banks (the IBM BIOS's memory
 sizing, for 2 to 128 MB), and how MetaPC deals with plugins that are refused
@@ -429,6 +436,7 @@ or fail (`tests/chipset/plugins`). From the build folder:
 
 ```
 tests/test-chipset diff opti495 500                           # the plugin against the C code
+tests/test-chipset diff pb410a 500                            # acc2036, acc2168, acc3221, pb410a
 tests/test-chipset diff opti802g 500                          # the plugin against 86Box's C code
 tests/test-chipset diff opti802g 500 --plugin path/to/copy    # a changed copy of the plugin
 tests/test-chipset port92

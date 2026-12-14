@@ -31,6 +31,10 @@
 #include "pic.h"
 #include "timer.h"
 #include "cpu808x.h"
+#include "fdc.h"
+#include "ide.h"
+#include "lpt.h"
+#include "serial.h"
 
 #include "c-exports-table.h"
 

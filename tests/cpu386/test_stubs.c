@@ -18,6 +18,10 @@
 #include "pic.h"
 #include "timer.h"
 #include "model.h"
+#include "fdc.h"
+#include "ide.h"
+#include "lpt.h"
+#include "serial.h"
 
 #include "test_386.h"
 
@@ -84,6 +88,20 @@ void io_removehandler(uint16_t base, int size, uint8_t (*inb)(uint16_t addr, voi
                       uint16_t (*inw)(uint16_t addr, void *priv), uint32_t (*inl)(uint16_t addr, void *priv),
                       void (*outb)(uint16_t addr, uint8_t val, void *priv), void (*outw)(uint16_t addr, uint16_t val, void *priv),
                       void (*outl)(uint16_t addr, uint32_t val, void *priv), void *priv) {}
+
+/* The board's devices a chipset plugin turns on and off (c-exports.c gives
+   them to plugins); a CPU test has none. */
+void fdc_add() {}
+void fdc_remove() {}
+void ide_pri_enable() {}
+void ide_pri_disable() {}
+void lpt1_init(uint16_t port) {}
+void lpt1_remove() {}
+void lpt2_remove() {}
+void serial1_set(uint16_t addr, int irq) {}
+void serial2_set(uint16_t addr, int irq) {}
+void serial1_remove() {}
+void serial2_remove() {}
 
 /* The interrupt a test raised (test_irq_vector, with pic_intpending set),
    which the core takes by calling picinterrupt(): unless test_irq_refuse()

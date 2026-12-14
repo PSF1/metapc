@@ -21,6 +21,10 @@
 #include "io.h"
 #include "mem.h"
 #include "mem_window.h"
+#include "fdc.h"
+#include "ide.h"
+#include "lpt.h"
+#include "serial.h"
 
 #include "c-exports-table.h"
 
@@ -53,7 +57,11 @@ enum {
         /*The chipset's part of MetaPC*/                                                                                         \
         FA(io_sethandler, c_export_io_sethandler) F(io_removehandler) F(inb) F(outb) F(mem_set_mem_state) F(mem_window)          \
         F(flushmmucache) F(flushmmucache_nopc) F(mem_a20_recalc) D(mem_a20_alt) D(mem_size) D(cpu_cache_ext_enabled)             \
-        D(cpu_cache_int_enabled) F(cpu_update_waitstates) F(softresetx86) F(cpu_set_edx)
+        D(cpu_cache_int_enabled) F(cpu_update_waitstates) F(softresetx86) F(cpu_set_edx) F(mem_mapping_disable)              \
+        D(ram_remapped_mapping) F(mem_remap_top_256k) F(mem_remap_top_384k)                                                      \
+        /*The board's devices*/                                                                                                  \
+        F(fdc_add) F(fdc_remove) F(serial1_set) F(serial2_set) F(serial1_remove) F(serial2_remove) F(lpt1_init) F(lpt1_remove)   \
+        F(lpt2_remove) F(ide_pri_enable) F(ide_pri_disable)
 
 /*Each name is in MetaPC's list, with the same kind.*/
 #define F(n) enum { checked_func_##n = listed_func_##n };
