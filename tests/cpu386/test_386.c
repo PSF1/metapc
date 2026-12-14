@@ -361,10 +361,54 @@ static int nans(exec_fn_t exec, int slice) {
         return failed;
 }
 
+/* MMX in recompiled code (upstream PCem #355, on the arm64 backend):
+   PACKUSWB saturates signed words to unsigned bytes, so a negative word
+   gives 0 (an unsigned narrowing gives 255), and a block that runs MMX
+   code leaves ismmx set (MMX_ENTER cleared it). The code runs in a loop,
+   so that the dynarec compiles it: it interprets a block the first time. */
+static int mmx(exec_fn_t exec, int slice) {
+        /* words 0x0080, 0xff80 (-128), 0x0100, 0x7fff; then 0x0000, 0x00ff, 0x8000, 0x0001 */
+        static const uint32_t a[2] = {0xff800080, 0x7fff0100}, b[2] = {0x00ff0000, 0x00018000};
+        static const uint32_t want[2] = {0xffff0080, 0x0100ff00};
+        static const uint8_t code[] = {
+                0xb9, 0xe8, 0x03, 0x00, 0x00,       /* movl $1000, %ecx */
+                0x0f, 0x6f, 0x05, NAN_A,            /* 1: movq a, %mm0 */
+                0x0f, 0x6f, 0x0d, NAN_B,            /* movq b, %mm1 */
+                0x0f, 0x67, 0xc1,                   /* packuswb %mm1, %mm0 */
+                0x0f, 0x7f, 0x05, NAN_RES,          /* movq %mm0, res */
+                0x49,                               /* decl %ecx */
+                0x75, 0xe5,                         /* jnz 1b */
+                0xeb, 0xfe,                         /* jmp . */
+        };
+        const uint32_t entry = TEST_PROGRAM_ENTRY, res = DATA_START + 16;
+        uint32_t got[2];
+        int s, failed = 0;
+
+        test_boot(entry);
+        memcpy(&ram[entry], code, sizeof(code));
+        memcpy(&ram[DATA_START], a, 8);
+        memcpy(&ram[DATA_START + 8], b, 8);
+        memset(&ram[res], 0, 8);
+        for (s = 0; s < 2; s++)
+                exec(slice);
+        memcpy(got, &ram[res], 8);
+        if (got[0] != want[0] || got[1] != want[1]) {
+                printf("PACKUSWB: %08x %08x, should be %08x %08x\n", got[1], got[0], want[1], want[0]);
+                failed = 1;
+        }
+        if (cpu_state.ismmx != 1) {
+                printf("ismmx after MMX code: %d, should be 1\n", cpu_state.ismmx);
+                failed = 1;
+        }
+        if (!failed)
+                printf("ok\n");
+        return failed;
+}
+
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans [--core dynarec|interp|c]\n"
+                        "       test-386 check outside-ram|nans|mmx [--core dynarec|interp|c]\n"
                         "       test-386 cdiff-run SEED FILE [--core dynarec|c] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "--core c runs the C plugin in --cplugin DIR (or TEST_386_CPLUGIN). cdiff-run\n"
@@ -409,6 +453,8 @@ int main(int argc, char **argv) {
                 return outside_ram(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "nans"))
                 return nans(exec, slice);
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "mmx"))
+                return mmx(exec, slice);
         test_boot(entry_of(argv[2]));
 
         if (!strcmp(argv[1], "bench")) {

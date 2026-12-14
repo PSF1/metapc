@@ -176,6 +176,9 @@ add_test(NAME cpu386-c-dynarec-outside-ram COMMAND test-386 check outside-ram --
 # Which NaN FADD, FMUL, FYL2X, PFADD, PFMUL, ... give, and FABS, do not depend on the compiler (issue #5)
 add_test(NAME cpu386-c-dynarec-nans COMMAND test-386 check nans --core dynarec)
 add_test(NAME cpu386-c-interpreter-nans COMMAND test-386 check nans --core interp)
+# PACKUSWB and ismmx in recompiled MMX code (upstream PCem #355, arm64)
+add_test(NAME cpu386-c-dynarec-mmx COMMAND test-386 check mmx --core dynarec)
+add_test(NAME cpu386-c-interpreter-mmx COMMAND test-386 check mmx --core interp)
 # The K6-2 C plugin (plugins/c/k6) compiles and runs the same programs. It
 # carries the dynarec's x86-64 and arm64 backends.
 if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
@@ -185,6 +188,8 @@ if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
                 COMMAND test-386 check outside-ram --core c --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
         add_test(NAME cpu386-c-plugin-k6-nans
                 COMMAND test-386 check nans --core c --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
+        add_test(NAME cpu386-c-plugin-k6-mmx
+                COMMAND test-386 check mmx --core c --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
 endif()
 # Chipsets as C plugins against C code: the OPTi 82C495 plugin
 # (plugins/c/opti495) against src/models/opti495.c, the OPTi 82C802G plugin
