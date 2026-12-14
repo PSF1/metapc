@@ -85,6 +85,13 @@
                                       and the plugin is dropped (required)
     int metapc_chipset_init(void)     after loading; non-zero refuses the
                                       plugin (optional)
+    void metapc_chipset_reset(const char *name)
+                                      the PC was reset where the C code of
+                                      chipset name resets it without the
+                                      machine starting again (the ALi M1429
+                                      on every reset of the PC, also right
+                                      after a start): put the chipset in its
+                                      state after a reset (optional)
 
   and use MetaPC's functions as its C chipsets do: io_sethandler() for their
   ports, mem_set_mem_state(), mem_window() (mem_window.h), ... A chipset
@@ -156,6 +163,7 @@ typedef struct c_plugin_t {
         void (*exec)(int cycs);
         void (*reset)(void);
         int (*chipset_start)(const char *name);
+        void (*chipset_reset)(const char *name);
         struct {
                 void *host, *own;
         } tables[MAX_TABLES];
@@ -358,7 +366,7 @@ static int add_types(c_plugin_t *p) {
   with no C code of its own (opti802g) is asked for by the hardware MetaPC
   has for boards with it (model.c), which does not start without the
   plugin.*/
-static const char *const chipset_names[] = {"opti495", "opti802g", "acc2036", "acc2168", "acc3221", NULL};
+static const char *const chipset_names[] = {"opti495", "opti802g", "acc2036", "acc2168", "acc3221", "ali1429", NULL};
 
 static c_plugin_t *chipset_plugin(const char *name);
 
@@ -883,6 +891,7 @@ static int compile(c_plugin_t *p) {
         }
         if (!strcmp(p->kind, "chipset")) {
                 p->chipset_start = (int (*)(const char *))tcc_get_symbol(p->tcc, "metapc_chipset_start");
+                p->chipset_reset = (void (*)(const char *))tcc_get_symbol(p->tcc, "metapc_chipset_reset");
                 init = (int (*)(void))tcc_get_symbol(p->tcc, "metapc_chipset_init");
                 if (!p->chipset_start) {
                         pclog("C plugin %s: no metapc_chipset_start()\n", p->name);
@@ -1151,6 +1160,16 @@ int c_chipset_start(const char *name) {
         }
         pclog("Chipset %s set up by C plugin %s\n", name, p->name);
         return 1;
+}
+
+void c_chipset_reset(const char *name) {
+        c_plugin_t *p;
+
+        if (!c_chipset_enabled)
+                return;
+        p = chipset_plugin(name);
+        if (p && p->state > 0 && p->chipset_reset)
+                p->chipset_reset(name);
 }
 
 void c_chipset_report(void) {

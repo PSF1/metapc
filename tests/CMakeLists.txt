@@ -196,8 +196,9 @@ endif()
 # (plugins/c/opti802g) against 86Box's code for it (chipset/86box, see its
 # README.md), the 82C802G's port 92h and DRAM banks; the ACC 2036, 2168
 # and 3221 plugin (plugins/c/acc) against src/models/acc*.c, the last two
-# also together (Packard Bell PB410A); and the chipset plugin API (plugins
-# that are refused or fail).
+# also together (Packard Bell PB410A); the ALi M1429 plugin
+# (plugins/c/ali1429) against src/models/ali1429.c; and the chipset plugin
+# API (plugins that are refused or fail).
 if(PCEM_TINYCC)
         add_library(test-chipset-86box OBJECT
                 chipset/86box/opti895.c
@@ -214,6 +215,7 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/acc2036.c
                 ${CMAKE_SOURCE_DIR}/src/models/acc2168.c
                 ${CMAKE_SOURCE_DIR}/src/models/acc3221.c
+                ${CMAKE_SOURCE_DIR}/src/models/ali1429.c
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
                 chipset/test_cexports.c
                 chipset/test_chipset.c
@@ -238,7 +240,7 @@ if(PCEM_TINYCC)
         endif()
         add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
-        foreach(chipset acc2036 acc2168 acc3221 pb410a)
+        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)

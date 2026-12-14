@@ -5,6 +5,9 @@
 #include "cpu.h"
 
 #include "ali1429.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static int ali1429_index;
 static uint8_t ali1429_regs[256];
@@ -61,6 +64,20 @@ uint8_t ali1429_read(uint16_t port, void *priv) {
         return ali1429_regs[ali1429_index];
 }
 
-void ali1429_reset() { memset(ali1429_regs, 0xff, 256); }
+/*Called on every reset of the PC, whatever the machine.*/
+void ali1429_reset() {
+#ifdef PCEM_TINYCC
+        /*plugins/c/ali1429, when the chipset runs on it*/
+        c_chipset_reset("ali1429");
+#endif
+        memset(ali1429_regs, 0xff, 256);
+}
 
-void ali1429_init() { io_sethandler(0x0022, 0x0002, ali1429_read, NULL, NULL, ali1429_write, NULL, NULL, NULL); }
+void ali1429_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/c/ali1429*/
+        if (c_chipset_start("ali1429"))
+                return;
+#endif
+        io_sethandler(0x0022, 0x0002, ali1429_read, NULL, NULL, ali1429_write, NULL, NULL, NULL);
+}

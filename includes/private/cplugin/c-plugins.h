@@ -64,6 +64,12 @@ extern int c_chipset_enabled;
   a plugin compiles it.*/
 int c_chipset_start(const char *name);
 
+/*Called by the C code of chipset name where it resets the chipset without
+  the machine starting again (ali1429_reset(), on every reset of the PC):
+  the plugin's metapc_chipset_reset(), if it has one, and if the plugin is
+  loaded and not dropped. Does nothing with c_chipset_enabled 0.*/
+void c_chipset_reset(const char *name);
+
 /*Log which chipsets run on C plugins.*/
 void c_chipset_report(void);
 

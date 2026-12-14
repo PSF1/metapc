@@ -21,6 +21,7 @@ The plugins:
 | [`plugins/c/opti495`](../plugins/c/opti495/README.md) | the OPTi 82C495 chipset (AMI 386DX, MR 386DX): a copy of MetaPC's C code |
 | [`plugins/c/opti802g`](../plugins/c/opti802g/README.md) | the OPTi 82C802G chipset, which PCem never had ([below](#the-opti-82c802g)) |
 | [`plugins/c/acc`](../plugins/c/acc/README.md) | the ACC Micro 2036, 2168 and 3221 chipsets (Packard Bell Legend 300SX, PB410A): a copy of MetaPC's C code |
+| [`plugins/c/ali1429`](../plugins/c/ali1429/README.md) | the ALi M1429 chipset (AMI 486 clone, AMI WinBIOS 486): a copy of MetaPC's C code |
 
 ## Building
 
@@ -178,6 +179,7 @@ A chipset plugin defines:
 |---|---|
 | `int metapc_chipset_start(const char *name)` | The machine starts or is reset with chipset `name`, where the chipset's C code would set it up. All the ports of the machine before have been taken out: set the chipset's ports (`io_sethandler()`) and put it in its state after a reset. Non-zero if it cannot. Required. |
 | `int metapc_chipset_init(void)` | Called once the plugin is loaded. Non-zero refuses the plugin. |
+| `void metapc_chipset_reset(const char *name)` | The PC was reset where the C code of chipset `name` resets it without starting the machine again: put it in its state after a reset. Only the ALi M1429 has such a reset (`ali1429_reset()`, on every reset of the PC, also right after a start). Optional. |
 
 The plugin is compiled the first time a machine with one of its chipsets
 starts. If it does not compile, or `metapc_chipset_start()` fails, it is
@@ -425,9 +427,11 @@ resets among them) on a chipset, once on C code and once on the plugin, and
 compares everything the chipset does: each value read, each memory state it
 sets, each change to the caches, the A20 gate and CPU resets of port 92h, the
 memory remapping, and the board's devices it turns on and off (floppy, IDE,
-serial and parallel ports). The OPTi 82C495 and ACC plugins are compared
-with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together, as on
-that board, where they share their ports), the OPTi 82C802G plugin with
+serial and parallel ports). The OPTi 82C495, ACC and ALi M1429 plugins are
+compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
+as on that board, where they share their ports; the ALi M1429's programs
+also reset the PC without starting the machine again, and half of them run
+with a Cyrix CPU), the OPTi 82C802G plugin with
 86Box's, which the test builds
 unchanged from a copy in `tests/chipset/86box` (see its README). It also
 checks the 82C802G's port 92h and its DRAM banks (the IBM BIOS's memory
@@ -437,6 +441,7 @@ or fail (`tests/chipset/plugins`). From the build folder:
 ```
 tests/test-chipset diff opti495 500                           # the plugin against the C code
 tests/test-chipset diff pb410a 500                            # acc2036, acc2168, acc3221, pb410a
+tests/test-chipset diff ali1429 500
 tests/test-chipset diff opti802g 500                          # the plugin against 86Box's C code
 tests/test-chipset diff opti802g 500 --plugin path/to/copy    # a changed copy of the plugin
 tests/test-chipset port92

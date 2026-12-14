@@ -18,6 +18,10 @@
           acc3221   plugins/c/acc against src/models/acc3221.c
           pb410a    the ACC 2168 and 3221 together, as on the Packard Bell
                     PB410A (they share their ports)
+          ali1429   plugins/c/ali1429 against src/models/ali1429.c; its
+                    programs also reset the PC without starting the machine
+                    again (ali1429_reset(), the Reset of the menu), and half
+                    of them run with a Cyrix CPU
 
     test-chipset port92 [--plugin DIR] [-v]
         The port 92h of the OPTi 82C802G plugin: the A20 gate and the CPU
@@ -57,6 +61,7 @@
 #include "acc2036.h"
 #include "acc2168.h"
 #include "acc3221.h"
+#include "ali1429.h"
 #include "fdc.h"
 #include "ide.h"
 #include "lpt.h"
@@ -74,6 +79,7 @@ int mem_size = 4096;
 int amstrad_latch;
 int cpu_cache_int_enabled, cpu_cache_ext_enabled;
 int mem_a20_alt;
+int cpu_iscyrix; /*the ALi M1429 hides registers 20h and C0h-FFh from a Cyrix CPU*/
 
 static int a20_recalcs, cpu_resets, edx_sets;
 static int port92_events; /*port 92h is part of what the diff compares*/
@@ -257,6 +263,10 @@ static void pb410a_c_start(void) {
         acc2168_init();
         acc3221_init();
 }
+static void ali1429_c_start(void) {
+        c_chipset_enabled = 0;
+        ali1429_init();
+}
 
 /*Registers a program mostly writes to: the chipset's, and a few around them.*/
 static const uint8_t opti495_indexes[] = {0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27,
@@ -270,12 +280,14 @@ static const uint8_t acc3221_indexes[] = {0xbb, 0xbc, 0xbe, 0xbe, 0xbf, 0xbf, 0x
                                           0xdd, 0xde, 0xde, 0xfb, 0xfb, 0xfe, 0xfe, 0xff};
 static const uint8_t pb410a_indexes[] = {0x01, 0x02, 0x02, 0x02, 0x03, 0xbb, 0xbc, 0xbe, 0xbf, 0xdb,
                                          0xdc, 0xdd, 0xde, 0xde, 0xfb, 0xfb, 0xfe, 0xfe, 0xff};
+static const uint8_t ali1429_indexes[] = {0x12, 0x13, 0x13, 0x13, 0x14, 0x14, 0x14, 0x15, 0x1f, 0x20, 0x21, 0xbf, 0xc0, 0xff};
 /*Its data ports; the first is the one used most. Port 92h and 78h of the
   ACC 2168 are not indexed, they come in as data ports.*/
 static const uint16_t opti495_data[] = {0x24};
 static const uint16_t opti802g_data[] = {0x24, 0x23, 0xe1, 0xe2};
 static const uint16_t acc_data[] = {0xf3};
 static const uint16_t acc2168_data[] = {0xf3, 0x92, 0x78};
+static const uint16_t ali1429_data[] = {0x23};
 
 typedef struct chipset_t {
         const char *name;
@@ -288,6 +300,11 @@ typedef struct chipset_t {
         const uint16_t *data;
         int data_count;
         int port92; /*port 92h is compared (86Box's port 92h is not part of the test)*/
+        /*What the PC calls on each reset, after the machine starts and on a
+          reset that does not start it again (pc_reset()); the C code calls
+          the plugin's metapc_chipset_reset() from it. NULL: nothing.*/
+        void (*reset)(void);
+        int cyrix; /*the chipset tells a Cyrix CPU apart: half the programs run with one*/
 } chipset_t;
 
 #define LIST(a) a, (int)sizeof(a) / (int)sizeof(a[0])
@@ -299,6 +316,8 @@ static const chipset_t chipsets[] = {
         {"acc2168", "acc", {"acc2168"}, acc2168_c_start, 0xf2, LIST(acc2168_indexes), LIST(acc2168_data), 1},
         {"acc3221", "acc", {"acc3221"}, acc3221_c_start, 0xf2, LIST(acc3221_indexes), LIST(acc_data), 1},
         {"pb410a", "acc", {"acc2168", "acc3221"}, pb410a_c_start, 0xf2, LIST(pb410a_indexes), LIST(acc2168_data), 1},
+        {"ali1429", "ali1429", {"ali1429"}, ali1429_c_start, 0x22, LIST(ali1429_indexes), LIST(ali1429_data), 0,
+         ali1429_reset, 1},
 };
 
 static const chipset_t *find_chipset(const char *name) {
@@ -338,6 +357,8 @@ static void start(const chipset_t *chip, int on_plugin) {
                 }
         } else
                 chip->c_start();
+        if (chip->reset)
+                chip->reset(); /*pc_reset(), after the machine's own start*/
 }
 
 static void run_program(const chipset_t *chip, int seed, int on_plugin) {
@@ -347,6 +368,7 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
         event_count[recording] = 0;
         port92_events = chip->port92;
         mem_a20_alt = 0;
+        cpu_iscyrix = chip->cyrix && (seed & 1);
         rng = 0x9e3779b9u ^ (uint32_t)(seed * 2654435761u);
         if (!rng)
                 rng = 1;
@@ -378,6 +400,8 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
                 } else if (r < 99 || (v & 3)) {
                         outl(chip->index_port, v);
                         event(EV_READ, chip->index_port | 0x20000, inl(chip->index_port), 0);
+                } else if (chip->reset && (v & 4)) {
+                        chip->reset(); /*a reset of the PC that does not start the machine again*/
                 } else {
                         start(chip, on_plugin); /*a reset (one in 400 accesses: it clears all 65536 ports)*/
                 }
@@ -722,7 +746,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429 COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");
