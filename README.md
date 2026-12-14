@@ -248,7 +248,7 @@ milliseconds. Every release package ships them. See [docs/c-plugins.md](docs/c-p
   sources are listed in the plugin's header.
 
 **Chipsets are C plugins** too (`plugins/c`): the OPTi 82C495, the ACC Micro 2036, 2168 and
-3221, the ALi M1429, the Chips and Technologies CS8230 and NEAT, the Symphony Labs SL82C460, the VLSI VL82C480, the Western Digital WD76C10, the UMC UM8669F and UM8881F, and the OPTi 82C802G, a chipset PCem has no C code for. See [docs/c-plugins.md](docs/c-plugins.md#chipset-plugins).
+3221, the ALi M1429, the Chips and Technologies CS8230 and NEAT, the Symphony Labs SL82C460, the VLSI VL82C480, the Western Digital WD76C10, the UMC UM8669F and UM8881F, the memory remapping of the Compaq Deskpro 386, and the OPTi 82C802G, a chipset PCem has no C code for. See [docs/c-plugins.md](docs/c-plugins.md#chipset-plugins).
 
 ### Machines Driven by an AI Agent (MCP)
 MetaPC has a built-in [MCP](https://modelcontextprotocol.io) server, so an agent such as Claude Code

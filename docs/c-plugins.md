@@ -28,6 +28,7 @@ The plugins:
 | [`plugins/c/vl82c480`](../plugins/c/vl82c480/README.md) | the VLSI VL82C480 chipset (IBM PS/1 model 2133): a copy of MetaPC's C code |
 | [`plugins/c/wd76c10`](../plugins/c/wd76c10/README.md) | the Western Digital WD76C10 chipset (Amstrad MegaPC): a copy of MetaPC's C code |
 | [`plugins/c/um866x`](../plugins/c/um866x/README.md) | the UMC UM8669F Super I/O (Award 430VX PCI) and UM8881F/UM8886F PCI bridges: a copy of MetaPC's C code |
+| [`plugins/c/compaq`](../plugins/c/compaq/README.md) | the memory remapping of the Compaq Deskpro 386: a copy of MetaPC's C code |
 
 ## Building
 
@@ -234,6 +235,11 @@ defines everything else itself.
   DRAM bank decoding does; the accesses go straight to the RAM. The windows
   go when the machine starts again. A PCI chipset gives the functions that
   read and write its cards' configuration space with `pci_add_specific()`.
+  Memory of the board's own, with handlers of the chipset's, is added with
+  `mem_mapping_add()`; its handlers note the pages they reach as RAM
+  accesses do (`addreadlookup()`, `addwritelookup()` with
+  `mem_logical_addr`) and write the RAM through `mem_write_ramb_page()`,
+  `mem_write_ramw_page()` and `mem_write_raml_page()` (with `pages`).
 
 When the plugin is loaded, MetaPC checks that the plugin sees `cpu_state_t`,
 `page_t`, `x86seg` and `CPU` laid out as MetaPC does. A stale SDK, or a copy
@@ -436,7 +442,7 @@ compares everything the chipset does: each value read, each memory state it
 sets, each change to the caches, the A20 gate and CPU resets of port 92h, the
 memory remapping, and the board's devices it turns on and off (floppy, IDE,
 serial and parallel ports). The OPTi 82C495, ACC, ALi M1429, CS8230,
-NEAT, SL82C460, VL82C480, WD76C10 and UMC plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
+NEAT, SL82C460, VL82C480, WD76C10, UMC and Compaq plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
 as on that board, where they share their ports; the ALi M1429's programs
 also reset the PC without starting the machine again, and half of them run
 with a Cyrix CPU; the CS8230's run with several amounts of RAM, as it maps
@@ -458,6 +464,7 @@ tests/test-chipset diff vl82c480 500
 tests/test-chipset diff wd76c10 500
 tests/test-chipset diff um8669f 500
 tests/test-chipset diff um8881f 500                           # PCI configuration space
+tests/test-chipset diff compaq 500                            # memory handlers
 tests/test-chipset diff opti802g 500                          # the plugin against 86Box's C code
 tests/test-chipset diff opti802g 500 --plugin path/to/copy    # a changed copy of the plugin
 tests/test-chipset port92

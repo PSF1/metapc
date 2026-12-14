@@ -1,5 +1,8 @@
 #include "ibm.h"
 #include "mem.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 /* Compaq Deskpro 386 remaps RAM from 0xA0000-0xFFFFF to 0xFA0000-0xFFFFFF */
 
@@ -37,6 +40,11 @@ void compaq_write_raml(uint32_t addr, uint32_t val, void *priv) {
 }
 
 void compaq_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/c/compaq*/
+        if (c_chipset_start("compaq"))
+                return;
+#endif
         mem_mapping_add(&compaq_ram_mapping, 0xfa0000, 0x60000, compaq_read_ram, compaq_read_ramw, compaq_read_raml,
                         compaq_write_ram, compaq_write_ramw, compaq_write_raml, ram + 0xa0000, MEM_MAPPING_INTERNAL, NULL);
 }

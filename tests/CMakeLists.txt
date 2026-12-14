@@ -210,7 +210,8 @@ endif()
 # (plugins/c/vl82c480) against src/models/vl82c480.c; the WD76C10 plugin
 # (plugins/c/wd76c10) against src/models/wd76c10.c; the UMC plugin
 # (plugins/c/um866x) against src/models/um8669f.c and um8881f.c (PCI
-# configuration space); and the chipset plugin
+# configuration space); the Compaq Deskpro 386 plugin (plugins/c/compaq)
+# against src/models/compaq.c (memory handlers); and the chipset plugin
 # API (plugins that are refused or fail).
 if(PCEM_TINYCC)
         add_library(test-chipset-86box OBJECT
@@ -236,6 +237,7 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/wd76c10.c
                 ${CMAKE_SOURCE_DIR}/src/models/um8669f.c
                 ${CMAKE_SOURCE_DIR}/src/models/um8881f.c
+                ${CMAKE_SOURCE_DIR}/src/models/compaq.c
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
                 chipset/test_cexports.c
                 chipset/test_chipset.c
@@ -260,7 +262,7 @@ if(PCEM_TINYCC)
         endif()
         add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
-        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f um8881f)
+        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f um8881f compaq)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)

@@ -33,6 +33,9 @@
           um8669f   plugins/c/um866x against src/models/um8669f.c
           um8881f   plugins/c/um866x against src/models/um8881f.c: PCI
                     configuration space accesses in place of ports
+          compaq    plugins/c/compaq against src/models/compaq.c: reads and
+                    writes through the memory mapping it adds, in place of
+                    ports
 
     test-chipset port92 [--plugin DIR] [-v]
         The port 92h of the OPTi 82C802G plugin: the A20 gate and the CPU
@@ -81,6 +84,7 @@
 #include "um8669f.h"
 #include "um8881f.h"
 #include "pci.h"
+#include "compaq.h"
 #include "fdc.h"
 #include "ide.h"
 #include "lpt.h"
@@ -152,7 +156,11 @@ enum {
         EV_SERIAL_REMOVE,
         EV_LPT_INIT,
         EV_LPT_REMOVE,
-        EV_IDE_PRI
+        EV_IDE_PRI,
+        EV_MAPPING_ADD,
+        EV_READ_LOOKUP,
+        EV_WRITE_LOOKUP,
+        EV_RAM_WRITE
 };
 static const char *const event_names[] = {"read",
                                           "mem_set_mem_state",
@@ -171,7 +179,11 @@ static const char *const event_names[] = {"read",
                                           "serialN_remove",
                                           "lptN_init",
                                           "lptN_remove",
-                                          "ide_pri_enable/disable"};
+                                          "ide_pri_enable/disable",
+                                          "mem_mapping_add",
+                                          "addreadlookup",
+                                          "addwritelookup",
+                                          "mem_write_ram*_page"};
 
 typedef struct event_t {
         int kind;
@@ -241,9 +253,11 @@ void cpu_set_edx() {
   top of the RAM (ACC 2036 register 23h), and the RAM from A0000h made
   available (CS8230). A mapping is given by its number: 1
   ram_remapped_mapping, 2 ram_mid_mapping, 0 any other; a place in the RAM
-  by its offset from ram (which is never read or written).*/
+  by its offset from ram. The RAM is the first 1 MB, which only the memory
+  handlers of a chipset read and write (Compaq).*/
 mem_mapping_t ram_remapped_mapping, ram_mid_mapping;
-static uint8_t ram_standin[1];
+#define RAM_STANDIN (1024 * 1024)
+static uint8_t ram_standin[RAM_STANDIN];
 uint8_t *ram = ram_standin;
 static uint32_t mapping_number(mem_mapping_t *mapping) {
         return mapping == &ram_remapped_mapping ? 1 : mapping == &ram_mid_mapping ? 2 : 0;
@@ -255,6 +269,45 @@ void mem_mapping_set_addr(mem_mapping_t *mapping, uint32_t base, uint32_t size) 
 void mem_mapping_set_exec(mem_mapping_t *mapping, uint8_t *exec) {
         event(EV_MAPPING_SET_EXEC, mapping_number(mapping), (uint32_t)(exec - ram), 0);
 }
+/*Memory of the board's own, with handlers of the chipset's (Compaq): the
+  last mapping added is the one a program reads and writes through. The
+  accesses note pages as RAM accesses do, and write the RAM through
+  mem_write_ram*_page().*/
+static mem_mapping_t *added_mapping;
+static page_t page_standin[RAM_STANDIN >> 12];
+page_t *pages = page_standin;
+uint32_t mem_logical_addr;
+void mem_mapping_add(mem_mapping_t *mapping, uint32_t base, uint32_t size, uint8_t (*read_b)(uint32_t addr, void *p),
+                     uint16_t (*read_w)(uint32_t addr, void *p), uint32_t (*read_l)(uint32_t addr, void *p),
+                     void (*write_b)(uint32_t addr, uint8_t val, void *p), void (*write_w)(uint32_t addr, uint16_t val, void *p),
+                     void (*write_l)(uint32_t addr, uint32_t val, void *p), uint8_t *exec, uint32_t flags, void *p) {
+        mapping->enable = size ? 1 : 0;
+        mapping->base = base;
+        mapping->size = size;
+        mapping->read_b = read_b;
+        mapping->read_w = read_w;
+        mapping->read_l = read_l;
+        mapping->write_b = write_b;
+        mapping->write_w = write_w;
+        mapping->write_l = write_l;
+        mapping->exec = exec;
+        mapping->flags = flags;
+        mapping->p = p;
+        mapping->next = NULL;
+        added_mapping = mapping;
+        event(EV_MAPPING_ADD, base, size, flags | ((uint32_t)(exec - ram) << 8));
+}
+void addreadlookup(uint32_t virt, uint32_t phys) { event(EV_READ_LOOKUP, virt, phys, 0); }
+void addwritelookup(uint32_t virt, uint32_t phys) { event(EV_WRITE_LOOKUP, virt, phys, 0); }
+static void ram_write(uint32_t addr, uint32_t val, int bytes, page_t *p) {
+        event(EV_RAM_WRITE, addr, val, (bytes << 24) | (uint32_t)(p - pages));
+        if (addr + bytes <= RAM_STANDIN)
+                memcpy(&ram[addr], &val, bytes);
+}
+void mem_write_ramb_page(uint32_t addr, uint8_t val, page_t *p) { ram_write(addr, val, 1, p); }
+void mem_write_ramw_page(uint32_t addr, uint16_t val, page_t *p) { ram_write(addr, val, 2, p); }
+void mem_write_raml_page(uint32_t addr, uint32_t val, page_t *p) { ram_write(addr, val, 4, p); }
+
 void mem_remap_top_256k() { event(EV_REMAP_TOP, 256, 0, 0); }
 void mem_remap_top_384k() { event(EV_REMAP_TOP, 384, 0, 0); }
 
@@ -342,6 +395,10 @@ static void wd76c10_c_start(void) {
 static void um8669f_c_start(void) {
         c_chipset_enabled = 0;
         um8669f_init();
+}
+static void compaq_c_start(void) {
+        c_chipset_enabled = 0;
+        compaq_init();
 }
 static void um8881f_c_start(void) {
         c_chipset_enabled = 0;
@@ -432,6 +489,9 @@ typedef struct chipset_t {
           port, value, port, value... (NULL: none).*/
         const uint16_t *prologue;
         int prologue_count;
+        /*The chipset adds a memory mapping of its own: its programs read and
+          write through it.*/
+        int mapping;
 } chipset_t;
 
 #define LIST(a) a, (int)sizeof(a) / (int)sizeof(a[0])
@@ -454,6 +514,7 @@ static const chipset_t chipsets[] = {
          LIST(um8669f_values), NULL, 0, LIST(um8669f_prologue)},
         {"um8881f", "um866x", {"um8881f"}, um8881f_c_start, 0, LIST(um8881f_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0,
          LIST(um8881f_cards)},
+        {"compaq", "compaq", {"compaq"}, compaq_c_start, 0, NULL, 0, NULL, 0, 0, NULL, 0, 0, NULL, 0, NULL, 0, NULL, 0, 1},
 };
 
 static const chipset_t *find_chipset(const char *name) {
@@ -613,6 +674,65 @@ static void run_pci_program(const chipset_t *chip, int seed, int on_plugin) {
         }
 }
 
+/*A program of a chipset with a memory mapping of its own: byte, word and
+  long reads and writes through it, from random logical addresses, over RAM
+  filled from the seed; the RAM at the end is compared too.*/
+static void run_mapping_program(const chipset_t *chip, int seed, int on_plugin) {
+        int c;
+
+        recording = on_plugin;
+        event_count[recording] = 0;
+        port92_events = chip->port92;
+        mem_a20_alt = 0;
+        cpu_iscyrix = 0;
+        mem_size = 4096;
+        rng = 0x9e3779b9u ^ (uint32_t)(seed * 2654435761u);
+        if (!rng)
+                rng = 1;
+        for (c = 0; c < RAM_STANDIN; c += 4) {
+                uint32_t v = next_rand();
+                memcpy(&ram[c], &v, 4);
+        }
+        added_mapping = NULL;
+        start(chip, on_plugin);
+        if (!added_mapping) {
+                event(EV_READ, 0xffffffff, 0, 0); /*no mapping*/
+                return;
+        }
+        for (c = 0; c < 400; c++) {
+                uint32_t r = next_rand() % 100, v = next_rand(), w = next_rand();
+                mem_mapping_t *m = added_mapping;
+                uint32_t addr = m->base + (v % m->size);
+
+                if (addr > m->base + m->size - 4 && (r % 3))
+                        addr = m->base + m->size - 4;
+                mem_logical_addr = w;
+                if (r < 15)
+                        event(EV_READ, addr, m->read_b(addr, m->p), 1);
+                else if (r < 30)
+                        event(EV_READ, addr, m->read_w(addr, m->p), 2);
+                else if (r < 45)
+                        event(EV_READ, addr, m->read_l(addr, m->p), 4);
+                else if (r < 65)
+                        m->write_b(addr, w >> 8, m->p);
+                else if (r < 80)
+                        m->write_w(addr, w >> 8, m->p);
+                else if (r < 99 || (v & 3))
+                        m->write_l(addr, w ^ v, m->p);
+                else
+                        start(chip, on_plugin); /*a reset*/
+        }
+        /*the RAM at the end, 4 KB at a time*/
+        for (c = 0; c < RAM_STANDIN; c += 4096) {
+                uint32_t sum = 0;
+                int d;
+
+                for (d = 0; d < 4096; d++)
+                        sum = sum * 31 + ram[c + d];
+                event(EV_READ, 0x40000000 | c, sum, 0);
+        }
+}
+
 static void print_event(const char *who, event_t *e) {
         fprintf(stdout, "  %s: %s %X %X %X\n", who, event_names[e->kind], e->a, e->b, e->c);
 }
@@ -621,7 +741,10 @@ static int diff(const chipset_t *chip, int count) {
         int seed, c, total = 0;
 
         for (seed = 0; seed < count; seed++) {
-                if (chip->pci_card_count) {
+                if (chip->mapping) {
+                        run_mapping_program(chip, seed, 0);
+                        run_mapping_program(chip, seed, 1);
+                } else if (chip->pci_card_count) {
                         run_pci_program(chip, seed, 0);
                         run_pci_program(chip, seed, 1);
                 } else {
@@ -947,7 +1070,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|um8881f COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|um8881f|compaq COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");

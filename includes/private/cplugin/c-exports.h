@@ -187,6 +187,16 @@ C_PLUGIN_FUNC(serial1_set)
 C_PLUGIN_FUNC(serial2_set)
 C_PLUGIN_FUNC(serial1_remove)
 C_PLUGIN_FUNC(serial2_remove)
+/* memory of the board's own, with handlers of the chipset's
+   (mem_mapping_add()), which note the pages they reach as RAM accesses do
+   (addreadlookup() above, addwritelookup(), mem_logical_addr) and write the
+   RAM through mem_write_ram*_page() (with pages and ram) */
+C_PLUGIN_FUNC(mem_mapping_add)
+C_PLUGIN_FUNC(addwritelookup)
+C_PLUGIN_DATA(mem_logical_addr)
+C_PLUGIN_FUNC(mem_write_ramb_page)
+C_PLUGIN_FUNC(mem_write_ramw_page)
+C_PLUGIN_FUNC(mem_write_raml_page)
 /* the PCI configuration space of the chipset's cards (pci.h) */
 C_PLUGIN_FUNC(pci_add_specific)
 
