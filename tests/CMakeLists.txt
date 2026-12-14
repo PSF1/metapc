@@ -198,7 +198,8 @@ endif()
 # and 3221 plugin (plugins/c/acc) against src/models/acc*.c, the last two
 # also together (Packard Bell PB410A); the ALi M1429 plugin
 # (plugins/c/ali1429) against src/models/ali1429.c; the CS8230 plugin
-# (plugins/c/cs8230) against src/models/cs8230.c; and the chipset plugin
+# (plugins/c/cs8230) against src/models/cs8230.c; the NEAT plugin
+# (plugins/c/neat) against src/models/neat.c; and the chipset plugin
 # API (plugins that are refused or fail).
 if(PCEM_TINYCC)
         add_library(test-chipset-86box OBJECT
@@ -218,6 +219,7 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/acc3221.c
                 ${CMAKE_SOURCE_DIR}/src/models/ali1429.c
                 ${CMAKE_SOURCE_DIR}/src/models/cs8230.c
+                ${CMAKE_SOURCE_DIR}/src/models/neat.c
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
                 chipset/test_cexports.c
                 chipset/test_chipset.c
@@ -242,7 +244,7 @@ if(PCEM_TINYCC)
         endif()
         add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
-        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230)
+        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)

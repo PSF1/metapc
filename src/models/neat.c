@@ -2,6 +2,9 @@
 #include "ibm.h"
 #include "io.h"
 #include "neat.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static uint8_t neat_regs[256];
 static int neat_index;
@@ -54,6 +57,11 @@ void neat_writeems(uint32_t addr, uint8_t val) { ram[(neat_emspage[(addr >> 14) 
 uint8_t neat_readems(uint32_t addr) { return ram[(neat_emspage[(addr >> 14) & 3] << 14) + (addr & 0x3FFF)]; }
 
 void neat_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/c/neat*/
+        if (c_chipset_start("neat"))
+                return;
+#endif
         io_sethandler(0x0022, 0x0002, neat_read, NULL, NULL, neat_write, NULL, NULL, NULL);
         io_sethandler(0x0208, 0x0002, neat_read, NULL, NULL, neat_write, NULL, NULL, NULL);
         io_sethandler(0x4208, 0x0002, neat_read, NULL, NULL, neat_write, NULL, NULL, NULL);

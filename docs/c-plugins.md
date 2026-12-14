@@ -23,6 +23,7 @@ The plugins:
 | [`plugins/c/acc`](../plugins/c/acc/README.md) | the ACC Micro 2036, 2168 and 3221 chipsets (Packard Bell Legend 300SX, PB410A): a copy of MetaPC's C code |
 | [`plugins/c/ali1429`](../plugins/c/ali1429/README.md) | the ALi M1429 chipset (AMI 486 clone, AMI WinBIOS 486): a copy of MetaPC's C code |
 | [`plugins/c/cs8230`](../plugins/c/cs8230/README.md) | the Chips and Technologies CS8230 chipset (ECS 386/32, Samsung SPC-6000A): a copy of MetaPC's C code |
+| [`plugins/c/neat`](../plugins/c/neat/README.md) | the Chips and Technologies NEAT chipset (AMI 286 clone, DTK 386SX clone): a copy of MetaPC's C code |
 
 ## Building
 
@@ -429,8 +430,8 @@ resets among them) on a chipset, once on C code and once on the plugin, and
 compares everything the chipset does: each value read, each memory state it
 sets, each change to the caches, the A20 gate and CPU resets of port 92h, the
 memory remapping, and the board's devices it turns on and off (floppy, IDE,
-serial and parallel ports). The OPTi 82C495, ACC, ALi M1429 and CS8230
-plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
+serial and parallel ports). The OPTi 82C495, ACC, ALi M1429, CS8230 and
+NEAT plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
 as on that board, where they share their ports; the ALi M1429's programs
 also reset the PC without starting the machine again, and half of them run
 with a Cyrix CPU; the CS8230's run with several amounts of RAM, as it maps
@@ -446,6 +447,7 @@ tests/test-chipset diff opti495 500                           # the plugin again
 tests/test-chipset diff pb410a 500                            # acc2036, acc2168, acc3221, pb410a
 tests/test-chipset diff ali1429 500
 tests/test-chipset diff cs8230 500
+tests/test-chipset diff neat 500
 tests/test-chipset diff opti802g 500                          # the plugin against 86Box's C code
 tests/test-chipset diff opti802g 500 --plugin path/to/copy    # a changed copy of the plugin
 tests/test-chipset port92
