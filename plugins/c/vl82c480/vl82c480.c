@@ -10,6 +10,10 @@
     Copyright (C) 2007-2020 Sarah Walker and Contributors
     Copyright (C) 2021-2026 Michael Manley, Sarah Walker and Contributors
 
+  The cache SRAM's Direct Access mode follows 86Box's
+  src/chipset/vl82c480.c (86Box, https://86box.net/, GNU GPL version 2 or
+  later; Copyright 2020 Miran Grca).
+
   MetaPC changes:
     Copyright (C) 2026 Pedro A. Pelaez
 
@@ -41,6 +45,12 @@
     EEh  a read turns the A20 gate on, a write turns it off (and bit 1 of
          port 92h with it). Reads FFh.
     EFh  a read resets the CPU. Reads FFh.
+
+  Register 19h (CACHCTL), bits 2-0 = 111b, is Direct Access: the cache's
+  128 KB of data SRAM takes the place of the first 128 KB of RAM, so that
+  the BIOS can size and test it without touching the RAM (the PS/1 model
+  2133 BIOS does it while it counts the memory, with its own code and data
+  in the RAM below).
 */
 #include "ibm.h"
 #include "cpu.h"
@@ -48,11 +58,16 @@
 #include "mem.h"
 #include "x86.h"
 
+#define VL82C480_SRAM_SIZE (128 * 1024)
+
 static struct {
         int cfg_index;
         uint8_t cfg_regs[256];
 
         uint8_t port_92;
+
+        uint8_t sram[VL82C480_SRAM_SIZE];
+        mem_mapping_t sram_mapping;
 } vl82c480;
 
 #define CFG_ID 0x00
@@ -62,6 +77,7 @@ static struct {
 #define CFG_DAXS 0x10
 #define CFG_EAXS 0x11
 #define CFG_FAXS 0x12
+#define CFG_CACHCTL 0x19
 
 #define ID_VL82C480 0x90
 
@@ -89,6 +105,28 @@ static void shadow_64k(uint32_t base, uint8_t val) {
         shadow_control(base + 0x4000, 0x4000, (val >> 2) & 3);
         shadow_control(base + 0x8000, 0x4000, (val >> 4) & 3);
         shadow_control(base + 0xc000, 0x4000, (val >> 6) & 3);
+}
+
+/*The cache SRAM, in Direct Access mode.*/
+static uint8_t sram_read(uint32_t addr, void *p) { return vl82c480.sram[addr & (VL82C480_SRAM_SIZE - 1)]; }
+static uint16_t sram_readw(uint32_t addr, void *p) { return sram_read(addr, p) | (sram_read(addr + 1, p) << 8); }
+static uint32_t sram_readl(uint32_t addr, void *p) { return sram_readw(addr, p) | (sram_readw(addr + 2, p) << 16); }
+static void sram_write(uint32_t addr, uint8_t val, void *p) { vl82c480.sram[addr & (VL82C480_SRAM_SIZE - 1)] = val; }
+static void sram_writew(uint32_t addr, uint16_t val, void *p) {
+        sram_write(addr, val & 0xff, p);
+        sram_write(addr + 1, val >> 8, p);
+}
+static void sram_writel(uint32_t addr, uint32_t val, void *p) {
+        sram_writew(addr, val & 0xffff, p);
+        sram_writew(addr + 2, val >> 16, p);
+}
+
+static void cache_control(uint8_t val) {
+        if ((val & 7) == 7)
+                mem_mapping_enable(&vl82c480.sram_mapping);
+        else
+                mem_mapping_disable(&vl82c480.sram_mapping);
+        flushmmucache();
 }
 
 static void vl82c480_write(uint16_t addr, uint8_t val, void *p) {
@@ -130,6 +168,9 @@ static void vl82c480_write(uint16_t addr, uint8_t val, void *p) {
                                 break;
                         case CFG_FAXS:
                                 shadow_64k(0xf0000, val);
+                                break;
+                        case CFG_CACHCTL:
+                                cache_control(val);
                                 break;
                         }
                 }
@@ -182,6 +223,10 @@ static uint8_t vl82c480_read(uint16_t addr, void *p) {
 int metapc_chipset_start(const char *name) {
         memset(&vl82c480, 0, sizeof(vl82c480));
         vl82c480.cfg_regs[CFG_ID] = ID_VL82C480;
+
+        mem_mapping_add(&vl82c480.sram_mapping, 0, VL82C480_SRAM_SIZE, sram_read, sram_readw, sram_readl, sram_write, sram_writew,
+                        sram_writel, NULL, MEM_MAPPING_INTERNAL, NULL);
+        mem_mapping_disable(&vl82c480.sram_mapping);
 
         io_sethandler(0x0092, 0x0001, vl82c480_read, NULL, NULL, vl82c480_write, NULL, NULL, NULL);
         io_sethandler(0x00ec, 0x0004, vl82c480_read, NULL, NULL, vl82c480_write, NULL, NULL, NULL);

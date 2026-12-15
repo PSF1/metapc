@@ -27,7 +27,8 @@
                     from A0000h goes depends on it)
           neat      plugins/c/neat against src/models/neat.c
           sl82c460  plugins/c/sl82c460 against src/models/sl82c460.c
-          vl82c480  plugins/c/vl82c480 against src/models/vl82c480.c
+          vl82c480  plugins/c/vl82c480 against src/models/vl82c480.c; reads
+                    and writes through the cache SRAM (Direct Access mode)
           wd76c10   plugins/c/wd76c10 against src/models/wd76c10.c (16-bit
                     registers, each at its own port: byte and word accesses)
           um8669f   plugins/c/um866x against src/models/um8669f.c
@@ -531,7 +532,7 @@ static const uint16_t neat_data[] = {0x23, 0x208, 0x4209, 0x8208, 0xc209};
 
 static const uint8_t sl82c460_indexes[] = {0x00, 0x17, 0x18, 0x18, 0x18, 0x19, 0x19, 0x19, 0x1a, 0x1b, 0x1b, 0x1b, 0x1c, 0xff};
 static const uint16_t sl82c460_data[] = {0xa9};
-static const uint8_t vl82c480_indexes[] = {0x00, 0x01, 0x0c, 0x0d, 0x0e, 0x0f, 0x0f, 0x10, 0x11, 0x12, 0x12, 0x13, 0x24, 0x25, 0xff};
+static const uint8_t vl82c480_indexes[] = {0x00, 0x01, 0x0c, 0x0d, 0x0e, 0x0f, 0x0f, 0x10, 0x11, 0x12, 0x12, 0x13, 0x19, 0x19, 0x24, 0x25, 0xff};
 /*Port 92h and the A20 and reset ports EEh and EFh come in as data ports.*/
 static const uint16_t vl82c480_data[] = {0xed, 0x92, 0xee, 0xef};
 /*The WD76C10 has no index port: its "index port" is the serial ports'
@@ -631,7 +632,8 @@ static const chipset_t chipsets[] = {
         {"cs8230", "cs8230", {"cs8230"}, cs8230_c_start, 0x22, LIST(cs8230_indexes), LIST(cs8230_data), 0, NULL, 0, 1},
         {"neat", "neat", {"neat"}, neat_c_start, 0x22, LIST(neat_indexes), LIST(neat_data), 0},
         {"sl82c460", "sl82c460", {"sl82c460"}, sl82c460_c_start, 0xa8, LIST(sl82c460_indexes), LIST(sl82c460_data), 0},
-        {"vl82c480", "vl82c480", {"vl82c480"}, vl82c480_c_start, 0xec, LIST(vl82c480_indexes), LIST(vl82c480_data), 1},
+        {"vl82c480", "vl82c480", {"vl82c480"}, vl82c480_c_start, 0xec, LIST(vl82c480_indexes), LIST(vl82c480_data), 1,
+         .ram_mappings = 1},
         {"wd76c10", "wd76c10", {"wd76c10"}, wd76c10_c_start, 0x2072, LIST(wd76c10_indexes), LIST(wd76c10_data), 1},
         {"um8669f", "um866x", {"um8669f"}, um8669f_c_start, 0x108, LIST(um8669f_indexes), LIST(um8669f_data), 0, NULL, 0, 0,
          LIST(um8669f_values), NULL, 0, LIST(um8669f_prologue)},
