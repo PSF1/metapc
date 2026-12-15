@@ -464,8 +464,20 @@ void mcp_set_speed(int speed) {
 
 int mcp_get_speed(void) { return emu_speed_effective(); }
 
+/* Runs on the emulation thread: the main thread frees and rebuilds RAM and the devices in a hard
+   reset (resetpchard()), and the server's thread polls the status meanwhile while the machine
+   starts. Read from there, a freed ram was an intermittent crash (issue #11). */
+static void read_machine_state(void *p) {
+        mcp_status_t *s = (mcp_status_t *)p;
+
+        s->video_mode = ram ? (ram[0x449] & 0x7f) : -1;
+        snprintf(s->gameports, sizeof(s->gameports), "%s", gameport_description());
+}
+
 void mcp_get_status(mcp_status_t *s) {
         memset(s, 0, sizeof(*s));
+        s->video_mode = -1;
+        snprintf(s->gameports, sizeof(s->gameports), "unknown (the machine is not running)");
         strncpy(s->machine, config_name, sizeof(s->machine) - 1);
         strncpy(s->model, model_getname(), sizeof(s->model) - 1);
         strncpy(s->cpu, models[model]->cpu[cpu_manufacturer].cpus[cpu].name, sizeof(s->cpu) - 1);
@@ -474,8 +486,7 @@ void mcp_get_status(mcp_status_t *s) {
         s->paused = pauseEmulation != 0;
         s->ticks = ticks;
         s->speed = emu_speed_effective();
-        s->video_mode = ram ? (ram[0x449] & 0x7f) : -1;
-        snprintf(s->gameports, sizeof(s->gameports), "%s", gameport_description());
+        mcp_emu_call(read_machine_state, s, 2000);
 }
 
 const char *mcp_log_path(void) { return pclog_path(); }
