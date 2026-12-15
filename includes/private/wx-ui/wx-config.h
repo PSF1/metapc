@@ -71,6 +71,7 @@ class ConfigDialog : public wxDialog {
                 NODE_MOUSE,
                 NODE_JOYSTICK,
                 NODE_SERIAL,
+                NODE_PS2,
                 NODE_FILES
         };
 
@@ -236,6 +237,10 @@ class ConfigDialog : public wxDialog {
         wxString SerialName(int port) const;
         bool MouseIsSerial() const;
         void ShowSerial(wxSizer *s, int port);
+        bool BoardHasPs2Ports() const;
+        bool MouseIsPs2() const;
+        wxString MousePlace() const;
+        void ShowPs2Port(wxSizer *s, int port);
         void ShowMouse(wxSizer *s);
         /* ---- the machine's files */
         /* A file or folder the machine names, as the settings stand. */

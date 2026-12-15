@@ -131,6 +131,26 @@ static void test_placement() {
         CHECK(r[0] == 1 && r[1] == 0);
 }
 
+/* The mouse a machine gets with its board: a PS/2 one on a new machine whose board has a PS/2
+   mouse port, the one it had while the board can take it. Mouse types as MetaPC's list:
+   serial, serial, PS/2, PS/2 (wheel), Amstrad. */
+static void test_mouse() {
+        const std::vector<int> types = {BOARD_MOUSE_SERIAL, BOARD_MOUSE_SERIAL, BOARD_MOUSE_PS2, BOARD_MOUSE_PS2,
+                                        BOARD_MOUSE_OTHER};
+        /* a new machine */
+        CHECK(board_mouse_for(types, true, 0, true, true) == 2);
+        CHECK(board_mouse_for(types, false, 0, true, true) == 0);
+        CHECK(board_mouse_for(types, false, 1, true, true) == 1);
+        /* a board change: the mouse stays while it fits */
+        CHECK(board_mouse_for(types, true, 1, false, true) == 1);
+        CHECK(board_mouse_for(types, true, 3, false, true) == 3);
+        /* it does not: a PS/2 mouse if the board has the port, else the first one */
+        CHECK(board_mouse_for(types, true, 4, false, false) == 2);
+        CHECK(board_mouse_for(types, false, 3, false, false) == 0);
+        /* no PS/2 mouse in the list */
+        CHECK(board_mouse_for({BOARD_MOUSE_SERIAL, BOARD_MOUSE_OTHER}, true, 0, true, true) == 0);
+}
+
 int main() {
         test_trw_parsing();
         test_strings();
@@ -139,6 +159,7 @@ int main() {
         test_card_buses();
         test_bus_in_slot();
         test_placement();
+        test_mouse();
         if (failures) {
                 printf("%d check(s) failed\n", failures);
                 return 1;

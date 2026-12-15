@@ -456,3 +456,15 @@ std::vector<int> board_place_cards(const BoardLayout &layout, const BoardClass &
         }
         return result;
 }
+
+int board_mouse_for(const std::vector<int> &mouse_types, bool ps2_port, int current, bool new_machine, bool current_valid) {
+        int ps2 = -1;
+        for (int c = 0; c < (int)mouse_types.size() && ps2 < 0; c++)
+                if (mouse_types[c] == BOARD_MOUSE_PS2)
+                        ps2 = c;
+        if (new_machine && ps2_port && ps2 >= 0)
+                return ps2;
+        if (current_valid)
+                return current;
+        return (ps2_port && ps2 >= 0) ? ps2 : 0;
+}

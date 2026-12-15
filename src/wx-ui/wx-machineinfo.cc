@@ -192,6 +192,11 @@ std::vector<MachineInfoSection> wx_machine_info() {
                                     : wxString(" (off)");
                 ports.items.push_back({label, serial_mouse && mouse_serial_port == n && mouse ? wxString(mouse) : wxString("None")});
         }
+        /* The board's PS/2 mouse port. */
+        if (models[model]->flags & MODEL_PS2)
+                ports.items.push_back({"PS/2 mouse port", (mouse_get_type(mouse_type) & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_PS2 && mouse
+                                                                  ? wxString(mouse)
+                                                                  : wxString("None")});
         char *joystick = joystick_get_name(joystick_type);
         const char *place;
         uint16_t base;

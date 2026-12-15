@@ -396,8 +396,16 @@ void ConfigDialog::ApplyModelDefaults(int old_model) {
                 /* AT machines get an IDE controller, so a hard disk can be added (and found by the
                    BIOS) without first choosing one. */
                 hdd = "ide";
-        if (!MouseValid(mouse_get_type(mouse), model))
-                mouse = 0;
+        /* A board with a PS/2 mouse port gets a PS/2 mouse on a new machine; a mouse the board cannot take
+           goes. */
+        std::vector<int> mouse_types;
+        for (int c = 0; mouse_get_name(c); c++) {
+                int type = mouse_get_type(c) & MOUSE_TYPE_IF_MASK;
+                mouse_types.push_back(type == MOUSE_TYPE_SERIAL ? BOARD_MOUSE_SERIAL
+                                      : type == MOUSE_TYPE_PS2  ? BOARD_MOUSE_PS2
+                                                                : BOARD_MOUSE_OTHER);
+        }
+        mouse = board_mouse_for(mouse_types, BoardHasPs2Ports(), mouse, old_model < 0, MouseValid(mouse_get_type(mouse), model));
 }
 
 void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
@@ -997,6 +1005,11 @@ void ConfigDialog::BuildTree() {
         for (int n = 0; n < BoardSerialPorts(); n++)
                 AddNode(board, SerialName(n) + ": " + (MouseIsSerial() && mouse_port == n ? wxString(mouse_get_name(mouse)) : "None"),
                         ICON_PORT, NODE_SERIAL, n);
+        if (BoardHasPs2Ports()) {
+                AddNode(board, "Keyboard port (PS/2): Keyboard", ICON_PORT, NODE_PS2, 0);
+                AddNode(board, wxString("Mouse port (PS/2): ") + (MouseIsPs2() ? wxString(mouse_get_name(mouse)) : "None"),
+                        ICON_PORT, NODE_PS2, 1);
+        }
         AddGamePort(board, 0);
 
         for (int s = 0; s < (int)layout.slots.size(); s++) {
@@ -1027,10 +1040,7 @@ void ConfigDialog::BuildTree() {
         AddNode(root, "Cassette recorder: " + TapePlace(), ICON_PORT, NODE_TAPE, 0);
         if (cdrom_channel >= 0)
                 AddNode(root, "CD drive's audio: " + CdPlace(), ICON_PORT, NODE_CD_AUDIO, 0);
-        AddNode(root,
-                wxString("Mouse: ") + mouse_get_name(mouse) +
-                        (MouseIsSerial() ? wxString::Format(", on serial port %d", mouse_port + 1) : wxString()),
-                ICON_MOUSE, NODE_MOUSE, 0);
+        AddNode(root, wxString("Mouse: ") + mouse_get_name(mouse) + MousePlace(), ICON_MOUSE, NODE_MOUSE, 0);
         files_item = AddNode(root, FilesLabel(), ICON_FOLDER, NODE_FILES, 0);
 
         tree->ExpandAll();
@@ -1219,6 +1229,9 @@ void ConfigDialog::ShowDetail() {
                 break;
         case NODE_SERIAL:
                 ShowSerial(s, index);
+                break;
+        case NODE_PS2:
+                ShowPs2Port(s, index);
                 break;
         case NODE_FILES:
                 ShowFiles(s);
@@ -2330,6 +2343,72 @@ wxString ConfigDialog::SerialName(int port) const {
 }
 
 bool ConfigDialog::MouseIsSerial() const { return (mouse_get_type(mouse) & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_SERIAL; }
+
+/* The board's keyboard controller has a mouse port (PS/2 style keyboard and mouse connectors). */
+bool ConfigDialog::BoardHasPs2Ports() const { return model >= 0 && (models[model]->flags & MODEL_PS2); }
+
+bool ConfigDialog::MouseIsPs2() const { return (mouse_get_type(mouse) & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_PS2; }
+
+/* Where the mouse is connected, after its name: ", on serial port 1". */
+wxString ConfigDialog::MousePlace() const {
+        if (MouseIsSerial())
+                return wxString::Format(", on serial port %d", mouse_port + 1);
+        if (MouseIsPs2())
+                return ", on the PS/2 mouse port";
+        return wxString();
+}
+
+/* The board's PS/2 ports: 0 the keyboard's, 1 the mouse's. */
+void ConfigDialog::ShowPs2Port(wxSizer *s, int port) {
+        if (port == 0) {
+                AddTitle(s, "Keyboard port (PS/2)");
+                AddText(s, "The keyboard connector of the motherboard, on its keyboard controller. The keyboard is "
+                           "always connected: it is the host's.");
+                return;
+        }
+        AddTitle(s, "Mouse port (PS/2)");
+        AddText(s, "The mouse connector of the motherboard, on the keyboard controller next to the keyboard's. The BIOS "
+                   "of a machine made with a PS/2 mouse (the IBM PS/1 and PS/2) reports error 8602 when it finds none.");
+        bool here = MouseIsPs2();
+        wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+        row->Add(new wxStaticText(detail, wxID_ANY, "Device:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+        wxChoice *dev = new wxChoice(detail, wxID_ANY);
+        std::vector<int> list;
+        if (!here) {
+                dev->Append("None");
+                list.push_back(-1);
+                dev->SetSelection(0);
+        }
+        for (int c = 0; mouse_get_name(c); c++)
+                if ((mouse_get_type(c) & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_PS2 && MouseValid(mouse_get_type(c), model)) {
+                        dev->Append(mouse_get_name(c));
+                        if (here && c == mouse)
+                                dev->SetSelection(list.size());
+                        list.push_back(c);
+                }
+        dev->Bind(wxEVT_CHOICE, [this, dev, list, here](wxCommandEvent &) {
+                int sel = list[dev->GetSelection()];
+                if (sel < 0)
+                        return;
+                if (!here) {
+                        wxString msg = wxString::Format("The machine has one mouse: %s%s. Put a %s on the PS/2 mouse port "
+                                                        "in its place?",
+                                                        mouse_get_name(mouse), MousePlace(), mouse_get_name(sel));
+                        if (wx_messagebox(this, msg, "Machine settings", wxYES_NO | wxICON_QUESTION) != wxYES) {
+                                dev->SetSelection(0);
+                                return;
+                        }
+                }
+                mouse = sel;
+                Refresh(true);
+        });
+        row->Add(dev, 1);
+        s->Add(row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+        if (here)
+                AddText(s, "The machine has one mouse: to take it off this port, connect it to a serial port, or choose "
+                           "another kind of mouse under Mouse.",
+                        true);
+}
 
 void ConfigDialog::ShowSerial(wxSizer *s, int port) {
         uint16_t addr[SERIAL_PORTS] = {0};

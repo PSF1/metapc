@@ -77,4 +77,13 @@ struct BoardCard {
    each card, -1 for a card with no free slot left. */
 std::vector<int> board_place_cards(const BoardLayout &layout, const BoardClass &cls, const std::vector<BoardCard> &cards);
 
+/* What connector a mouse takes, for board_mouse_for(). */
+enum { BOARD_MOUSE_SERIAL, BOARD_MOUSE_PS2, BOARD_MOUSE_OTHER };
+
+/* The mouse a machine gets with its board, as an index in mouse_types (the connector of each
+   mouse MetaPC has, in its order): on a new machine whose board has a PS/2 mouse port, the first
+   PS/2 mouse; else the current one while the board takes it (current_valid); else the first PS/2
+   mouse if the board has the port, or the first mouse. */
+int board_mouse_for(const std::vector<int> &mouse_types, bool ps2_port, int current, bool new_machine, bool current_valid);
+
 #endif /* _BOARD_LAYOUT_H_ */
