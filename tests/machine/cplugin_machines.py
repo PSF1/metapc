@@ -201,8 +201,10 @@ def run_machine(exe, bios, work, case, timeout_ms):
     except (RuntimeError, OSError) as e:
         problems.append(str(e))
     finally:
-        client.close()
+        code = client.close()
         log.close()
+    if code != 0:
+        problems.append(f"MetaPC did not exit cleanly (exit code {code})")
 
     # which core ran: the plugin compiled, or none did
     machine_log = os.path.join(data, "logs", f"{name}.log")

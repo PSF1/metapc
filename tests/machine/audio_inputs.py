@@ -797,8 +797,10 @@ def run_case(exe, bios, work, tape, case):
     except (RuntimeError, OSError) as e:
         problems.append(str(e))
     finally:
-        client.close()
+        code = client.close()
         log.close()
+    if code != 0:
+        problems.append(f"MetaPC did not exit cleanly (exit code {code})")
     return problems
 
 

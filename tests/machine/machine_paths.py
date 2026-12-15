@@ -79,8 +79,10 @@ def run(exe, bios, data):
     except (RuntimeError, OSError) as e:
         problems.append(str(e))
     finally:
-        client.close()
+        code = client.close()
         log.close()
+    if code != 0:
+        problems.append(f"MetaPC did not exit cleanly (exit code {code})")
 
     saved = read_config(cfg)
     want = {"custom_bios": "machines/paths/bios.bin", "disc_a": "machines/paths/a.img",

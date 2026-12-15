@@ -526,6 +526,10 @@ int pause_emulation() {
 }
 
 int stop_emulation() {
+        /* Two stop requests can both arrive (an MCP client's stop tool, then its stdin closing): the
+           second finds the machine stopped, and its mutex, condition and devices already freed. */
+        if (emulation_state == EMULATION_STOPPED)
+                return TRUE;
         emulation_state = EMULATION_STOPPED;
         pclog("Stopping emulation...\n");
         SDL_LockMutex(mainMutex);
