@@ -75,6 +75,11 @@ if [ "${COVERAGE_REPORT_ONLY:-0}" != 1 ]; then
         if [ "${COVERAGE_SKIP_MACHINES:-0}" != 1 ]; then
                 PCEM="$BUILD/dist/bin/pcem"
                 [ -f "$PCEM.exe" ] && PCEM="$PCEM.exe"
+                # The installed pcem has no RPATH: on Linux it finds
+                # libpcem-plugin-api.so in dist/lib through the loader's path
+                # (on Windows the DLL sits next to pcem.exe).
+                LD_LIBRARY_PATH="$BUILD/dist/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+                export LD_LIBRARY_PATH
                 WORK="$BUILD/coverage-work"
                 for t in machine/cplugin_machines machine/audio_inputs machine/board_ports machine/machine_paths mcp/boot_test; do
                         name=$(basename $t)
