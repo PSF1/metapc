@@ -1,4 +1,11 @@
 # MetaPC
+[![Test coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/PSF1/metapc/badges/coverage.json)](https://github.com/PSF1/metapc/actions/workflows/coverage.yml?query=branch%3Adev)
+[![Tests on Linux x86_64](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/PSF1/metapc/badges/tests-linux-x86_64.json)](https://github.com/PSF1/metapc/actions/workflows/build.yml?query=branch%3Adev)
+[![Tests on Linux aarch64](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/PSF1/metapc/badges/tests-linux-aarch64.json)](https://github.com/PSF1/metapc/actions/workflows/build.yml?query=branch%3Adev)
+[![Tests on Windows x64](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/PSF1/metapc/badges/tests-windows-x64.json)](https://github.com/PSF1/metapc/actions/workflows/build.yml?query=branch%3Adev)
+[![Tests on Windows arm64](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/PSF1/metapc/badges/tests-windows-arm64.json)](https://github.com/PSF1/metapc/actions/workflows/build.yml?query=branch%3Adev)
+[![Tests on macOS arm64](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/PSF1/metapc/badges/tests-macos-arm64.json)](https://github.com/PSF1/metapc/actions/workflows/build.yml?query=branch%3Adev)
+
 MetaPC is a fork of [PCem](https://pcem-emulator.co.uk/), the IBM PC emulator.
 
 Copyright (C) 2026 Pedro A. Pelaez for the MetaPC changes. PCem is

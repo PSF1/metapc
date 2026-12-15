@@ -513,3 +513,27 @@ jobs:
             --title "MetaPC $TAG" \
             --notes-file notes.md \
             "${PRERELEASE[@]}"
+
+  badges:
+    name: README badges
+    # The result of each platform (build, tests, package, machine tests) for
+    # the README, after every push to dev: see tools/ci_badges.py.
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+
+      - name: Publish the badges
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/ci_badges.py tests "$RUNNER_TEMP/badges"
+          python3 tools/ci_badges.py publish "$RUNNER_TEMP/badges"

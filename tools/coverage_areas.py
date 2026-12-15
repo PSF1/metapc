@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """MetaPC's test coverage per area, from gcovr's JSON summary (tools/coverage.sh).
 
-  python tools/coverage_areas.py SUMMARY.json
+  python tools/coverage_areas.py SUMMARY.json [--badge BADGE.json]
 
 Prints a Markdown table: lines, functions and branches each area's tests
 run. The user interface (wx-ui, sdl2) is reported apart and left out of the
-total, since hardly any test reaches it (issue #7).
+total, since hardly any test reaches it (issue #7). With --badge, the total
+of lines is also written as a shields.io endpoint badge (the README's).
 
 Copyright (C) 2026 Pedro A. Pelaez
 Licensed under the GNU General Public License, version 2 (see COPYING).
 """
+import argparse
 import json
 import sys
 
@@ -51,8 +53,27 @@ def pct(covered, total):
     return f"{100.0 * covered / total:5.1f}% ({covered}/{total})" if total else "-"
 
 
+def badge_color(percent):
+    for limit, color in ((80, "brightgreen"), (60, "green"), (40, "yellow"), (20, "orange")):
+        if percent >= limit:
+            return color
+    return "red"
+
+
+def write_badge(path, covered, total):
+    percent = 100.0 * covered / total if total else 0.0
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"schemaVersion": 1, "label": "coverage", "message": f"{percent:.1f}%",
+                   "color": badge_color(percent), "cacheSeconds": 300}, f)
+        f.write("\n")
+
+
 def main():
-    with open(sys.argv[1], encoding="utf-8") as f:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("summary")
+    ap.add_argument("--badge", help="write the total of lines as a shields.io endpoint badge")
+    args = ap.parse_args()
+    with open(args.summary, encoding="utf-8") as f:
         summary = json.load(f)
     sums = {}
     for entry in summary["files"]:
@@ -76,6 +97,8 @@ def main():
     if UI[0] in sums:
         a = sums[UI[0]]
         print(f"| {UI[0]} | " + " | ".join(pct(*a[k]) for k, _ in KEYS) + " |")
+    if args.badge:
+        write_badge(args.badge, *total["line"])
     return 0
 
 
