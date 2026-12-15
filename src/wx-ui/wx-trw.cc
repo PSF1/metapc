@@ -864,6 +864,8 @@ static std::vector<std::pair<const char *, wxString>> attribution_values(const T
         v.push_back({"serial_ports", wxString::Format("%d", io.serial)});
         v.push_back({"parallel_ports", wxString::Format("%d", io.parallel)});
         v.push_back({"game_port", wxString::Format("%d", io.gameport)});
+        v.push_back({"keyboard_port", wxString::Format("%d", io.keyboard)});
+        v.push_back({"ps2_mouse_port", wxString::Format("%d", io.ps2_mouse)});
         return v;
 }
 

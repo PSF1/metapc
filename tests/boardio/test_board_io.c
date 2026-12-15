@@ -71,14 +71,60 @@ static void test_from_trw(void) {
         parse(NULL, 0, 0, 0, 0);
 }
 
+/* The keyboard and PS/2 mouse connectors: what the table says; a table that is empty says nothing
+   about them (the emulated board's). */
+static void kbd(const char *const *items, int n, int keyboard, int ps2_mouse) {
+        board_io_t io;
+        board_io_from_trw(items, n, &io);
+        CHECK(io.keyboard == keyboard && io.ps2_mouse == ps2_mouse, "%s...: keyboard %d mouse %d, not %d %d",
+              n ? items[0] : "(none)", io.keyboard, io.ps2_mouse, keyboard, ps2_mouse);
+}
+
+static void test_keyboard_from_trw(void) {
+        static const char *const pentium[] = {"1x Floppy interface", "2x IDE interface", "1x PS/2 keyboard", "1x PS/2 mouse",
+                                              "1x Parallel",         "2x Serial"};
+        static const char *const at_kbd_ps2_mouse[] = {"1x AT Keyboard", "1x Floppy interface", "1x PS/2 mouse"};
+        static const char *const ps2_kbd_only[] = {"1x Floppy interface", "1x PS/2 keyboard", "1x Parallel"};
+        static const char *const at286[] = {"1x AT Keyboard"};
+        static const char *const no_keyboard[] = {"2x Serial", "1x Parallel"};
+
+        kbd(pentium, 6, BOARD_KEYBOARD_PS2, 1);
+        kbd(at_kbd_ps2_mouse, 3, BOARD_KEYBOARD_AT, 1);
+        kbd(ps2_kbd_only, 3, BOARD_KEYBOARD_PS2, 0);
+        kbd(at286, 1, BOARD_KEYBOARD_AT, 0);
+        kbd(no_keyboard, 2, BOARD_IO_UNKNOWN, 0);
+        kbd(NULL, 0, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN);
+}
+
+/* The connectors the machine shows: the real board's when known, else the emulated board's
+   (MODEL_AT, MODEL_PS2). */
+static void test_keyboard_ports(void) {
+        board_io_t unknown = {BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN};
+        board_io_t at_ps2_mouse = {2, 1, 0, BOARD_KEYBOARD_AT, 1};
+        board_io_t ps2_no_mouse = {2, 1, 0, BOARD_KEYBOARD_PS2, 0};
+
+        CHECK(board_io_keyboard_port(&unknown, 0, 0) == BOARD_KEYBOARD_NONE, "an XT board");
+        CHECK(board_io_keyboard_port(&unknown, 1, 0) == BOARD_KEYBOARD_AT, "an AT board");
+        CHECK(board_io_keyboard_port(&unknown, 1, 1) == BOARD_KEYBOARD_PS2, "a PS/2 board");
+        CHECK(board_io_keyboard_port(&at_ps2_mouse, 1, 1) == BOARD_KEYBOARD_AT, "The Retro Web: AT keyboard");
+        CHECK(board_io_keyboard_port(&ps2_no_mouse, 1, 0) == BOARD_KEYBOARD_PS2, "The Retro Web: PS/2 keyboard");
+
+        CHECK(!board_io_ps2_mouse_port(&unknown, 0), "an AT board");
+        CHECK(board_io_ps2_mouse_port(&unknown, 1), "a PS/2 board");
+        CHECK(board_io_ps2_mouse_port(&at_ps2_mouse, 0), "The Retro Web: a PS/2 mouse port on an emulated AT board");
+        CHECK(!board_io_ps2_mouse_port(&ps2_no_mouse, 1), "The Retro Web: none on an emulated PS/2 board");
+}
+
 /* The machine's configuration: only machines made from a board of The Retro Web say what it has. */
 static void test_load(void) {
         board_io_t io;
 
         conf_n = 0;
         board_io_load(&io);
-        CHECK(io.serial == BOARD_IO_UNKNOWN && io.parallel == BOARD_IO_UNKNOWN && io.gameport == BOARD_IO_UNKNOWN,
-              "a machine of an emulated board: %d %d %d", io.serial, io.parallel, io.gameport);
+        CHECK(io.serial == BOARD_IO_UNKNOWN && io.parallel == BOARD_IO_UNKNOWN && io.gameport == BOARD_IO_UNKNOWN &&
+                      io.keyboard == BOARD_IO_UNKNOWN && io.ps2_mouse == BOARD_IO_UNKNOWN,
+              "a machine of an emulated board: %d %d %d %d %d", io.serial, io.parallel, io.gameport, io.keyboard,
+              io.ps2_mouse);
 
         conf_set(BOARD_IO_SECTION, "serial_ports", "2");
         conf_set(BOARD_IO_SECTION, "parallel_ports", "0");
@@ -86,6 +132,14 @@ static void test_load(void) {
         board_io_load(&io);
         CHECK(io.serial == 2 && io.parallel == 0 && io.gameport == 1, "from The Retro Web: %d %d %d", io.serial,
               io.parallel, io.gameport);
+        CHECK(io.keyboard == BOARD_IO_UNKNOWN && io.ps2_mouse == BOARD_IO_UNKNOWN,
+              "a machine made before the keyboard connectors were kept");
+
+        conf_set(BOARD_IO_SECTION, "keyboard_port", "2");
+        conf_set(BOARD_IO_SECTION, "ps2_mouse_port", "0");
+        board_io_load(&io);
+        CHECK(io.keyboard == BOARD_KEYBOARD_PS2 && io.ps2_mouse == 0, "keyboard connectors: %d %d", io.keyboard,
+              io.ps2_mouse);
 }
 
 /* The emulated board gives at most the ports the real one has: it cannot add any. */
@@ -118,6 +172,8 @@ static void test_migration(void) {
 
 int main(void) {
         test_from_trw();
+        test_keyboard_from_trw();
+        test_keyboard_ports();
         test_load();
         test_count();
         test_card_ports();

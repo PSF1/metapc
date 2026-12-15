@@ -15,6 +15,7 @@ extern "C" {
 #include "ide.h"
 #include "lpt.h"
 #include "model.h"
+#include "board_io.h"
 #include "serial.h"
 #include "multiio.h"
 #include "mouse.h"
@@ -192,8 +193,12 @@ std::vector<MachineInfoSection> wx_machine_info() {
                                     : wxString(" (off)");
                 ports.items.push_back({label, serial_mouse && mouse_serial_port == n && mouse ? wxString(mouse) : wxString("None")});
         }
-        /* The board's PS/2 mouse port. */
-        if (models[model]->flags & MODEL_PS2)
+        /* The keyboard controller's connectors. */
+        int keyboard = board_io_keyboard_port(&board_io, (models[model]->flags & MODEL_AT) != 0,
+                                              (models[model]->flags & MODEL_PS2) != 0);
+        if (keyboard != BOARD_KEYBOARD_NONE)
+                ports.items.push_back({keyboard == BOARD_KEYBOARD_PS2 ? "PS/2 keyboard port" : "AT keyboard port", "Keyboard"});
+        if (board_io_ps2_mouse_port(&board_io, (models[model]->flags & MODEL_PS2) != 0))
                 ports.items.push_back({"PS/2 mouse port", (mouse_get_type(mouse_type) & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_PS2 && mouse
                                                                   ? wxString(mouse)
                                                                   : wxString("None")});

@@ -6,7 +6,7 @@
 #include "config.h"
 #include "board_io.h"
 
-board_io_t board_io = {BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN};
+board_io_t board_io = BOARD_IO_ALL_UNKNOWN;
 
 /* Whether name has word in it, case ignored. */
 static int has(const char *name, const char *word) {
@@ -25,6 +25,8 @@ void board_io_from_trw(const char *const *items, int n, board_io_t *io) {
         int i;
 
         io->serial = io->parallel = io->gameport = 0;
+        io->keyboard = BOARD_IO_UNKNOWN;
+        io->ps2_mouse = n ? 0 : BOARD_IO_UNKNOWN;
         for (i = 0; i < n; i++) {
                 const char *item = items[i];
                 const char *name = item;
@@ -45,6 +47,11 @@ void board_io_from_trw(const char *const *items, int n, board_io_t *io) {
                         io->parallel += count;
                 else if (has(name, "game") || has(name, "joystick"))
                         io->gameport = 1;
+                else if (has(name, "mouse")) {
+                        if (has(name, "ps/2"))
+                                io->ps2_mouse = 1;
+                } else if (has(name, "keyboard"))
+                        io->keyboard = has(name, "ps/2") ? BOARD_KEYBOARD_PS2 : BOARD_KEYBOARD_AT;
         }
 }
 
@@ -52,6 +59,22 @@ void board_io_load(board_io_t *io) {
         io->serial = config_get_int(CFG_MACHINE, BOARD_IO_SECTION, "serial_ports", BOARD_IO_UNKNOWN);
         io->parallel = config_get_int(CFG_MACHINE, BOARD_IO_SECTION, "parallel_ports", BOARD_IO_UNKNOWN);
         io->gameport = config_get_int(CFG_MACHINE, BOARD_IO_SECTION, "game_port", BOARD_IO_UNKNOWN);
+        io->keyboard = config_get_int(CFG_MACHINE, BOARD_IO_SECTION, "keyboard_port", BOARD_IO_UNKNOWN);
+        io->ps2_mouse = config_get_int(CFG_MACHINE, BOARD_IO_SECTION, "ps2_mouse_port", BOARD_IO_UNKNOWN);
+}
+
+int board_io_keyboard_port(const board_io_t *io, int model_at, int model_ps2) {
+        if (io->keyboard != BOARD_IO_UNKNOWN)
+                return io->keyboard;
+        if (model_ps2)
+                return BOARD_KEYBOARD_PS2;
+        return model_at ? BOARD_KEYBOARD_AT : BOARD_KEYBOARD_NONE;
+}
+
+int board_io_ps2_mouse_port(const board_io_t *io, int model_ps2) {
+        if (io->ps2_mouse != BOARD_IO_UNKNOWN)
+                return io->ps2_mouse;
+        return model_ps2 ? 1 : 0;
 }
 
 int board_io_count(int model_count, int real_count) {

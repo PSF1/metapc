@@ -65,6 +65,11 @@ The settings show the machine as a tree, with the settings of the item chosen be
   Web has the serial, parallel and game ports its "I/O ports" table lists; when it lists none (most 286
   and 386 boards), a multi-I/O card goes in for them. Machines from before whose joystick was on the
   board's game port keep it: on the sound card's, or on a multi-I/O card with only its game port on.
+- The board shows its keyboard connector, AT (5-pin DIN) or PS/2, and its **PS/2 mouse port** when it
+  has one, where a PS/2 mouse is connected as a serial mouse is on a serial port. A board found on The
+  Retro Web has the ones its "I/O ports" table lists ("AT Keyboard", "PS/2 keyboard", "PS/2 mouse");
+  the others, those of the emulated board. A new machine whose board has a PS/2 mouse port gets a PS/2
+  mouse (the IBM PS/1 and PS/2 BIOSes report error 8602 without one).
 - A new machine has no motherboard: choose one MetaPC emulates, or search a real one on The Retro Web
   (below).
 - Every item of the tree has an icon: slots show their bus, cards their kind, drives whether they hold

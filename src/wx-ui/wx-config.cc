@@ -89,9 +89,13 @@ static bool memory_in_mb(int model_index) {
         return (models[model_index]->flags & MODEL_AT) && models[model_index]->ram_granularity < 128;
 }
 
-int ConfigDialog::MouseValid(int type, int model_index) {
+/* Whether the board takes a mouse of this type: a PS/2 one on its PS/2 mouse port (the real board's, when The
+   Retro Web says, for the board being set up). */
+int ConfigDialog::MouseValid(int type, int model_index) const {
+        static const board_io_t unknown = BOARD_IO_ALL_UNKNOWN;
         int flags = models[model_index]->flags;
-        if (((type & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_PS2) && !(flags & MODEL_PS2))
+        if (((type & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_PS2) &&
+            !board_io_ps2_mouse_port(model_index == model ? &io : &unknown, (flags & MODEL_PS2) != 0))
                 return 0;
         if (((type & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_AMSTRAD) && !(flags & MODEL_AMSTRAD))
                 return 0;
@@ -405,7 +409,7 @@ void ConfigDialog::ApplyModelDefaults(int old_model) {
                                       : type == MOUSE_TYPE_PS2  ? BOARD_MOUSE_PS2
                                                                 : BOARD_MOUSE_OTHER);
         }
-        mouse = board_mouse_for(mouse_types, BoardHasPs2Ports(), mouse, old_model < 0, MouseValid(mouse_get_type(mouse), model));
+        mouse = board_mouse_for(mouse_types, BoardHasPs2MousePort(), mouse, old_model < 0, MouseValid(mouse_get_type(mouse), model));
 }
 
 void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
@@ -424,7 +428,7 @@ void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
                 trw_board_io(*board, &io);
         } else {
                 limits = TrwLimits();
-                io = {BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN};
+                io = BOARD_IO_ALL_UNKNOWN;
         }
         /* A new board has its own chips, except those the real board from The Retro Web has instead. */
         for (int k = 0; k < BOARD_PART_KINDS; k++)
@@ -1005,11 +1009,13 @@ void ConfigDialog::BuildTree() {
         for (int n = 0; n < BoardSerialPorts(); n++)
                 AddNode(board, SerialName(n) + ": " + (MouseIsSerial() && mouse_port == n ? wxString(mouse_get_name(mouse)) : "None"),
                         ICON_PORT, NODE_SERIAL, n);
-        if (BoardHasPs2Ports()) {
-                AddNode(board, "Keyboard port (PS/2): Keyboard", ICON_PORT, NODE_PS2, 0);
+        if (KeyboardPort() == BOARD_KEYBOARD_PS2)
+                AddNode(board, "Keyboard port (PS/2): Keyboard", ICON_PORT, NODE_KBD_PORTS, 0);
+        else if (KeyboardPort() == BOARD_KEYBOARD_AT)
+                AddNode(board, "Keyboard port (AT): Keyboard", ICON_PORT, NODE_KBD_PORTS, 0);
+        if (BoardHasPs2MousePort())
                 AddNode(board, wxString("Mouse port (PS/2): ") + (MouseIsPs2() ? wxString(mouse_get_name(mouse)) : "None"),
-                        ICON_PORT, NODE_PS2, 1);
-        }
+                        ICON_PORT, NODE_KBD_PORTS, 1);
         AddGamePort(board, 0);
 
         for (int s = 0; s < (int)layout.slots.size(); s++) {
@@ -1230,8 +1236,8 @@ void ConfigDialog::ShowDetail() {
         case NODE_SERIAL:
                 ShowSerial(s, index);
                 break;
-        case NODE_PS2:
-                ShowPs2Port(s, index);
+        case NODE_KBD_PORTS:
+                ShowKeyboardPort(s, index);
                 break;
         case NODE_FILES:
                 ShowFiles(s);
@@ -2344,8 +2350,18 @@ wxString ConfigDialog::SerialName(int port) const {
 
 bool ConfigDialog::MouseIsSerial() const { return (mouse_get_type(mouse) & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_SERIAL; }
 
-/* The board's keyboard controller has a mouse port (PS/2 style keyboard and mouse connectors). */
-bool ConfigDialog::BoardHasPs2Ports() const { return model >= 0 && (models[model]->flags & MODEL_PS2); }
+/* The board's keyboard connector, BOARD_KEYBOARD_*: the real board's when The Retro Web says, else the emulated
+   board's. */
+int ConfigDialog::KeyboardPort() const {
+        if (model < 0)
+                return BOARD_KEYBOARD_NONE;
+        return board_io_keyboard_port(&io, (models[model]->flags & MODEL_AT) != 0, (models[model]->flags & MODEL_PS2) != 0);
+}
+
+/* The board has a PS/2 mouse port, on its keyboard controller. */
+bool ConfigDialog::BoardHasPs2MousePort() const {
+        return model >= 0 && board_io_ps2_mouse_port(&io, (models[model]->flags & MODEL_PS2) != 0);
+}
 
 bool ConfigDialog::MouseIsPs2() const { return (mouse_get_type(mouse) & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_PS2; }
 
@@ -2358,12 +2374,16 @@ wxString ConfigDialog::MousePlace() const {
         return wxString();
 }
 
-/* The board's PS/2 ports: 0 the keyboard's, 1 the mouse's. */
-void ConfigDialog::ShowPs2Port(wxSizer *s, int port) {
+/* The board's keyboard controller's connectors: 0 the keyboard's, 1 the PS/2 mouse's. */
+void ConfigDialog::ShowKeyboardPort(wxSizer *s, int port) {
         if (port == 0) {
-                AddTitle(s, "Keyboard port (PS/2)");
-                AddText(s, "The keyboard connector of the motherboard, on its keyboard controller. The keyboard is "
-                           "always connected: it is the host's.");
+                bool ps2 = KeyboardPort() == BOARD_KEYBOARD_PS2;
+                AddTitle(s, ps2 ? "Keyboard port (PS/2)" : "Keyboard port (AT)");
+                AddText(s, wxString("The keyboard connector of the motherboard, on its keyboard controller: ") +
+                                   (ps2 ? "a 6-pin mini-DIN (PS/2)." : "a 5-pin DIN (AT).") +
+                                   " The keyboard is always connected: it is the host's.");
+                if (from_trw && io.keyboard != BOARD_IO_UNKNOWN)
+                        AddText(s, "As The Retro Web lists it for this board.", true);
                 return;
         }
         AddTitle(s, "Mouse port (PS/2)");
