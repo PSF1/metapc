@@ -109,6 +109,13 @@ if(PCEM_TINYCC AND ZLIB_FOUND)
                 COMMAND test-nec ${CMAKE_CURRENT_SOURCE_DIR}/cpunec/data)
         add_test(NAME cpunec-scenarios COMMAND test-nec scenarios)
         add_test(NAME cpunec-fuzz COMMAND test-nec fuzz 50)
+        # PROBE80.COM (issue #24) on the core: its 8080 flags are the V20's
+        # x86 ones (AC_8080 0 in plugins/c/nec/nec.c) until a real chip says
+        # otherwise. It writes PROBE80.BIN to its working directory.
+        file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/probe80)
+        add_test(NAME cpunec-probe80
+                COMMAND test-nec probe80 ${CMAKE_CURRENT_SOURCE_DIR}/cpunec/probe80/PROBE80.COM --expect x86
+                WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/probe80)
 endif()
 
 # The 386-and-later core (interpreter and dynarec), with the CPU models

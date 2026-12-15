@@ -14,6 +14,8 @@
     test-nec fuzz PROGRAMS [--plugin DIR] [--cpu V20|V30]
     test-nec bench SLICES TABLE MODEL [--plugin DIR]
     test-nec cpm FILE.COM [--plugin DIR] [--cpu V20|V30]
+    test-nec probe80 PROBE80.COM|PROBE80.BIN [--expect x86|8080] [--plugin DIR]
+                     [--cpu V20|V30]
 
   --plugin loads another C plugin (a directory) in place of plugins/c/nec.
 
@@ -24,6 +26,12 @@
   cpm runs a CP/M program for the 8080 in emulation mode (BDOS functions 2
   and 9 print, a jump to 0 ends it): 8080 test programs such as the 8080
   instruction exercisers, which are not part of MetaPC.
+
+  probe80 compares the 8080 flags a PROBE80.BIN holds (written by
+  probe80/PROBE80.COM on a real V20/V30, see probe80/make-probe80.py) with the
+  V20's x86 flags and with the 8080's, pass by pass; given PROBE80.COM, it
+  first runs it on the core, with a few DOS functions, to write PROBE80.BIN in
+  the current directory. --expect fails unless every pass matches that model.
 
   Copyright (C) 2026 Pedro A. Pelaez
   Licensed under the GNU General Public License, version 2 (see COPYING).
@@ -492,8 +500,353 @@ static int run_cpm(const char *path) {
         return 0;
 }
 
+/* ---- PROBE80: the flags of the 8080 emulation mode (issue #24) ---- */
+
+/* A DOS .COM program, with the few INT 21h functions PROBE80.COM uses
+   (print, get and set a vector, create, write and close a file, exit). Its
+   files are written to the current directory. Returns its exit code, or -1
+   when it could not run to its end. */
+#define DOS_SEG 0x5000
+#define DOS_STUB 0x0060 /* 0000: INT 20h, 0002: INT 21h (HLT; IRET each) */
+
+static int run_dos(const char *path) {
+        FILE *f = fopen(path, "rb"), *files[8] = {0};
+        uint32_t base = DOS_SEG << 4;
+        long long steps = 0;
+        static const uint8_t none[] = {0xf4};
+        int c;
+
+        if (!f) {
+                fprintf(stderr, "cannot open %s\n", path);
+                return -1;
+        }
+        scenario_setup(none, sizeof(none));
+        memset(&ram[base], 0, 0x10000);
+        fread(&ram[base + 0x100], 1, 0xff00, f);
+        fclose(f);
+        ram[base] = 0xcd; /* PSP 0000: INT 20h */
+        ram[base + 1] = 0x20;
+        for (c = 0; c < 2; c++) {
+                ram[(DOS_STUB << 4) + c * 2] = 0xf4;     /* HLT */
+                ram[(DOS_STUB << 4) + c * 2 + 1] = 0xcf; /* IRET */
+                set_vector(0x20 + c, DOS_STUB, c * 2);
+        }
+        loadcs(DOS_SEG);
+        loadseg(DOS_SEG, &cpu_state.seg_ds);
+        loadseg(DOS_SEG, &cpu_state.seg_es);
+        loadseg(DOS_SEG, &cpu_state.seg_ss);
+        SP = 0xfffe; /* a RET goes to PSP 0000 */
+        cpu_state.pc = 0x100;
+        cpu_state.flags = 2 | I_FLAG;
+
+        while (steps < 2000000000LL) {
+                int start = ins, fn;
+                uint32_t frame;
+                exec1(10000);
+                steps += ins - start;
+                if (!x808x.inhlt)
+                        continue;
+                if (CS != DOS_STUB || in_emulation() || (cpu_state.pc != 1 && cpu_state.pc != 3)) {
+                        printf("\nstopped at %04X:%04X\n", CS, cpu_state.pc);
+                        return -1;
+                }
+                if (cpu_state.pc == 1) /* INT 20h */
+                        return 0;
+                fn = AX >> 8;
+                frame = (SS << 4) + SP; /* IP, CS, flags */
+                ram[frame + 4] &= ~C_FLAG;
+                switch (fn) {
+                case 0x02:
+                        putchar(DX & 0xff);
+                        break;
+                case 0x09: {
+                        uint16_t a = DX;
+                        while (ram[(DS << 4) + a] != '$')
+                                putchar(ram[(DS << 4) + a++]);
+                        break;
+                }
+                case 0x25:
+                        set_vector(AX & 0xff, DS, DX);
+                        break;
+                case 0x35:
+                        BX = ram[(AX & 0xff) * 4] | (ram[(AX & 0xff) * 4 + 1] << 8);
+                        loadseg(ram[(AX & 0xff) * 4 + 2] | (ram[(AX & 0xff) * 4 + 3] << 8), &cpu_state.seg_es);
+                        break;
+                case 0x3c: {
+                        char name[128];
+                        int n = 0, h;
+                        while (n < 127 && ram[(DS << 4) + ((DX + n) & 0xffff)])
+                                name[n] = ram[(DS << 4) + ((DX + n) & 0xffff)], n++;
+                        name[n] = 0;
+                        for (h = 5; h < 8 && files[h]; h++)
+                                ;
+                        if (h == 8 || !(files[h] = fopen(name, "wb"))) {
+                                AX = 4; /* too many open files / cannot */
+                                ram[frame + 4] |= C_FLAG;
+                        } else
+                                AX = h;
+                        break;
+                }
+                case 0x40:
+                        if (BX == 1 || BX == 2) {
+                                fwrite(&ram[(DS << 4) + DX], 1, CX, stdout);
+                                AX = CX;
+                        } else if (BX < 8 && files[BX]) {
+                                uint32_t a = (DS << 4) + DX;
+                                AX = (uint16_t)fwrite(&ram[a], 1, CX, files[BX]);
+                        } else {
+                                AX = 6; /* invalid handle */
+                                ram[frame + 4] |= C_FLAG;
+                        }
+                        break;
+                case 0x3e:
+                        if (BX < 8 && files[BX]) {
+                                fclose(files[BX]);
+                                files[BX] = NULL;
+                        } else {
+                                AX = 6;
+                                ram[frame + 4] |= C_FLAG;
+                        }
+                        break;
+                case 0x4c:
+                        fflush(stdout);
+                        for (c = 5; c < 8; c++)
+                                if (files[c])
+                                        fclose(files[c]);
+                        return AX & 0xff;
+                default:
+                        printf("\nINT 21h function %02Xh is not emulated\n", fn);
+                        return -1;
+                }
+                fflush(stdout);
+                x808x.inhlt = 0;
+        }
+        printf("\n%s did not end\n", path);
+        return -1;
+}
+
+/* What the 8080 instruction op does to A and the 8080 flags (S Z 0 AC 0 P 1
+   CY) from A = a, B = b and the flags fin, on one of two models: the V20's
+   own x86 ALU (model 0: AF is a borrow after a subtraction, ANA clears it,
+   DAA is the 8086's), or the Intel 8080 (model 1). Returns A << 8 | F. */
+#define MODEL_X86 0
+#define MODEL_8080 1
+static const char *model_name[2] = {"x86", "8080"};
+
+static int model_8080_op(int model, int op, int a, int b, int fin) {
+        int cy = fin & 1, r, c = 0, h = 0, f;
+        switch (op) {
+        case 0x80: /* ADD B */
+        case 0x88: /* ADC B */
+                if (op == 0x80)
+                        cy = 0;
+                r = a + b + cy;
+                c = r > 0xff;
+                h = (a & 15) + (b & 15) + cy > 15;
+                break;
+        case 0x90: /* SUB B */
+        case 0x98: /* SBB B */
+        case 0xb8: /* CMP B */
+                if (op != 0x98)
+                        cy = 0;
+                r = a - b - cy;
+                c = r < 0;
+                h = (a & 15) - (b & 15) - cy < 0; /* x86: a borrow */
+                if (model == MODEL_8080)
+                        h = !h; /* 8080: the carry of a + ~b + !cy */
+                break;
+        case 0xa0: /* ANA B */
+                r = a & b;
+                h = model == MODEL_8080 && ((a | b) & 8);
+                break;
+        case 0xa8: /* XRA B */
+                r = a ^ b;
+                break;
+        case 0xb0: /* ORA B */
+                r = a | b;
+                break;
+        case 0x3c: /* INR A */
+                r = a + 1;
+                c = cy;
+                h = (r & 15) == 0;
+                break;
+        case 0x3d: /* DCR A */
+                r = a - 1;
+                c = cy;
+                h = (a & 15) == 0;
+                if (model == MODEL_8080)
+                        h = !h;
+                break;
+        case 0x27: { /* DAA */
+                int ac = (fin & 0x10) != 0, corr = 0;
+                if (model == MODEL_X86) { /* 8086: above 9Fh when AF is set */
+                        r = a;
+                        if ((a & 15) > 9 || ac) {
+                                r += 6;
+                                h = 1;
+                        }
+                        if (a > (ac ? 0x9f : 0x99) || cy) {
+                                r += 0x60;
+                                c = 1;
+                        }
+                } else {
+                        if ((a & 15) > 9 || ac)
+                                corr = 6;
+                        if (a > 0x99 || cy) {
+                                corr += 0x60;
+                                c = 1;
+                        }
+                        h = (a & 15) + (corr & 15) > 15;
+                        r = a + corr;
+                }
+                break;
+        }
+        default:
+                return -1;
+        }
+        r &= 0xff;
+        f = 2 | (r & 0x80) | (r ? 0 : 0x40) | (h ? 0x10 : 0) | (c ? 1 : 0);
+        {
+                int p = r ^ (r >> 4);
+                p ^= p >> 2;
+                p ^= p >> 1;
+                if (!(p & 1))
+                        f |= 4;
+        }
+        return r << 8 | f;
+}
+
+static const char *op_name(int op) {
+        switch (op) {
+        case 0x80: return "ADD B";
+        case 0x88: return "ADC B";
+        case 0x90: return "SUB B";
+        case 0x98: return "SBB B";
+        case 0xa0: return "ANA B";
+        case 0xa8: return "XRA B";
+        case 0xb0: return "ORA B";
+        case 0xb8: return "CMP B";
+        case 0x3c: return "INR A";
+        case 0x3d: return "DCR A";
+        case 0x27: return "DAA";
+        default: return "?";
+        }
+}
+
+/* Compare a PROBE80.BIN (from a real chip, or from this core) with both
+   models, pass by pass. With expect >= 0, every pass must match that model.
+   Returns 0 when it does (or with expect < 0, when the file reads). */
+static int check_probe80(const char *path, int expect) {
+        FILE *f = fopen(path, "rb");
+        uint8_t hdr[10], *table, *data;
+        int npasses, p, failed = 0;
+
+        if (!f) {
+                fprintf(stderr, "cannot open %s\n", path);
+                return 2;
+        }
+        if (fread(hdr, 1, 10, f) != 10 || memcmp(hdr, "PROBE80\x01", 8)) {
+                fprintf(stderr, "%s is not a PROBE80 file (version 1)\n", path);
+                fclose(f);
+                return 2;
+        }
+        npasses = hdr[8] | (hdr[9] << 8);
+        table = malloc(npasses * 8);
+        data = malloc(0x10000);
+        if (fread(table, 8, npasses, f) != (size_t)npasses) {
+                fprintf(stderr, "%s: the header is cut short\n", path);
+                fclose(f);
+                return 2;
+        }
+        for (p = 0; p < npasses; p++) {
+                const uint8_t *e = &table[p * 8];
+                int op = e[0], fin = e[1], b0 = e[2], nb = e[3] ? e[3] : 256, store_a = e[4] == 0x70;
+                int len = e[6] | (e[7] << 8), m, a, i;
+                int bad[2] = {0, 0}, first[2] = {-1, -1}, first_a[2] = {-1, -1};
+                char result[64];
+
+                if (len != 256 * nb * (store_a ? 2 : 1) || fread(data, 1, len, f) != (size_t)len) {
+                        fprintf(stderr, "%s: pass %d is cut short or malformed\n", path, p);
+                        fclose(f);
+                        return 2;
+                }
+                for (m = 0; m < 2; m++) {
+                        const uint8_t *d = data;
+                        for (a = 0; a < 256; a++) {
+                                for (i = 0; i < nb; i++) {
+                                        int b = (b0 + i) & 0xff, x = model_8080_op(m, op, a, b, fin);
+                                        int got_a = store_a ? *d++ : -1, got_f = *d++;
+                                        /* bits 3 and 5 are 0 on the V20 (x86 flags), and AC,
+                                           P, Z, S, CY are what is looked at */
+                                        if ((got_f & 0xd7) != (x & 0xd7) || (store_a && got_a != x >> 8)) {
+                                                if (!bad[m]++) {
+                                                        first[m] = (a << 16) | (b << 8) | got_f;
+                                                        first_a[m] = got_a;
+                                                }
+                                        }
+                                }
+                        }
+                }
+                if (!bad[0] && !bad[1])
+                        strcpy(result, "both");
+                else if (!bad[0] || !bad[1])
+                        strcpy(result, model_name[bad[0] ? 1 : 0]);
+                else
+                        sprintf(result, "neither (%d/%d differences)", bad[0], bad[1]);
+                printf("%-6s F=%02X B=%02X-%02X: %s\n", op_name(op), fin, b0, (b0 + nb - 1) & 0xff, result);
+                for (m = 0; m < 2; m++) {
+                        if (bad[m] && (bad[0] && bad[1] || m == expect)) {
+                                int a1 = first[m] >> 16, b1 = (first[m] >> 8) & 0xff, x = model_8080_op(m, op, a1, b1, fin);
+                                char got[16] = "";
+                                if (first_a[m] >= 0)
+                                        sprintf(got, "A=%02X ", first_a[m]);
+                                printf("    first difference from %s: A=%02X B=%02X in, %sF=%02X out; %s: ", model_name[m], a1,
+                                       b1, got, first[m] & 0xff, model_name[m]);
+                                if (first_a[m] >= 0)
+                                        printf("A=%02X ", x >> 8);
+                                printf("F=%02X\n", x & 0xd7);
+                        }
+                }
+                if (expect >= 0 && bad[expect])
+                        failed++;
+        }
+        fclose(f);
+        free(table);
+        free(data);
+        if (expect >= 0)
+                printf("%s: %d pass(es) differ from the %s model\n", failed ? "FAILED" : "passed", failed,
+                       model_name[expect]);
+        return failed ? 1 : 0;
+}
+
+/* probe80 FILE: FILE is PROBE80.BIN, or PROBE80.COM to run first (it writes
+   PROBE80.BIN to the current directory) */
+static int run_probe80(const char *path, const char *expect) {
+        int e = -1, n = (int)strlen(path);
+        if (expect) {
+                if (!strcmp(expect, "x86"))
+                        e = MODEL_X86;
+                else if (!strcmp(expect, "8080"))
+                        e = MODEL_8080;
+                else {
+                        fprintf(stderr, "--expect x86 or 8080\n");
+                        return 2;
+                }
+        }
+        if (n > 4 && (!strcmp(path + n - 4, ".COM") || !strcmp(path + n - 4, ".com"))) {
+                int rc = run_dos(path);
+                if (rc != 0) {
+                        printf("%s ended with %d\n", path, rc);
+                        return 1;
+                }
+                path = "PROBE80.BIN";
+        }
+        return check_probe80(path, e);
+}
+
 int main(int argc, char **argv) {
         const char *plugin = TEST_C_PLUGIN_DIR "/nec", *only = NULL, *cpu_name = NULL, *data = NULL, *cpm = NULL;
+        const char *probe80 = NULL, *expect = NULL;
         CPU *cpus[2];
         int c, ncpus = 0, scenarios = 0, fuzz = 0, bench = 0;
         const char *bench_table = NULL, *bench_model = NULL;
@@ -505,6 +858,10 @@ int main(int argc, char **argv) {
                         fuzz = atoi(argv[++c]);
                 else if (!strcmp(argv[c], "cpm") && c + 1 < argc)
                         cpm = argv[++c];
+                else if (!strcmp(argv[c], "probe80") && c + 1 < argc)
+                        probe80 = argv[++c];
+                else if (!strcmp(argv[c], "--expect") && c + 1 < argc)
+                        expect = argv[++c];
                 else if (!strcmp(argv[c], "bench") && c + 3 < argc) {
                         bench = atoi(argv[++c]);
                         bench_table = argv[++c];
@@ -520,12 +877,19 @@ int main(int argc, char **argv) {
                 else
                         data = argv[c];
         }
-        if (!data && !scenarios && !fuzz && !bench && !cpm) {
+        if (probe80) {
+                int n = (int)strlen(probe80);
+                /* a file from a real chip needs no core */
+                if (n <= 4 || (strcmp(probe80 + n - 4, ".COM") && strcmp(probe80 + n - 4, ".com")))
+                        return run_probe80(probe80, expect);
+        }
+        if (!data && !scenarios && !fuzz && !bench && !cpm && !probe80) {
                 fprintf(stderr, "usage: test-nec DATA_DIR [--plugin DIR] [--cpu V20|V30] [--only NAME] [-v]\n"
                                 "       test-nec scenarios [--plugin DIR] [--cpu V20|V30]\n"
                                 "       test-nec fuzz PROGRAMS [--plugin DIR] [--cpu V20|V30]\n"
                                 "       test-nec bench SLICES TABLE MODEL [--plugin DIR]\n"
-                                "       test-nec cpm FILE.COM [--plugin DIR] [--cpu V20|V30]\n");
+                                "       test-nec cpm FILE.COM [--plugin DIR] [--cpu V20|V30]\n"
+                                "       test-nec probe80 PROBE80.COM|PROBE80.BIN [--expect x86|8080] [--plugin DIR] [--cpu V20|V30]\n");
                 return 2;
         }
 
@@ -576,6 +940,12 @@ int main(int argc, char **argv) {
 
         test_mem_init();
         memset(ram, 0x90, RAM_ALLOC);
+
+        if (probe80) {
+                cpu_s = cpus[ncpus - 1];
+                is8086 = cpu_s->cpu_type == CPU_8086;
+                return run_probe80(probe80, expect);
+        }
 
         if (cpm) {
                 cpu_s = cpus[ncpus - 1];

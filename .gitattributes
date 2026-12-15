@@ -8,3 +8,7 @@
 # Free BIOS images (bios/): bytes, never line ends.
 *.ROM binary
 *.rom binary
+
+# DOS programs (tests/cpunec/probe80): bytes.
+*.COM binary
+*.BIN binary

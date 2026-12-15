@@ -145,7 +145,10 @@
   (no borrow out of bit 3; ANA: bit 3 of either operand; DAA: the 8080's, AC
   the carry out of bit 3 of its adjustment). Which one the V20 does is not
   known yet (no tests from a real chip); this only matters to a program that
-  looks at AC itself (DAA after a subtraction is not valid on the 8080).*/
+  looks at AC itself (DAA after a subtraction is not valid on the 8080).
+  tests/cpunec/probe80/PROBE80.COM records what a real V20/V30 does (issue
+  #24); the cpunec-probe80 test (tests/CMakeLists.txt) expects the model set
+  here: change both together.*/
 #define AC_8080 0
 
 /*MetaPC's instruction count (ins), as plugins reach it*/

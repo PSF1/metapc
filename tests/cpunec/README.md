@@ -43,6 +43,7 @@ tests/test-nec scenarios                         # interrupts, HLT, REP, 8080 em
 tests/test-nec fuzz 50                           # random code with interrupts: no core failure
 tests/test-nec bench 300 8088 V20/8              # speed of a fixed program
 tests/test-nec cpm PROGRAM.COM                   # an 8080 CP/M program in emulation mode
+tests/test-nec probe80 PROBE80.COM --expect x86  # the 8080 flags (probe80/)
 ```
 
 `--plugin DIR` runs another copy of the plugin (its folder). The scenarios check what single instructions
@@ -61,7 +62,8 @@ ends the program). They are not part of MetaPC. With `#define AC_8080 1` in `nec
 auxiliary carry after subtractions and ANA, and the 8080's DAA), the Microcosm TST8080, 8080PRE,
 SuperSoft CPUTEST and the 8080 instruction exerciser 8080EXM all pass; with the default (`0`,
 the V20's x86 AF and DAA), TST8080 and 8080PRE pass and only the tests that look at AC or DAA fail.
-What a real V20 does there is not known yet.
+What a real V20 does there is not known yet: [`probe80/`](probe80/README.md) holds a DOS
+program that records it on a real chip, and the checker that compares its file with both models.
 
 `NEC_TRACE=N` prints the 8080 registers before each of the first N 8080 instructions of a `cpm`
 run, to compare the core with another 8080 emulator line by line.
