@@ -25,12 +25,14 @@
 #define APIC_VERSION 0x00030011
 
 /*ESR bits*/
+#define ESR_SEND_ACCEPT (1 << 2)
 #define ESR_SEND_ILLEGAL (1 << 5)
 #define ESR_RECEIVE_ILLEGAL (1 << 6)
 
 typedef struct lapic_t {
         uint8_t id;
         uint32_t tpr, ldr, dfr, svr, esr;
+        uint32_t esr_pending; /*errors since the last write to the ESR*/
         uint32_t icr_lo, icr_hi;
         uint32_t lvt_timer, lvt_lint0, lvt_lint1, lvt_error;
         uint32_t timer_initial, timer_divide;
@@ -89,9 +91,18 @@ static int lapic_deliverable(lapic_t *a) {
         return v;
 }
 
+static void lapic_accept(lapic_t *a, uint8_t vector, int level);
+
+/*An error: logged until the next write to the ESR, and the error interrupt if its LVT entry is unmasked.*/
+static void lapic_error(lapic_t *a, uint32_t bits) {
+        a->esr_pending |= bits;
+        if (!(a->lvt_error & LVT_MASKED) && (a->lvt_error & 0xff) >= 16)
+                lapic_accept(a, a->lvt_error & 0xff, 0);
+}
+
 static void lapic_accept(lapic_t *a, uint8_t vector, int level) {
         if (vector < 16) {
-                a->esr |= ESR_RECEIVE_ILLEGAL;
+                lapic_error(a, ESR_RECEIVE_ILLEGAL);
                 return;
         }
         BIT_SET(a->irr, vector);
@@ -257,7 +268,7 @@ static void lapic_send_ipi(lapic_t *a) {
         if (mode == APIC_DM_INIT && level && !assert)
                 return; /*INIT level de-assert: only resynchronises the arbitration IDs*/
         if (mode == APIC_DM_FIXED && (lo & 0xff) < 16) {
-                a->esr |= ESR_SEND_ILLEGAL;
+                lapic_error(a, ESR_SEND_ILLEGAL);
                 return;
         }
         switch ((lo >> 18) & 3) {
@@ -272,6 +283,11 @@ static void lapic_send_ipi(lapic_t *a) {
                 break;
         default:
                 mask = lapic_match(a->icr_hi >> 24, logical);
+                if (!mask) {
+                        /*No APIC on the bus took it: how a BIOS finds an empty socket*/
+                        lapic_error(a, ESR_SEND_ACCEPT);
+                        return;
+                }
                 break;
         }
         lapic_deliver(mask, mode, lo & 0xff, level && mode == APIC_DM_FIXED);
@@ -426,8 +442,9 @@ static void lapic_write(lapic_t *a, uint32_t reg, uint32_t val) {
                         a->lvt_error |= LVT_MASKED;
                 }
                 break;
-        case 0x280:
-                a->esr = 0;
+        case 0x280: /*a write latches the errors since the last one*/
+                a->esr = a->esr_pending;
+                a->esr_pending = 0;
                 break;
         case 0x300:
                 a->icr_lo = val & 0x000ccfff;
@@ -504,7 +521,7 @@ void apic_reset_cpu(int cpu) {
         a = &lapic[cpu];
         id = a->id;
         timer_disable(&a->timer);
-        a->tpr = a->ldr = a->esr = 0;
+        a->tpr = a->ldr = a->esr = a->esr_pending = 0;
         a->dfr = 0xffffffff;
         a->svr = 0x000000ff;
         a->icr_lo = a->icr_hi = 0;

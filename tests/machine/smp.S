@@ -62,6 +62,7 @@ r_ap_fist:      .long 0         /* +3C the AP's x87 1.5 to integer (round to nea
 counts:
         .fill 18, 4, 0
         .set NVEC, 9
+r_esr_init:     .long 0         /* +88 ESR after the INIT to APIC ID 1 (4: no APIC took it) */
 
 one_half:       .float 1.5
 mailbox:        .long 0         /* BSP -> AP: 1 = send vector 41h to the BSP, 2 = spin */
@@ -297,9 +298,18 @@ bsp_main:
         movb $0xea, TRAMPOLINE          /* jmp far 1000:ap_entry */
         movw $ap_entry, TRAMPOLINE + 1
         movw $0x1000, TRAMPOLINE + 3
+        mov $0x280, %ebx                /* ESR: the errors so far, then none */
+        xor %eax, %eax
+        call apic_wr
         mov $0x01000000, %edx
         mov $0x4500, %eax
         call send_ipi
+        mov $0x280, %ebx                /* ESR: a write latches the errors since the last one */
+        xor %eax, %eax
+        call apic_wr
+        call apic_rd
+        mov %eax, %cs:r_esr_init
+        mov $0x01000000, %edx
         mov $0x4600 + (TRAMPOLINE >> 12), %eax
         call send_ipi
         call send_ipi

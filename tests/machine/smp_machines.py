@@ -67,9 +67,10 @@ def run_program(client, timeout_ms):
             break
     else:
         raise RuntimeError("smp.bin did not return")
-    raw = memory(OUT, 0x40 + 8 * len(VECTORS))
+    raw = memory(OUT, 0x40 + 8 * len(VECTORS) + 4)
     out = dict(zip(FIELDS, struct.unpack_from("<16I", raw)))
     out["vectors"] = {v: struct.unpack_from("<2I", raw, 0x40 + 8 * i) for i, v in enumerate(VECTORS)}
+    out["esr_init"] = struct.unpack_from("<I", raw, 0x40 + 8 * len(VECTORS))[0]
     return out
 
 
@@ -84,6 +85,8 @@ def check(r, cpus, problems):
     expect("BSP CPUID type", r["bsp_cpuid_a"] >> 12 & 3, 0)
     expect("I/O APIC ID", r["ioapic_id"] >> 24, 2)
     expect("I/O APIC version", r["ioapic_ver"], 0x00170011)
+    # an IPI no APIC takes is a send accept error (ESR bit 2): how BIOSes tell an empty socket
+    expect("ESR after INIT to APIC ID 1", r["esr_init"], 0 if cpus == 2 else 4)
     if not 0 < r["timer_cur"] <= 100000:
         problems.append(f"BSP timer current count {r['timer_cur']}, want 1-100000")
     v = r["vectors"]
