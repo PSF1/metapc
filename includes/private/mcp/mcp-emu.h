@@ -25,7 +25,11 @@ int mcp_emu_paused(void);
 void mcp_emu_pause_at(int64_t tick);
 void mcp_emu_pause(void);
 void mcp_emu_resume(void);
+/* Asks the UI thread to stop the machine and quit. Only the first request of a run is passed on:
+   the stop tool's and the one made when stdin closes can both come. */
 void mcp_emu_request_stop(void);
+/* Nonzero once a stop has been requested: the process is on its way out. */
+int mcp_emu_stopping(void);
 
 /* Keyboard and mouse: one queue of input changes, each held for `ticks` slices before the next one.
    A key change (mouse = 0) sets pcem_key[key] (scancode set 1, +0x80 for E0 keys) to down. A mouse

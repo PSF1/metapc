@@ -362,8 +362,8 @@ static void stdio_thread() {
         fprintf(stderr, "MCP: the client closed stdin, stopping the machine\n");
         if (mcp_emu_alive())
                 mcp_emu_request_stop();
-        else
-                exit(0);
+        else if (!mcp_emu_stopping())
+                exit(0); /* not while the UI thread is tearing the machine down and quitting */
 }
 
 /* Browsers may be talked into posting to localhost: only requests without an Origin, or from a

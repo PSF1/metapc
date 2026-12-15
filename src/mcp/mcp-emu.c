@@ -55,6 +55,7 @@ static volatile int emu_alive = 0;
 static volatile uint64_t ticks = 0;
 static volatile int64_t pause_at = -1;
 static int start_paused = 0;
+static SDL_atomic_t stop_requested;
 
 void mcp_emu_init(int paused) {
         if (call_lock)
@@ -138,6 +139,7 @@ void mcp_emu_poll(void) {
                 return;
         if (!emu_alive) {
                 emu_alive = 1;
+                SDL_AtomicSet(&stop_requested, 0);
                 if (start_paused) {
                         start_paused = 0;
                         request_pause(1);
@@ -171,7 +173,15 @@ void mcp_emu_pause(void) {
 
 void mcp_emu_resume(void) { request_pause(0); }
 
-void mcp_emu_request_stop(void) { sdl_host_ui_call(ui_stop, NULL); }
+/* A second request would reach the UI while the process exits (the stop tool asks 300 ms after it
+   answers; a slow exit, such as a coverage build writing its counters, is still running then) and
+   call into a frame already destroyed. */
+void mcp_emu_request_stop(void) {
+        if (SDL_AtomicCAS(&stop_requested, 0, 1))
+                sdl_host_ui_call(ui_stop, NULL);
+}
+
+int mcp_emu_stopping(void) { return SDL_AtomicGet(&stop_requested); }
 
 /* ---- Keyboard ---- */
 
