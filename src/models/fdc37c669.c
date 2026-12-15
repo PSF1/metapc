@@ -20,9 +20,10 @@
 
   Licensed under the GNU General Public License, version 2 (see COPYING).
 
-  Configuration: writing 55h twice to 3F0h enters configuration mode; then
-  3F0h selects a register and 3F1h reads or writes it, until AAh is written
-  to 3F0h. At power-on every device is off: the BIOS turns them on.
+  Configuration: writing 55h twice to 3F0h (370h on boards that tie SYSOPT
+  high, such as the Tyan S1564D) enters configuration mode; then that port
+  selects a register and the next one reads or writes it, until AAh is
+  written to it. At power-on every device is off: the BIOS turns them on.
 */
 
 #include <string.h>
@@ -230,7 +231,8 @@ static uint8_t fdc37c669_read(uint16_t port, void *p) {
         return 0xff;
 }
 
-void fdc37c669_init() {
+/*The configuration port: 3F0h, or 370h on boards that tie SYSOPT high.*/
+void fdc37c669_init_at(uint16_t config_port) {
         fdc37c669_t *dev = &fdc37c669_global;
 
         memset(dev, 0, sizeof(fdc37c669_t));
@@ -248,10 +250,12 @@ void fdc37c669_init() {
         dev->regs[0x21] = 0x3c;
         dev->regs[0x22] = 0x3d;
 
-        io_sethandler(0x03f0, 0x0002, fdc37c669_read, NULL, NULL, fdc37c669_write, NULL, NULL, dev);
+        io_sethandler(config_port, 0x0002, fdc37c669_read, NULL, NULL, fdc37c669_write, NULL, NULL, dev);
 
         fdc37c669_fdc_handler(dev);
         fdc37c669_uart_handler(dev, 0);
         fdc37c669_uart_handler(dev, 1);
         fdc37c669_lpt_handler(dev);
 }
+
+void fdc37c669_init() { fdc37c669_init_at(0x3f0); }

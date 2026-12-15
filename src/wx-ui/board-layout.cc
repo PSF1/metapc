@@ -122,6 +122,7 @@ static const struct {
         {"zappa", "isa16,isa16,isa16,isa16,pci,pci"},
         {"p55tvp4", "isa16,isa16,isa16,pci,pci,pci,pci"},
         {"p55t2p4", "isa16,isa16,isa16,pci,pci,pci,pci"},
+        {"s1564d", "isa16,isa16,isa16,isa16,isa16,pci,pci,pci,pci"},
         {"p55va", "isa16,isa16,isa16,isa16,pci,pci,pci,pci"},
         {"430vx", "isa16,isa16,isa16,pci,pci,pci,pci"},
         {"fic_va503p", "isa16,isa16,isa16,pci,pci,pci,agp"},

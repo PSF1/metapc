@@ -250,6 +250,30 @@ read RAM in place of the card's registers. It now reads RAM directly
 
 GitHub Actions runs it after `machine_paths.py`, on the package.
 
+# Two processors
+
+`smp_machines.py` boots the test BIOS on the Tyan S1564D (i430HX, two
+Socket 7, an 82093AA I/O APIC) with two Pentium 200s, then with one. Once
+the BIOS is done, `smp.bin` (`smp.S`, assembled by `make-smp.sh`) runs on
+the first CPU and does what a multiprocessor operating system does at
+start: INIT and STARTUP IPIs to wake the second CPU, then interrupts
+between the CPUs (physical and logical destinations, lowest priority, all
+but self, self, NMI), the PIT routed through the I/O APIC to the second
+CPU, and the first CPU's APIC timer. It checks CPUID (the APIC bit, type 2
+on the second CPU), the APIC and I/O APIC IDs and versions, that the second
+CPU runs while the first spins, and that each interrupt reached the CPU it
+was meant for. With one processor, no second CPU answers.
+
+```
+python tests/machine/smp_machines.py build/dist/bin/pcem.exe
+python tests/machine/smp_machines.py build/dist/bin/pcem.exe --only s1564d-2 --keep
+```
+
+On the board's own Award BIOS (1.02), FreeBSD 8.4 finds both CPUs in the
+BIOS's MP table and starts the second one ("SMP: AP CPU #1 Launched!").
+
+GitHub Actions runs it after `agp_machines.py`, on the package.
+
 # A boot through the MCP server
 
 `tests/mcp/boot_test.py` boots an AMI 386 on the free Bochs BIOS
@@ -264,4 +288,4 @@ python tests/mcp/boot_test.py build/dist/bin/pcem.exe
 python tests/mcp/boot_test.py build/dist/bin/pcem.exe --work DIR
 ```
 
-GitHub Actions runs it after `agp_machines.py`, on the package.
+GitHub Actions runs it after `smp_machines.py`, on the package.

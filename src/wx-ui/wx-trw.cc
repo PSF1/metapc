@@ -345,6 +345,8 @@ static const char *opti802g_note = "MetaPC emulates the chipset (the C plugin op
 
 static const TrwBaseModel base_models[] = {
         {"p55t2p4", "Intel 430HX", {"asuspip55t2p4"}, {"430hx"}, "w83877f", 0x20000, NULL},
+        /* Two Pentiums and an I/O APIC: for this board only, not for other 430HX boards. */
+        {"s1564d", "Intel 430HX, dual Pentium", {"tyans1564d"}, {}, "fdc37c669", 0x20000, NULL},
         {"p55tvp4", "Intel 430VX", {"asuspip55tvp4"}, {"430vx"}, "w83877f", 0x20000, NULL},
         {"p55va", "Intel 430VX", {"epoxp55va"}, {"430vx"}, "fdc37c932fr", 0x20000, NULL},
         {"430vx", "Intel 430VX", {"shuttlehot557"}, {"430vx"}, "um8669f", 0x20000, NULL},

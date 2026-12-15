@@ -27,6 +27,18 @@ uint32_t *eal_r, *eal_w;
 
 int nmi_enable = 1;
 
+/*Interrupts through the local APIC (cpu_irq.h): set by boards with local APICs.*/
+int cpu_apic_active = 0;
+int (*cpu_apic_irq_pending)(void);
+uint8_t (*cpu_apic_irq_ack)(void);
+int (*cpu_apic_nmi_pending)(void);
+void (*cpu_apic_nmi_ack)(void);
+/*Runs the other CPUs of a multiprocessor board for as long as the first one ran (cpu/smp.c).*/
+void (*cpu_smp_period_hook)(int ran);
+int cpu_halted;
+int cpu_is_dual_processor; /*the CPU running is the second one of a dual-processor pair*/
+uint32_t cpu_halted_pc;
+
 int cpl_override = 0;
 
 int fpucount = 0;

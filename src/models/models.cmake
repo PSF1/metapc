@@ -98,6 +98,8 @@ set(PCEM_SRC ${PCEM_SRC}
         models/pc87307.c
         models/pic.c
         models/piix.c
+        models/ioapic.c
+        models/s1564d.c
         models/piix_pm.c
         models/pit.c
         models/ps1.c

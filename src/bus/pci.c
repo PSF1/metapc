@@ -150,13 +150,26 @@ void pci_set_card_routing(int card, int pci_int) {
         //        pclog("pci_irq_routing: card=%i pci_int=%i\n", card, pci_int);
 }
 
+/*An I/O APIC wired to PIRQA#-PIRQD# (pirq 0-3), told when a line goes up or down. The cards
+  sharing a line hold it up together.*/
+void (*pci_pirq_hook)(int pirq, int state);
+static int pci_pirq_count[4];
+/*Set while a PCI interrupt the PIIX routes to an IRQ goes to the 8259: it is not on the ISA bus,
+  so an I/O APIC's ISA inputs do not see it.*/
+int pci_irq_to_pic;
+
 void pci_set_irq(int card, int pci_int) {
         //        pclog("pci_set_irq: card=%i irq_routing=%i\n", card, pci_irq_routing[card]);
         if (pci_irq_routing[card]) {
                 int irq = ((pci_int - PCI_INTA) + (pci_irq_routing[card] - PCI_INTA)) & 3;
                 //                pclog("  irq=%i pci_irqs=%i active=%i\n", irq, pci_irqs[irq], pci_irq_active[card]);
-                if (pci_irqs[irq] != PCI_IRQ_DISABLED && !pci_irq_active[card])
+                if (pci_irqs[irq] != PCI_IRQ_DISABLED && !pci_irq_active[card]) {
+                        pci_irq_to_pic = 1;
                         picint(1 << pci_irqs[irq]);
+                        pci_irq_to_pic = 0;
+                }
+                if (!pci_irq_active[card] && pci_pirq_count[irq]++ == 0 && pci_pirq_hook)
+                        pci_pirq_hook(irq, 1);
                 pci_irq_active[card] = 1;
         }
 }
@@ -166,8 +179,13 @@ void pci_clear_irq(int card, int pci_int) {
         if (pci_irq_routing[card]) {
                 int irq = ((pci_int - PCI_INTA) + (pci_irq_routing[card] - PCI_INTA)) & 3;
                 //                pclog("  irq=%i pci_irqs=%i active=%i\n", irq, pci_irqs[irq], pci_irq_active[card]);
-                if (pci_irqs[irq] != PCI_IRQ_DISABLED && pci_irq_active[card])
+                if (pci_irqs[irq] != PCI_IRQ_DISABLED && pci_irq_active[card]) {
+                        pci_irq_to_pic = 1;
                         picintc(1 << pci_irqs[irq]);
+                        pci_irq_to_pic = 0;
+                }
+                if (pci_irq_active[card] && pci_pirq_count[irq] > 0 && --pci_pirq_count[irq] == 0 && pci_pirq_hook)
+                        pci_pirq_hook(irq, 0);
                 pci_irq_active[card] = 0;
         }
 }
@@ -194,8 +212,10 @@ void pci_init(int type) {
                 pci_card_valid[c] = 0;
         }
 
-        for (c = 0; c < 4; c++)
+        for (c = 0; c < 4; c++) {
                 pci_irqs[c] = PCI_IRQ_DISABLED;
+                pci_pirq_count[c] = 0;
+        }
 
         pci_agp_secondary = 0;
 }

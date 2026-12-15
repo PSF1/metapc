@@ -1,6 +1,7 @@
 #ifndef _386_OPS_H_
 #define _386_OPS_H_
 #include "x86_ops.h"
+#include "cpu_irq.h"
 
 #define ILLEGAL_ON(cond)                                                                                                         \
         do {                                                                                                                     \

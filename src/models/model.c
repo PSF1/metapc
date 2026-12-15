@@ -86,6 +86,7 @@
 #include "w83977tf.h"
 #include "wd76c10.h"
 #include "xi8088.h"
+#include "s1564d.h"
 #include "zenith.h"
 #ifdef PCEM_TINYCC
 #include "c-plugins.h"
@@ -133,6 +134,7 @@ void at_i430vx_init();
 void at_batman_init();
 void at_endeavor_init();
 void at_p55t2p4_init();
+void at_s1564d_init();
 void xt_laserxt_init();
 void at_t3100e_init();
 void xt_t1000_init();
@@ -661,6 +663,19 @@ void at_p55t2p4_init() {
         i430hx_init();
         piix_init(7, 0x0C, 0x0B, 0x0A, 0x09, i430hx_reset);
         w83877f_init(0x3f0, 0x87);
+        device_add(&intel_flash_bxt_device);
+}
+
+void at_s1564d_init() {
+        at_init();
+        pci_init(PCI_CONFIG_TYPE_1);
+        pci_slot(0x14);
+        pci_slot(0x13);
+        pci_slot(0x12);
+        pci_slot(0x11);
+        i430hx_init();
+        piix_init(7, 0x14, 0x13, 0x12, 0x11, i430hx_reset); /*slot n's INTA# on PIRQ n (the BIOS's $PIR)*/
+        fdc37c669_init_at(0x370); /*SYSOPT high: configuration at 370h*/
         device_add(&intel_flash_bxt_device);
 }
 
@@ -1607,6 +1622,16 @@ MODEL m_p55t2p4 = {"[Socket 7] ASUS P/I-P55T2P4",
                    1,
                    at_p55t2p4_init,
                    NULL};
+MODEL m_s1564d = {"[Socket 7] Tyan S1564D Tomcat IV (dual)",
+                  ROM_S1564D,
+                  "s1564d",
+                  {{"Intel", cpus_Pentium}, {"AMD", cpus_K6_S7}, {"IDT", cpus_WinChip}, {"Cyrix", cpus_6x86}},
+                  MODEL_GFX_NONE | MODEL_AT | MODEL_PCI | MODEL_PS2 | MODEL_HAS_IDE,
+                  8,
+                  512,
+                  1,
+                  at_s1564d_init,
+                  &s1564d_device};
 MODEL m_p55va = {"[Socket 7] Epox P55-VA",
                  ROM_P55VA,
                  "p55va",
@@ -1777,6 +1802,7 @@ void model_init_builtin() {
         /* Socket 7 PC's */
         pcem_add_model(&m_p55tvp4);
         pcem_add_model(&m_p55t2p4);
+        pcem_add_model(&m_s1564d);
         pcem_add_model(&m_p55va);
         pcem_add_model(&m_430vx);
 
@@ -1804,7 +1830,7 @@ static int init_in_list(void (*init)(), void (*const *list)(), int n) {
 /* Boards whose Super I/O (or board registers) has two serial ports and one parallel port, which the BIOS sets up. */
 static void (*const super_io_boards[])() = {
         at_acer386sx_init, at_pb410a_init, at_batman_init, at_pb520r_init,  at_endeavor_init, at_pb570_init,
-        at_zappa_init,     at_p55va_init,  at_p55tvp4_init, at_i430vx_init, at_p55t2p4_init,  at_mvp3_init,
+        at_zappa_init,     at_p55va_init,  at_p55tvp4_init, at_i430vx_init, at_p55t2p4_init,  at_s1564d_init, at_mvp3_init,
         at_vs440fx_init,   at_ga686bx_init, ps1_m2133_init};
 
 /* Boards with one serial port and one parallel port, which the BIOS sets up. */

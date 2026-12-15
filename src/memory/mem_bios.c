@@ -746,6 +746,15 @@ int loadbios() {
                 biosmask = 0x1ffff;
                 return 1;
 
+        case ROM_S1564D:
+                f = romfopen("s1564d/hx669102.bin", "rb");
+                if (!f)
+                        break;
+                romfread(rom, 0x20000, 1, f);
+                romfclose(f);
+                biosmask = 0x1ffff;
+                return 1;
+
         case ROM_REVENGE:
                 f = romfopen("revenge/1009af2_.bio", "rb");
                 if (!f)

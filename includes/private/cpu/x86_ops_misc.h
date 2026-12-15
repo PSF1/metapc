@@ -686,9 +686,11 @@ static int opHLT(uint32_t fetchdat) {
                 x86gpf(NULL, 0);
                 return 1;
         }
-        if (!((cpu_state.flags & I_FLAG) && pic_intpending)) {
+        if (!((cpu_state.flags & I_FLAG) && cpu_irq_pending())) {
                 CLOCK_CYCLES_ALWAYS(100);
                 cpu_state.pc--;
+                cpu_halted = 1; /*the multiprocessor scheduler skips a halted CPU*/
+                cpu_halted_pc = cs + cpu_state.pc;
         } else
                 CLOCK_CYCLES(5);
 

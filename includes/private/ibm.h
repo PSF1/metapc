@@ -265,6 +265,7 @@ enum {
         ROM_GA686BX,
         ROM_PC5086,
         ROM_OPTI802G, /* OPTi 82C802G hardware for boards found on The Retro Web (no ROM set) */
+        ROM_S1564D,   /* Tyan S1564D Tomcat IV/430HX + 82093AA/Award/SMSC FDC37C669, two Pentiums */
 
         ROM_BUILTIN_MAX,
 };

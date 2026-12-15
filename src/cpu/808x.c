@@ -678,6 +678,9 @@ void dumpregs() {
 }
 
 int x86_was_reset = 0;
+/*Told about every CPU reset (1: power on, 0: soft reset) by a multiprocessor board (cpu/smp.c).*/
+void (*cpu_reset_hook)(int hard);
+
 void resetx86() {
         pclog("x86 reset\n");
         ins = 0;
@@ -720,6 +723,8 @@ void resetx86() {
         codegen_reset();
         x86_was_reset = 1;
         cpu_state.smbase = 0x30000;
+        if (cpu_reset_hook)
+                cpu_reset_hook(1);
 }
 
 void softresetx86() {
@@ -762,6 +767,8 @@ void softresetx86() {
         flushmmucache();
         x86_was_reset = 1;
         FETCHCLEAR();
+        if (cpu_reset_hook)
+                cpu_reset_hook(0);
 }
 
 static void setznp8(uint8_t val) {

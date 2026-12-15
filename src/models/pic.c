@@ -10,6 +10,19 @@ int intclear;
 int keywaiting = 0;
 int pic_intpending;
 
+/*An I/O APIC also watching the ISA IRQ lines (state 0 low, 1 high, 2 a pulse).*/
+void (*pic_irq_hook)(int irq, int state);
+
+static void pic_irq_hook_call(uint16_t num, int state) {
+        int c;
+
+        if (!pic_irq_hook)
+                return;
+        for (c = 0; c < 16; c++)
+                if (num & (1 << c))
+                        pic_irq_hook(c, state);
+}
+
 void pic_updatepending() {
         if (AT || romset == ROM_XI8088) {
                 if ((pic2.pend & ~pic2.mask) & ~pic2.mask2)
@@ -308,6 +321,7 @@ void picint(uint16_t num) {
         }
         //        pclog("picint : PEND now %02X %02X\n", pic.pend, pic2.pend);
         pic_updatepending();
+        pic_irq_hook_call(num, 2);
 }
 
 void picintlevel(uint16_t num) {
@@ -328,6 +342,7 @@ void picintlevel(uint16_t num) {
                 }
         }
         pic_updatepending();
+        pic_irq_hook_call(num, 1);
 }
 void picintc(uint16_t num) {
         int c = 0;
@@ -350,6 +365,7 @@ void picintc(uint16_t num) {
                 pic.pend &= ~num;
         }
         pic_updatepending();
+        pic_irq_hook_call(num, 0);
 }
 
 uint8_t picinterrupt() {

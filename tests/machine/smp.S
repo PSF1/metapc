@@ -1,0 +1,464 @@
+/*
+  Two Pentiums, their local APICs and the I/O APIC, for tests/machine
+  (Copyright 2026 Pedro A. Pelaez, GPL v2). The MetaPC test BIOS runs this
+  once its checks are done (see src/testbios/testbios.S): the test loads it
+  at 1000:0000 and asks the BIOS to call it, on the BSP. smp_machines.py
+  reads what it found from the table at 1000:0100 (RESULTS below).
+
+  It starts the second CPU as an MP operating system does (INIT, STARTUP,
+  STARTUP) at 0900:0000, which jumps here; that CPU (the AP) records who it
+  is and waits on HLT with interrupts on. Then the BSP:
+    - sends the AP a fixed IPI (physical destination), and has the AP send
+      one back;
+    - watches a counter the AP increments while the BSP spins (both run);
+    - sends a logical-destination IPI (flat model), a lowest-priority one
+      (the BSP's TPR higher), one to all but itself, one to itself, an NMI;
+    - routes the PIT (IRQ0, I/O APIC input 2) to the AP;
+    - runs its own APIC timer, periodic.
+  Each interrupt handler counts its vector and records the APIC ID of the
+  CPU that took it. At the end the AP waits with interrupts off, the BSP's
+  APIC is software-disabled again (the 8259 reaches it as before) and the
+  interrupt vectors the test used are put back.
+
+  Both CPUs run in unreal mode with DS = 0 and a 4 GB limit, so the APICs'
+  registers (FEE00000h, FEC00000h) are plain addresses; the program's data
+  is reached through CS.
+
+  Assembled by make-smp.sh into smp.bin (committed).
+*/
+        .code16
+        .arch i586
+
+        .set APIC, 0xfee00000
+        .set IOAPIC, 0xfec00000
+        .set TRAMPOLINE, 0x9000         /* STARTUP vector 09h */
+        .set WAIT, 4000000              /* spins before a wait gives up */
+
+        .text
+        .globl _start
+_start:
+        jmp bsp_main
+
+        .org 0x100
+/* ---- results: dwords ---- */
+RESULTS:
+r_bsp_id:       .long 0         /* +00 BSP APIC ID register */
+r_bsp_version:  .long 0         /* +04 BSP APIC version register */
+r_bsp_cpuid_a:  .long 0         /* +08 BSP CPUID 1 EAX */
+r_bsp_cpuid_d:  .long 0         /* +0C BSP CPUID 1 EDX */
+r_ap_alive:     .long 0         /* +10 the AP started (1) */
+r_ap_id:        .long 0         /* +14 AP APIC ID register */
+r_ap_cpuid_a:   .long 0         /* +18 AP CPUID 1 EAX */
+r_ap_cpuid_d:   .long 0         /* +1C AP CPUID 1 EDX */
+r_ap_spin:      .long 0         /* +20 the AP's counter while mailbox = 2 */
+r_spin_seen:    .long 0         /* +24 counter increments the BSP saw */
+r_ioapic_id:    .long 0         /* +28 I/O APIC ID register */
+r_ioapic_ver:   .long 0         /* +2C I/O APIC version register */
+r_timer_cur:    .long 0         /* +30 BSP timer current count while running */
+r_fails:        .long 0         /* +34 waits that gave up (bit n = step n) */
+r_ap_ppr:       .long 0         /* +38 AP PPR inside its 0x40 handler */
+r_spare:        .long 0         /* +3C */
+/* +40: per vector 40h-47h and NMI: count, APIC ID of the last CPU that took it */
+counts:
+        .fill 18, 4, 0
+        .set NVEC, 9
+
+mailbox:        .long 0         /* BSP -> AP: 1 = send vector 41h to the BSP, 2 = spin */
+gdt:    .quad 0
+        .quad 0x008f92000000ffff        /* data, base 0, 4 GB, 16-bit */
+gdtr:   .word 15
+        .long 0                         /* filled in: 10000h + gdt */
+saved_ivt:
+        .fill NVEC, 4, 0
+saved_pic:      .byte 0
+        .byte 0
+
+/* ---- helpers ---- */
+
+/* unreal mode: DS = 0, 4 GB limit */
+unreal:
+        push %eax
+        push %bx
+        mov $0x10000 + gdt, %eax
+        mov %eax, %cs:gdtr + 2
+        lgdt %cs:gdtr
+        mov %cr0, %eax
+        or $1, %al
+        mov %eax, %cr0
+        jmp 1f
+1:      mov $8, %bx
+        mov %bx, %ds
+        and $0xfe, %al
+        mov %eax, %cr0
+        jmp 2f
+2:      xor %bx, %bx
+        mov %bx, %ds
+        pop %bx
+        pop %eax
+        ret
+
+/* EAX = APIC register EBX (offset) */
+apic_rd:
+        addr32 mov APIC(%ebx), %eax
+        ret
+/* APIC register EBX (offset) = EAX */
+apic_wr:
+        addr32 mov %eax, APIC(%ebx)
+        ret
+
+/* waits for the dword at CS:SI to reach EAX or more; on giving up sets bit CL of r_fails */
+wait_ge:
+        push %edx
+        mov $WAIT, %edx
+1:      cmp %eax, %cs:(%si)
+        jae 2f
+        dec %edx
+        jnz 1b
+        push %eax
+        mov $1, %eax
+        shl %cl, %eax
+        or %eax, %cs:r_fails
+        pop %eax
+2:      pop %edx
+        ret
+
+/* sends an IPI: EDX = ICR high, EAX = ICR low */
+send_ipi:
+        push %ebx
+        push %eax
+        mov %edx, %eax
+        mov $0x310, %ebx
+        call apic_wr
+        pop %eax
+        mov $0x300, %ebx
+        call apic_wr
+        pop %ebx
+        ret
+
+/* ---- interrupt handlers: count, record the taker, EOI ---- */
+        .macro HANDLER n
+handler\n:
+        push %eax
+        push %ebx
+        lock incl %cs:counts + 8 * \n
+        mov $0x20, %ebx
+        call apic_rd
+        shr $24, %eax
+        mov %eax, %cs:counts + 8 * \n + 4
+        .if \n < 8
+        xor %eax, %eax
+        mov $0xb0, %ebx
+        call apic_wr
+        .endif
+        pop %ebx
+        pop %eax
+        iret
+        .endm
+
+        HANDLER 0
+        HANDLER 1
+        HANDLER 2
+        HANDLER 3
+        HANDLER 4
+        HANDLER 5
+        HANDLER 6
+        HANDLER 7
+        HANDLER 8
+
+/* handler 0 with the AP's PPR read inside: the vector in service raises it */
+handler0_ppr:
+        push %eax
+        push %ebx
+        mov $0xa0, %ebx
+        call apic_rd
+        mov %eax, %cs:r_ap_ppr
+        pop %ebx
+        pop %eax
+        jmp handler0
+
+handlers:
+        .word handler0_ppr, handler1, handler2, handler3, handler4, handler5, handler6, handler7, handler8
+vectors:
+        .byte 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x02
+        .byte 0
+
+/* ---- the AP ---- */
+ap_entry:
+        cli
+        mov $0x2000, %ax
+        mov %ax, %ss
+        mov $0xfff0, %sp
+        call unreal
+        mov $1, %eax
+        cpuid
+        mov %eax, %cs:r_ap_cpuid_a
+        mov %edx, %cs:r_ap_cpuid_d
+        mov $0x20, %ebx
+        call apic_rd
+        mov %eax, %cs:r_ap_id
+        mov $0xf0, %ebx                 /* SVR: enabled, spurious vector FFh */
+        mov $0x1ff, %eax
+        call apic_wr
+        mov $0xd0, %ebx                 /* LDR: logical ID 02h (flat) */
+        mov $0x02000000, %eax
+        call apic_wr
+        mov $0xe0, %ebx                 /* DFR: flat */
+        mov $0xffffffff, %eax
+        call apic_wr
+        lock incl %cs:r_ap_alive
+ap_loop:
+        sti
+        hlt
+        cli
+        cmpl $1, %cs:mailbox
+        jne 1f
+        movl $0, %cs:mailbox
+        xor %edx, %edx                  /* to APIC ID 0 */
+        mov $0x41, %eax
+        call send_ipi
+        jmp ap_loop
+1:      cmpl $2, %cs:mailbox
+        jne 3f
+2:      lock incl %cs:r_ap_spin
+        cmpl $2, %cs:mailbox
+        je 2b
+        jmp ap_loop
+3:      cmpl $3, %cs:mailbox            /* stop: wait with interrupts off */
+        jne ap_loop
+4:      hlt
+        jmp 4b
+
+/* ---- the BSP ---- */
+bsp_main:
+        cli
+        pushal
+        push %ds
+        push %es
+        call unreal
+
+        /* the IVT entries the test uses, saved, then ours */
+        xor %di, %di
+1:      movzbl %cs:vectors(%di), %ebx
+        shl $2, %ebx
+        mov (%bx), %eax
+        mov %di, %si
+        shl $2, %si
+        mov %eax, %cs:saved_ivt(%si)
+        mov %di, %si
+        shl $1, %si
+        mov %cs:handlers(%si), %ax
+        mov %ax, (%bx)
+        movw $0x1000, 2(%bx)
+        inc %di
+        cmp $NVEC, %di
+        jne 1b
+        in $0x21, %al
+        mov %al, %cs:saved_pic
+
+        /* the BSP */
+        mov $0x20, %ebx
+        call apic_rd
+        mov %eax, %cs:r_bsp_id
+        mov $0x30, %ebx
+        call apic_rd
+        mov %eax, %cs:r_bsp_version
+        mov $1, %eax
+        cpuid
+        mov %eax, %cs:r_bsp_cpuid_a
+        mov %edx, %cs:r_bsp_cpuid_d
+        mov $0x350, %ebx                /* LINT0: ExtINT (the 8259), virtual wire */
+        mov $0x700, %eax
+        call apic_wr
+        mov $0xf0, %ebx                 /* SVR: enabled */
+        mov $0x1ff, %eax
+        call apic_wr
+        mov $0xd0, %ebx                 /* LDR: logical ID 01h */
+        mov $0x01000000, %eax
+        call apic_wr
+        mov $0xe0, %ebx
+        mov $0xffffffff, %eax
+        call apic_wr
+
+        /* step 0: INIT, STARTUP, STARTUP to APIC ID 1 */
+        movb $0xea, TRAMPOLINE          /* jmp far 1000:ap_entry */
+        movw $ap_entry, TRAMPOLINE + 1
+        movw $0x1000, TRAMPOLINE + 3
+        mov $0x01000000, %edx
+        mov $0x4500, %eax
+        call send_ipi
+        mov $0x4600 + (TRAMPOLINE >> 12), %eax
+        call send_ipi
+        call send_ipi
+        mov $1, %eax
+        mov $r_ap_alive, %si
+        mov $0, %cl
+        call wait_ge
+
+        /* step 1: fixed IPI 40h to the AP (it wakes from HLT) */
+        mov $0x01000000, %edx
+        mov $0x40, %eax
+        call send_ipi
+        mov $1, %eax
+        mov $counts + 0 * 8, %si
+        mov $1, %cl
+        call wait_ge
+
+        /* step 2: the AP sends 41h to the BSP */
+        movl $1, %cs:mailbox
+        mov $0x01000000, %edx
+        mov $0x40, %eax
+        call send_ipi
+        sti
+        mov $1, %eax
+        mov $counts + 1 * 8, %si
+        mov $2, %cl
+        call wait_ge
+        cli
+
+        /* step 3: both run: the AP's counter goes on while the BSP spins */
+        movl $2, %cs:mailbox
+        mov $0x01000000, %edx
+        mov $0x40, %eax
+        call send_ipi
+        mov $1000, %eax
+        mov $r_ap_spin, %si
+        mov $3, %cl
+        call wait_ge
+        mov %cs:r_ap_spin, %eax
+        mov $200000, %ecx
+1:      addr32 loop 1b
+        mov %cs:r_ap_spin, %edx
+        sub %eax, %edx
+        mov %edx, %cs:r_spin_seen
+        movl $0, %cs:mailbox
+
+        /* step 4: logical destination 02h (the AP), flat model */
+        mov $0x02000000, %edx
+        mov $0x844, %eax                /* logical, vector 44h */
+        call send_ipi
+        mov $1, %eax
+        mov $counts + 4 * 8, %si
+        mov $4, %cl
+        call wait_ge
+
+        /* step 5: lowest priority to 03h (both): the BSP's TPR is higher, so the AP */
+        mov $0x80, %ebx
+        mov $0x30, %eax
+        call apic_wr
+        mov $0x03000000, %edx
+        mov $0x945, %eax                /* lowest priority, logical, vector 45h */
+        call send_ipi
+        mov $1, %eax
+        mov $counts + 5 * 8, %si
+        mov $5, %cl
+        call wait_ge
+        mov $0x80, %ebx
+        xor %eax, %eax
+        call apic_wr
+
+        /* step 6: all excluding self */
+        xor %edx, %edx
+        mov $0xc0046, %eax
+        call send_ipi
+        mov $1, %eax
+        mov $counts + 6 * 8, %si
+        mov $6, %cl
+        call wait_ge
+
+        /* step 7: self */
+        xor %edx, %edx
+        mov $0x40047, %eax
+        call send_ipi
+        sti
+        mov $1, %eax
+        mov $counts + 7 * 8, %si
+        mov $7, %cl
+        call wait_ge
+        cli
+
+        /* step 8: NMI to the AP */
+        mov $0x01000000, %edx
+        mov $0x400, %eax
+        call send_ipi
+        mov $1, %eax
+        mov $counts + 8 * 8, %si
+        mov $8, %cl
+        call wait_ge
+
+        /* step 9: the I/O APIC: its ID and version, then input 2 (IRQ0) to the AP as 42h */
+        mov $IOAPIC, %ebx
+        addr32 movl $0x00, (%ebx)
+        addr32 mov 0x10(%ebx), %eax
+        mov %eax, %cs:r_ioapic_id
+        addr32 movl $0x01, (%ebx)
+        addr32 mov 0x10(%ebx), %eax
+        mov %eax, %cs:r_ioapic_ver
+        mov $0xff, %al                  /* not to the BSP through the 8259 */
+        out %al, $0x21
+        addr32 movl $0x15, (%ebx)
+        addr32 movl $0x01000000, 0x10(%ebx)
+        addr32 movl $0x14, (%ebx)
+        addr32 movl $0x42, 0x10(%ebx)   /* fixed, physical, edge, unmasked */
+        mov $3, %eax
+        mov $counts + 2 * 8, %si
+        mov $9, %cl
+        call wait_ge
+        mov $IOAPIC, %ebx
+        addr32 movl $0x14, (%ebx)
+        addr32 movl $0x10000, 0x10(%ebx)
+
+        /* step 10: the BSP's timer, periodic, vector 43h */
+        mov $0x3e0, %ebx                /* divide by 1 */
+        mov $0xb, %eax
+        call apic_wr
+        mov $0x320, %ebx
+        mov $0x20043, %eax
+        call apic_wr
+        mov $0x380, %ebx
+        mov $100000, %eax
+        call apic_wr
+        mov $0x390, %ebx
+        call apic_rd
+        mov %eax, %cs:r_timer_cur
+        sti
+        mov $3, %eax
+        mov $counts + 3 * 8, %si
+        mov $10, %cl
+        call wait_ge
+        cli
+        mov $0x320, %ebx
+        mov $0x10000, %eax
+        call apic_wr
+        mov $0x380, %ebx
+        xor %eax, %eax
+        call apic_wr
+
+        /* the end: the AP waits, the BSP's APIC off, the vectors and the 8259 as they were */
+        movl $3, %cs:mailbox
+        mov $0x01000000, %edx
+        mov $0x40, %eax
+        call send_ipi
+        mov $4, %eax                    /* taken before its vector is put back */
+        mov $counts + 0 * 8, %si
+        mov $11, %cl
+        call wait_ge
+        mov $0xf0, %ebx
+        mov $0xff, %eax
+        call apic_wr
+        mov %cs:saved_pic, %al
+        out %al, $0x21
+        xor %di, %di
+1:      movzbl %cs:vectors(%di), %ebx
+        shl $2, %ebx
+        mov %di, %si
+        shl $2, %si
+        mov %cs:saved_ivt(%si), %eax
+        mov %eax, (%bx)
+        inc %di
+        cmp $NVEC, %di
+        jne 1b
+
+        pop %es
+        pop %ds
+        popal
+        lret

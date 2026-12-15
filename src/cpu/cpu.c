@@ -71,6 +71,7 @@ enum {
         CPUID_TSC = (1 << 4),
         CPUID_MSR = (1 << 5),
         CPUID_CMPXCHG8B = (1 << 8),
+        CPUID_APIC = (1 << 9),
         CPUID_SEP = (1 << 11),
         CPUID_CMOV = (1 << 15),
         CPUID_MMX = (1 << 23)
@@ -80,6 +81,11 @@ enum {
 enum { CPUID_3DNOW = (1 << 31) };
 
 int cpu = 3, cpu_manufacturer = 0;
+
+/*A Pentium with its local APIC enabled (a dual-processor board) has CPUID's APIC bit; the second
+  processor of the pair (the Dual processor) reports type 2 in bits 12-13 of the signature.*/
+extern int cpu_apic_active, cpu_is_dual_processor;
+static uint32_t cpu_apic_cpuid_type(void) { return (cpu_apic_active && cpu_is_dual_processor) ? 0x2000 : 0; }
 CPU *cpu_s;
 int cpu_multi;
 int cpu_iscyrix;
@@ -1304,9 +1310,11 @@ void cpu_CPUID() {
                         EDX = 0x49656e69;
                         ECX = 0x6c65746e;
                 } else if (EAX == 1) {
-                        EAX = CPUID;
+                        EAX = CPUID | cpu_apic_cpuid_type();
                         EBX = ECX = 0;
                         EDX = CPUID_FPU | CPUID_VME | CPUID_PSE | CPUID_TSC | CPUID_MSR | CPUID_CMPXCHG8B;
+                        if (cpu_apic_active)
+                                EDX |= CPUID_APIC;
                 } else
                         EAX = EBX = ECX = EDX = 0;
                 break;
@@ -1318,9 +1326,11 @@ void cpu_CPUID() {
                         EDX = 0x49656e69;
                         ECX = 0x6c65746e;
                 } else if (EAX == 1) {
-                        EAX = CPUID;
+                        EAX = CPUID | cpu_apic_cpuid_type();
                         EBX = ECX = 0;
                         EDX = CPUID_FPU | CPUID_VME | CPUID_PSE | CPUID_TSC | CPUID_MSR | CPUID_CMPXCHG8B | CPUID_MMX;
+                        if (cpu_apic_active)
+                                EDX |= CPUID_APIC;
                 } else
                         EAX = EBX = ECX = EDX = 0;
                 break;

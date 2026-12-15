@@ -18,6 +18,7 @@
 #include "timer.h"
 
 #include "386_common.h"
+#include "cpu_irq.h"
 
 #define CPU_BLOCK_END() cpu_block_end = 1
 
@@ -272,7 +273,7 @@ static inline void exec_interpreter(void) {
                         CPU_BLOCK_END();
                 if (trap)
                         CPU_BLOCK_END();
-                if (nmi && nmi_enable && nmi_mask)
+                if (cpu_nmi_pending())
                         CPU_BLOCK_END();
                 if (cpu_end_block_after_ins) {
                         cpu_end_block_after_ins--;
@@ -458,7 +459,7 @@ static void __attribute__((noinline)) exec_recompiler(void) {
                                 CPU_BLOCK_END();
                         if (cpu_state.smi_pending)
                                 CPU_BLOCK_END();
-                        if (nmi && nmi_enable && nmi_mask)
+                        if (cpu_nmi_pending())
                                 CPU_BLOCK_END();
 
                         if (cpu_end_block_after_ins) {
@@ -544,7 +545,7 @@ static void __attribute__((noinline)) exec_recompiler(void) {
                                 CPU_BLOCK_END();
                         if (cpu_state.smi_pending)
                                 CPU_BLOCK_END();
-                        if (nmi && nmi_enable && nmi_mask)
+                        if (cpu_nmi_pending())
                                 CPU_BLOCK_END();
 
                         if (cpu_end_block_after_ins) {
@@ -575,9 +576,67 @@ static void __attribute__((noinline)) exec_recompiler(void) {
 }
 
 int cycles_main = 0;
-void exec386_dynarec(int cycs) {
+/*Runs blocks until the CPU has used up its cycles (cycles <= 0), taking
+  exceptions, SMIs, NMIs and interrupts between blocks. The multiprocessor
+  scheduler (cpu/smp.c) runs the other CPUs through it.*/
+void exec386_dynarec_run(void) {
         uint8_t temp;
         int tempi;
+
+        while (cycles > 0) {
+                /*tsc goes forward as the block runs (timer_sync_tsc())*/
+                tsc_sync_cycles = cycles;
+                tsc_sync_on = 1;
+                //                        if (output && CACHE_ON()) pclog("Block %04x:%04x %04x:%08x\n", CS, pc, SS,ESP);
+                if (!CACHE_ON()) /*Interpret block*/
+                        exec_interpreter();
+                else
+                        exec_recompiler();
+
+                if (cpu_state.abrt) {
+                        flags_rebuild();
+                        tempi = cpu_state.abrt & ABRT_MASK;
+                        cpu_state.abrt = 0;
+                        x86_doabrt(tempi);
+                        if (cpu_state.abrt) {
+                                cpu_state.abrt = 0;
+                                cpu_state.pc = cpu_state.oldpc;
+                                pclog("Double fault %i\n", ins);
+                                pmodeint(8, 0);
+                                if (cpu_state.abrt) {
+                                        cpu_state.abrt = 0;
+                                        softresetx86();
+                                        cpu_set_edx();
+                                        pclog("Triple fault - reset\n");
+                                }
+                        }
+                }
+
+                if (cpu_state.smi_pending) {
+                        cpu_state.smi_pending = 0;
+                        x86_smi_enter();
+                } else if (cpu_nmi_pending()) {
+                        cpu_state.oldpc = cpu_state.pc;
+                        //                                pclog("NMI\n");
+                        x86_int(2);
+                        nmi_enable = 0;
+                        cpu_nmi_ack();
+                } else if ((cpu_state.flags & I_FLAG) && cpu_irq_pending()) {
+                        temp = cpu_irq_ack();
+                        if (temp != 0xFF) {
+                                cpu_state.oldpc = cpu_state.pc;
+                                x86_int(temp);
+                                //                                        pclog("IRQ %02X %04X:%04X %04X:%04X\n", temp,
+                                //                                        SS, SP, CS, pc);
+                        }
+                }
+
+                timer_sync_tsc();
+                tsc_sync_on = 0;
+        }
+}
+
+void exec386_dynarec(int cycs) {
         int cyc_period = cycs / 2000; /*5us*/
 
         cycles_main += cycs;
@@ -587,60 +646,11 @@ void exec386_dynarec(int cycs) {
                 cycles += cyc_period;
                 cycles_start = cycles;
 
-                while (cycles > 0) {
-                        /*tsc goes forward as the block runs (timer_sync_tsc())*/
-                        tsc_sync_cycles = cycles;
-                        tsc_sync_on = 1;
-                        //                        if (output && CACHE_ON()) pclog("Block %04x:%04x %04x:%08x\n", CS, pc, SS,ESP);
-                        if (!CACHE_ON()) /*Interpret block*/
-                                exec_interpreter();
-                        else
-                                exec_recompiler();
+                exec386_dynarec_run();
 
-                        if (cpu_state.abrt) {
-                                flags_rebuild();
-                                tempi = cpu_state.abrt & ABRT_MASK;
-                                cpu_state.abrt = 0;
-                                x86_doabrt(tempi);
-                                if (cpu_state.abrt) {
-                                        cpu_state.abrt = 0;
-                                        cpu_state.pc = cpu_state.oldpc;
-                                        pclog("Double fault %i\n", ins);
-                                        pmodeint(8, 0);
-                                        if (cpu_state.abrt) {
-                                                cpu_state.abrt = 0;
-                                                softresetx86();
-                                                cpu_set_edx();
-                                                pclog("Triple fault - reset\n");
-                                        }
-                                }
-                        }
-
-                        if (cpu_state.smi_pending) {
-                                cpu_state.smi_pending = 0;
-                                x86_smi_enter();
-                        } else if (nmi && nmi_enable && nmi_mask) {
-                                cpu_state.oldpc = cpu_state.pc;
-                                //                                pclog("NMI\n");
-                                x86_int(2);
-                                nmi_enable = 0;
-                                if (nmi_auto_clear) {
-                                        nmi_auto_clear = 0;
-                                        nmi = 0;
-                                }
-                        } else if ((cpu_state.flags & I_FLAG) && pic_intpending) {
-                                temp = picinterrupt();
-                                if (temp != 0xFF) {
-                                        cpu_state.oldpc = cpu_state.pc;
-                                        x86_int(temp);
-                                        //                                        pclog("IRQ %02X %04X:%04X %04X:%04X\n", temp,
-                                        //                                        SS, SP, CS, pc);
-                                }
-                        }
-
-                        timer_sync_tsc();
-                        tsc_sync_on = 0;
-                }
+                /*The other CPUs run for the same time before the timers fire*/
+                if (cpu_smp_period_hook)
+                        cpu_smp_period_hook(cycles_start - cycles);
 
                 if (TIMER_VAL_LESS_THAN_VAL(timer_target, (uint32_t)tsc))
                         timer_process();
