@@ -6,16 +6,37 @@
 
 #include "pci.h"
 
-void (*pci_card_write[32])(int func, int addr, uint8_t val, void *priv);
-uint8_t (*pci_card_read[32])(int func, int addr, void *priv);
-void *pci_priv[32];
-static int pci_irq_routing[32];
-static int pci_irq_active[32];
+/* Cards 0-31 are the devices of bus 0; PCI_AGP_CARD is device 0 of the bus behind the chipset's
+   PCI-to-AGP bridge, the AGP slot. */
+#define PCI_CARDS (PCI_AGP_CARD + 1)
+
+void (*pci_card_write[PCI_CARDS])(int func, int addr, uint8_t val, void *priv);
+uint8_t (*pci_card_read[PCI_CARDS])(int func, int addr, void *priv);
+void *pci_priv[PCI_CARDS];
+static int pci_irq_routing[PCI_CARDS];
+static int pci_irq_active[PCI_CARDS];
 static int pci_irqs[4];
-static int pci_card_valid[32];
+static int pci_card_valid[PCI_CARDS];
+
+/* The bus number the BIOS gave the bus behind the PCI-to-AGP bridge (0: none yet). Buses past it
+   would be behind bridges on it, and there are none. */
+static int pci_agp_secondary;
 
 static int pci_index, pci_func, pci_card, pci_bus, pci_enable, pci_key;
 int pci_burst_time, pci_nonburst_time;
+int agp_burst_time, agp_nonburst_time;
+double agp_bus_timing;
+
+/* The card a configuration cycle on this bus and device goes to, or -1 for none. */
+static int pci_target(int bus, int card) {
+        if (!bus)
+                return card;
+        if (pci_agp_secondary && bus == pci_agp_secondary && !card)
+                return PCI_AGP_CARD;
+        return -1;
+}
+
+void pci_set_agp_bus(int secondary) { pci_agp_secondary = secondary; }
 
 void pci_cf8_write(uint16_t port, uint32_t val, void *p) {
         pci_index = val & 0xff;
@@ -42,9 +63,11 @@ void pci_write(uint16_t port, uint8_t val, void *priv) {
                 //                pclog("PCI write bus %i card %i func %i index %02X val %02X  %04X:%04X\n", pci_bus, pci_card,
                 //                pci_func, pci_index | (port & 3), val, CS, pc);
 
-                if (!pci_bus && pci_card_write[pci_card])
-                        pci_card_write[pci_card](pci_func, pci_index | (port & 3), val, pci_priv[pci_card]);
-
+                {
+                        int target = pci_target(pci_bus, pci_card);
+                        if (target >= 0 && pci_card_write[target])
+                                pci_card_write[target](pci_func, pci_index | (port & 3), val, pci_priv[target]);
+                }
                 break;
         }
 }
@@ -62,9 +85,11 @@ uint8_t pci_read(uint16_t port, void *priv) {
                 //                pclog("PCI read  bus %i card %i func %i index %02X\n", pci_bus, pci_card, pci_func, pci_index |
                 //                (port & 3));
 
-                if (!pci_bus && pci_card_read[pci_card])
-                        return pci_card_read[pci_card](pci_func, pci_index | (port & 3), pci_priv[pci_card]);
-
+                {
+                        int target = pci_target(pci_bus, pci_card);
+                        if (target >= 0 && pci_card_read[target])
+                                return pci_card_read[target](pci_func, pci_index | (port & 3), pci_priv[target]);
+                }
                 return 0xff;
         }
         return 0xff;
@@ -160,7 +185,7 @@ void pci_init(int type) {
                 io_sethandler(0x0cfa, 0x0001, pci_type2_read, NULL, NULL, pci_type2_write, NULL, NULL, NULL);
         }
 
-        for (c = 0; c < 32; c++) {
+        for (c = 0; c < PCI_CARDS; c++) {
                 pci_card_read[c] = NULL;
                 pci_card_write[c] = NULL;
                 pci_priv[c] = NULL;
@@ -171,9 +196,25 @@ void pci_init(int type) {
 
         for (c = 0; c < 4; c++)
                 pci_irqs[c] = PCI_IRQ_DISABLED;
+
+        pci_agp_secondary = 0;
 }
 
 void pci_slot(int card) { pci_card_valid[card] = 1; }
+
+void pci_agp_slot(void) { pci_card_valid[PCI_AGP_CARD] = 1; }
+
+int pci_agp_slot_used(void) { return PCI && (pci_card_read[PCI_AGP_CARD] || pci_card_write[PCI_AGP_CARD]); }
+
+int pci_add_agp(uint8_t (*read)(int func, int addr, void *priv), void (*write)(int func, int addr, uint8_t val, void *priv),
+                void *priv) {
+        if (!PCI || !pci_card_valid[PCI_AGP_CARD] || pci_card_read[PCI_AGP_CARD] || pci_card_write[PCI_AGP_CARD])
+                return -1;
+        pci_card_read[PCI_AGP_CARD] = read;
+        pci_card_write[PCI_AGP_CARD] = write;
+        pci_priv[PCI_AGP_CARD] = priv;
+        return PCI_AGP_CARD;
+}
 
 void pci_add_specific(int card, uint8_t (*read)(int func, int addr, void *priv),
                       void (*write)(int func, int addr, uint8_t val, void *priv), void *priv) {

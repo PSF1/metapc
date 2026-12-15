@@ -1,6 +1,8 @@
 #include <assert.h>
 #include <stdlib.h>
 #include "ibm.h"
+#include "agp.h"
+#include "card_bus.h"
 #include "device.h"
 #include "io.h"
 #include "mem.h"
@@ -11,6 +13,7 @@
 #include "vid_ddc.h"
 #include "vid_svga.h"
 #include "vid_svga_render.h"
+#include "vid_voodoo_agp.h"
 #include "vid_voodoo_banshee.h"
 #include "vid_voodoo_common.h"
 #include "vid_voodoo_display.h"
@@ -38,11 +41,19 @@ typedef struct banshee_t {
 
         uint8_t pci_regs[256];
 
+        /* In an AGP slot: the AGP capability, at BANSHEE_AGP_CAP in the configuration space. */
+        int agp;
+        agp_cap_t agp_cap;
+
         uint32_t memBaseAddr0;
         uint32_t memBaseAddr1;
         uint32_t ioBaseAddr;
 
         uint32_t agpInit0;
+
+        /* The AGP transfer registers (agpMoveCMD moves what they describe). */
+        uint32_t agpReqSize, agpHostAddressLow, agpHostAddressHigh, agpGraphicsAddress, agpGraphicsStride;
+        int agpMoveSpace;
         uint32_t dramInit0, dramInit1;
         uint32_t lfbMemoryConfig;
         uint32_t miscInit0, miscInit1;
@@ -127,6 +138,12 @@ enum {
 };
 
 enum {
+        agpReqSize = 0x00,
+        agpHostAddressLow = 0x04,
+        agpHostAddressHigh = 0x08,
+        agpGraphicsAddress = 0x0c,
+        agpGraphicsStride = 0x10,
+        agpMoveCMD = 0x14,
         cmdBaseAddr0 = 0x20,
         cmdBaseSize0 = 0x24,
         cmdBump0 = 0x28,
@@ -137,6 +154,10 @@ enum {
         cmdFifoDepth0 = 0x44,
         cmdHoleCnt0 = 0x48
 };
+
+/* cmdBaseSize0: the CMDFIFO is in AGP memory; hole counting is off. */
+#define CMDBASESIZE_AGP (1 << 9)
+#define CMDBASESIZE_NO_HOLES (1 << 10)
 
 #define VGAINIT0_EXTENDED_SHIFT_OUT (1 << 12)
 
@@ -549,9 +570,15 @@ static void banshee_ext_outl(uint16_t addr, uint32_t val, void *p) {
         switch (addr & 0xff) {
         case Init_pciInit0:
                 banshee->pciInit0 = val;
-                voodoo->read_time = pci_nonburst_time + pci_burst_time * ((val & 0x100) ? 2 : 1);
-                voodoo->burst_time = pci_burst_time * ((val & 0x200) ? 1 : 0);
-                voodoo->write_time = pci_nonburst_time + voodoo->burst_time;
+                if (banshee->agp) { /*Accesses take AGP clocks*/
+                        voodoo->read_time = agp_nonburst_time + agp_burst_time * ((val & 0x100) ? 2 : 1);
+                        voodoo->burst_time = agp_burst_time * ((val & 0x200) ? 1 : 0);
+                        voodoo->write_time = agp_nonburst_time + voodoo->burst_time;
+                } else {
+                        voodoo->read_time = pci_nonburst_time + pci_burst_time * ((val & 0x100) ? 2 : 1);
+                        voodoo->burst_time = pci_burst_time * ((val & 0x200) ? 1 : 0);
+                        voodoo->write_time = pci_nonburst_time + voodoo->burst_time;
+                }
                 break;
 
         case Init_lfbMemoryConfig:
@@ -873,8 +900,8 @@ static uint32_t banshee_ext_inl(uint16_t addr, void *p) {
         case Init_dramInit1:
                 ret = banshee->dramInit1;
                 break;
-        case Init_agpInit0:
-                ret = banshee->agpInit0;
+        case Init_agpInit0: /*Bits 31:27: AGP requests outstanding, 1Fh for none (moves are done at once)*/
+                ret = (banshee->agpInit0 & 0x07ffffff) | 0xf8000000;
                 break;
 
         case Init_vgaInit0:
@@ -1002,6 +1029,22 @@ static uint32_t banshee_cmd_read(banshee_t *banshee, uint32_t addr) {
         uint32_t ret = 0xffffffff;
 
         switch (addr & 0x1fc) {
+        case agpReqSize:
+                ret = banshee->agpReqSize;
+                break;
+        case agpHostAddressLow:
+                ret = banshee->agpHostAddressLow;
+                break;
+        case agpHostAddressHigh:
+                ret = banshee->agpHostAddressHigh;
+                break;
+        case agpGraphicsAddress:
+                ret = banshee->agpGraphicsAddress;
+                break;
+        case agpGraphicsStride:
+                ret = banshee->agpGraphicsStride;
+                break;
+
         case cmdBaseAddr0:
                 ret = voodoo->cmdfifo_base >> 12;
                 //                pclog("Read cmdfifo_base %08x\n", ret);
@@ -1210,12 +1253,71 @@ static void banshee_reg_writew(uint32_t addr, uint16_t val, void *p) {
         }
 }
 
+/* A row of an AGP transfer started by agpMoveCMD: the linear frame buffer is written at once, the 3D
+   LFB and the texture port through the card's FIFO, after the writes already in it. */
+static void banshee_agp_move_row(void *p, uint32_t src, uint32_t dst, uint32_t len) {
+        banshee_t *banshee = (banshee_t *)p;
+        voodoo_t *voodoo = banshee->voodoo;
+        svga_t *svga = &banshee->svga;
+        uint32_t c;
+
+        switch (banshee->agpMoveSpace) {
+        case 0: /*Linear frame buffer*/
+                for (c = 0; c < len; c++) {
+                        if (dst + c >= svga->vram_max)
+                                break;
+                        svga->vram[dst + c] = mem_readb_phys(src + c);
+                        svga->changedvram[(dst + c) >> 12] = changeframecount;
+                }
+                break;
+        case 2: /*3D LFB*/
+                for (c = 0; c < len; c += 4)
+                        voodoo_queue_command(voodoo, ((dst + c) & 0xfffffc) | FIFO_WRITEL_FB, mem_readl_phys(src + c));
+                break;
+        case 3: /*Texture port*/
+                for (c = 0; c < len; c += 4)
+                        voodoo_queue_command(voodoo, ((dst + c) & 0x3ffffc) | FIFO_WRITEL_TEX, mem_readl_phys(src + c));
+                break;
+        default:
+                pclog("agpMoveCMD: planar YUV space not emulated\n");
+                break;
+        }
+}
+
 static void banshee_cmd_write(banshee_t *banshee, uint32_t addr, uint32_t val) {
         voodoo_t *voodoo = banshee->voodoo;
         //        pclog("banshee_cmd_write: addr=%03x val=%08x\n", addr & 0x1fc, val);
         switch (addr & 0x1fc) {
-        case cmdBaseAddr0:
-                voodoo->cmdfifo_base = (val & 0xfff) << 12;
+        case agpReqSize:
+                banshee->agpReqSize = val & 0xfffff;
+                break;
+        case agpHostAddressLow:
+                banshee->agpHostAddressLow = val;
+                break;
+        case agpHostAddressHigh:
+                banshee->agpHostAddressHigh = val;
+                break;
+        case agpGraphicsAddress:
+                banshee->agpGraphicsAddress = val & 0x3ffffff;
+                break;
+        case agpGraphicsStride:
+                banshee->agpGraphicsStride = val & 0x7fff;
+                break;
+        case agpMoveCMD: {
+                voodoo_agp_move_t move;
+                voodoo_agp_move_from_regs(banshee->agpReqSize, banshee->agpHostAddressLow, banshee->agpHostAddressHigh,
+                                          banshee->agpGraphicsAddress, banshee->agpGraphicsStride, val, &move);
+                if (move.agp_high) {
+                        pclog("agpMoveCMD from above 4 GB: %x:%08x\n", move.agp_high, move.agp_addr);
+                        break;
+                }
+                banshee->agpMoveSpace = move.space;
+                voodoo_agp_move_rows(&move, banshee_agp_move_row, banshee);
+                break;
+        }
+
+        case cmdBaseAddr0: /*In 4 KB pages: a frame buffer offset, or an AGP address*/
+                voodoo->cmdfifo_base = (val & 0xfffff) << 12;
                 voodoo->cmdfifo_end = voodoo->cmdfifo_base + (((voodoo->cmdfifo_size & 0xff) + 1) << 12);
                 //                pclog("cmdfifo_base=%08x  cmdfifo_end=%08x %08x\n", voodoo->cmdfifo_base, voodoo->cmdfifo_end,
                 //                val);
@@ -1225,6 +1327,7 @@ static void banshee_cmd_write(banshee_t *banshee, uint32_t addr, uint32_t val) {
                 voodoo->cmdfifo_size = val;
                 voodoo->cmdfifo_end = voodoo->cmdfifo_base + (((voodoo->cmdfifo_size & 0xff) + 1) << 12);
                 voodoo->cmdfifo_enabled = val & 0x100;
+                voodoo->cmdfifo_in_agp = (val & CMDBASESIZE_AGP) ? 1 : 0;
                 if (!voodoo->cmdfifo_enabled)
                         voodoo->cmdfifo_in_sub = 0; /*Not sure exactly when this should be reset*/
                 //                pclog("cmdfifo_base=%08x  cmdfifo_end=%08x\n", voodoo->cmdfifo_base, voodoo->cmdfifo_end);
@@ -1234,8 +1337,13 @@ static void banshee_cmd_write(banshee_t *banshee, uint32_t addr, uint32_t val) {
                 //                pclog("CMDFIFO base=%08x end=%08x\n", voodoo->cmdfifo_base, voodoo->cmdfifo_end);
                 //                break;
 
+        case cmdBump0: /*Software management: the driver says how many words it added*/
+                voodoo->cmdfifo_depth_wr += val & 0xffff;
+                voodoo_wake_fifo_thread(voodoo);
+                break;
         case cmdRdPtrL0:
                 voodoo->cmdfifo_rp = val;
+                voodoo->cmdfifo_in_agp = (voodoo->cmdfifo_size & CMDBASESIZE_AGP) ? 1 : 0;
                 break;
         case cmdAMin0:
                 voodoo->cmdfifo_amin = val;
@@ -1591,7 +1699,10 @@ static void banshee_write_linear_l(uint32_t addr, uint32_t val, void *p) {
 
         svga->changedvram[addr >> 12] = changeframecount;
         *(uint32_t *)&svga->vram[addr & svga->vram_mask] = val;
-        if (voodoo->cmdfifo_enabled && addr >= voodoo->cmdfifo_base && addr < voodoo->cmdfifo_end) {
+        /* Hole counting: the card follows the driver's writes to a CMDFIFO in its own frame buffer,
+           unless the driver manages it with cmdBump0. */
+        if (voodoo->cmdfifo_enabled && !(voodoo->cmdfifo_size & (CMDBASESIZE_AGP | CMDBASESIZE_NO_HOLES)) &&
+            addr >= voodoo->cmdfifo_base && addr < voodoo->cmdfifo_end) {
                 //                pclog("CMDFIFO write %08x %08x  old amin=%08x amax=%08x hlcnt=%i depth_wr=%i rp=%08x\n", addr,
                 //                val, voodoo->cmdfifo_amin, voodoo->cmdfifo_amax, voodoo->cmdfifo_holecount,
                 //                voodoo->cmdfifo_depth_wr, voodoo->cmdfifo_rp);
@@ -2274,6 +2385,9 @@ static void banshee_vsync_callback(svga_t *svga) {
         banshee->desktop_y = 0;
 }
 
+/*Where the AGP capability is in the configuration space: MetaPC's choice*/
+#define BANSHEE_AGP_CAP 0x54
+
 static uint8_t banshee_pci_read(int func, int addr, void *p) {
         banshee_t *banshee = (banshee_t *)p;
         //        svga_t *svga = &banshee->svga;
@@ -2301,8 +2415,15 @@ static uint8_t banshee_pci_read(int func, int addr, void *p) {
                 ret = banshee->pci_regs[0x04] & 0x27;
                 break;
 
+        case 0x06:
+                ret = banshee->agp ? 0x10 : 0x00;
+                break; /*Capability list*/
         case 0x07:
                 ret = banshee->pci_regs[0x07] & 0x36;
+                break;
+
+        case 0x34:
+                ret = banshee->agp ? BANSHEE_AGP_CAP : 0x00;
                 break;
 
         case 0x08:
@@ -2403,6 +2524,11 @@ static uint8_t banshee_pci_read(int func, int addr, void *p) {
         case 0x3f:
                 ret = 0xff;
                 break;
+
+        default:
+                if (banshee->agp && addr >= BANSHEE_AGP_CAP && addr < BANSHEE_AGP_CAP + AGP_CAP_SIZE)
+                        ret = agp_cap_read(&banshee->agp_cap, addr - BANSHEE_AGP_CAP, 0);
+                break;
         }
         //        pclog("%02X\n", ret);
         return ret;
@@ -2494,6 +2620,11 @@ static void banshee_pci_write(int func, int addr, uint8_t val, void *p) {
         case 0x3c:
                 banshee->pci_regs[0x3c] = val;
                 return;
+
+        default:
+                if (banshee->agp && addr >= BANSHEE_AGP_CAP && addr < BANSHEE_AGP_CAP + AGP_CAP_SIZE)
+                        agp_cap_write(&banshee->agp_cap, addr - BANSHEE_AGP_CAP, val);
+                return;
         }
 }
 
@@ -2536,7 +2667,9 @@ static device_config_t banshee_sdram_config[] = {
 #endif
         {.type = -1}};
 
-static void *banshee_init_common(char *fn, int has_sgram, int type, int voodoo_type) {
+/* has_agp: the card was also made for AGP, and goes in the AGP slot when the machine's settings put
+   it there. */
+static void *banshee_init_common(char *fn, int has_sgram, int type, int voodoo_type, int has_agp) {
         int mem_size;
         banshee_t *banshee = malloc(sizeof(banshee_t));
         memset(banshee, 0, sizeof(banshee_t));
@@ -2569,13 +2702,23 @@ static void *banshee_init_common(char *fn, int has_sgram, int type, int voodoo_t
         banshee->svga.miscout = 1;
 
         banshee->dramInit0 = 1 << 27;
+        banshee->agpInit0 = 0x49e; /*Request length 8 octwords, request fifo threshold 1, read fifo threshold 9*/
         if (has_sgram && mem_size == 16)
                 banshee->dramInit0 |= (1 << 26); /*2xSGRAM = 16 MB*/
         if (!has_sgram)
                 banshee->dramInit1 = 1 << 30; /*SDRAM*/
         banshee->svga.decode_mask = 0x1ffffff;
 
-        pci_add(banshee_pci_read, banshee_pci_write, banshee);
+        if (has_agp && card_bus(CARD_KIND_VIDEO) == CARD_BUS_AGP) {
+                if (pci_add_agp(banshee_pci_read, banshee_pci_write, banshee) == PCI_AGP_CARD) {
+                        banshee->agp = 1;
+                        /*1x and 2x, 8 requests: MetaPC's choice, not read off a card*/
+                        banshee->agp_cap.status = AGP_STATUS_RQ(8) | AGP_STATUS_RATE_1X | AGP_STATUS_RATE_2X;
+                } else
+                        pclog("Banshee: no AGP slot, the card goes on the PCI bus\n");
+        }
+        if (!banshee->agp)
+                pci_add(banshee_pci_read, banshee_pci_write, banshee);
 
         banshee->voodoo = voodoo_2d3d_card_init(voodoo_type);
         banshee->voodoo->p = banshee;
@@ -2627,10 +2770,10 @@ static void *banshee_init_common(char *fn, int has_sgram, int type, int voodoo_t
         return banshee;
 }
 
-static void *banshee_init() { return banshee_init_common("pci_sg.rom", 1, TYPE_BANSHEE, VOODOO_BANSHEE); }
-static void *creative_banshee_init() { return banshee_init_common("blasterpci.rom", 0, TYPE_BANSHEE, VOODOO_BANSHEE); }
-static void *v3_2000_init() { return banshee_init_common("voodoo3_2000/2k11sd.rom", 0, TYPE_V3_2000, VOODOO_3); }
-static void *v3_3000_init() { return banshee_init_common("voodoo3_3000/3k12sd.rom", 0, TYPE_V3_3000, VOODOO_3); }
+static void *banshee_init() { return banshee_init_common("pci_sg.rom", 1, TYPE_BANSHEE, VOODOO_BANSHEE, 1); }
+static void *creative_banshee_init() { return banshee_init_common("blasterpci.rom", 0, TYPE_BANSHEE, VOODOO_BANSHEE, 0); }
+static void *v3_2000_init() { return banshee_init_common("voodoo3_2000/2k11sd.rom", 0, TYPE_V3_2000, VOODOO_3, 1); }
+static void *v3_3000_init() { return banshee_init_common("voodoo3_3000/3k12sd.rom", 0, TYPE_V3_3000, VOODOO_3, 1); }
 
 static int banshee_available() { return rom_present("pci_sg.rom"); }
 static int creative_banshee_available() { return rom_present("blasterpci.rom"); }
@@ -2744,7 +2887,10 @@ static void banshee_add_status_info(char *s, int max_len, void *p) {
         voodoo->rd_count = voodoo->wr_count = voodoo->tex_count = 0;
         voodoo->time = 0;
 
-        voodoo->read_time = pci_nonburst_time + pci_burst_time;
+        if (banshee->agp)
+                voodoo->read_time = agp_nonburst_time + agp_burst_time;
+        else
+                voodoo->read_time = pci_nonburst_time + pci_burst_time;
 
         voodoo_recomp = 0;
 }

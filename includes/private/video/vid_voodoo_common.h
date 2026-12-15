@@ -285,6 +285,8 @@ typedef struct voodoo_t {
         int cmdfifo_in_sub;
         volatile int cmdfifo_depth_rd, cmdfifo_depth_wr;
         volatile int cmdfifo_enabled;
+        /* Banshee/Voodoo3: the read pointer is an AGP address, not a frame buffer offset. */
+        volatile int cmdfifo_in_agp;
         uint32_t cmdfifo_amin, cmdfifo_amax;
         int cmdfifo_holecount;
 

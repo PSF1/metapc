@@ -215,11 +215,18 @@ void cpu_set() {
         if (cpu_s->pci_speed) {
                 pci_nonburst_time = 4 * cpu_s->rspeed / cpu_s->pci_speed;
                 pci_burst_time = cpu_s->rspeed / cpu_s->pci_speed;
+                agp_nonburst_time = 4 * cpu_s->rspeed / (2 * cpu_s->pci_speed);
+                agp_burst_time = cpu_s->rspeed / (2 * cpu_s->pci_speed);
+                agp_bus_timing = (double)cpu_s->rspeed / (2.0 * cpu_s->pci_speed);
         } else {
                 pci_nonburst_time = 4;
                 pci_burst_time = 1;
+                agp_nonburst_time = 2;
+                agp_burst_time = 1;
+                agp_bus_timing = 1.0;
         }
-        pclog("PCI burst=%i nonburst=%i\n", pci_burst_time, pci_nonburst_time);
+        pclog("PCI burst=%i nonburst=%i, AGP burst=%i nonburst=%i\n", pci_burst_time, pci_nonburst_time, agp_burst_time,
+              agp_nonburst_time);
 
         if (cpu_iscyrix)
                 io_sethandler(0x0022, 0x0002, cyrix_read, NULL, NULL, cyrix_write, NULL, NULL, NULL);

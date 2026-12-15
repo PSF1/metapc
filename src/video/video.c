@@ -3,6 +3,7 @@
 #include <math.h>
 #include "ibm.h"
 #include "card_bus.h"
+#include "pci.h"
 #include "device.h"
 #include "mem.h"
 #include "video.h"
@@ -173,6 +174,8 @@ VIDEO_CARD v_quadcolor = {
         {VIDEO_ISA, 8, 16, 32, 8, 16, 32}};
 VIDEO_CARD v_virge375 = {
         "S3 ViRGE/DX", "virge375", &s3_virge_375_device, GFX_VIRGEDX, VIDEO_FLAG_TYPE_SPECIAL, {VIDEO_BUS, 2, 2, 3, 28, 28, 45}};
+VIDEO_CARD v_virge_gx2 = {
+        "S3 ViRGE/GX2", "virge_gx2", &s3_virge_gx2_device, GFX_VIRGEGX2, VIDEO_FLAG_TYPE_SPECIAL, {VIDEO_BUS, 2, 2, 3, 28, 28, 45}};
 VIDEO_CARD v_sigma400 = {"Sigma Color 400", "sigma400",          &sigma_device,
                          GFX_SIGMA400,      VIDEO_FLAG_TYPE_CGA, {VIDEO_ISA, 8, 16, 32, 8, 16, 32}};
 VIDEO_CARD v_tvga8900d = {"Trident TVGA8900D",           "tvga8900d", &tvga8900d_device, GFX_TVGA, VIDEO_FLAG_TYPE_SPECIAL,
@@ -602,6 +605,10 @@ int video_timing[7][4] = {{VIDEO_ISA, 8, 16, 32}, {VIDEO_ISA, 6, 8, 16}, {VIDEO_
 static video_timings_t timing_isa_svga = {VIDEO_ISA, 3, 3, 6, 5, 5, 10};
 
 void video_updatetiming() {
+        /* The card in the AGP slot (only a video card goes there) counts its bus cycles in AGP clocks,
+           not in the board's bus clocks. */
+        double local_bus_timing = pci_agp_slot_used() ? agp_bus_timing : bus_timing;
+
         if (video_speed == -1) {
                 video_timings_t *timing;
                 int new_gfxcard = 0;
@@ -730,12 +737,12 @@ void video_updatetiming() {
                         video_timing_write_w = ISA_CYCLES(timing->write_w);
                         video_timing_write_l = ISA_CYCLES(timing->write_l);
                 } else {
-                        video_timing_read_b = (int)(bus_timing * timing->read_b);
-                        video_timing_read_w = (int)(bus_timing * timing->read_w);
-                        video_timing_read_l = (int)(bus_timing * timing->read_l);
-                        video_timing_write_b = (int)(bus_timing * timing->write_b);
-                        video_timing_write_w = (int)(bus_timing * timing->write_w);
-                        video_timing_write_l = (int)(bus_timing * timing->write_l);
+                        video_timing_read_b = (int)(local_bus_timing * timing->read_b);
+                        video_timing_read_w = (int)(local_bus_timing * timing->read_w);
+                        video_timing_read_l = (int)(local_bus_timing * timing->read_l);
+                        video_timing_write_b = (int)(local_bus_timing * timing->write_b);
+                        video_timing_write_w = (int)(local_bus_timing * timing->write_w);
+                        video_timing_write_l = (int)(local_bus_timing * timing->write_l);
                 }
         } else {
                 if (video_timing[video_speed][0] == VIDEO_ISA) {
@@ -746,12 +753,12 @@ void video_updatetiming() {
                         video_timing_write_w = ISA_CYCLES(video_timing[video_speed][2]);
                         video_timing_write_l = ISA_CYCLES(video_timing[video_speed][3]);
                 } else {
-                        video_timing_read_b = (int)(bus_timing * video_timing[video_speed][1]);
-                        video_timing_read_w = (int)(bus_timing * video_timing[video_speed][2]);
-                        video_timing_read_l = (int)(bus_timing * video_timing[video_speed][3]);
-                        video_timing_write_b = (int)(bus_timing * video_timing[video_speed][1]);
-                        video_timing_write_w = (int)(bus_timing * video_timing[video_speed][2]);
-                        video_timing_write_l = (int)(bus_timing * video_timing[video_speed][3]);
+                        video_timing_read_b = (int)(local_bus_timing * video_timing[video_speed][1]);
+                        video_timing_read_w = (int)(local_bus_timing * video_timing[video_speed][2]);
+                        video_timing_read_l = (int)(local_bus_timing * video_timing[video_speed][3]);
+                        video_timing_write_b = (int)(local_bus_timing * video_timing[video_speed][1]);
+                        video_timing_write_w = (int)(local_bus_timing * video_timing[video_speed][2]);
+                        video_timing_write_l = (int)(local_bus_timing * video_timing[video_speed][3]);
                 }
         }
         pclog("Video timing %i %i %i\n", video_timing_write_b, video_timing_write_w, video_timing_write_l);
@@ -1357,6 +1364,7 @@ void video_init_builtin() {
         pcem_add_video(&v_plantronics);
         pcem_add_video(&v_quadcolor);
         pcem_add_video(&v_virge375);
+        pcem_add_video(&v_virge_gx2);
         pcem_add_video(&v_sigma400);
         pcem_add_video(&v_tvga8900d);
         pcem_add_video(&v_tvga9000b);

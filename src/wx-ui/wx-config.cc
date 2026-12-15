@@ -1671,7 +1671,7 @@ void ConfigDialog::ShowSlot(wxSizer *s, int slot) {
                 takes = "PCI cards.";
                 break;
         case BOARD_BUS_AGP:
-                takes = "AGP cards. MetaPC emulates none yet.";
+                takes = "AGP cards.";
                 break;
         case BOARD_BUS_MCA:
                 takes = "Micro Channel cards.";

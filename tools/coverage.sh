@@ -81,7 +81,7 @@ if [ "${COVERAGE_REPORT_ONLY:-0}" != 1 ]; then
                 LD_LIBRARY_PATH="$BUILD/dist/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
                 export LD_LIBRARY_PATH
                 WORK="$BUILD/coverage-work"
-                for t in machine/cplugin_machines machine/audio_inputs machine/board_ports machine/machine_paths mcp/boot_test; do
+                for t in machine/cplugin_machines machine/audio_inputs machine/board_ports machine/machine_paths machine/agp_machines mcp/boot_test; do
                         name=$(basename $t)
                         echo "coverage: $t"
                         eval "$RUN_GUI" '"$PYTHON" "$SRC/tests/$t.py" "$PCEM" --work "$WORK/$name"' \

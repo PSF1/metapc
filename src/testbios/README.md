@@ -48,7 +48,8 @@ a program in RAM: the far pointer at 0000:07F0 and 1 in the word at
 when it returns; then it waits for the next one. The program may unmask
 IRQ 0: the PIT still ticks at 1 kHz and the BIOS's routine counts the ticks
 at 0000:060E. `tests/machine/audio_inputs.py` runs its recording driver
-this way.
+this way, `tests/machine/agp_machines.py` its 32-bit register accesses
+(`mmio32.S`).
 
 ## Results in memory
 

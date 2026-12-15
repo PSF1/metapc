@@ -238,6 +238,7 @@ Hardware | Addl. Info | ROM file needed<br/>(within ./roms/ folder)
 <b>Creative Labs 3D Blaster Banshee</b> | Voodoo Banshee based<br/>16MB VRAM | blasterpci.rom
 <b>Diamond Stealth 3D 2000</b> <i>[[2]](#graphics-note-2)</i>| S3 ViRGE/325 based<br/>2MB - 4MB VRAM | s3virge.bin
 <b>S3 ViRGE/DX</b> <i>[[3]](#graphics-note-3)</i>| S3 ViRGE/DX based<br/>2MB - 4MB VRAM | 86c375_1.bin
+<b>S3 ViRGE/GX2</b> | S3 ViRGE/GX2 (86C357) based<br/>4MB VRAM<br/>PCI or AGP | s3virge_gx2/flagpoint.VBI
 
 ### 3D only cards
 Hardware | Addl. Info 

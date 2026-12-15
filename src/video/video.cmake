@@ -40,6 +40,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/video/vid_tvp3026_ramdac.h
         ${CMAKE_SOURCE_DIR}/includes/private/video/vid_unk_ramdac.h
         ${CMAKE_SOURCE_DIR}/includes/private/video/vid_vga.h
+        ${CMAKE_SOURCE_DIR}/includes/private/video/vid_voodoo_agp.h
         ${CMAKE_SOURCE_DIR}/includes/private/video/vid_voodoo_banshee_blitter.h
         ${CMAKE_SOURCE_DIR}/includes/private/video/vid_voodoo_banshee.h
         ${CMAKE_SOURCE_DIR}/includes/private/video/vid_voodoo_blitter.h
@@ -129,6 +130,7 @@ set(PCEM_SRC ${PCEM_SRC}
         video/vid_v6355.c
         video/vid_vga.c
         video/vid_voodoo.c
+        video/vid_voodoo_agp.c
         video/vid_voodoo_banshee.c
         video/vid_voodoo_banshee_blitter.c
         video/vid_voodoo_blitter.c

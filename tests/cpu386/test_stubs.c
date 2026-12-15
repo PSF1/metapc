@@ -30,6 +30,8 @@ int AT = 1;
 int insc;
 int nmi_mask;
 int pci_burst_time, pci_nonburst_time;
+int agp_burst_time, agp_nonburst_time;
+double agp_bus_timing;
 char logs_path[512] = ".";
 int model;
 int romset = -1;

@@ -5,6 +5,7 @@
 #include "mem.h"
 #include "pci.h"
 
+#include "agp.h"
 #include "mvp3.h"
 
 static struct {
@@ -31,17 +32,34 @@ static void mvp3_map(uint32_t addr, uint32_t size, int state) {
         flushmmucache_nopc();
 }
 
+/* The aperture is 256 MB less the value of register 84h, in MB: FCh is 4 MB, 00h 256 MB. */
+static uint32_t mvp3_aperture_size(void) { return (uint32_t)(256 - mvp3.host_bridge_regs[0x84]) << 20; }
+
+static uint32_t mvp3_host_reg32(int addr) {
+        return mvp3.host_bridge_regs[addr] | (mvp3.host_bridge_regs[addr + 1] << 8) | (mvp3.host_bridge_regs[addr + 2] << 16) |
+               ((uint32_t)mvp3.host_bridge_regs[addr + 3] << 24);
+}
+
+static void mvp3_update_aperture(void) {
+        uint32_t mask = ~(mvp3_aperture_size() - 1);
+        mvp3.host_bridge_regs[0x12] &= (mask >> 16) & 0xf0;
+        mvp3.host_bridge_regs[0x13] &= mask >> 24;
+        agp_gart_set_aperture(mvp3_host_reg32(0x10) & 0xfffffff0, mvp3_aperture_size(), 1);
+        agp_gart_set_table(mvp3_host_reg32(0x88));
+}
+
+/* Device 0: the host bridge. */
 static uint8_t mvp3_read(int func, int addr, void *priv) {
-        switch (func) {
-        case 0:
-                return mvp3.host_bridge_regs[addr];
-
-        case 1:
-                return mvp3.pci_bridge_regs[addr];
-
-        default:
+        if (func)
                 return 0xff;
-        }
+        return mvp3.host_bridge_regs[addr];
+}
+
+/* Device 1: the PCI-to-AGP bridge. */
+static uint8_t mvp3_bridge_read(int func, int addr, void *priv) {
+        if (func)
+                return 0xff;
+        return mvp3.pci_bridge_regs[addr];
 }
 
 static void mvp3_host_bridge_write(int addr, uint8_t val) {
@@ -60,10 +78,18 @@ static void mvp3_host_bridge_write(int addr, uint8_t val) {
                 break;
 
         case 0x12: /*Graphics Aperture Base*/
-                mvp3.host_bridge_regs[0x12] = (val & 0xf0);
+        case 0x13:
+                mvp3.host_bridge_regs[addr] = val;
+                mvp3_update_aperture();
                 break;
-        case 0x13: /*Graphics Aperture Base*/
-                mvp3.host_bridge_regs[0x13] = val;
+
+        case 0x84: /*Graphics Aperture Size*/
+        case 0x88: /*GART table base*/
+        case 0x89:
+        case 0x8a:
+        case 0x8b:
+                mvp3.host_bridge_regs[addr] = val;
+                mvp3_update_aperture();
                 break;
 
         case 0x61: /*Shadow RAM Control 1*/
@@ -138,6 +164,11 @@ static void mvp3_pci_bridge_write(int addr, uint8_t val) {
                 mvp3.pci_bridge_regs[0x26] = val & 0xf0;
                 break;
 
+        case 0x19: /*Secondary Bus Number*/
+                mvp3.pci_bridge_regs[0x19] = val;
+                pci_set_agp_bus(val);
+                break;
+
         default:
                 mvp3.pci_bridge_regs[addr] = val;
                 break;
@@ -145,15 +176,13 @@ static void mvp3_pci_bridge_write(int addr, uint8_t val) {
 }
 
 static void mvp3_write(int func, int addr, uint8_t val, void *priv) {
-        switch (func) {
-        case 0:
+        if (!func)
                 mvp3_host_bridge_write(addr, val);
-                break;
+}
 
-        case 1:
+static void mvp3_bridge_write(int func, int addr, uint8_t val, void *priv) {
+        if (!func)
                 mvp3_pci_bridge_write(addr, val);
-                break;
-        }
 }
 
 static void mvp3_smram_enable(void) {
@@ -167,6 +196,7 @@ static void mvp3_smram_disable(void) {
 
 void mvp3_init() {
         pci_add_specific(0, mvp3_read, mvp3_write, NULL);
+        pci_add_specific(1, mvp3_bridge_read, mvp3_bridge_write, NULL);
 
         memset(&mvp3, 0, sizeof(mvp3));
         mvp3.host_bridge_regs[0x00] = 0x06;
@@ -193,7 +223,7 @@ void mvp3_init() {
         mvp3.host_bridge_regs[0x66] = 0xec;
         mvp3.host_bridge_regs[0x6b] = 0x01;
 
-        mvp3.host_bridge_regs[0xa0] = 0x02;
+        mvp3.host_bridge_regs[0xa0] = AGP_CAP_ID;
         mvp3.host_bridge_regs[0xa2] = 0x10;
         mvp3.host_bridge_regs[0xa4] = 0x03;
         mvp3.host_bridge_regs[0xa5] = 0x02;
@@ -219,6 +249,8 @@ void mvp3_init() {
 
         mvp3.pci_bridge_regs[0x24] = 0xf0;
         mvp3.pci_bridge_regs[0x25] = 0xff;
+
+        agp_gart_init(0); /*Every entry of the table is valid*/
 
         smram_enable = mvp3_smram_enable;
         smram_disable = mvp3_smram_disable;

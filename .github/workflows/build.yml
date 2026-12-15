@@ -187,6 +187,9 @@ jobs:
             python3 tests/machine/machine_paths.py "$RUNNER_TEMP/package/squashfs-root/AppRun" \
             --work "$RUNNER_TEMP/machines/paths"
           xvfb-run -a -s "-screen 0 1280x1024x24" \
+            python3 tests/machine/agp_machines.py "$RUNNER_TEMP/package/squashfs-root/AppRun" \
+            --work "$RUNNER_TEMP/machines/agp"
+          xvfb-run -a -s "-screen 0 1280x1024x24" \
             python3 tests/mcp/boot_test.py "$RUNNER_TEMP/package/squashfs-root/AppRun" \
             --work "$RUNNER_TEMP/machines/boot"
 
@@ -330,6 +333,9 @@ jobs:
             "$PYTHON" tests/machine/machine_paths.py "$PKG/bin/pcem.exe" \
             --work "$(cygpath -m '${{ runner.temp }}')/machines/paths"
           PATH="/c/Windows/System32:/c/Windows:/c/Windows/System32/Wbem" \
+            "$PYTHON" tests/machine/agp_machines.py "$PKG/bin/pcem.exe" \
+            --work "$(cygpath -m '${{ runner.temp }}')/machines/agp"
+          PATH="/c/Windows/System32:/c/Windows:/c/Windows/System32/Wbem" \
             "$PYTHON" tests/mcp/boot_test.py "$PKG/bin/pcem.exe" \
             --work "$(cygpath -m '${{ runner.temp }}')/machines/boot"
 
@@ -424,6 +430,7 @@ jobs:
           python3 tests/machine/audio_inputs.py "$APP/Contents/MacOS/MetaPC" --work "$RUNNER_TEMP/machines/audio"
           python3 tests/machine/board_ports.py "$APP/Contents/MacOS/MetaPC" --work "$RUNNER_TEMP/machines/ports"
           python3 tests/machine/machine_paths.py "$APP/Contents/MacOS/MetaPC" --work "$RUNNER_TEMP/machines/paths"
+          python3 tests/machine/agp_machines.py "$APP/Contents/MacOS/MetaPC" --work "$RUNNER_TEMP/machines/agp"
           python3 tests/mcp/boot_test.py "$APP/Contents/MacOS/MetaPC" --work "$RUNNER_TEMP/machines/boot"
 
       - name: Upload machine test data

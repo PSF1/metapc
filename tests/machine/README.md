@@ -203,6 +203,53 @@ python tests/machine/machine_paths.py build/dist/bin/pcem.exe --work DIR
 
 GitHub Actions runs it after `board_ports.py`, on the package.
 
+# AGP
+
+`agp_machines.py` checks AGP on the boards with an AGP slot (Gigabyte
+GA-686BX, i440BX; FIC VA-503+, VIA MVP3), with a card in the slot: a
+Voodoo3 2000 on both boards, an S3 ViRGE/GX2 on the GA-686BX. The card's
+BIOS does not run (the test gives it a ROM of zeros, made in the machine's
+own folder), so the test sets the card up as a BIOS would, then does what an
+AGP driver does and checks the hardware:
+
+- the PCI-to-AGP bridge (bus 0, device 1), the card alone on the bus behind
+  it once the bridge has a bus number, the AGP capabilities of the host
+  bridge and of the card;
+- the aperture: its BAR the size of the aperture, a pattern written through
+  it landing in the scattered RAM pages the remapping table names, read back
+  through it, and following the table when two entries swap (the unbind and
+  rebind of `testgart.c`, the old test of Linux's agpgart); on the i440BX, a
+  page with no valid entry reads FFh;
+- the card's AGP transfers (`agpMoveCMD`) from the aperture into its frame
+  buffer, in one row and in rows with strides, and `agpInit0` with no
+  requests outstanding;
+- the card's command FIFO in AGP memory: a move packet (type 6), a jump into
+  AGP memory (JMP AGP) and another move, run once the driver bumps the write
+  pointer (`cmdBump0`);
+- the ViRGE/GX2's identity (PCI ID, CR2D/CR2E, CR30, CR36 for 4 MB), its
+  capability list (power management at DCh, then AGP 1.0, 1x), its 64 KB ROM
+  BAR and its linear frame buffer.
+
+The Voodoo3 takes only 32-bit accesses to these registers, and the MCP
+server writes memory a byte at a time: `mmio32.bin` (`mmio32.S`, assembled
+by `make-mmio32.sh`) makes them from inside the machine, run by the test
+BIOS once its checks are done.
+
+```
+python tests/machine/agp_machines.py build/dist/bin/pcem.exe
+python tests/machine/agp_machines.py build/dist/bin/pcem.exe --only ga686bx-gx2 --keep
+```
+
+Its first runs found two bugs: the test BIOS did not start on the GA-686BX
+(a 64 KB image in a 256 KB flash chip, whose top was empty; images smaller
+than the ROM area now repeat through it), and the command FIFO read AGP
+memory through the CPU's memory paths from its own thread, which filled in
+the CPU's page lookups with whatever address the CPU was using: the CPU then
+read RAM in place of the card's registers. It now reads RAM directly
+(`agp_dma_readl`).
+
+GitHub Actions runs it after `machine_paths.py`, on the package.
+
 # A boot through the MCP server
 
 `tests/mcp/boot_test.py` boots an AMI 386 on the free Bochs BIOS
@@ -217,4 +264,4 @@ python tests/mcp/boot_test.py build/dist/bin/pcem.exe
 python tests/mcp/boot_test.py build/dist/bin/pcem.exe --work DIR
 ```
 
-GitHub Actions runs it after `machine_paths.py`, on the package.
+GitHub Actions runs it after `agp_machines.py`, on the package.

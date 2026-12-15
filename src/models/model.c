@@ -670,8 +670,10 @@ void at_mvp3_init() {
         pci_slot(8);
         pci_slot(9);
         pci_slot(10);
+        pci_agp_slot();
         mvp3_init();
         vt82c586b_init(7, 8, 9, 10, 0);
+        pci_set_card_routing(PCI_AGP_CARD, PCI_INTA);
         if (!strcmp(board_part_current(BOARD_PART_SUPERIO), "fdc37c669"))
                 fdc37c669_init();
         else
@@ -703,8 +705,10 @@ void at_ga686bx_init() {
         pci_slot(0x9);
         pci_slot(0xa);
         pci_slot(0xb);
+        pci_agp_slot();
         i440bx_init();
         piix4_init(7, 0x8, 0x9, 0xa, 0xb, i440bx_reset);
+        pci_set_card_routing(PCI_AGP_CARD, PCI_INTA);
         w83977tf_init(0x3f0, 0x87);
         device_add(&intel_flash_28f002bc_device);
 }

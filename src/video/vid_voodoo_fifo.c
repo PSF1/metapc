@@ -1,12 +1,14 @@
 #include <math.h>
 #include <stddef.h>
 #include "ibm.h"
+#include "agp.h"
 #include "device.h"
 #include "mem.h"
 #include "thread.h"
 #include "video.h"
 #include "vid_svga.h"
 #include "vid_voodoo.h"
+#include "vid_voodoo_agp.h"
 #include "vid_voodoo_common.h"
 #include "vid_voodoo_banshee_blitter.h"
 #include "vid_voodoo_fb.h"
@@ -104,7 +106,10 @@ static uint32_t cmdfifo_get(voodoo_t *voodoo) {
                 }
         }
 
-        val = *(uint32_t *)&voodoo->fb_mem[voodoo->cmdfifo_rp & voodoo->fb_mask];
+        if (voodoo->cmdfifo_in_agp)
+                val = agp_dma_readl(voodoo->cmdfifo_rp); /*Through the aperture when it is there*/
+        else
+                val = *(uint32_t *)&voodoo->fb_mem[voodoo->cmdfifo_rp & voodoo->fb_mask];
 
         if (!voodoo->cmdfifo_in_sub)
                 voodoo->cmdfifo_depth_rd++;
@@ -112,6 +117,45 @@ static uint32_t cmdfifo_get(voodoo_t *voodoo) {
 
         //        pclog("  CMDFIFO get %08x\n", val);
         return val;
+}
+
+/* A row of a packet 6 move, from AGP memory into the frame buffer space the packet names. */
+typedef struct agp_move_ctx_t {
+        voodoo_t *voodoo;
+        int space;
+} agp_move_ctx_t;
+
+static void cmdfifo_agp_move_row(void *p, uint32_t src, uint32_t dst, uint32_t len) {
+        agp_move_ctx_t *ctx = (agp_move_ctx_t *)p;
+        voodoo_t *voodoo = ctx->voodoo;
+        uint32_t c;
+
+        switch (ctx->space) {
+        case 0: /*Linear frame buffer*/
+                for (c = 0; c < 2; c++) {
+                        if (voodoo->texture_present[c][(dst & voodoo->texture_mask) >> TEX_DIRTY_SHIFT])
+                                flush_texture_cache(voodoo, dst & voodoo->texture_mask, c);
+                }
+                for (c = 0; c < len; c++) {
+                        if (dst + c > voodoo->fb_mask)
+                                break;
+                        voodoo->fb_mem[dst + c] = agp_dma_readb(src + c);
+                        if (voodoo->changedvram)
+                                voodoo->changedvram[(dst + c) >> 12] = changeframecount;
+                }
+                break;
+        case 2: /*3D LFB*/
+                for (c = 0; c < len; c += 4)
+                        voodoo_fb_writel(dst + c, agp_dma_readl(src + c), voodoo);
+                break;
+        case 3: /*Texture port*/
+                for (c = 0; c < len; c += 4)
+                        voodoo_tex_writel(dst + c, agp_dma_readl(src + c), voodoo);
+                break;
+        default:
+                pclog("CMDFIFO packet 6: planar YUV space not emulated\n");
+                break;
+        }
 }
 
 static inline float cmdfifo_get_f(voodoo_t *voodoo) {
@@ -251,8 +295,14 @@ void voodoo_fifo_thread(void *param) {
 
                                 case 3: /*JMP local frame buffer*/
                                         voodoo->cmdfifo_rp = (header >> 4) & 0xfffffc;
+                                        voodoo->cmdfifo_in_agp = 0;
                                         //                                        pclog("JMP to %08x %04x\n", voodoo->cmdfifo_rp,
                                         //                                        header);
+                                        break;
+
+                                case 4: /*JMP AGP*/
+                                        voodoo->cmdfifo_rp = voodoo_cmdfifo_jmp_agp(header, cmdfifo_get(voodoo));
+                                        voodoo->cmdfifo_in_agp = 1;
                                         break;
 
                                 default:
@@ -449,6 +499,24 @@ void voodoo_fifo_thread(void *param) {
                                         fatal("CMDFIFO packet 5 bad space %08x %08x\n", header, voodoo->cmdfifo_rp);
                                 }
                                 break;
+
+                        case 6: /*Move from AGP memory*/
+                        {
+                                uint32_t words[4];
+                                voodoo_agp_move_t move;
+                                agp_move_ctx_t ctx = {voodoo, 0};
+                                int c;
+
+                                for (c = 0; c < 4; c++)
+                                        words[c] = cmdfifo_get(voodoo);
+                                voodoo_agp_move_decode(header, words, &move);
+                                if (move.agp_high) {
+                                        pclog("CMDFIFO packet 6 from above 4 GB: %x:%08x\n", move.agp_high, move.agp_addr);
+                                        break;
+                                }
+                                ctx.space = move.space;
+                                voodoo_agp_move_rows(&move, cmdfifo_agp_move_row, &ctx);
+                        } break;
 
                         default:
                                 fatal("Bad CMDFIFO packet %08x %08x\n", header, voodoo->cmdfifo_rp);

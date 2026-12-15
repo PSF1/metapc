@@ -142,6 +142,10 @@ static int load_custom_bios() {
                 biosmask = size - 1;
         }
         fclose(f);
+        /* Flash chips take the whole ROM area, up to 256 KB, and decode their top at the reset vector:
+           a smaller image repeats through it, as a smaller chip would, so its top is there too. */
+        for (long c = biosmask + 1; c < 0x40000; c += biosmask + 1)
+                memcpy(rom + c, rom, biosmask + 1);
         pclog("Loaded custom BIOS %s (%ld KB) for model %s\n", custom_bios_path, size / 1024, custom_bios_model);
         return 1;
 }

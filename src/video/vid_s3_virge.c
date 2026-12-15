@@ -1,6 +1,12 @@
 /*S3 ViRGE emulation*/
+/*The ViRGE/GX2 (86C357) follows 86Box's vid_s3_virge.c (86Box, https://86box.net: Sarah Walker,
+  Miran Grca and contributors, GPL v2): its IDs, memory configuration, PLL, 8 bpp double clocking,
+  streams processor on the CRTC, cursor colours, DDC through CRAA and capability list. MetaPC changes
+  Copyright 2026 Pedro A. Pelaez, GPL v2.*/
 #include <stdlib.h>
 #include "ibm.h"
+#include "agp.h"
+#include "card_bus.h"
 #include "device.h"
 #include "io.h"
 #include "mem.h"
@@ -124,6 +130,9 @@ typedef struct virge_t {
         int card;
 
         int is_375;
+        int is_gx2; /*86C357: also is_375*/
+        int agp;    /*in the AGP slot*/
+        agp_cap_t agp_cap;
 
         int bilinear_enabled;
         int dithering_enabled;
@@ -240,6 +249,7 @@ static inline void wake_fifo_thread(virge_t *virge) {
 static void queue_triangle(virge_t *virge);
 
 static void s3_virge_recalctimings(svga_t *svga);
+static uint8_t s3_virge_serialport_read(virge_t *virge);
 static void s3_virge_updatemapping(virge_t *virge);
 
 static void s3_virge_bitblt(virge_t *virge, int count, uint32_t cpu_dat);
@@ -353,6 +363,12 @@ static void s3_virge_out(uint16_t addr, uint8_t val, void *p) {
                         val = (svga->crtc[7] & ~0x10) | (val & 0x10);
                 if (svga->crtcreg >= 0x20 && svga->crtcreg != 0x38 && (svga->crtc[0x38] & 0xcc) != 0x48)
                         return;
+                if (svga->crtcreg == 0xaa && virge->is_gx2) {
+                        /*The GX2's serial port (DDC) is also CRAA*/
+                        virge->serialport = val;
+                        ddc_i2c_change((val & SERIAL_PORT_SCW) ? 1 : 0, (val & SERIAL_PORT_SDW) ? 1 : 0);
+                        return;
+                }
                 if (svga->crtcreg >= 0x80)
                         return;
                 old = svga->crtc[svga->crtcreg];
@@ -556,6 +572,9 @@ static uint8_t s3_virge_in(uint16_t addr, void *p) {
                 case 0x6a:
                         ret = virge->bank;
                         break;
+                case 0xaa:
+                        ret = virge->is_gx2 ? s3_virge_serialport_read(virge) : 0xff;
+                        break;
                 default:
                         ret = svga->crtc[svga->crtcreg];
                         break;
@@ -570,8 +589,18 @@ static uint8_t s3_virge_in(uint16_t addr, void *p) {
         return ret;
 }
 
+static uint8_t s3_virge_serialport_read(virge_t *virge) {
+        uint8_t ret = virge->serialport & ~(SERIAL_PORT_SCR | SERIAL_PORT_SDR);
+        if ((virge->serialport & SERIAL_PORT_SCW) && ddc_read_clock())
+                ret |= SERIAL_PORT_SCR;
+        if ((virge->serialport & SERIAL_PORT_SDW) && ddc_read_data())
+                ret |= SERIAL_PORT_SDR;
+        return ret;
+}
+
 static void s3_virge_recalctimings(svga_t *svga) {
         virge_t *virge = (virge_t *)svga->p;
+        int double_8bpp = 0;
 
         if (svga->crtc[0x5d] & 0x01)
                 svga->htotal += 0x100;
@@ -621,16 +650,63 @@ static void s3_virge_recalctimings(svga_t *svga) {
                 }
 
                 //                pclog("svga->rowoffset = %i bpp=%i\n", svga->rowoffset, svga->bpp);
-                if (svga->bpp == 15 || svga->bpp == 16) {
-                        svga->htotal >>= 1;
-                        svga->hdisp >>= 1;
-                }
-                if (svga->bpp == 24) {
-                        svga->rowoffset = (svga->rowoffset * 3) / 4; /*Hack*/
+                if (virge->is_gx2) {
+                        /*The GX2 takes one clock a pixel at 15 to 32 bpp; at 8 bpp, SR18 bit 7 makes it
+                          two pixels a clock, the CRTC's horizontal timings halved*/
+                        if (svga->bpp == 8 && (svga->gdcreg[5] & 0x40) && (svga->crtc[0x3a] & 0x10) &&
+                            (svga->seqregs[0x18] & 0x80))
+                                double_8bpp = 1;
+                } else {
+                        if (svga->bpp == 15 || svga->bpp == 16) {
+                                svga->htotal >>= 1;
+                                svga->hdisp >>= 1;
+                        }
+                        if (svga->bpp == 24) {
+                                svga->rowoffset = (svga->rowoffset * 3) / 4; /*Hack*/
+                        }
                 }
                 svga->vram_display_mask =
                         (!(svga->crtc[0x31] & 0x08) && (svga->crtc[0x32] & 0x40)) ? 0x3ffff : ((virge->memory_size << 20) - 1);
                 // pclog("VGA mode   x_disp=%i dispend=%i vtotal=%i\n", svga->hdisp, svga->dispend, svga->vtotal);
+        } else if (virge->is_gx2) /*Streams mode: the GX2's primary stream is the CRTC's picture*/
+        {
+                svga->ma_latch |= (virge->ma_ext << 16);
+                if (svga->crtc[0x51] & 0x30)
+                        svga->rowoffset += (svga->crtc[0x51] & 0x30) << 4;
+                else if (svga->crtc[0x43] & 0x04)
+                        svga->rowoffset += 0x100;
+                if (!svga->rowoffset)
+                        svga->rowoffset = 256;
+
+                svga->overlay.x = virge->streams.sec_x;
+                svga->overlay.y = virge->streams.sec_y;
+                svga->overlay.ysize = virge->streams.sec_h;
+                if (virge->streams.buffer_ctrl & 2)
+                        svga->overlay.addr = virge->streams.sec_fb1;
+                else
+                        svga->overlay.addr = virge->streams.sec_fb0;
+                /*Blend control bit 5: the secondary stream is on*/
+                svga->overlay.ena = (svga->overlay.x >= 0) && (virge->streams.blend_ctrl & 0x20);
+                svga->overlay.v_acc = virge->streams.dda_vert_accumulator;
+
+                switch (svga->bpp) {
+                case 8:
+                        svga->render = svga_render_8bpp_highres;
+                        break;
+                case 15:
+                        svga->render = svga_render_15bpp_highres;
+                        break;
+                case 16:
+                        svga->render = svga_render_16bpp_highres;
+                        break;
+                case 24:
+                        svga->render = svga_render_24bpp_highres;
+                        break;
+                case 32:
+                        svga->render = svga_render_32bpp_highres;
+                        break;
+                }
+                svga->vram_display_mask = (virge->memory_size << 20) - 1;
         } else /*Streams mode*/
         {
                 if (virge->streams.buffer_ctrl & 1)
@@ -683,9 +759,18 @@ static void s3_virge_recalctimings(svga_t *svga) {
                 int n = svga->seqregs[0x12] & 0x1f;
                 int r = (svga->seqregs[0x12] >> 5) & (virge->is_375 ? 7 : 3);
                 int m = svga->seqregs[0x13] & 0x7f;
-                double freq = (((double)m + 2) / (((double)n + 2) * (double)(1 << r))) * 14318184.0;
+                double freq;
+
+                if (virge->is_gx2) /*R: SR12 bits 7-6, and SR29 bit 0 above them*/
+                        r = ((svga->seqregs[0x12] >> 6) & 3) | ((svga->seqregs[0x29] & 1) << 2);
+                freq = (((double)m + 2) / (((double)n + 2) * (double)(1 << r))) * 14318184.0;
 
                 svga->clock = (cpuclock * (float)(1ull << 32)) / freq;
+        }
+        if (double_8bpp) {
+                svga->hdisp <<= 1;
+                svga->htotal <<= 1;
+                svga->clock /= 2.0;
         }
 }
 
@@ -854,12 +939,7 @@ static uint8_t s3_virge_mmio_read(uint32_t addr, void *p) {
 
         case 0xff20:
         case 0xff21:
-                ret = virge->serialport & ~(SERIAL_PORT_SCR | SERIAL_PORT_SDR);
-                if ((virge->serialport & SERIAL_PORT_SCW) && ddc_read_clock())
-                        ret |= SERIAL_PORT_SCR;
-                if ((virge->serialport & SERIAL_PORT_SDW) && ddc_read_data())
-                        ret |= SERIAL_PORT_SDR;
-                return ret;
+                return s3_virge_serialport_read(virge);
         }
         return 0xff;
 }
@@ -3660,7 +3740,7 @@ static void s3_virge_hwcursor_draw(svga_t *svga, int displine) {
 
         //        pclog("HWcursor %i %i  %08x %08x\n", svga->hwcursor_latch.x, svga->hwcursor_latch.y,
         //        virge->hwcursor_col[0],virge->hwcursor_col[1]);
-        switch (svga->bpp) {
+        switch (virge->is_gx2 ? 32 : svga->bpp) { /*The GX2's cursor colours are always 24-bit*/
         case 15:
                 fg = video_15to32[virge->hwc_fg_col & 0xffff];
                 bg = video_15to32[virge->hwc_bg_col & 0xffff];
@@ -3688,6 +3768,8 @@ static void s3_virge_hwcursor_draw(svga_t *svga, int displine) {
                 dat[1] = (svga->vram[svga->hwcursor_latch.addr + 2] << 8) | svga->vram[svga->hwcursor_latch.addr + 3];
                 if (svga->crtc[0x55] & 0x10) {
                         /*X11*/
+                        if (virge->is_gx2) /*The GX2's X11 cursor shows where the AND plane is 0*/
+                                dat[0] ^= 0xffff;
                         for (xx = 0; xx < 16; xx++) {
                                 if (offset >= svga->hwcursor_latch.x) {
                                         if (dat[0] & 0x8000)
@@ -3994,6 +4076,9 @@ static uint8_t s3_virge_pci_read(int func, int addr, void *p) {
                 ret = virge->pci_regs[0x04] & 0x27;
                 break;
 
+        case 0x06:
+                ret = virge->is_gx2 ? 0x10 : 0x00; /*The GX2 has a capability list*/
+                break;
         case 0x07:
                 ret = virge->pci_regs[0x07] & 0x36;
                 break;
@@ -4042,6 +4127,10 @@ static uint8_t s3_virge_pci_read(int func, int addr, void *p) {
                 ret = virge->pci_regs[0x33];
                 break;
 
+        case 0x34:
+                ret = virge->is_gx2 ? 0xdc : 0x00;
+                break; /*Capability list: power management*/
+
         case 0x3c:
                 ret = virge->pci_regs[0x3c];
                 break;
@@ -4050,6 +4139,22 @@ static uint8_t s3_virge_pci_read(int func, int addr, void *p) {
                 ret = 0x01;
                 break; /*INTA*/
 
+        case 0xdc:
+                ret = virge->is_gx2 ? 0x01 : 0x00;
+                break; /*Power management capability*/
+        case 0xdd:
+                ret = virge->agp ? 0x80 : 0x00;
+                break; /*In the AGP slot, AGP comes next*/
+        case 0xde:
+                ret = virge->is_gx2 ? 0x21 : 0x00;
+                break; /*PCI power management 1.0, D1 and D2 not supported*/
+        case 0xe0:
+        case 0xe1:
+        case 0xe2:
+        case 0xe3:
+                ret = virge->is_gx2 ? virge->pci_regs[addr] : 0x00;
+                break;
+
         case 0x3e:
                 ret = 0x04;
                 break;
@@ -4057,6 +4162,8 @@ static uint8_t s3_virge_pci_read(int func, int addr, void *p) {
                 ret = 0xff;
                 break;
         }
+        if (virge->agp && addr >= 0x80 && addr < 0x80 + AGP_CAP_SIZE)
+                ret = agp_cap_read(&virge->agp_cap, addr - 0x80, 0);
         //        pclog("%02X\n", ret);
         return ret;
 }
@@ -4107,7 +4214,7 @@ static void s3_virge_pci_write(int func, int addr, uint8_t val, void *p) {
                 if (virge->pci_regs[0x30] & 0x01) {
                         uint32_t addr = (virge->pci_regs[0x32] << 16) | (virge->pci_regs[0x33] << 24);
                         //                        pclog("Virge bios_rom enabled at %08x\n", addr);
-                        mem_mapping_set_addr(&virge->bios_rom.mapping, addr, 0x8000);
+                        mem_mapping_set_addr(&virge->bios_rom.mapping, addr, virge->is_gx2 ? 0x10000 : 0x8000);
                         mem_mapping_enable(&virge->bios_rom.mapping);
                 } else {
                         //                        pclog("Virge bios_rom disabled\n");
@@ -4117,7 +4224,19 @@ static void s3_virge_pci_write(int func, int addr, uint8_t val, void *p) {
         case 0x3c:
                 virge->pci_regs[0x3c] = val;
                 return;
+
+        case 0xe1: /*Power management control: PME enable, then the power state*/
+        case 0xe3:
+                if (virge->is_gx2)
+                        virge->pci_regs[addr] = val;
+                return;
+        case 0xe0:
+                if (virge->is_gx2)
+                        virge->pci_regs[0xe0] = val & 0x03;
+                return;
         }
+        if (virge->agp && addr >= 0x80 && addr < 0x80 + AGP_CAP_SIZE)
+                agp_cap_write(&virge->agp_cap, addr - 0x80, val);
 }
 
 static void *s3_virge_init() {
@@ -4193,19 +4312,25 @@ static void *s3_virge_init() {
         return virge;
 }
 
-static void *s3_virge_375_init() {
+#define VIRGE_GX2_ROM "s3virge_gx2/flagpoint.VBI"
+
+/*The ViRGE/DX (86C375) and the ViRGE/GX2 (86C357)*/
+static void *s3_virge_375_init_common(int gx2) {
         virge_t *virge = malloc(sizeof(virge_t));
         memset(virge, 0, sizeof(virge_t));
 
         virge->bilinear_enabled = device_get_config_int("bilinear");
         virge->dithering_enabled = device_get_config_int("dithering");
-        virge->memory_size = device_get_config_int("memory");
+        virge->memory_size = gx2 ? 4 : device_get_config_int("memory"); /*GX2 boards: 4 MB*/
 
         svga_init(&virge->svga, virge, virge->memory_size << 20, s3_virge_recalctimings, s3_virge_in, s3_virge_out,
                   s3_virge_hwcursor_draw, s3_virge_overlay_draw);
         virge->svga.vblank_start = s3_virge_vblank_start;
 
-        rom_init(&virge->bios_rom, "86c375_1.bin", 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
+        if (gx2)
+                rom_init(&virge->bios_rom, VIRGE_GX2_ROM, 0xc0000, 0x10000, 0xffff, 0, MEM_MAPPING_EXTERNAL);
+        else
+                rom_init(&virge->bios_rom, "86c375_1.bin", 0xc0000, 0x8000, 0x7fff, 0, MEM_MAPPING_EXTERNAL);
         if (PCI)
                 mem_mapping_disable(&virge->bios_rom.mapping);
 
@@ -4228,11 +4353,13 @@ static void *s3_virge_375_init() {
         virge->pci_regs[0x3f] = 0xff;
 
         virge->virge_id_high = 0x8a;
-        virge->virge_id_low = 0x01;
+        virge->virge_id_low = gx2 ? 0x10 : 0x01;
         virge->virge_rev = 0;
         virge->virge_id = 0xe1;
 
-        switch (virge->memory_size) {
+        if (gx2)
+                virge->svga.crtc[0x36] = 2 | (2 << 2) | (1 << 4) | (1 << 5);
+        else switch (virge->memory_size) {
         case 2:
                 virge->svga.crtc[0x36] = 2 | (0 << 2) | (1 << 4) | (4 << 5);
                 break;
@@ -4249,8 +4376,18 @@ static void *s3_virge_375_init() {
         virge->svga.crtc[0x6c] = 0x01;
 
         virge->is_375 = 1;
+        virge->is_gx2 = gx2;
 
-        virge->card = pci_add(s3_virge_pci_read, s3_virge_pci_write, virge);
+        if (gx2 && card_bus(CARD_KIND_VIDEO) == CARD_BUS_AGP) {
+                virge->card = pci_add_agp(s3_virge_pci_read, s3_virge_pci_write, virge);
+                if (virge->card == PCI_AGP_CARD) {
+                        virge->agp = 1;
+                        virge->agp_cap.status = AGP_STATUS_RQ(32) | AGP_STATUS_RATE_1X; /*1x only, as 86Box has it*/
+                } else
+                        pclog("ViRGE/GX2: no AGP slot, the card goes on the PCI bus\n");
+        }
+        if (!virge->agp)
+                virge->card = pci_add(s3_virge_pci_read, s3_virge_pci_write, virge);
 
         virge->wake_render_thread = thread_create_event();
         virge->wake_main_thread = thread_create_event();
@@ -4293,7 +4430,11 @@ static void s3_virge_close(void *p) {
 
 static int s3_virge_available() { return rom_present("s3virge.bin"); }
 
+static void *s3_virge_375_init() { return s3_virge_375_init_common(0); }
+static void *s3_virge_gx2_init() { return s3_virge_375_init_common(1); }
+
 static int s3_virge_375_available() { return rom_present("86c375_1.bin"); }
+static int s3_virge_gx2_available() { return rom_present(VIRGE_GX2_ROM); }
 
 static void s3_virge_speed_changed(void *p) {
         virge_t *virge = (virge_t *)p;
@@ -4354,3 +4495,14 @@ device_t s3_virge_375_device = {"S3 ViRGE/DX",          0,
                                 s3_virge_375_available, s3_virge_speed_changed,
                                 s3_virge_force_redraw,  s3_virge_add_status_info,
                                 s3_virge_config};
+
+static device_config_t s3_virge_gx2_config[] = {
+        {.name = "bilinear", .description = "Bilinear filtering", .type = CONFIG_BINARY, .default_int = 1},
+        {.name = "dithering", .description = "Dithering", .type = CONFIG_BINARY, .default_int = 1},
+        {.type = -1}};
+
+device_t s3_virge_gx2_device = {"S3 ViRGE/GX2",          0,
+                                s3_virge_gx2_init,       s3_virge_close,
+                                s3_virge_gx2_available,  s3_virge_speed_changed,
+                                s3_virge_force_redraw,   s3_virge_add_status_info,
+                                s3_virge_gx2_config};

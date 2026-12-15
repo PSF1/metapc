@@ -327,6 +327,7 @@ enum {
         GFX_QUADCOLOR,      /*Quadram Quadcolor I/II*/
 	GFX_V6355,	    /*Yamaha V6355D */
         GFX_VGA_FREE,       /*VGA with MetaPC's free video BIOS*/
+        GFX_VIRGEGX2,       /*S3 ViRGE/GX2*/
         GFX_BUILTIN_MAX,
 };
 

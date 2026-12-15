@@ -405,6 +405,21 @@ add_executable(test-board-io
 target_compile_options(test-board-io PRIVATE -fno-common)
 add_test(NAME board-ports COMMAND test-board-io)
 
+# AGP (src/bus/agp.c, src/bus/pci.c): the bus behind the PCI-to-AGP bridge
+# of the i440BX and the VIA MVP3 (src/models/i440bx.c, mvp3.c), the
+# aperture and its remapping table, the AGP capability of a card, the
+# Banshee/Voodoo3 command FIFO in AGP memory (src/video/vid_voodoo_agp.c).
+add_executable(test-agp
+        ${CMAKE_SOURCE_DIR}/src/bus/agp.c
+        ${CMAKE_SOURCE_DIR}/src/bus/pci.c
+        ${CMAKE_SOURCE_DIR}/src/models/i440bx.c
+        ${CMAKE_SOURCE_DIR}/src/models/mvp3.c
+        ${CMAKE_SOURCE_DIR}/src/video/vid_voodoo_agp.c
+        agp/test_agp.c
+        )
+target_compile_options(test-agp PRIVATE -fno-common)
+add_test(NAME agp COMMAND test-agp)
+
 # The POST card (src/post_card.c): the codes written to port 80h, the BIOS
 # found in the ROM and what its codes mean, on the free BIOSes MetaPC ships.
 add_executable(test-post-card

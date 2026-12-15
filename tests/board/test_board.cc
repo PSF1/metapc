@@ -85,6 +85,16 @@ static void test_card_buses() {
         CHECK(board_card_buses("Some XT card", false, false, false) == BOARD_BUS_ISA8);
         CHECK(board_card_needs_16bit("Standard IDE"));
         CHECK(!board_card_needs_16bit("XTIDE"));
+        /* Cards sold for both PCI and AGP: in a PCI slot or in the AGP slot; PCI-only cards not in AGP. */
+        for (const char *v3 : {"Voodoo 3 2000 PCI", "Voodoo 3 3000 PCI", "Voodoo Banshee PCI (reference)", "S3 ViRGE/GX2"}) {
+                int buses = board_card_buses(v3, true, false, true);
+                CHECK(board_card_fits(buses, false, BOARD_BUS_AGP, PCI));
+                CHECK(board_card_fits(buses, false, BOARD_BUS_PCI, PCI));
+                CHECK(board_card_bus_in_slot(buses, BOARD_BUS_AGP) == BOARD_BUS_AGP);
+        }
+        CHECK(!board_card_fits(board_card_buses("Creative Labs 3D Blaster Banshee PCI", true, false, true), false, BOARD_BUS_AGP, PCI));
+        CHECK(!board_card_fits(board_card_buses("ATI Mach64VT2", true, false, true), false, BOARD_BUS_AGP, PCI));
+        CHECK(!board_card_fits(board_card_buses("S3 ViRGE/DX", true, false, true), false, BOARD_BUS_AGP, PCI));
 }
 
 static void test_bus_in_slot() {
