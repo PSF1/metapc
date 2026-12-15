@@ -12,7 +12,8 @@ first CPU's APIC timer. The test checks what each CPU saw:
   - CPUID: the APIC bit on both, type 2 (Dual processor) on the second;
   - the APIC IDs (0, 1) and version (11h, four LVT entries), the I/O APIC's
     ID (2) and version (24 inputs);
-  - the second CPU runs while the first spins;
+  - the second CPU runs while the first spins, and converts x87 values to
+    integers (the host's floating point control is not the CPU's);
   - every interrupt reached the CPU it was meant for, the PPR while one is
     in service, the timer counting down;
   - with one processor: no second CPU answers, the first works alone.
@@ -41,7 +42,7 @@ PENTIUM_200 = 8                    # index in the S1564D's Intel CPUs (cpus_Pent
 CASES = [("s1564d-2", 2), ("s1564d-1", 1)]
 
 FIELDS = ["bsp_id", "bsp_version", "bsp_cpuid_a", "bsp_cpuid_d", "ap_alive", "ap_id", "ap_cpuid_a", "ap_cpuid_d",
-          "ap_spin", "spin_seen", "ioapic_id", "ioapic_ver", "timer_cur", "fails", "ap_ppr", "spare"]
+          "ap_spin", "spin_seen", "ioapic_id", "ioapic_ver", "timer_cur", "fails", "ap_ppr", "ap_fist"]
 VECTORS = [0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, "NMI"]
 
 
@@ -105,6 +106,8 @@ def check(r, cpus, problems):
         expect("AP CPUID type (Dual processor)", r["ap_cpuid_a"] >> 12 & 3, 2)
         expect("AP CPUID family/model", r["ap_cpuid_a"] & 0xfff, r["bsp_cpuid_a"] & 0xfff)
         expect("AP PPR with 40h in service", r["ap_ppr"] & 0xf0, 0x40)
+        # the recompiler loads the host's FP control around the conversion: the AP's must be the host's
+        expect("AP x87 1.5 to integer", r["ap_fist"], 2)
         if r["spin_seen"] == 0:
             problems.append("the AP did not run while the BSP spun")
         took(0x40, 4, 1)                   # physical destination

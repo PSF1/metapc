@@ -104,8 +104,27 @@ static void ctx_save(smp_context_t *c) {
 
 static void ctx_load(const smp_context_t *c) {
         int cache = cpu_cache_int_enabled;
+        /*The host's floating point control (MXCSR, x87 control word, FPSCR/FPCR) that the
+          recompiler puts back after each conversion is the host's, not the CPU's: a context
+          never run (zeroed) would load 0, unmasking every host floating point exception.*/
+        uint32_t old_fp_control = cpu_state.old_fp_control;
+#if defined i386 || defined __i386 || defined __i386__ || defined _X86_
+        uint16_t old_fp_control2 = cpu_state.old_fp_control2;
+#endif
+#if defined i386 || defined __i386 || defined __i386__ || defined _X86_ || defined __amd64__
+        uint32_t trunc_fp_control = cpu_state.trunc_fp_control;
+#endif
 
         cpu_state = c->state;
+        cpu_state.old_fp_control = old_fp_control;
+#if defined i386 || defined __i386 || defined __i386__ || defined _X86_
+        cpu_state.old_fp_control2 = old_fp_control2;
+#endif
+#if defined i386 || defined __i386 || defined __i386__ || defined _X86_ || defined __amd64__
+        cpu_state.trunc_fp_control = trunc_fp_control;
+#endif
+        /*The rounding control the recompiler loads follows this CPU's x87 control word*/
+        codegen_set_rounding_mode((cpu_state.npxc >> 10) & 3);
         cr2 = c->cr2;
         cr3 = c->cr3;
         cr4 = c->cr4;

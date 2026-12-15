@@ -57,12 +57,13 @@ r_ioapic_ver:   .long 0         /* +2C I/O APIC version register */
 r_timer_cur:    .long 0         /* +30 BSP timer current count while running */
 r_fails:        .long 0         /* +34 waits that gave up (bit n = step n) */
 r_ap_ppr:       .long 0         /* +38 AP PPR inside its 0x40 handler */
-r_spare:        .long 0         /* +3C */
+r_ap_fist:      .long 0         /* +3C the AP's x87 1.5 to integer (round to nearest: 2) */
 /* +40: per vector 40h-47h and NMI: count, APIC ID of the last CPU that took it */
 counts:
         .fill 18, 4, 0
         .set NVEC, 9
 
+one_half:       .float 1.5
 mailbox:        .long 0         /* BSP -> AP: 1 = send vector 41h to the BSP, 2 = spin */
 gdt:    .quad 0
         .quad 0x008f92000000ffff        /* data, base 0, 4 GB, 16-bit */
@@ -193,6 +194,19 @@ ap_entry:
         cpuid
         mov %eax, %cs:r_ap_cpuid_a
         mov %edx, %cs:r_ap_cpuid_d
+        /* x87 to integer conversions, often enough that the recompiler runs them
+           (into the stack segment: a write to this page would throw its code away);
+           the cache on first, as an OS does: MetaPC recompiles only with it on */
+        mov %cr0, %eax
+        and $0x9fffffff, %eax           /* CD and NW off */
+        mov %eax, %cr0
+        fninit
+        mov $200, %cx
+5:      flds %cs:one_half
+        fistpl %ss:0x100
+        loop 5b
+        mov %ss:0x100, %eax
+        mov %eax, %cs:r_ap_fist
         mov $0x20, %ebx
         call apic_rd
         mov %eax, %cs:r_ap_id
