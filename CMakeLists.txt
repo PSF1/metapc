@@ -79,6 +79,19 @@ message("C Component Plugins (TinyCC): ${PCEM_TINYCC}")
 option(PCEM_BUILD_TESTS "Build the MetaPC unit tests (run them with ctest)" ON)
 message("Unit Tests: ${PCEM_BUILD_TESTS}")
 
+option(PCEM_COVERAGE "Build MetaPC and its tests with gcov instrumentation, unoptimised (tools/coverage.sh)" OFF)
+if(PCEM_COVERAGE)
+        # -flto and -O2 (Release) blur which line ran: coverage builds are Debug.
+        if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+                message(FATAL_ERROR "PCEM_COVERAGE needs CMAKE_BUILD_TYPE=Debug")
+        endif()
+        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} --coverage -O0")
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} --coverage -O0")
+        set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} --coverage")
+        set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} --coverage")
+        set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS} --coverage")
+endif()
+
 option(USE_EXPERIMENTAL "Build MetaPC with experimental code" OFF)
 message("Experimental Modules: ${USE_EXPERIMENTAL}")
 

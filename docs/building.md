@@ -25,6 +25,13 @@ then `./src/pcem` to run on most platforms, and open `./src/MetaPC.app` on macOS
 C plugin, and the 80186/80188 and V20/V30 tests, which need zlib; the CPU plugin tests need
 `-DPCEM_TINYCC=ON`).
 
+`tools/coverage.sh` measures how much of MetaPC the tests run: it builds MetaPC and its tests with gcov
+(`-DPCEM_COVERAGE=ON`, Debug) in `build-coverage`, runs `ctest` and the whole-machine tests
+(`tests/machine`, `tests/mcp/boot_test.py`) on it and reports with gcovr (`pip install gcovr`, or
+MSYS2's `mingw-w64-ucrt-x86_64-gcovr`): `build-coverage/coverage/index.html`, and a table per area in
+`areas.md`. Arguments after `--` go to cmake, such as `-DTINYCC_ROOT=...` (and `-DMSYS=TRUE` in MSYS2).
+GitHub Actions runs it on Linux after every push to `dev` (the Coverage workflow).
+
 BIOS ROM images, configuration files, and other data are stored in `~/.pcem` on non-macOS platforms. You can also create a `.pcem` folder with
 the Binary, and run it in a portable mode.
 
@@ -41,6 +48,7 @@ default value.
   -DPLUGIN_ENGINE=ON         : Build with plugin support. Builds libpcem-plugin-api and links MetaPC with it.
   -DPCEM_TINYCC=OFF          : Build with C component plugins, compiled at run time by TinyCC. Requires libtcc (see TINYCC_ROOT).
   -DPCEM_BUILD_TESTS=ON      : Build the unit tests, run with ctest.
+  -DPCEM_COVERAGE=OFF        : Build with gcov instrumentation, unoptimised (needs Debug; see tools/coverage.sh).
   -DPCEM_MARCH=x86_64-v2     : Change the architecture used for generated instructions, by default we set it for
                                >= Nehalem for Intel, and >= Bulldozer for AMD. 
 ```
