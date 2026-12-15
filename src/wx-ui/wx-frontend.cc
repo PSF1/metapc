@@ -481,9 +481,10 @@ bool wx_getsfile(wxWindow *parent, const wxString &wildcard, const wxString &pat
 
 static void pause_and_reset(void (*reset)(void)) {
         pauseEmulation = 1;
-        SDL_Delay(100);
+        emulation_lock();
         savenvr();
         reset();
+        emulation_unlock();
         pauseEmulation = 0;
 }
 

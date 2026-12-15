@@ -17,6 +17,12 @@ int pause_emulation(void);
 int stop_emulation(void);
 void reset_emulation(void);
 
+/* The machine lock: the emulation thread holds it while it runs a slice or an MCP call, so
+   another thread that rebuilds the machine (resetpchard(), mem_alloc(), cpu_set()) takes it
+   first. It nests. */
+void emulation_lock(void);
+void emulation_unlock(void);
+
 void leave_fullscreen();
 void toggle_fullscreen();
 void screenshot_taken(unsigned char *rgb, int width, int height);

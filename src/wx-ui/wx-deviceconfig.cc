@@ -8,6 +8,7 @@
 
 extern "C" {
 #include "ibm.h"
+#include "sdl2-emu.h"
 #include "device.h"
 #include "plat-midi.h"
 }
@@ -158,7 +159,9 @@ void DeviceConfigDialog::OnOk(wxCommandEvent &event) {
 
         if (has_been_inited) {
                 saveconfig(NULL);
+                emulation_lock();
                 resetpchard();
+                emulation_unlock();
         }
         EndModal(wxID_OK);
 }

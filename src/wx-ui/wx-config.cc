@@ -3198,9 +3198,12 @@ void ConfigDialog::Save() {
                 device_changes.Apply();
 
                 if (has_been_inited) {
+                        /* The emulation thread, though paused, still answers MCP calls. */
+                        emulation_lock();
                         mem_alloc();
                         loadbios();
                         resetpchard();
+                        emulation_unlock();
                 }
         }
 
@@ -3215,12 +3218,14 @@ void ConfigDialog::Save() {
         video_speed = video_speed_sel - 1;
         enable_sync = sync;
 
+        emulation_lock();
         cpu_manufacturer = cpu_manu;
         cpu = cpu_index;
         cpu_set();
 
         cpu_waitstates = waitstates;
         cpu_update_waitstates();
+        emulation_unlock();
 
         ::cd_speed = cd_speed;
         cd_set_speed(::cd_speed);

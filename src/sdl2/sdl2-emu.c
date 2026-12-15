@@ -107,6 +107,26 @@ void startblit() { SDL_LockMutex(ghMutex); }
 
 void endblit() { SDL_UnlockMutex(ghMutex); }
 
+/* See sdl2-emu.h. Pausing alone did not keep the emulation thread off the machine: while
+   paused it still answers MCP calls, which could read RAM a hard reset had just freed. Made
+   once, before the first emulation thread, and kept: a thread left running after a stop
+   (stop_emulation() waits 10 s at most) may still use it. */
+static SDL_mutex *machine_lock = NULL;
+static SDL_atomic_t machine_lock_waiters;
+
+void emulation_lock(void) {
+        if (!machine_lock)
+                return;
+        SDL_AtomicIncRef(&machine_lock_waiters);
+        SDL_LockMutex(machine_lock);
+        SDL_AtomicDecRef(&machine_lock_waiters);
+}
+
+void emulation_unlock(void) {
+        if (machine_lock)
+                SDL_UnlockMutex(machine_lock);
+}
+
 void enter_fullscreen() { window_dofullscreen = window_doinputgrab = 1; }
 
 void leave_fullscreen() { window_dowindowed = window_doinputrelease = 1; }
@@ -142,10 +162,14 @@ int mainthread(void *param) {
                         drawits += (int)(new_time - old_time) * speed;
                 old_time = new_time;
 
+                int ran = 0;
+
+                SDL_LockMutex(machine_lock);
                 mcp_emu_poll();
                 if (drawits > 0 && !pauseEmulation) {
                         uint64_t start_time = timer_read();
                         uint64_t end_time;
+                        ran = 1;
                         drawits -= 10;
                         /* Host can't keep up: drop the backlog rather than trying to catch up. */
                         if (drawits > 50 * (speed > 1 ? speed : 1))
@@ -164,7 +188,11 @@ int mainthread(void *param) {
                         }
                         end_time = timer_read();
                         main_time += end_time - start_time;
-                } else
+                }
+                SDL_UnlockMutex(machine_lock);
+                /* Mutexes are not fair: at unlimited speed this thread would take the lock again
+                   at once, and a reset from the interface could wait for ever. */
+                if (!ran || SDL_AtomicGet(&machine_lock_waiters))
                         SDL_Delay(1);
         }
 
@@ -491,6 +519,8 @@ int start_emulation(void *params) {
         ghMutex = SDL_CreateMutex();
         mainMutex = SDL_CreateMutex();
         mainCond = SDL_CreateCond();
+        if (!machine_lock)
+                machine_lock = SDL_CreateMutex();
 
         loadbios();
         pclog("Start: resetting the machine (romset %d, video card %d)\n", romset, gfxcard);
@@ -569,8 +599,9 @@ int stop_emulation() {
 
 void reset_emulation() {
         pause_emulation();
-        SDL_Delay(100);
+        emulation_lock();
         resetpchard();
+        emulation_unlock();
         resume_emulation();
 }
 
