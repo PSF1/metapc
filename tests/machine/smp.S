@@ -16,7 +16,8 @@
     - routes the PIT (IRQ0, I/O APIC input 2) to the AP;
     - runs its own APIC timer, periodic.
   Each interrupt handler counts its vector and records the APIC ID of the
-  CPU that took it. At the end the AP waits with interrupts off, the BSP's
+  CPU that took it. At the end the AP spins with interrupts off (halts once
+  mailbox, at +90h, is 4), the BSP's
   APIC is software-disabled again (the 8259 reaches it as before) and the
   interrupt vectors the test used are put back.
 
@@ -65,7 +66,7 @@ counts:
 r_esr_init:     .long 0         /* +88 ESR after the INIT to APIC ID 1 (4: no APIC took it) */
 
 one_half:       .float 1.5
-mailbox:        .long 0         /* BSP -> AP: 1 = send vector 41h to the BSP, 2 = spin */
+mailbox:        .long 0         /* +90 BSP -> AP: 1 = send vector 41h to the BSP, 2 = spin, 3 = stop */
 gdt:    .quad 0
         .quad 0x008f92000000ffff        /* data, base 0, 4 GB, 16-bit */
 gdtr:   .word 15
@@ -238,10 +239,12 @@ ap_loop:
         cmpl $2, %cs:mailbox
         je 2b
         jmp ap_loop
-3:      cmpl $3, %cs:mailbox            /* stop: wait with interrupts off */
-        jne ap_loop
-4:      hlt
-        jmp 4b
+3:      cmpl $3, %cs:mailbox            /* stop: interrupts off, busy until mailbox = 4 (written */
+        jne ap_loop                     /* by the test, to see the CPU busy then idle) */
+4:      cmpl $3, %cs:mailbox
+        je 4b
+5:      hlt
+        jmp 5b
 
 /* ---- the BSP ---- */
 bsp_main:

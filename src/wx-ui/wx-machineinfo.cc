@@ -24,6 +24,7 @@ extern "C" {
 #include "sound.h"
 #include "video.h"
 #include "cdrom-image.h"
+#include "smp.h"
 }
 
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
@@ -42,7 +43,10 @@ wxString wx_machine_cpu_name() {
         MODEL *m = models[model];
         if (!m || cpu_manufacturer < 0 || cpu_manufacturer >= 5 || !m->cpu[cpu_manufacturer].cpus)
                 return "Unknown";
-        return wxString(m->cpu[cpu_manufacturer].cpus[cpu].name);
+        wxString name(m->cpu[cpu_manufacturer].cpus[cpu].name);
+        if (smp_cpus > 1)
+                return wxString::Format(L"%d \u00d7 ", smp_cpus) + name;
+        return name;
 }
 
 static wxString fpu_name() {

@@ -39,6 +39,7 @@
 #include "tape_deck.h"
 #include "gameport.h"
 #include "logging-internal.h"
+#include "smp.h"
 
 
 uint8_t mcp_key_state[272];
@@ -482,6 +483,23 @@ static void read_machine_state(void *p) {
 
         s->video_mode = ram ? (ram[0x449] & 0x7f) : -1;
         snprintf(s->gameports, sizeof(s->gameports), "%s", gameport_description());
+        if (smp_cpus > 1) {
+                size_t len = 0;
+                int c;
+
+                for (c = 0; c < smp_cpus && len < sizeof(s->cpu_activity); c++) {
+                        int busy = smp_cpu_busy(c);
+
+                        if (smp_cpu_waiting(c))
+                                len += snprintf(s->cpu_activity + len, sizeof(s->cpu_activity) - len, "%sCPU %d waiting for STARTUP",
+                                                c ? ", " : "", c);
+                        else if (busy < 0)
+                                len += snprintf(s->cpu_activity + len, sizeof(s->cpu_activity) - len, "%sCPU %d busy ?", c ? ", " : "", c);
+                        else
+                                len += snprintf(s->cpu_activity + len, sizeof(s->cpu_activity) - len, "%sCPU %d busy %d%%",
+                                                c ? ", " : "", c, busy);
+                }
+        }
 }
 
 void mcp_get_status(mcp_status_t *s) {
@@ -490,7 +508,10 @@ void mcp_get_status(mcp_status_t *s) {
         snprintf(s->gameports, sizeof(s->gameports), "unknown (the machine is not running)");
         strncpy(s->machine, config_name, sizeof(s->machine) - 1);
         strncpy(s->model, model_getname(), sizeof(s->model) - 1);
-        strncpy(s->cpu, models[model]->cpu[cpu_manufacturer].cpus[cpu].name, sizeof(s->cpu) - 1);
+        if (smp_cpus > 1)
+                snprintf(s->cpu, sizeof(s->cpu), "%d x %s", smp_cpus, models[model]->cpu[cpu_manufacturer].cpus[cpu].name);
+        else
+                strncpy(s->cpu, models[model]->cpu[cpu_manufacturer].cpus[cpu].name, sizeof(s->cpu) - 1);
         s->mem_kb = mem_size;
         s->running = emu_alive;
         s->paused = pauseEmulation != 0;

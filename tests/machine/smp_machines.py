@@ -24,6 +24,7 @@ first CPU's APIC timer. The test checks what each CPU saw:
 It drives MetaPC through the MCP server (see cplugin_machines.py)."""
 
 import argparse
+import re
 import os
 import shutil
 import struct
@@ -36,6 +37,7 @@ from cplugin_machines import DEFAULT_BIOS, RESULTS, McpClient, parse_results  # 
 SMP_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "smp.bin")
 PROG = 0x10000                     # where smp.bin goes (1000:0000)
 OUT = PROG + 0x100                 # its results
+MAILBOX = OUT + 0x90               # smp.S's mailbox: 3 = the AP spins at the end, 4 = it halts
 PROG_PTR, PROG_GO = 0x7F0, 0x7F4   # the test BIOS runs a program once done (testbios.S)
 
 PENTIUM_200 = 8                    # index in the S1564D's Intel CPUs (cpus_Pentium)
@@ -72,6 +74,34 @@ def run_program(client, timeout_ms):
     out["vectors"] = {v: struct.unpack_from("<2I", raw, 0x40 + 8 * i) for i, v in enumerate(VECTORS)}
     out["esr_init"] = struct.unpack_from("<I", raw, 0x40 + 8 * len(VECTORS))[0]
     return out
+
+
+def check_activity(client, cpus, problems):
+    """The MCP status names the CPUs and, with two, how busy each was: the AP spins at the end of
+    smp.bin (busy) until the mailbox says halt (idle)."""
+    def activity(cpu):
+        client.tool("run_for", ms=1000)
+        status = client.tool("status")
+        m = re.search(rf"CPU {cpu} busy (\d+)%", status)
+        return status, int(m.group(1)) if m else None
+
+    status = client.tool("status")
+    if cpus == 1:
+        if "CPU: Pentium 200\n" not in status or "CPU activity" in status:
+            problems.append(f"status with one CPU: {status!r}")
+        return
+    if "CPU: 2 x Pentium 200\n" not in status:
+        problems.append(f"status does not name two CPUs: {status!r}")
+    if struct.unpack("<I", bytes.fromhex(client.tool("read_memory", address=MAILBOX, length=4, format="hex")))[0] != 3:
+        problems.append("smp.bin's mailbox is not where the test looks (MAILBOX)")
+        return
+    status, busy = activity(1)
+    if busy is None or busy < 90:
+        problems.append(f"AP spinning: busy {busy}, want 90% or more ({status!r})")
+    client.tool("write_memory", address=MAILBOX, bytes="04000000")
+    status, busy = activity(1)
+    if busy is None or busy > 5:
+        problems.append(f"AP halted: busy {busy}, want 5% or less ({status!r})")
 
 
 def check(r, cpus, problems):
@@ -157,6 +187,7 @@ def run_case(exe, bios, work, case, timeout_ms):
                 problems.append(f"the test BIOS reports {res['failures']} failures")
             r = run_program(client, timeout_ms)
             check(r, cpus, problems)
+            check_activity(client, cpus, problems)
             after = parse_results(client.tool("read_memory", address=RESULTS, length=72, format="hex"))
             if after["unexpected"] != res["unexpected"]:
                 problems.append(f"unexpected interrupts during the test: {after['unexpected'] - res['unexpected']}")

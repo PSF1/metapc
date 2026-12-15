@@ -262,7 +262,10 @@ but self, self, NMI), the PIT routed through the I/O APIC to the second
 CPU, and the first CPU's APIC timer. It checks CPUID (the APIC bit, type 2
 on the second CPU), the APIC and I/O APIC IDs and versions, that the second
 CPU runs while the first spins, and that each interrupt reached the CPU it
-was meant for. With one processor, no second CPU answers.
+was meant for. The MCP status names both CPUs and how busy each is:
+the second spins at the end (busy), then halts (idle). With one processor, no
+second CPU answers, and the ESR reports the INIT to it as a send accept
+error.
 
 ```
 python tests/machine/smp_machines.py build/dist/bin/pcem.exe

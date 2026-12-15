@@ -28,6 +28,7 @@ extern "C" {
 #include "scsi_zip.h"
 #include "sdl2-emu.h"
 #include "lpt.h"
+#include "smp.h"
 #include "tape_deck.h"
 #include "tape_source.h"
 #include "audio_route.h"
@@ -258,6 +259,18 @@ class MachineInfoPanel : public MachinePanel {
                 status->Add(label_text(this, "Rate:"));
                 rate = value_text(this, "-");
                 status->Add(rate);
+                /* With more than one CPU: how busy each one is */
+                for (int c = 0; smp_cpus > 1 && c < smp_cpus && c < SMP_MAX_CPUS; c++) {
+                        status->Add(label_text(this, wxString::Format("CPU %d:", c)));
+                        wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+                        cpu_gauge[c] = new wxGauge(this, wxID_ANY, 100, wxDefaultPosition, wxSize(FromDIP(50), FromDIP(10)));
+                        cpu_gauge[c]->SetToolTip("Share of the last half second of emulated time the CPU was not stopped on a HLT");
+                        row->Add(cpu_gauge[c], 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
+                        cpu_busy[c] = value_text(this, "-");
+                        row->Add(cpu_busy[c], 1, wxALIGN_CENTER_VERTICAL);
+                        status->Add(row, 1, wxEXPAND);
+                        num_cpus = c + 1;
+                }
                 sizer->Add(status, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(6));
 
                 graph = new SpeedGraph(this);
@@ -290,6 +303,21 @@ class MachineInfoPanel : public MachinePanel {
                 }
                 SetText(speed, st.state == EMULATION_RUNNING ? wxString::Format("%d%%", st.speed) : wxString("-"));
                 SetText(fps, st.state == EMULATION_RUNNING ? wxString::Format("%d fps", st.fps) : wxString("-"));
+                for (int c = 0; c < num_cpus; c++) {
+                        int busy = smp_cpu_busy(c);
+                        wxString text;
+                        if (st.state == EMULATION_STOPPED)
+                                text = "-";
+                        else if (smp_cpu_waiting(c))
+                                text = "Waiting";
+                        else if (busy < 0)
+                                text = "-";
+                        else
+                                text = wxString::Format("%d%% busy", busy);
+                        SetText(cpu_busy[c], text);
+                        if (cpu_gauge[c]->GetValue() != std::max(busy, 0))
+                                cpu_gauge[c]->SetValue(std::max(busy, 0));
+                }
 
                 wxString r;
                 if (emu_turbo)
@@ -310,6 +338,9 @@ class MachineInfoPanel : public MachinePanel {
 
     private:
         wxStaticText *state, *speed, *fps, *rate;
+        wxStaticText *cpu_busy[SMP_MAX_CPUS] = {};
+        wxGauge *cpu_gauge[SMP_MAX_CPUS] = {};
+        int num_cpus = 0;
         SpeedGraph *graph;
         wxLongLong last_sample;
 

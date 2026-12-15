@@ -720,7 +720,7 @@ static std::string status_text() {
                                                  getpid()
 #endif
                                      ) +
-               strf("Game ports: %s\n", s.gameports);
+               strf("Game ports: %s\n", s.gameports) + (s.cpu_activity[0] ? strf("CPU activity: %s\n", s.cpu_activity) : std::string());
 }
 
 static Json tool_status(const Json &args) { return mcp_text_result(status_text()); }

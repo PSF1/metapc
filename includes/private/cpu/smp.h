@@ -36,5 +36,8 @@ void smp_send_smi(int cpu);
 int smp_cpu_if(int cpu);
 /*Non-zero while the CPU waits for a STARTUP IPI.*/
 int smp_cpu_waiting(int cpu);
+/*How busy the CPU was over the last half second of emulated time (the share of its turns that
+  did not end stopped on a HLT), 0-100; -1 before the first half second or with one CPU.*/
+int smp_cpu_busy(int cpu);
 
 #endif /* _SMP_H_ */

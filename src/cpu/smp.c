@@ -223,10 +223,33 @@ static int wants_to_run(int c) {
 }
 
 /*cpu_smp_period_hook: the BSP has run for `ran` cycles; the APs run as long, from the same time.*/
-static void smp_period(int ran) {
-        uint64_t tsc_end = tsc;
+/*How busy each CPU is: the cycles of its turns that did not end stopped on a HLT, over windows
+  of half a second of emulated time.*/
+static uint64_t act_busy[SMP_MAX_CPUS], act_total;
+static int act_percent[SMP_MAX_CPUS];
+
+static void account_period(const int *busy, int ran) {
         int c;
 
+        for (c = 0; c < smp_cpus; c++)
+                if (busy[c])
+                        act_busy[c] += ran;
+        act_total += ran;
+        if (act_total >= (uint64_t)cpu_get_speed() / 2) {
+                for (c = 0; c < smp_cpus; c++) {
+                        act_percent[c] = (int)((act_busy[c] * 100 + act_total / 2) / act_total);
+                        act_busy[c] = 0;
+                }
+                act_total = 0;
+        }
+}
+
+static void smp_period(int ran) {
+        uint64_t tsc_end = tsc;
+        int busy[SMP_MAX_CPUS] = {0};
+        int c;
+
+        busy[0] = !(cpu_halted && cs + cpu_state.pc == cpu_halted_pc);
         for (c = 1; c < smp_cpus; c++) {
                 if (!wants_to_run(c))
                         continue;
@@ -238,6 +261,7 @@ static void smp_period(int ran) {
                         cpu_halted = 0;
                         exec386_dynarec_run();
                         cpus[c].halted = cpu_halted && (cs + cpu_state.pc == cpu_halted_pc);
+                        busy[c] = !cpus[c].halted;
                 } else
                         cycles = 0;
                 tsc = tsc_end;
@@ -248,6 +272,8 @@ static void smp_period(int ran) {
                 cpus[0].init_pending = 0;
                 do_init();
         }
+        account_period(busy, ran);
+        cpu_halted = 0; /*the BSP's HLT sets it again while it stays stopped*/
 }
 
 /*cpu_reset_hook: the machine was reset (hard), or a CPU went through a soft reset (the keyboard
@@ -309,6 +335,8 @@ int smp_cpu_if(int cpu) {
 
 int smp_cpu_waiting(int cpu) { return cpu > 0 && cpu < smp_cpus && cpus[cpu].run_state == SMP_WAIT_STARTUP; }
 
+int smp_cpu_busy(int cpu) { return (cpu >= 0 && cpu < smp_cpus) ? act_percent[cpu] : -1; }
+
 void smp_init(int n) {
         int c;
 
@@ -320,6 +348,10 @@ void smp_init(int n) {
         smp_cpu = 0;
         cpu_is_dual_processor = 0;
         memset(cpus, 0, sizeof(cpus));
+        memset(act_busy, 0, sizeof(act_busy));
+        act_total = 0;
+        for (c = 0; c < SMP_MAX_CPUS; c++)
+                act_percent[c] = -1;
         for (c = 1; c < n; c++) {
                 cpus[c].run_state = SMP_WAIT_STARTUP;
                 cpus[c].fresh = 1;
