@@ -1009,10 +1009,8 @@ void ConfigDialog::BuildTree() {
         for (int n = 0; n < BoardSerialPorts(); n++)
                 AddNode(board, SerialName(n) + ": " + (MouseIsSerial() && mouse_port == n ? wxString(mouse_get_name(mouse)) : "None"),
                         ICON_PORT, NODE_SERIAL, n);
-        if (KeyboardPort() == BOARD_KEYBOARD_PS2)
-                AddNode(board, "Keyboard port (PS/2): Keyboard", ICON_PORT, NODE_KBD_PORTS, 0);
-        else if (KeyboardPort() == BOARD_KEYBOARD_AT)
-                AddNode(board, "Keyboard port (AT): Keyboard", ICON_PORT, NODE_KBD_PORTS, 0);
+        if (KeyboardPort() != BOARD_KEYBOARD_NONE)
+                AddNode(board, KeyboardPortName() + ": Keyboard", ICON_PORT, NODE_KBD_PORTS, 0);
         if (BoardHasPs2MousePort())
                 AddNode(board, wxString("Mouse port (PS/2): ") + (MouseIsPs2() ? wxString(mouse_get_name(mouse)) : "None"),
                         ICON_PORT, NODE_KBD_PORTS, 1);
@@ -2355,10 +2353,24 @@ bool ConfigDialog::MouseIsSerial() const { return (mouse_get_type(mouse) & MOUSE
 int ConfigDialog::KeyboardPort() const {
         if (model < 0)
                 return BOARD_KEYBOARD_NONE;
-        return board_io_keyboard_port(&io, (models[model]->flags & MODEL_AT) != 0, (models[model]->flags & MODEL_PS2) != 0);
+        return board_io_keyboard_port(&io, model_keyboard_port(model));
 }
 
 /* The board has a PS/2 mouse port, on its keyboard controller. */
+/* "Keyboard port (AT)" */
+wxString ConfigDialog::KeyboardPortName() const {
+        switch (KeyboardPort()) {
+        case BOARD_KEYBOARD_PS2:
+                return "Keyboard port (PS/2)";
+        case BOARD_KEYBOARD_AT:
+                return "Keyboard port (AT)";
+        case BOARD_KEYBOARD_XT:
+                return "Keyboard port (XT)";
+        default:
+                return "Keyboard port";
+        }
+}
+
 bool ConfigDialog::BoardHasPs2MousePort() const {
         return model >= 0 && board_io_ps2_mouse_port(&io, (models[model]->flags & MODEL_PS2) != 0);
 }
@@ -2377,11 +2389,19 @@ wxString ConfigDialog::MousePlace() const {
 /* The board's keyboard controller's connectors: 0 the keyboard's, 1 the PS/2 mouse's. */
 void ConfigDialog::ShowKeyboardPort(wxSizer *s, int port) {
         if (port == 0) {
-                bool ps2 = KeyboardPort() == BOARD_KEYBOARD_PS2;
-                AddTitle(s, ps2 ? "Keyboard port (PS/2)" : "Keyboard port (AT)");
-                AddText(s, wxString("The keyboard connector of the motherboard, on its keyboard controller: ") +
-                                   (ps2 ? "a 6-pin mini-DIN (PS/2)." : "a 5-pin DIN (AT).") +
-                                   " The keyboard is always connected: it is the host's.");
+                int kind = KeyboardPort();
+                AddTitle(s, KeyboardPortName());
+                if (kind == BOARD_KEYBOARD_OWN)
+                        AddText(s, "The machine's own keyboard connector: its keyboard speaks a protocol of its own, "
+                                   "neither the XT's nor the AT's. The keyboard is always connected: it is the host's.");
+                else
+                        AddText(s, wxString("The keyboard connector of the motherboard: ") +
+                                           (kind == BOARD_KEYBOARD_PS2  ? "a 6-pin mini-DIN (PS/2), on the keyboard controller."
+                                            : kind == BOARD_KEYBOARD_AT ? "a 5-pin DIN (AT), on the keyboard controller."
+                                                                        : "a 5-pin DIN (XT): the board reads the keyboard "
+                                                                          "through its 8255 PPI, with no keyboard "
+                                                                          "controller. An AT keyboard does not work on it.") +
+                                           " The keyboard is always connected: it is the host's.");
                 if (from_trw && io.keyboard != BOARD_IO_UNKNOWN)
                         AddText(s, "As The Retro Web lists it for this board.", true);
                 return;

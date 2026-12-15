@@ -238,6 +238,7 @@ class ConfigDialog : public wxDialog {
         bool MouseIsSerial() const;
         void ShowSerial(wxSizer *s, int port);
         int KeyboardPort() const;
+        wxString KeyboardPortName() const;
         bool BoardHasPs2MousePort() const;
         bool MouseIsPs2() const;
         wxString MousePlace() const;

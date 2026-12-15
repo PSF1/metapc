@@ -50,6 +50,8 @@ int model_serial_ports(int model, uint16_t *addr, int max);
 /* Where the board's own game port answers: 200h (200h-207h), 201h (201h only),
    or 0 if it has none (most boards had it on a card). */
 uint16_t model_gameport(int model);
+/* The emulated board's keyboard connector, BOARD_KEYBOARD_* (board_io.h). */
+int model_keyboard_port(int model);
 /* Where the emulated board puts a game port when it has one: every board
    did until MetaPC knew which had their own. */
 uint16_t model_gameport_wired(int model);

@@ -87,27 +87,30 @@ static void test_keyboard_from_trw(void) {
         static const char *const ps2_kbd_only[] = {"1x Floppy interface", "1x PS/2 keyboard", "1x Parallel"};
         static const char *const at286[] = {"1x AT Keyboard"};
         static const char *const no_keyboard[] = {"2x Serial", "1x Parallel"};
+        static const char *const xt[] = {"1x XT Keyboard", "1x Serial"};
 
         kbd(pentium, 6, BOARD_KEYBOARD_PS2, 1);
         kbd(at_kbd_ps2_mouse, 3, BOARD_KEYBOARD_AT, 1);
         kbd(ps2_kbd_only, 3, BOARD_KEYBOARD_PS2, 0);
         kbd(at286, 1, BOARD_KEYBOARD_AT, 0);
         kbd(no_keyboard, 2, BOARD_IO_UNKNOWN, 0);
+        kbd(xt, 2, BOARD_KEYBOARD_XT, 0);
         kbd(NULL, 0, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN);
 }
 
 /* The connectors the machine shows: the real board's when known, else the emulated board's
-   (MODEL_AT, MODEL_PS2). */
+   (model_keyboard_port(), MODEL_PS2). */
 static void test_keyboard_ports(void) {
         board_io_t unknown = {BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN};
         board_io_t at_ps2_mouse = {2, 1, 0, BOARD_KEYBOARD_AT, 1};
         board_io_t ps2_no_mouse = {2, 1, 0, BOARD_KEYBOARD_PS2, 0};
 
-        CHECK(board_io_keyboard_port(&unknown, 0, 0) == BOARD_KEYBOARD_NONE, "an XT board");
-        CHECK(board_io_keyboard_port(&unknown, 1, 0) == BOARD_KEYBOARD_AT, "an AT board");
-        CHECK(board_io_keyboard_port(&unknown, 1, 1) == BOARD_KEYBOARD_PS2, "a PS/2 board");
-        CHECK(board_io_keyboard_port(&at_ps2_mouse, 1, 1) == BOARD_KEYBOARD_AT, "The Retro Web: AT keyboard");
-        CHECK(board_io_keyboard_port(&ps2_no_mouse, 1, 0) == BOARD_KEYBOARD_PS2, "The Retro Web: PS/2 keyboard");
+        CHECK(board_io_keyboard_port(&unknown, BOARD_KEYBOARD_XT) == BOARD_KEYBOARD_XT, "an XT board");
+        CHECK(board_io_keyboard_port(&unknown, BOARD_KEYBOARD_OWN) == BOARD_KEYBOARD_OWN, "a machine's own keyboard");
+        CHECK(board_io_keyboard_port(&unknown, BOARD_KEYBOARD_AT) == BOARD_KEYBOARD_AT, "an AT board");
+        CHECK(board_io_keyboard_port(&unknown, BOARD_KEYBOARD_PS2) == BOARD_KEYBOARD_PS2, "a PS/2 board");
+        CHECK(board_io_keyboard_port(&at_ps2_mouse, BOARD_KEYBOARD_PS2) == BOARD_KEYBOARD_AT, "The Retro Web: AT keyboard");
+        CHECK(board_io_keyboard_port(&ps2_no_mouse, BOARD_KEYBOARD_AT) == BOARD_KEYBOARD_PS2, "The Retro Web: PS/2 keyboard");
 
         CHECK(!board_io_ps2_mouse_port(&unknown, 0), "an AT board");
         CHECK(board_io_ps2_mouse_port(&unknown, 1), "a PS/2 board");

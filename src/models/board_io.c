@@ -51,7 +51,9 @@ void board_io_from_trw(const char *const *items, int n, board_io_t *io) {
                         if (has(name, "ps/2"))
                                 io->ps2_mouse = 1;
                 } else if (has(name, "keyboard"))
-                        io->keyboard = has(name, "ps/2") ? BOARD_KEYBOARD_PS2 : BOARD_KEYBOARD_AT;
+                        io->keyboard = has(name, "ps/2") ? BOARD_KEYBOARD_PS2
+                                       : has(name, "xt") ? BOARD_KEYBOARD_XT
+                                                         : BOARD_KEYBOARD_AT;
         }
 }
 
@@ -63,12 +65,8 @@ void board_io_load(board_io_t *io) {
         io->ps2_mouse = config_get_int(CFG_MACHINE, BOARD_IO_SECTION, "ps2_mouse_port", BOARD_IO_UNKNOWN);
 }
 
-int board_io_keyboard_port(const board_io_t *io, int model_at, int model_ps2) {
-        if (io->keyboard != BOARD_IO_UNKNOWN)
-                return io->keyboard;
-        if (model_ps2)
-                return BOARD_KEYBOARD_PS2;
-        return model_at ? BOARD_KEYBOARD_AT : BOARD_KEYBOARD_NONE;
+int board_io_keyboard_port(const board_io_t *io, int model_keyboard) {
+        return io->keyboard != BOARD_IO_UNKNOWN ? io->keyboard : model_keyboard;
 }
 
 int board_io_ps2_mouse_port(const board_io_t *io, int model_ps2) {

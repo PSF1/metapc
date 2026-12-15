@@ -1868,6 +1868,18 @@ uint16_t model_gameport(int model) {
         return IN_LIST(init, with) ? model_gameport_wired(model) : 0;
 }
 
+int model_keyboard_port(int model) {
+        void (*init)() = models[model]->init;
+        /* Machines with a keyboard of their own, on a connector and protocol of their own. */
+        static void (*const own[])() = {pcjr_init, tandy1k_init, tandy1ksl2_init, ams_init, olim24_init};
+
+        if (models[model]->flags & MODEL_PS2)
+                return BOARD_KEYBOARD_PS2;
+        if (models[model]->flags & MODEL_AT)
+                return BOARD_KEYBOARD_AT;
+        return IN_LIST(init, own) ? BOARD_KEYBOARD_OWN : BOARD_KEYBOARD_XT;
+}
+
 int machine_lpt_ports(int model, const board_io_t *io, uint16_t *addr, int max) {
         return board_io_count(model_lpt_ports(model, addr, max), io ? io->parallel : BOARD_IO_UNKNOWN);
 }

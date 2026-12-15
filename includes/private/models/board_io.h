@@ -13,15 +13,16 @@ typedef struct board_io_t {
         int serial;   /* serial ports, or BOARD_IO_UNKNOWN: the emulated board's */
         int parallel; /* parallel ports, or BOARD_IO_UNKNOWN */
         int gameport; /* 1 a game port, 0 none, or BOARD_IO_UNKNOWN */
-        int keyboard;  /* BOARD_KEYBOARD_AT or BOARD_KEYBOARD_PS2, or BOARD_IO_UNKNOWN */
+        int keyboard;  /* BOARD_KEYBOARD_XT, _AT or _PS2, or BOARD_IO_UNKNOWN */
         int ps2_mouse; /* 1 a PS/2 mouse port, 0 none, or BOARD_IO_UNKNOWN */
 } board_io_t;
 
 #define BOARD_IO_ALL_UNKNOWN {BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN, BOARD_IO_UNKNOWN}
 
-/* Keyboard connectors: none of these two (an XT or other board), the AT's
-   5-pin DIN, the PS/2 6-pin mini-DIN. */
-enum { BOARD_KEYBOARD_NONE, BOARD_KEYBOARD_AT, BOARD_KEYBOARD_PS2 };
+/* Keyboard connectors: none, the AT's 5-pin DIN, the PS/2 6-pin mini-DIN,
+   the XT's 5-pin DIN (another protocol than the AT's), a machine's own
+   (PCjr, Tandy 1000, Amstrad, Olivetti M24). */
+enum { BOARD_KEYBOARD_NONE, BOARD_KEYBOARD_AT, BOARD_KEYBOARD_PS2, BOARD_KEYBOARD_XT, BOARD_KEYBOARD_OWN };
 
 /* Where the configuration keeps them: the section of the board's data from The Retro Web. */
 #define BOARD_IO_SECTION "The Retro Web"
@@ -31,15 +32,15 @@ extern board_io_t board_io;
 
 /* From The Retro Web's table ("2x Serial", "1x Parallel", "Game port"...): a
    board that lists none has none (they were on a card). Its keyboard
-   connector ("AT Keyboard", "PS/2 keyboard") is unknown when not listed; it
+   connector ("AT Keyboard", "PS/2 keyboard", "XT Keyboard") is unknown when not listed; it
    has a PS/2 mouse port only when listed ("PS/2 mouse"). An empty table says
    nothing about either. */
 void board_io_from_trw(const char *const *items, int n, board_io_t *io);
 /* From the configuration: unknown for machines not made from such a board. */
 void board_io_load(board_io_t *io);
 /* The keyboard connector the machine has: the real board's when known, else
-   the emulated board's (model_at MODEL_AT, model_ps2 MODEL_PS2). */
-int board_io_keyboard_port(const board_io_t *io, int model_at, int model_ps2);
+   the emulated board's (model_keyboard, model_keyboard_port()). */
+int board_io_keyboard_port(const board_io_t *io, int model_keyboard);
 /* Whether the machine has a PS/2 mouse port: the real board's when known,
    else the emulated board's (MODEL_PS2). Every AT keyboard controller
    MetaPC emulates takes a PS/2 mouse. */

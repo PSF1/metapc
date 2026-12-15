@@ -194,10 +194,13 @@ std::vector<MachineInfoSection> wx_machine_info() {
                 ports.items.push_back({label, serial_mouse && mouse_serial_port == n && mouse ? wxString(mouse) : wxString("None")});
         }
         /* The keyboard controller's connectors. */
-        int keyboard = board_io_keyboard_port(&board_io, (models[model]->flags & MODEL_AT) != 0,
-                                              (models[model]->flags & MODEL_PS2) != 0);
+        int keyboard = board_io_keyboard_port(&board_io, model_keyboard_port(model));
         if (keyboard != BOARD_KEYBOARD_NONE)
-                ports.items.push_back({keyboard == BOARD_KEYBOARD_PS2 ? "PS/2 keyboard port" : "AT keyboard port", "Keyboard"});
+                ports.items.push_back({keyboard == BOARD_KEYBOARD_PS2  ? "PS/2 keyboard port"
+                                       : keyboard == BOARD_KEYBOARD_AT ? "AT keyboard port"
+                                       : keyboard == BOARD_KEYBOARD_XT ? "XT keyboard port"
+                                                                       : "Keyboard port",
+                                       "Keyboard"});
         if (board_io_ps2_mouse_port(&board_io, (models[model]->flags & MODEL_PS2) != 0))
                 ports.items.push_back({"PS/2 mouse port", (mouse_get_type(mouse_type) & MOUSE_TYPE_IF_MASK) == MOUSE_TYPE_PS2 && mouse
                                                                   ? wxString(mouse)
