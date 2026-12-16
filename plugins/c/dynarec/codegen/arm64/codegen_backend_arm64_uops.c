@@ -1081,18 +1081,28 @@ static int codegen_MOV_DOUBLE_INT(codeblock_t *block, uop_t *uop) {
 
         return 0;
 }
+/*FIST and FISTP: FCVT*S saturate, and give 0 for a NaN, where an x87 stores
+  the integer indefinite; these give what the interpreter does
+  (x87_fist_round()). Called with the double in D0 (REG_V_TEMP), the result
+  in X0; the recompiler keeps its registers in X19-X28 and D8-D15, which a
+  call preserves. new_fp_control is the rounding mode << 3
+  (codegen_set_rounding_mode()).*/
+static int64_t codegen_fist_16(double b) { return x87_fist_round(b, cpu_state.new_fp_control >> 3, 16); }
+static int64_t codegen_fist_32(double b) { return x87_fist_round(b, cpu_state.new_fp_control >> 3, 32); }
+static int64_t codegen_fist_64(double b) { return x87_fist_round(b, cpu_state.new_fp_control >> 3, 64); }
+
 static int codegen_MOV_INT_DOUBLE(codeblock_t *block, uop_t *uop) {
         int dest_reg = HOST_REG_GET(uop->dest_reg_a_real), src_reg = HOST_REG_GET(uop->src_reg_a_real);
         int dest_size = IREG_GET_SIZE(uop->dest_reg_a_real), src_size = IREG_GET_SIZE(uop->src_reg_a_real);
 
         if (REG_IS_L(dest_size) && REG_IS_D(src_size)) {
                 host_arm64_FMOV_D_D(block, REG_V_TEMP, src_reg);
-                host_arm64_call(block, codegen_fp_round);
-                host_arm64_MOV_REG(block, dest_reg, REG_TEMP, 0);
+                host_arm64_call(block, (void *)codegen_fist_32);
+                host_arm64_MOV_REG(block, dest_reg, REG_W0, 0);
         } else if (REG_IS_W(dest_size) && REG_IS_D(src_size)) {
                 host_arm64_FMOV_D_D(block, REG_V_TEMP, src_reg);
-                host_arm64_call(block, codegen_fp_round);
-                host_arm64_BFI(block, dest_reg, REG_TEMP, 0, 16);
+                host_arm64_call(block, (void *)codegen_fist_16);
+                host_arm64_BFI(block, dest_reg, REG_W0, 0, 16);
         } else
                 fatal("MOV_INT_DOUBLE %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real);
 
@@ -1112,8 +1122,8 @@ static int codegen_MOV_INT_DOUBLE_64(codeblock_t *block, uop_t *uop) {
                 branch_offset = host_arm64_TBNZ(block, tag_reg, 7);
 
                 host_arm64_FMOV_D_D(block, REG_V_TEMP, src_reg);
-                host_arm64_call(block, codegen_fp_round_quad);
-                host_arm64_FMOV_D_Q(block, dest_reg, REG_TEMP);
+                host_arm64_call(block, (void *)codegen_fist_64);
+                host_arm64_FMOV_D_Q(block, dest_reg, REG_X0);
 
                 host_arm64_branch_set_offset(branch_offset, &block_write_data[block_pos]);
         } else

@@ -1189,10 +1189,22 @@ static int codegen_MOV_INT_DOUBLE(codeblock_t *block, uop_t *uop) {
                 host_x86_CVTSD2SI_REG_XREG(block, dest_reg, src_reg);
                 host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
         } else if (REG_IS_W(dest_size) && REG_IS_D(src_size)) {
+                uint32_t *branch_offset;
+
+                /*CVTSD2SI gives 0x80000000 for a NaN or a number past 32 bits;
+                  one that fits 32 bits but not 16 gives 0x8000 too, the
+                  integer indefinite (x87_fist_round()): ECX + 0x8000 is
+                  0-0xffff when it fits*/
                 host_x86_LDMXCSR(block, &cpu_state.new_fp_control);
                 host_x86_CVTSD2SI_REG_XREG(block, REG_ECX, src_reg);
-                host_x86_MOV16_REG_REG(block, dest_reg, REG_ECX);
                 host_x86_LDMXCSR(block, &cpu_state.old_fp_control);
+                host_x86_ADD32_REG_IMM(block, REG_ECX, 0x8000);
+                host_x86_CMP32_REG_IMM(block, REG_ECX, 0xffff);
+                branch_offset = host_x86_JBE_long(block);
+                host_x86_MOV32_REG_IMM(block, REG_ECX, 0);
+                *branch_offset = (uint32_t)((uintptr_t)&block_write_data[block_pos] - (uintptr_t)branch_offset) - 4;
+                host_x86_SUB32_REG_IMM(block, REG_ECX, 0x8000);
+                host_x86_MOV16_REG_REG(block, dest_reg, REG_ECX);
         }
 #ifdef RECOMPILER_DEBUG
         else

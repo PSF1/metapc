@@ -58,9 +58,7 @@ SLOT1 = ("ga686bx", "cga", 16384)
 MACHINES = [("ref-8088", XT, 0, 2, "8088/8", "builtin", None, ["808x"])]
 # the 386 to the P6: each against itself on the built-in core (ref-NAME)
 DYNAREC_MACHINES = [
-    # no 387: with one the built-in core fails the test BIOS's FPU part on a 386DX (not on a
-    # Cx486DLC), so the 387 is left to the random programs of tests/cpu386 (same_hash.cmake)
-    ("386", AT386, 0, 3, "i386DX/33", "none", "386"),
+    ("386", AT386, 0, 3, "i386DX/33", "387", "386"),
     ("cx486dlc", AT386, 2, 1, "Cx486DLC/33", "387", "cyrix"),
     ("486", AT486, 0, 10, "i486DX2/66", "builtin", "486"),
     ("am486", AT486, 1, 12, "Am486DX4/120", "builtin", "486"),
@@ -76,6 +74,10 @@ DYNAREC_MACHINES = [
 for _name, _board, _table, _cpu, _cpu_name, _fpu, _plugin in DYNAREC_MACHINES:
     MACHINES.append(("ref-" + _name, _board, _table, _cpu, _cpu_name, _fpu, None, [_plugin]))
     MACHINES.append((_name, _board, _table, _cpu, _cpu_name, _fpu, _plugin, []))
+# the "Dynamic recompiler" box off: the plugin still runs the CPU (it only chooses between the
+# built-in cores), and gives its reference's hashes
+DYNAREC_OFF = {"486-nodynarec"}
+MACHINES.append(("486-nodynarec", AT486, 0, 10, "i486DX2/66", "builtin", "486", []))
 MACHINES += [
     ("8088", XT, 0, 2, "8088/8", "builtin", "808x", []),
     ("80188", XT, 0, 6, "80188/8", "builtin", "186", []),
@@ -93,6 +95,8 @@ OPTIONAL_HASHES = set()
 for _m in DYNAREC_MACHINES:
     COMPARE[_m[0]] = [("ref-" + _m[0], h) for h, _ in HASHES]
     OPTIONAL_HASHES |= {(_m[0], h) for h in ("FPU", "MMX", "3DNow!")}
+COMPARE["486-nodynarec"] = [("ref-486", h) for h, _ in HASHES]
+OPTIONAL_HASHES |= {("486-nodynarec", h) for h in ("FPU", "MMX", "3DNow!")}
 
 
 # Wall-clock seconds MetaPC gets to answer one request. A package that
@@ -174,11 +178,11 @@ class McpClient:
             return None
 
 
-def write_config(path, machine, table, cpu, fpu, bios):
+def write_config(path, machine, table, cpu, fpu, bios, dynarec=1):
     board, gfx, mem = machine
     with open(path, "w") as f:
         f.write(f"model = {board}\ncpu_manufacturer = {table}\ncpu = {cpu}\nfpu = {fpu}\n"
-                f"cpu_use_dynarec = 1\ngfxcard = {gfx}\nsndcard = none\nmem_size = {mem}\n"
+                f"cpu_use_dynarec = {dynarec}\ngfxcard = {gfx}\nsndcard = none\nmem_size = {mem}\n"
                 f"hdd_controller = none\ndrive_sounds = 0\ndisc_a = \ndisc_b = \n"
                 f"custom_bios = {bios}\ncustom_bios_model = {board}\n")
 
@@ -227,7 +231,7 @@ def run_machine(exe, bios, work, case, timeout_ms):
     for p in off:
         turn_off(data, p)
     cfg = os.path.join(data, f"{name}.cfg")
-    write_config(cfg, machine, table, cpu, fpu, bios)
+    write_config(cfg, machine, table, cpu, fpu, bios, 0 if name in DYNAREC_OFF else 1)
     log = open(os.path.join(data, "stderr.txt"), "w")
     client = McpClient([exe, "--config", cfg, "--data-dir", data, "--mcp", "--mcp-paused"], log)
     problems = []

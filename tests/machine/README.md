@@ -29,7 +29,7 @@ machines' folders are kept as an artifact.
 |---|---|---|---|
 | `ref-8088` | IBM XT, 8088/8 | built-in | the BIOS's own expected hashes |
 | `ref-NAME` | as `NAME` below | built-in dynarec | the same |
-| `386` | AMI 386DX, i386DX/33, no FPU | plugin 386 | `ref-386`, every part it has |
+| `386` | AMI 386DX, i386DX/33, 387 | plugin 386 | `ref-386`, every part it has |
 | `cx486dlc` | AMI 386DX, Cx486DLC/33, 387 | plugin cyrix | `ref-cx486dlc`, the same |
 | `486` | AMI 486, i486DX2/66 | plugin 486 | `ref-486`, the same |
 | `am486` | AMI 486, Am486DX4/120 | plugin 486 | `ref-am486`, the same |
@@ -44,11 +44,15 @@ machines' folders are kept as an artifact.
 | `8088` | IBM XT, 8088/8 | plugin 808x | `ref-8088` |
 | `80188` | IBM XT, 80188/8 | plugin 186 | 8086 part: `ref-8088`; 186 part: `ref-k6` |
 | `v20` | IBM XT, V20/8 | plugin nec | the same |
+| `486-nodynarec` | as `486`, "Dynamic recompiler" off | plugin 486 | `ref-486`, the same |
 
-The 386 has no 387: with one, the built-in core fails the test BIOS's FPU
-part on the i386DX (not on the Cx486DLC, which has the same 387), which is
-not the plugins' to fix. The 387 on a 386 is compared in `tests/cpu386`
-(`same_hash.cmake`, `tools/cdiff-suite.sh`).
+A plugin runs its CPU whatever the machine's settings ask of the built-in
+cores: `486-nodynarec` has the recompiler box off and must still run on the
+486 plugin.
+
+The test BIOS turns the 486's internal cache on (CR0.CD and NW clear) before
+its 386 parts, so the recompiler runs them compiled: while the cache is off
+it only interprets.
 
 The built-in core runs a reference machine because the test puts a
 `plugin.ini` with `enabled = 0` in that machine's own plugin folder, which

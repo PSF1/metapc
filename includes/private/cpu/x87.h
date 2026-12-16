@@ -1,5 +1,6 @@
 #ifndef _X87_H_
 #define _X87_H_
+#include <math.h>
 #define C0 (1 << 8)
 #define C1 (1 << 9)
 #define C2 (1 << 10)
@@ -35,5 +36,35 @@ void x87_reset();
 #define X87_ROUNDING_CHOP 3
 
 void codegen_set_rounding_mode(int mode);
+
+/*FIST and FISTP of b to a signed integer of that many bits (16, 32 or 64),
+  rounded as mode says (X87_ROUNDING_*, the control word's RC field). A NaN,
+  or a number that does not fit, gives the integer indefinite, the lowest
+  integer of that width, as an x87 stores with the invalid operation
+  exception masked (an Intel 387 and later; on an x86-64 host CVTSD2SI does
+  the same). The interpreter and every backend of the recompiler give this.*/
+static inline int64_t x87_fist_round(double b, int mode, int bits) {
+        double limit = bits == 16 ? 32768.0 : bits == 32 ? 2147483648.0 : 9223372036854775808.0;
+        double r = floor(b);
+
+        switch (mode & 3) {
+        case X87_ROUNDING_NEAREST: /*ties to even*/
+                if (b - r > 0.5 || (b - r == 0.5 && fmod(r, 2.0) != 0.0))
+                        r += 1.0;
+                break;
+        case X87_ROUNDING_DOWN:
+                break;
+        case X87_ROUNDING_UP:
+                r = ceil(b);
+                break;
+        case X87_ROUNDING_CHOP:
+                if (b < 0.0)
+                        r = ceil(b);
+                break;
+        }
+        if (!(r >= -limit && r < limit))
+                return (int64_t)-limit;
+        return (int64_t)r;
+}
 
 #endif /* _X87_H_ */

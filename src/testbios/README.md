@@ -25,13 +25,15 @@ and MDA cards draw MetaPC's own font (`src/video/vid_metapc_font.c`).
   self-modifying code. Every CPU runs this part.
 - On 186 and later: PUSHA/POPA, ENTER/LEAVE, IMUL with an immediate,
   shifts by an immediate, PUSH immediate, BOUND.
-- On 386 and later: 32-bit code in real mode (double shifts, bit scans and
-  tests, SETcc, 32-bit divides and addressing), the FPU (arithmetic,
-  square root, rounding modes, FPREM, BCD), MMX and 3DNow! when CPUID says
-  so, and protected mode with paging: integer work on paged memory, one
-  page seen at two linear addresses, a remapped page after a CR3 reload,
-  self-modifying code, #DE, #UD, #GP and #PF (error codes, CR2), the timer
-  interrupt through the IDT, and back to real mode.
+- On 386 and later, with the internal cache turned on first (CR0.CD and NW
+  clear: MetaPC's recompiler only interprets while it is off): 32-bit code
+  in real mode (double shifts, bit scans and tests, SETcc, 32-bit divides
+  and addressing), the FPU (arithmetic, square root, rounding modes, FIST
+  of a number that does not fit, FPREM, BCD), MMX and 3DNow! when CPUID
+  says so, and protected mode with paging: integer work on paged memory,
+  one page seen at two linear addresses, a remapped page after a CR3
+  reload, self-modifying code, #DE, #UD, #GP and #PF (error codes, CR2),
+  the timer interrupt through the IDT, and back to real mode.
 
 Each part hashes what it computed: registers, memory and only the flags the
 instructions define, so every correct CPU of a class gives the same hash.

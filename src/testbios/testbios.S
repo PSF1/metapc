@@ -1302,6 +1302,13 @@ rand32:
         ret
 
 work_386:
+        /* the internal cache on (CR0.CD and NW clear; a 486 starts with them
+           set, a 386 has none): MetaPC's recompiler only interprets while
+           the cache is off, so this way the 386 and later parts run its
+           compiled code too */
+        mov %cr0, %eax
+        and $0x9fffffff, %eax
+        mov %eax, %cr0
         call hash_reset
         mov $WORKSEG, %ax
         mov %ax, %es
@@ -2099,15 +2106,15 @@ string_table:
 /* The hashes MetaPC's built-in cores give: the 8086 part from the 8088
    core, the others from the K6-2 dynamic recompiler (0: none recorded). */
         .p2align 2
-expect_8086:    .long 0x1a574174
+expect_8086:    .long 0xc366880d
 expect_186:     .long 0x7a0a0fb1
-expect_386:     .long 0x16399d9b
-expect_fpu:     .long 0xcc5701c8
+expect_386:     .long 0x0090e67b
+expect_fpu:     .long 0x089c4c7a
 expect_mmx:     .long 0x532a9725
 expect_3dnow:   .long 0x4b60d345
 expect_pm:      .long 0x4c1ba2eb
 
-s_title:        .asciz "MetaPC test BIOS 1.1"
+s_title:        .asciz "MetaPC test BIOS 1.2"
 s_title2:       .asciz "Checks the CPU core of this machine. No PC BIOS: boots nothing."
 s_cpu:          .asciz "CPU: "
 s_8086:         .asciz "8086/8088"

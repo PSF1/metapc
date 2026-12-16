@@ -46,9 +46,6 @@ void *codegen_mem_store_quad;
 void *codegen_mem_store_single;
 void *codegen_mem_store_double;
 
-void *codegen_fp_round;
-void *codegen_fp_round_quad;
-
 void *codegen_gpf_rout;
 void *codegen_exit_rout;
 
@@ -220,47 +217,6 @@ static void build_loadstore_routines(codeblock_t *block) {
         build_store_routine(block, 8, 1);
 }
 
-static void build_fp_round_routine(codeblock_t *block, int is_quad) {
-        uint64_t *jump_table;
-
-        codegen_alloc(block, 80);
-        host_arm64_LDR_IMM_W(block, REG_TEMP, REG_CPUSTATE, (uintptr_t)&cpu_state.new_fp_control - (uintptr_t)&cpu_state);
-        host_arm64_ADR(block, REG_TEMP2, 12);
-        host_arm64_LDR_REG_X(block, REG_TEMP2, REG_TEMP2, REG_TEMP);
-        host_arm64_BR(block, REG_TEMP2);
-
-        jump_table = (uint64_t *)&block_write_data[block_pos];
-        block_pos += 4 * 8;
-
-        jump_table[X87_ROUNDING_NEAREST] = (uint64_t)(uintptr_t)&block_write_data[block_pos]; // tie even
-        if (is_quad)
-                host_arm64_FCVTNS_X_D(block, REG_TEMP, REG_V_TEMP);
-        else
-                host_arm64_FCVTNS_W_D(block, REG_TEMP, REG_V_TEMP);
-        host_arm64_RET(block, REG_X30);
-
-        jump_table[X87_ROUNDING_UP] = (uint64_t)(uintptr_t)&block_write_data[block_pos]; // pos inf
-        if (is_quad)
-                host_arm64_FCVTPS_X_D(block, REG_TEMP, REG_V_TEMP);
-        else
-                host_arm64_FCVTPS_W_D(block, REG_TEMP, REG_V_TEMP);
-        host_arm64_RET(block, REG_X30);
-
-        jump_table[X87_ROUNDING_DOWN] = (uint64_t)(uintptr_t)&block_write_data[block_pos]; // neg inf
-        if (is_quad)
-                host_arm64_FCVTMS_X_D(block, REG_TEMP, REG_V_TEMP);
-        else
-                host_arm64_FCVTMS_W_D(block, REG_TEMP, REG_V_TEMP);
-        host_arm64_RET(block, REG_X30);
-
-        jump_table[X87_ROUNDING_CHOP] = (uint64_t)(uintptr_t)&block_write_data[block_pos]; // zero
-        if (is_quad)
-                host_arm64_FCVTZS_X_D(block, REG_TEMP, REG_V_TEMP);
-        else
-                host_arm64_FCVTZS_W_D(block, REG_TEMP, REG_V_TEMP);
-        host_arm64_RET(block, REG_X30);
-}
-
 void codegen_backend_init() {
         codeblock_t *block;
         int c;
@@ -290,11 +246,6 @@ void codegen_backend_init() {
         block->data = codeblock_allocator_get_ptr(block->head_mem_block);
         block_write_data = block->data;
         build_loadstore_routines(block);
-
-        codegen_fp_round = &block_write_data[block_pos];
-        build_fp_round_routine(block, 0);
-        codegen_fp_round_quad = &block_write_data[block_pos];
-        build_fp_round_routine(block, 1);
 
         codegen_alloc(block, 80);
         codegen_gpf_rout = &block_write_data[block_pos];

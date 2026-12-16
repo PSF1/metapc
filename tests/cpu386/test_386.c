@@ -9,6 +9,7 @@
   state the program leaves (registers, flags, cycle count, the data it
   wrote, the port accesses).
 */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -494,10 +495,96 @@ static int io_time(exec_fn_t exec, int slice) {
         return failed;
 }
 
+/* FIST and FISTP to 16, 32 and 64 bits (the MetaPC test BIOS's FPU part on
+   a 386 with a 387): a NaN, an infinity or a number that does not fit
+   stores the integer indefinite, the lowest integer of that width, as an
+   x87 does with the invalid operation masked. The interpreter used to store
+   the low bits of the 64-bit integer, the recompiled 16-bit store did too,
+   and the arm64 backend saturated (0x7fffffff, and 0 for a NaN). The four
+   rounding modes, ties to even. The code runs in a loop, so that the
+   dynarec compiles it. */
+static int fist(exec_fn_t exec, int slice) {
+        static const uint8_t code[] = {
+                0xb9, 0xe8, 0x03, 0x00, 0x00,       /* movl $1000, %ecx */
+                0xdb, 0xe3,                         /* 1: fninit */
+                0xd9, 0x2d, 0x08, 0x00, 0x10, 0x00, /* fldcw cw */
+                0xdd, 0x05, NAN_A,                  /* fldl v */
+                0xdf, 0x15, 0x10, 0x00, 0x10, 0x00, /* fists res */
+                0xdf, 0x1d, 0x12, 0x00, 0x10, 0x00, /* fistps res + 2 */
+                0xdd, 0x05, NAN_A,                  /* fldl v */
+                0xdb, 0x15, 0x14, 0x00, 0x10, 0x00, /* fistl res + 4 */
+                0xdb, 0x1d, 0x18, 0x00, 0x10, 0x00, /* fistpl res + 8 */
+                0xdd, 0x05, NAN_A,                  /* fldl v */
+                0xdf, 0x3d, 0x20, 0x00, 0x10, 0x00, /* fistpll res + 16 */
+                0x49,                               /* decl %ecx */
+                0x75, 0xc5,                         /* jnz 1b */
+                0xeb, 0xfe,                         /* jmp . */
+        };
+        enum { NEAREST, DOWN, UP, CHOP };
+        static const struct {
+                double v;
+                int rounding;
+                int16_t w;
+                int32_t l;
+                int64_t q;
+        } cases[] = {
+                {2.5, NEAREST, 2, 2, 2},
+                {3.5, NEAREST, 4, 4, 4},
+                {-2.5, NEAREST, -2, -2, -2},
+                {2.5, DOWN, 2, 2, 2},
+                {2.5, UP, 3, 3, 3},
+                {2.5, CHOP, 2, 2, 2},
+                {-2.5, DOWN, -3, -3, -3},
+                {-2.5, UP, -2, -2, -2},
+                {-2.5, CHOP, -2, -2, -2},
+                {-32768.0, NEAREST, -32768, -32768, -32768},
+                {32767.5, NEAREST, INT16_MIN, 32768, 32768},
+                {40000.0, NEAREST, INT16_MIN, 40000, 40000},
+                {2147483647.0, NEAREST, INT16_MIN, 2147483647, 2147483647},
+                {3e9, NEAREST, INT16_MIN, INT32_MIN, 3000000000LL},
+                {-3e9, CHOP, INT16_MIN, INT32_MIN, -3000000000LL},
+                {1e19, NEAREST, INT16_MIN, INT32_MIN, INT64_MIN},
+                {-1e19, NEAREST, INT16_MIN, INT32_MIN, INT64_MIN},
+                {INFINITY, NEAREST, INT16_MIN, INT32_MIN, INT64_MIN},
+                {NAN, NEAREST, INT16_MIN, INT32_MIN, INT64_MIN},
+        };
+        const uint32_t v = DATA_START, cw = DATA_START + 8, res = DATA_START + 16;
+        size_t c;
+        int failed = 0;
+
+        for (c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+                uint16_t control = 0x037f | cases[c].rounding << 10;
+                int16_t w[2];
+                int32_t l[2];
+                int64_t q;
+                int s;
+
+                test_boot(TEST_PROGRAM_ENTRY);
+                memcpy(&ram[TEST_PROGRAM_ENTRY], code, sizeof(code));
+                memcpy(&ram[v], &cases[c].v, 8);
+                memcpy(&ram[cw], &control, 2);
+                memset(&ram[res], 0x55, 24);
+                for (s = 0; s < 2; s++)
+                        exec(slice);
+                memcpy(w, &ram[res], 4);
+                memcpy(l, &ram[res + 4], 8);
+                memcpy(&q, &ram[res + 16], 8);
+                if (w[0] != cases[c].w || w[1] != cases[c].w || l[0] != cases[c].l || l[1] != cases[c].l || q != cases[c].q) {
+                        printf("%g, rounding %d: FIST/FISTP m16 %d %d, m32 %ld %ld, FISTP m64 %lld; should be %d, %ld, %lld\n",
+                               cases[c].v, cases[c].rounding, w[0], w[1], (long)l[0], (long)l[1], (long long)q, cases[c].w,
+                               (long)cases[c].l, (long long)cases[c].q);
+                        failed = 1;
+                }
+        }
+        if (!failed)
+                printf("ok\n");
+        return failed;
+}
+
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx|io-time [--core dynarec|interp|c]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time|fist [--core dynarec|interp|c]\n"
                         "       test-386 cdiff-run SEED FILE [--core dynarec|c] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "--cpu NAME is a K6-2 model (K6-2+/550, the default) or TABLE:NAME, a model of\n"
@@ -548,6 +635,8 @@ int main(int argc, char **argv) {
                 return nans(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "mmx"))
                 return mmx(exec, slice);
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "fist"))
+                return fist(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "io-time"))
                 return io_time(exec, slice);
         test_boot(entry_of(argv[2]));

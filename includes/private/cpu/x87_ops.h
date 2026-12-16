@@ -80,6 +80,11 @@ static inline int64_t x87_fround(double b) {
 
         return 0;
 }
+/*FIST and FISTP: ST(0) to a signed integer of that many bits, in the
+  rounding the control word gives; the integer indefinite when it does not
+  fit (x87_fist_round()).*/
+static inline int64_t x87_fist(double b, int bits) { return x87_fist_round(b, (cpu_state.npxc >> 10) & 3, bits); }
+
 #define BIAS80 16383
 #define BIAS64 1023
 

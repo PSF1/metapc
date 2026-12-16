@@ -40,9 +40,7 @@ static int opFISTiw_a16(uint32_t fetchdat) {
         SEG_CHECK_WRITE(cpu_state.ea_seg);
         if (fplog)
                 pclog("FISTw %08X:%08X\n", easeg, cpu_state.eaaddr);
-        temp64 = x87_fround(ST(0));
-        /*                        if (temp64 > 32767 || temp64 < -32768)
-                                   fatal("FISTw overflow %i\n", temp64);*/
+        temp64 = x87_fist(ST(0), 16);
         seteaw((int16_t)temp64);
         CLOCK_CYCLES(x87_timings.fist_16);
         return cpu_state.abrt;
@@ -54,9 +52,7 @@ static int opFISTiw_a32(uint32_t fetchdat) {
         SEG_CHECK_WRITE(cpu_state.ea_seg);
         if (fplog)
                 pclog("FISTw %08X:%08X\n", easeg, cpu_state.eaaddr);
-        temp64 = x87_fround(ST(0));
-        /*                        if (temp64 > 32767 || temp64 < -32768)
-                                   fatal("FISTw overflow %i\n", temp64);*/
+        temp64 = x87_fist(ST(0), 16);
         seteaw((int16_t)temp64);
         CLOCK_CYCLES(x87_timings.fist_16);
         return cpu_state.abrt;
@@ -69,9 +65,7 @@ static int opFISTPiw_a16(uint32_t fetchdat) {
         SEG_CHECK_WRITE(cpu_state.ea_seg);
         if (fplog)
                 pclog("FISTw %08X:%08X\n", easeg, cpu_state.eaaddr);
-        temp64 = x87_fround(ST(0));
-        /*                        if (temp64 > 32767 || temp64 < -32768)
-                                   fatal("FISTw overflow %i\n", temp64);*/
+        temp64 = x87_fist(ST(0), 16);
         seteaw((int16_t)temp64);
         if (cpu_state.abrt)
                 return 1;
@@ -86,9 +80,7 @@ static int opFISTPiw_a32(uint32_t fetchdat) {
         SEG_CHECK_WRITE(cpu_state.ea_seg);
         if (fplog)
                 pclog("FISTw %08X:%08X\n", easeg, cpu_state.eaaddr);
-        temp64 = x87_fround(ST(0));
-        /*                        if (temp64 > 32767 || temp64 < -32768)
-                                   fatal("FISTw overflow %i\n", temp64);*/
+        temp64 = x87_fist(ST(0), 16);
         seteaw((int16_t)temp64);
         if (cpu_state.abrt)
                 return 1;
@@ -209,7 +201,7 @@ static int FISTPiq_a16(uint32_t fetchdat) {
         if (cpu_state.tag[cpu_state.TOP & 7] & TAG_UINT64)
                 temp64 = cpu_state.MM[cpu_state.TOP & 7].q;
         else
-                temp64 = x87_fround(ST(0));
+                temp64 = x87_fist(ST(0), 64);
         seteaq(temp64);
         if (cpu_state.abrt)
                 return 1;
@@ -227,7 +219,7 @@ static int FISTPiq_a32(uint32_t fetchdat) {
         if (cpu_state.tag[cpu_state.TOP & 7] & TAG_UINT64)
                 temp64 = cpu_state.MM[cpu_state.TOP & 7].q;
         else
-                temp64 = x87_fround(ST(0));
+                temp64 = x87_fist(ST(0), 64);
         seteaq(temp64);
         if (cpu_state.abrt)
                 return 1;
@@ -276,9 +268,7 @@ static int opFISTil_a16(uint32_t fetchdat) {
         SEG_CHECK_WRITE(cpu_state.ea_seg);
         if (fplog)
                 pclog("FISTs %08X:%08X\n", easeg, cpu_state.eaaddr);
-        temp64 = x87_fround(ST(0));
-        /*                        if (temp64 > 2147483647 || temp64 < -2147483647)
-                                   fatal("FISTl out of range! %i\n", temp64);*/
+        temp64 = x87_fist(ST(0), 32);
         seteal((int32_t)temp64);
         CLOCK_CYCLES(x87_timings.fist_32);
         return cpu_state.abrt;
@@ -290,9 +280,7 @@ static int opFISTil_a32(uint32_t fetchdat) {
         SEG_CHECK_WRITE(cpu_state.ea_seg);
         if (fplog)
                 pclog("FISTs %08X:%08X\n", easeg, cpu_state.eaaddr);
-        temp64 = x87_fround(ST(0));
-        /*                        if (temp64 > 2147483647 || temp64 < -2147483647)
-                                   fatal("FISTl out of range! %i\n", temp64);*/
+        temp64 = x87_fist(ST(0), 32);
         seteal((int32_t)temp64);
         CLOCK_CYCLES(x87_timings.fist_32);
         return cpu_state.abrt;
@@ -305,9 +293,7 @@ static int opFISTPil_a16(uint32_t fetchdat) {
         SEG_CHECK_WRITE(cpu_state.ea_seg);
         if (fplog)
                 pclog("FISTs %08X:%08X\n", easeg, cpu_state.eaaddr);
-        temp64 = x87_fround(ST(0));
-        /*                        if (temp64 > 2147483647 || temp64 < -2147483647)
-                                   fatal("FISTl out of range! %i\n", temp64);*/
+        temp64 = x87_fist(ST(0), 32);
         seteal((int32_t)temp64);
         if (cpu_state.abrt)
                 return 1;
@@ -322,9 +308,7 @@ static int opFISTPil_a32(uint32_t fetchdat) {
         SEG_CHECK_WRITE(cpu_state.ea_seg);
         if (fplog)
                 pclog("FISTs %08X:%08X\n", easeg, cpu_state.eaaddr);
-        temp64 = x87_fround(ST(0));
-        /*                        if (temp64 > 2147483647 || temp64 < -2147483647)
-                                   fatal("FISTl out of range! %i\n", temp64);*/
+        temp64 = x87_fist(ST(0), 32);
         seteal((int32_t)temp64);
         if (cpu_state.abrt)
                 return 1;
