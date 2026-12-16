@@ -5,7 +5,8 @@
 
   The rest of the plugin is a copy of PCem's 386-and-later dynamic
   recompiler: cpu/386_dynarec.c, cpu/386_dynarec_ops.c and the instruction
-  headers, codegen/ and its x86-64 and arm64 backends.
+  headers, codegen/ and its x86-64 and arm64 backends; and of its
+  interpreter, cpu/386.c.
 
   Original code (PCem, https://pcem-emulator.co.uk/):
     Copyright (C) 2007-2020 Sarah Walker and Contributors
@@ -21,22 +22,28 @@
 #include <pthread.h>
 #endif
 #include "ibm.h"
+#include "cpu.h"
 #include "codegen.h"
 
 #if !defined(__x86_64__) && !defined(_M_X64) && !defined(__aarch64__) && !defined(_M_ARM64)
 #error The dynarec C plugin has the dynarec's x86-64 and arm64 backends only
 #endif
 
+void exec386(int cycs);
 void exec386_dynarec(int cycs);
 void exec386_dynarec_run(void);
 
 /*Variables of MetaPC's 808x core that the instruction code shares by name.
   MetaPC does not give them to plugins (their names are also used for locals
   and fields), so the plugin has its own: MetaPC's ins (an instruction count
-  for statistics) stays as it is while the plugin runs.*/
+  for statistics) stays as it is while the plugin runs. output (the
+  interpreter's trace level) and timetolive (a debugging limit on
+  instructions) are for debugging, 0 here: the plugin's own too.*/
 int ins;
 uint32_t rmdat;
 int tempc;
+int output;
+int timetolive;
 
 int metapc_cpu_init(void) {
         /*codegen_init() writes the backend's routines into the code memory:
@@ -55,7 +62,16 @@ int metapc_cpu_init(void) {
 
 void metapc_cpu_reset(void) { codegen_reset(); }
 
-void metapc_cpu_exec(int cycs) { exec386_dynarec(cycs); }
+/*The recompiler when the machine's configuration asks for it (the "Dynamic
+  recompiler" box: offered for a CPU that supports it, always on for one
+  that requires it), otherwise the interpreter, as MetaPC's runpc() does
+  for the built-in core.*/
+void metapc_cpu_exec(int cycs) {
+        if (cpu_use_dynarec)
+                exec386_dynarec(cycs);
+        else
+                exec386(cycs);
+}
 
 /*The multiprocessor scheduler (MetaPC's cpu/smp.c) runs the other CPUs'
   turns through this, from exec386_dynarec().*/

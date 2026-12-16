@@ -159,10 +159,13 @@ hosts = x86_64, arm64
 - `base` (API 4) builds the plugin on another plugin's code: see
   [Plugins built on another](#plugins-built-on-another).
 
-A plugin that is enabled and loaded always runs the CPUs it implements. The
-machine's settings for the built-in cores (the "Dynamic recompiler" box,
-`cpu_use_dynarec`) do not send them back to the built-in code; they only
-choose between the built-in cores for a CPU no plugin runs.
+A plugin that is enabled and loaded always runs the CPUs it implements, on
+single and multiprocessor boards alike: no setting of the machine sends
+them back to the built-in code. A plugin follows the machine's settings
+itself: the seven 386-to-P6 plugins recompile when the "Dynamic
+recompiler" box is on (`cpu_use_dynarec`; the box is offered for a CPU
+that supports the recompiler and always on for one that requires it) and
+interpret when it is off, as the built-in core does.
 
 Machine configurations store the position of the CPU in its table, so
 plugins are found in name order and their models go in in the order of their
@@ -182,7 +185,7 @@ A CPU plugin defines:
 
 | Function | What MetaPC uses it for |
 |---|---|
-| `void metapc_cpu_exec(int cycles)` | Run the CPU for that many cycles, as `exec386_dynarec()` does. Required. |
+| `void metapc_cpu_exec(int cycles)` | Run the CPU for that many cycles, as `exec386_dynarec()` or `exec386()` does. Required. |
 | `int metapc_cpu_init(void)` | Called once the plugin is loaded. Non-zero refuses the plugin. |
 | `void metapc_cpu_reset(void)` | The CPU was reset (`codegen_reset()`), or the core runs again after other cores ran. Forget translated code. |
 | `void metapc_cpu_run(void)` | (API 4) Run blocks until the CPU has used up its cycles (`cycles <= 0`), as `exec386_dynarec_run()` does. A dual-processor board (`src/cpu/smp.c`) runs the other CPU's turns through it, from inside `metapc_cpu_exec()`. A core without it does not run the CPUs of such a board: the built-in core does. |
@@ -321,12 +324,14 @@ the parts of the plugin API CPU plugins use (`types`, `model`, `base`,
 `tests/cpu386` (`test-386`, built with `PCEM_TINYCC`):
 
 - `test-386 hash WORKLOAD --core c --cplugin plugins/c/dynarec,plugins/c/k6`:
-  a workload on the plugin, the same hash as `--core dynarec`. `--cplugin`
-  takes the plugin and the plugins it is built on; `--cpu TABLE:MODEL`
-  (`Pentium:Pentium MMX 233`) and `--fpu NAME` pick another CPU than the
-  K6-2+. `tests/cpu386/same_hash.cmake` compares the two for one model of
-  each CPU type of the seven plugins (the `cpu386-c-plugin-*` tests).
-- `test-386 cdiff-run SEED FILE --core dynarec|c [--cplugin DIR]` runs one
+  a workload on the plugin, the same hash as `--core dynarec`; `--core
+  c-interp`, the plugin with the recompiler off, the same hash as `--core
+  interp`. `--cplugin` takes the plugin and the plugins it is built on;
+  `--cpu TABLE:MODEL` (`Pentium:Pentium MMX 233`) and `--fpu NAME` pick
+  another CPU than the K6-2+. `tests/cpu386/same_hash.cmake` compares both
+  pairs for one model of each CPU type of the seven plugins (the
+  `cpu386-c-plugin-*` tests).
+- `test-386 cdiff-run SEED FILE --core dynarec|c|interp|c-interp [--cplugin DIR]` runs one
   random program on one core and writes the state after every slice of
   emulated time (the whole CPU state, the cycle count included) and the RAM
   at the end; `test-386 cdiff-compare FILE1 FILE2` compares two runs. Each
@@ -344,7 +349,9 @@ the parts of the plugin API CPU plugins use (`types`, `model`, `base`,
   depends on the C compiler). See `tests/cpu386/test_cdiff.c`.
   `CDIFF_CPU=TABLE:MODEL` and `CDIFF_FPU=NAME` run the suite on another CPU
   than the K6-2+ (`CDIFF_CPU="Pentium:Pentium MMX 233" sh
-  tools/cdiff-suite.sh build/tests/test-386 plugins/c/dynarec,plugins/c/pentium`).
+  tools/cdiff-suite.sh build/tests/test-386 plugins/c/dynarec,plugins/c/pentium`);
+  `CDIFF_INTERP=1` compares the plugin's interpreter with MetaPC's
+  (`--core c-interp` against `--core interp`).
 
 `tests/chipset` (`test-chipset`, built with `PCEM_TINYCC`) checks the
 chipset plugins: see [below](#testing-a-chipset-plugin).

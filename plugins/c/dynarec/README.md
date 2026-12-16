@@ -23,15 +23,16 @@ core again, or here to do it for all seven. A family's plugin can also have
 files of its own, which replace the files here with the same path (see
 docs/c-plugins.md, "Plugins built on another").
 
-The plugins always run their CPUs on this recompiler: the "Dynamic
-recompiler" box in a machine's configuration only chooses between the
-built-in cores, for a CPU no plugin runs.
+The plugins always run their CPUs, as the built-in core would: on the
+recompiler when the machine's "Dynamic recompiler" box is on (offered for
+a CPU that supports it, always on for one that requires it), on the
+interpreter (`cpu/386.c`) when it is off.
 
 ## Credits
 
-A copy of PCem's 386-and-later dynamic recompiler:
+A copy of PCem's 386-and-later dynamic recompiler and its interpreter:
 
-- `cpu/386_dynarec.c`, `cpu/386_dynarec_ops.c`: `src/cpu/` in MetaPC
+- `cpu/386_dynarec.c`, `cpu/386_dynarec_ops.c`, `cpu/386.c`: `src/cpu/` in MetaPC
 - `cpu/*.h`: the instruction headers (`includes/private/cpu/386_ops.h`,
   `x86_ops*.h`, `x87_ops*.h`)
 - `codegen/`, `codegen/x86-64/`, `codegen/arm64/`: `src/codegen/` and
@@ -77,7 +78,9 @@ The changes are only the ones a plugin needs:
 - **`dynarec.c`** holds what MetaPC calls (`metapc_cpu_init`,
   `metapc_cpu_exec`, `metapc_cpu_reset`, and `metapc_cpu_run`, through which
   MetaPC's multiprocessor scheduler, `src/cpu/smp.c`, runs the other CPU's
-  turns) and the plugin's own `ins`, `rmdat` and `tempc`.
+  turns) and the plugin's own `ins`, `rmdat`, `tempc`, `output` and
+  `timetolive`. `metapc_cpu_exec` runs the recompiler or, with the
+  "Dynamic recompiler" box off, the interpreter.
 
 The timing models (`codegen_timing_*.c`) are still MetaPC's: `cpu_set()`
 picks the CPU's, as for the built-in core.

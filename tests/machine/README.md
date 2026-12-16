@@ -46,9 +46,9 @@ machines' folders are kept as an artifact.
 | `v20` | IBM XT, V20/8 | plugin nec | the same |
 | `486-nodynarec` | as `486`, "Dynamic recompiler" off | plugin 486 | `ref-486`, the same |
 
-A plugin runs its CPU whatever the machine's settings ask of the built-in
-cores: `486-nodynarec` has the recompiler box off and must still run on the
-486 plugin.
+A plugin runs its CPU whatever the machine's settings: `486-nodynarec` has
+the recompiler box off and must still run on the 486 plugin, which then
+interprets, as the built-in core would.
 
 The test BIOS turns the 486's internal cache on (CR0.CD and NW clear) before
 its 386 parts, so the recompiler runs them compiled: while the cache is off

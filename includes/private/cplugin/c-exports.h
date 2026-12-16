@@ -353,6 +353,7 @@ C_PLUGIN_DATA(x808x)
 C_PLUGIN_DATA(hasfpu)
 C_PLUGIN_DATA(is8086)
 C_PLUGIN_DATA(pic)
+C_PLUGIN_DATA(pic2)
 C_PLUGIN_DATA(xt_cpu_multi)
 /* MetaPC's instruction count (the status bar's). Not "ins": that name is
    also a field (PIC) and a local. */

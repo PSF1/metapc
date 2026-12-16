@@ -1,4 +1,4 @@
-# A CPU plugin core gives the C dynarec's results: runs each workload (int,
+# A CPU plugin core gives the built-in C core's results: runs each workload (int,
 # branch, string) for a few slices on both and compares the hashes of the
 # state they leave (test-386 hash). Run by ctest:
 #
@@ -6,11 +6,14 @@
 #
 # Copyright (C) 2026 Pedro A. Pelaez
 # Licensed under the GNU General Public License, version 2 (see COPYING).
+# Twice: with the dynamic recompiler on (the plugin against the C dynarec)
+# and off (the plugin's interpreter against the C interpreter).
+foreach(pair "dynarec;c" "interp;c-interp")
 foreach(workload int branch string)
         set(hashes "")
-        foreach(core dynarec c)
+        foreach(core ${pair})
                 set(args hash ${workload} --core ${core} --slices 5 --cpu ${CPU} --fpu ${FPU})
-                if(core STREQUAL "c")
+                if(core MATCHES "^c")
                         list(APPEND args --cplugin ${PLUGIN})
                 endif()
                 execute_process(COMMAND ${TEST386} ${args} OUTPUT_VARIABLE out ERROR_VARIABLE err RESULT_VARIABLE rc)
@@ -22,8 +25,10 @@ foreach(workload int branch string)
         endforeach()
         list(GET hashes 0 reference)
         list(GET hashes 1 plugin)
+        list(GET pair 0 builtin)
         if(NOT reference STREQUAL plugin)
-                message(FATAL_ERROR "${CPU}, ${workload}: the C dynarec gives ${reference}, the plugin ${plugin}")
+                message(FATAL_ERROR "${CPU}, ${workload}: the C ${builtin} core gives ${reference}, the plugin ${plugin}")
         endif()
-        message(STATUS "${CPU}, ${workload}: ${plugin}")
+        message(STATUS "${CPU}, ${workload}, ${builtin}: ${plugin}")
+endforeach()
 endforeach()

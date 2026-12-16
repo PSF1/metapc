@@ -21,6 +21,9 @@
 # CDIFF_FPU (default none: the CPU's first, built in where it has one; 387
 # for a 386 with one).
 #
+# CDIFF_INTERP=1: with the dynamic recompiler off, the plugin's interpreter
+# against MetaPC's C interpreter (test-386 --core c-interp and interp).
+#
 # A run that hangs in a slice ends itself after 10 s (TEST_CDIFF_HANG, see
 # tests/cpu386/test_cdiff.c) and counts as a crash. In case that fails, a run
 # gets CDIFF_TIMEOUT seconds (default 120; one takes about a second): a run
@@ -39,6 +42,13 @@ SLICES=${5:-300}
 TIMEOUT=${CDIFF_TIMEOUT:-120}
 CPU=${CDIFF_CPU:-K6-2+/550}
 FPU=${CDIFF_FPU:-none}
+if [ "${CDIFF_INTERP:-0}" = 1 ]; then
+        REF=interp
+        PLUG=c-interp
+else
+        REF=dynarec
+        PLUG=c
+fi
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -80,8 +90,8 @@ while [ "$seed" -le "$last" ]; do
         rm -f "$WORK/dynarec" "$WORK/plugin"
         # A run that crashes writes what it has and is compared all the same.
         : > "$WORK/log"
-        run "C dynarec" "$WORK/dynarec" --core dynarec
-        run plugin "$WORK/plugin" --core c --cplugin "$PLUGIN"
+        run "C dynarec" "$WORK/dynarec" --core "$REF"
+        run plugin "$WORK/plugin" --core "$PLUG" --cplugin "$PLUGIN"
         if [ ! -s "$WORK/dynarec" ] || [ ! -s "$WORK/plugin" ]; then
                 echo "seed $seed: a run wrote nothing"
                 sed 's/^/  /' "$WORK/log"
@@ -107,8 +117,8 @@ while [ "$seed" -le "$last" ]; do
                         # plugin's code is not). A difference where both
                         # cores give their own result again stays one.
                         rm -f "$WORK/dynarec2" "$WORK/plugin2"
-                        run "C dynarec" "$WORK/dynarec2" --core dynarec
-                        run plugin "$WORK/plugin2" --core c --cplugin "$PLUGIN"
+                        run "C dynarec" "$WORK/dynarec2" --core "$REF"
+                        run plugin "$WORK/plugin2" --core "$PLUG" --cplugin "$PLUGIN"
                         unstable=
                         "$TEST386" cdiff-compare "$WORK/dynarec" "$WORK/dynarec2" > /dev/null 2>&1 || unstable="the C dynarec"
                         "$TEST386" cdiff-compare "$WORK/plugin" "$WORK/plugin2" > /dev/null 2>&1 ||
@@ -130,8 +140,8 @@ while [ "$seed" -le "$last" ]; do
                                 export TEST_CDIFF_FINE=$slice
                                 saved=$SLICES
                                 SLICES=4000
-                                run "C dynarec" "$WORK/dynarec" --core dynarec
-                                run plugin "$WORK/plugin" --core c --cplugin "$PLUGIN"
+                                run "C dynarec" "$WORK/dynarec" --core "$REF"
+                                run plugin "$WORK/plugin" --core "$PLUG" --cplugin "$PLUGIN"
                                 SLICES=$saved
                                 unset TEST_CDIFF_FINE
                                 echo "  in single blocks from slice $slice:"

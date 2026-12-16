@@ -240,7 +240,7 @@ milliseconds. Every release package ships them. See [docs/c-plugins.md](docs/c-p
   386 dynamic recompiler with its x86-64 and arm64 backends (`plugins/c/dynarec`): each is a
   `plugin.ini` that builds on it (`base = dynarec`) and names its CPUs, so a family can be switched
   off alone. Both Pentiums of the dual-processor Tyan S1564D run on the Pentium plugin. A plugin
-  always runs its CPUs; the "Dynamic recompiler" box only chooses between the built-in cores.
+  always runs its CPUs; with the "Dynamic recompiler" box off it interprets, as the built-in core.
   They run Windows 95 about a third slower than the built-in core.
 - The built-in C cores are still there. They take over if no plugin is found, a plugin is switched
   off (`enabled = 0` in its `plugin.ini`) or it does not compile.

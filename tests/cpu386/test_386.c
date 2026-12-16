@@ -235,6 +235,11 @@ static exec_fn_t core_by_name(const char *name) {
                 cpu_use_dynarec = 1;
                 return exec_c;
         }
+        /* the plugin with the "Dynamic recompiler" box off: it interprets */
+        if (!strcmp(name, "c-interp")) {
+                cpu_use_dynarec = 0;
+                return exec_c;
+        }
 #endif
         if (!strcmp(name, "dynarec")) {
                 cpu_use_dynarec = 1;
@@ -582,19 +587,20 @@ static int fist(exec_fn_t exec, int slice) {
 }
 
 static void usage(void) {
-        fprintf(stderr, "usage: test-386 bench WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--seconds S]\n"
-                        "       test-386 hash WORKLOAD [--core dynarec|interp|c] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx|io-time|fist [--core dynarec|interp|c]\n"
-                        "       test-386 cdiff-run SEED FILE [--core dynarec|c] [--slices N]\n"
+        fprintf(stderr, "usage: test-386 bench WORKLOAD [--core CORE] [--cpu NAME] [--seconds S]\n"
+                        "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time|fist [--core CORE]\n"
+                        "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
+                        "CORE is dynarec (the default), interp, c or c-interp: c runs the C plugin in\n"
+                        "--cplugin DIR (or TEST_386_CPLUGIN), DIR,DIR... for a plugin and the plugins\n"
+                        "it is built on (plugins/c/dynarec,plugins/c/k6), with the dynamic recompiler\n"
+                        "on; c-interp the same plugin with it off (the plugin interprets).\n"
                         "--cpu NAME is a K6-2 model (K6-2+/550, the default) or TABLE:NAME, a model of\n"
                         "another CPU table (i386DX:i386DX/25, Pentium:Pentium 75); --fpu NAME its FPU\n"
-                        "(none, 387, builtin, ...). --core c runs the C plugin in --cplugin DIR (or\n"
-                        "TEST_386_CPLUGIN): DIR,DIR... for a plugin and the plugins it is built on\n"
-                        "(plugins/c/dynarec,plugins/c/k6). cdiff-run\n"
-                        "runs one random\n"
-                        "program and writes the state after every slice to FILE; cdiff-compare compares\n"
-                        "two runs (the C plugin's core against the C dynarec, see test_cdiff.c).\n"
+                        "(none, 387, builtin, ...). cdiff-run runs one random program and writes the\n"
+                        "state after every slice to FILE; cdiff-compare compares two runs (the C\n"
+                        "plugin's core against the C dynarec or interpreter, see test_cdiff.c).\n"
                         "WORKLOAD is int, branch or string.\n");
         exit(2);
 }
@@ -618,11 +624,13 @@ int main(int argc, char **argv) {
         setvbuf(stdout, NULL, _IONBF, 0);
         test_machine_init(arg(argc, argv, "--cpu", "K6-2+/550"), arg(argc, argv, "--fpu", "none"));
 #ifdef TEST_WITH_TINYCC
-        if (!strcmp(arg(argc, argv, "--core", "dynarec"), "c"))
+        const char *core = arg(argc, argv, "--core", "dynarec");
+        if (!strcmp(core, "c") || !strcmp(core, "c-interp"))
                 load_c_plugin(arg(argc, argv, "--cplugin", getenv("TEST_386_CPLUGIN")));
         if (!strcmp(argv[1], "cdiff-run") && argc >= 4)
                 return test_cdiff_run(atoi(argv[2]), atoi(arg(argc, argv, "--slices", "300")),
-                                      !strcmp(arg(argc, argv, "--core", "dynarec"), "c"), argv[3]);
+                                      !strcmp(core, "c") || !strcmp(core, "c-interp"),
+                                      !strcmp(core, "interp") || !strcmp(core, "c-interp"), argv[3]);
         if (!strcmp(argv[1], "cdiff-compare") && argc >= 4)
                 return test_cdiff_compare(argv[2], argv[3]);
 #endif

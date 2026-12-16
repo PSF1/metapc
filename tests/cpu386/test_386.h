@@ -52,7 +52,7 @@ extern uint64_t test_out_tsc[2];
 extern int test_out_count;
 
 /* A C plugin's core against the C dynarec (test_cdiff.c). */
-int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out);
+int test_cdiff_run(uint32_t seed, int slices, int on_plugin, int interp, const char *out);
 int test_cdiff_compare(const char *name_a, const char *name_b);
 
 

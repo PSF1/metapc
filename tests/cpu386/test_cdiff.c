@@ -80,6 +80,8 @@
 #include "test_386.h"
 #include "c-plugins.h"
 
+void exec386(int cycs);
+extern uint32_t timer_target;
 void exec386_dynarec(int cycs);
 extern int cpu_use_dynarec;
 
@@ -405,12 +407,13 @@ static void catch_crashes(void) {
 #endif
 }
 
-int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out) {
+int test_cdiff_run(uint32_t seed, int slices, int on_plugin, int interp, const char *out) {
         int c;
 
         /* as in the emulator for a CPU with a dynarec: REP instructions then run
-           in passes of the dynarec's length */
-        cpu_use_dynarec = 1;
+           in passes of the dynarec's length; interp: the "Dynamic recompiler"
+           box off, the plugin then interprets too */
+        cpu_use_dynarec = !interp;
         if (slices > MAX_SLICES)
                 slices = MAX_SLICES;
         out_name = out;
@@ -456,8 +459,15 @@ int test_cdiff_run(uint32_t seed, int slices, int on_plugin, const char *out) {
                         cycles_main = 1 - len;
                 }
                 current_slice = c;
+                /* the interpreter runs until a timer is due (the tests have
+                   none, timer_process() puts the next one far away): one at
+                   the end of the slice, as the PIT gives in MetaPC */
+                if (interp)
+                        timer_target = (uint32_t)tsc + len;
                 if (on_plugin)
                         c_cpu_exec(len);
+                else if (interp)
+                        exec386(len);
                 else
                         exec386_dynarec(len);
                 take(&snaps[c]);
