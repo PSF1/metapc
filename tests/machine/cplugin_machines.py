@@ -105,14 +105,39 @@ OPTIONAL_HASHES |= {("486-nodynarec", h) for h in ("FPU", "MMX", "3DNow!")}
 REQUEST_SECONDS = 120
 
 
+def sample_hung(proc, folder):
+    """On macOS, before a MetaPC that hangs is killed: the stacks of all its
+    threads, from the system's sample tool, into folder/hang-PID.txt and the
+    output: on the macOS CI MetaPC sometimes does not exit after stop, and
+    this shows where it waits. Elsewhere it does nothing."""
+    if sys.platform != "darwin" or proc.poll() is not None:
+        return
+    path = os.path.join(folder, f"hang-{proc.pid}.txt")
+    try:
+        r = subprocess.run(["sample", str(proc.pid), "3", "-file", path],
+                           capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"   sample of the hung MetaPC failed: {e}", flush=True)
+        return
+    if r.returncode != 0 or not os.path.exists(path):
+        print(f"   sample of the hung MetaPC failed ({r.returncode}): {r.stderr.strip()}", flush=True)
+        return
+    with open(path, errors="replace") as f:
+        print(f"   MetaPC (pid {proc.pid}) hung, the stacks of its threads ({path}):\n{f.read()}", flush=True)
+
+
 class McpClient:
     def __init__(self, cmd, log):
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log)
         self.next_id = 0
         self.timed_out = False
+        # The hang dump goes next to the log of this machine.
+        name = getattr(log, "name", None)
+        self.folder = os.path.dirname(os.path.abspath(name)) if isinstance(name, str) else tempfile.gettempdir()
 
     def _kill(self):
         self.timed_out = True
+        sample_hung(self.proc, self.folder)
         self.proc.kill()
 
     def request(self, method, params=None):
@@ -174,6 +199,7 @@ class McpClient:
         try:
             return self.proc.wait(60)
         except subprocess.TimeoutExpired:
+            sample_hung(self.proc, self.folder)
             self.proc.kill()
             return None
 
