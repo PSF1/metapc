@@ -54,7 +54,8 @@ These are also written to the machine's log when the plugin loads.
   NEC's manuals and the 8080's documented behaviour. By default the 8080 flags
   come from the V20's x86 ALU (AF after a subtraction is a borrow; DAA is the
   x86 one). `#define AC_8080 1` at the top of `nec.c` switches AF and DAA to
-  the 8080's own.
+  the 8080's own. The V20's decoded microcode leans to the default: its 8080
+  instructions use the same ALU operations as the native ones (issue #24).
 - **Undocumented corners** that hang the real chip or run erratically on it
   (BOUND, LES, LDS and far CALL/JMP with a register operand, FE /2-/7, 8F with
   a reg field other than 0) run in a plausible way, not as on the chip.

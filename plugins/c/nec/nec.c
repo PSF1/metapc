@@ -102,6 +102,10 @@
     Associates' CPUTEST, as gathered in https://github.com/superzazu/8080
     (cpu_tests). TST8080 and 8080PRE pass with either AC_8080 setting;
     CPUTEST and all 25 groups of 8080EXM pass with AC_8080 = 1.
+  - Daniel Balsom's decode of the V20 microcode (The Unlicense), its
+    disassembly and ALU table: the 8080 instructions use the same ALU
+    operations and flag write as the native ones (see AC_8080 below).
+    https://github.com/dbalsom/x86_microcode/tree/main/v20
 
   ---------------------------------------------------------------------------
 
@@ -146,6 +150,10 @@
   the carry out of bit 3 of its adjustment). Which one the V20 does is not
   known yet (no tests from a real chip); this only matters to a program that
   looks at AC itself (DAA after a subtraction is not valid on the 8080).
+  The V20's microcode (see "Sources") leans to 0: the 8080 ALU instructions,
+  INR, DCR and DAA run the same ALU operations (XI, INC, DEC, ADJD) and
+  flag write as the native ones, and no ALU operation is 8080-only. It
+  cannot show whether the wired flag logic looks at the mode flag, though.
   tests/cpunec/probe80/PROBE80.COM records what a real V20/V30 does (issue
   #24); the cpunec-probe80 test (tests/CMakeLists.txt) expects the model set
   here: change both together.*/

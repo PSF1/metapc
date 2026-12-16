@@ -6,6 +6,12 @@ can do either: with `#define AC_8080 0` (the default) the 8080 instructions take
 the V20's own x86 ALU, with `1` the 8080's. `PROBE80.COM` is a DOS program that records what a
 real chip does, so that the question can be settled.
 
+The V20's decoded microcode ([dbalsom/x86_microcode](https://github.com/dbalsom/x86_microcode/tree/main/v20),
+`v20_disassembly.txt` lines 380-39E against 000 and 010) leans to the x86 model: the 8080 ALU
+instructions, INR, DCR and DAA use the same ALU operations (`XI`, `INC`, `DEC`, `ADJD`) and the
+same flag write as the native ones, and none of the ALU operations is 8080-only. Whether the
+wired flag logic looks at the mode flag the microcode cannot show, so a real chip is still needed.
+
 ## Running it on a real chip
 
 Copy `PROBE80.COM` to a PC with a NEC V20 or V30, under DOS, to a writable disk with about
