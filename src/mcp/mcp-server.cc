@@ -62,7 +62,7 @@ static std::string machine_instructions =
                     "waits in emulated time for text to appear. send_keys types text and presses keys (F1, Enter, "
                     "Ctrl+Alt+Del); mouse_move, mouse_click, mouse_button and mouse_scroll drive the mouse. run_for runs a "
                     "number of emulated milliseconds and pauses. read_memory, read_registers, read_port and read_cmos look "
-                    "inside; write_cmos fixes CMOS settings. stop shuts the machine down cleanly, saving the CMOS and the "
+                    "inside; watch_ports and read_port_log record the port accesses the machine makes; write_cmos fixes CMOS settings. stop shuts the machine down cleanly, saving the CMOS and the "
                     "disk images. ui_windows, ui_tree, ui_act and ui_screenshot see and use the machine's own windows on "
                     "the host: its menus (Settings), the settings dialog, message boxes and file dialogs.") +
         mcp_usage_tips;
@@ -244,6 +244,7 @@ static int activity_kind(const std::string &tool) {
                      {"mouse_click", MCP_ACT_CLICK},    {"mouse_button", MCP_ACT_CLICK},     {"run_for", MCP_ACT_RUN},
                      {"resume", MCP_ACT_RUN},           {"speed", MCP_ACT_RUN},              {"pause", MCP_ACT_PAUSE},
                      {"read_memory", MCP_ACT_INSPECT},  {"read_registers", MCP_ACT_INSPECT}, {"read_port", MCP_ACT_INSPECT},
+                     {"watch_ports", MCP_ACT_INSPECT},  {"read_port_log", MCP_ACT_INSPECT},  {"unwatch_ports", MCP_ACT_INSPECT},
                      {"read_cmos", MCP_ACT_INSPECT},    {"read_sound", MCP_ACT_INSPECT},    {"write_memory", MCP_ACT_POKE},      {"write_port", MCP_ACT_POKE},
                      {"write_cmos", MCP_ACT_POKE},      {"insert_floppy", MCP_ACT_MEDIA},    {"eject_floppy", MCP_ACT_MEDIA},
                      {"insert_cdrom", MCP_ACT_MEDIA},   {"eject_cdrom", MCP_ACT_MEDIA},      {"insert_tape", MCP_ACT_MEDIA},

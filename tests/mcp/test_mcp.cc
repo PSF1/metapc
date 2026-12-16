@@ -1,7 +1,8 @@
 /*
-  Unit tests for the MCP server's own pieces (src/mcp/): the JSON value and
-  the loopback HTTP used between the launcher and a machine. Driving a real
-  machine needs ROMs: see boot_test.py.
+  Unit tests for the MCP server's own pieces (src/mcp/): the JSON value,
+  the loopback HTTP used between the launcher and a machine, and the log of
+  watched port accesses. Driving a real machine: see boot_test.py and
+  tests/machine/port_watch.py.
 */
 #include <stdio.h>
 #include <string.h>
@@ -10,6 +11,7 @@
 
 #include "mcp-json.h"
 #include "mcp-net.h"
+#include "mcp-portlog.h"
 
 static int failures = 0;
 
@@ -121,9 +123,130 @@ static void test_http() {
         CHECK(!err.empty());
 }
 
+static mcp_port_access_t make_access(uint16_t port, int width, int out, uint32_t val) {
+        mcp_port_access_t a;
+        memset(&a, 0, sizeof(a));
+        a.port = port;
+        a.width = (uint8_t)width;
+        a.out = (uint8_t)out;
+        a.val = val;
+        a.code_seg = 0x1000;
+        a.ip = val; /* to tell them apart */
+        return a;
+}
+
+static void record(uint16_t port, int width, int out, uint32_t val) {
+        mcp_port_access_t a = make_access(port, width, out, val);
+        mcp_portlog_record(&a);
+}
+
+static std::string describe() {
+        char buf[256];
+        mcp_portlog_describe(buf, sizeof(buf));
+        return buf;
+}
+
+static void test_portlog() {
+        mcp_port_access_t got[16];
+        uint64_t dropped = 99;
+
+        mcp_portlog_unwatch_all();
+        mcp_portlog_set_size(8);
+        CHECK(!mcp_portlog_watching());
+        CHECK(describe() == "none");
+
+        /* Nothing watched: nothing recorded. */
+        record(0x60, 8, 0, 1);
+        CHECK(mcp_portlog_count() == 0);
+
+        /* Ranges and directions. */
+        mcp_portlog_watch(0x60, 0x64, MCP_PORTLOG_BOTH);
+        mcp_portlog_watch(0x3f8, 0x3ff, MCP_PORTLOG_OUT);
+        mcp_portlog_watch(0x80, 0x80, MCP_PORTLOG_IN);
+        CHECK(mcp_portlog_watching());
+        CHECK(describe() == "0060-0064 in/out, 0080 in, 03F8-03FF out");
+        CHECK(mcp_portlog_watched(0x64, 8, MCP_PORTLOG_IN));
+        CHECK(!mcp_portlog_watched(0x65, 8, MCP_PORTLOG_IN));
+        CHECK(mcp_portlog_watched(0x3f8, 8, MCP_PORTLOG_OUT));
+        CHECK(!mcp_portlog_watched(0x3f8, 8, MCP_PORTLOG_IN));
+        /* A wide access is watched if any byte it covers is. */
+        CHECK(mcp_portlog_watched(0x3f6, 32, MCP_PORTLOG_OUT));
+        CHECK(!mcp_portlog_watched(0x3f6, 16, MCP_PORTLOG_OUT));
+        CHECK(mcp_portlog_watched(0xffff, 16, MCP_PORTLOG_IN) == 0);
+
+        /* In order, with what was given; unwatched accesses left out. */
+        record(0x60, 8, 1, 0x11);
+        record(0x3f8, 8, 0, 0x22); /* in from an out-only port */
+        record(0x3f8, 8, 1, 0x33);
+        record(0x64, 16, 0, 0x4455);
+        record(0x80, 8, 1, 0x66); /* out to an in-only port */
+        record(0x80, 8, 0, 0x77);
+        CHECK(mcp_portlog_count() == 4);
+        int n = mcp_portlog_take(got, 2, &dropped);
+        CHECK(n == 2 && dropped == 0);
+        CHECK(got[0].port == 0x60 && got[0].out == 1 && got[0].val == 0x11 && got[0].code_seg == 0x1000 && got[0].ip == 0x11);
+        CHECK(got[1].port == 0x3f8 && got[1].val == 0x33);
+        CHECK(got[1].seq == got[0].seq + 1);
+        n = mcp_portlog_take(got, 16, &dropped);
+        CHECK(n == 2 && dropped == 0);
+        CHECK(got[0].port == 0x64 && got[0].width == 16 && got[0].val == 0x4455 && !got[0].out);
+        CHECK(got[1].port == 0x80 && got[1].val == 0x77);
+        CHECK(mcp_portlog_take(got, 16, &dropped) == 0);
+
+        /* Full: the first ones stay, the rest are counted. */
+        for (uint32_t i = 0; i < 11; i++)
+                record(0x61, 8, 1, i);
+        CHECK(mcp_portlog_count() == 8);
+        n = mcp_portlog_take(got, 3, &dropped);
+        CHECK(n == 3 && dropped == 3 && got[0].val == 0 && got[2].val == 2);
+        n = mcp_portlog_take(got, 16, &dropped);
+        CHECK(n == 5 && dropped == 3 && got[4].val == 7);
+        /* The log emptied: the count starts again, and the next access shows the gap in seq. */
+        uint64_t last = got[4].seq;
+        record(0x61, 8, 1, 100);
+        n = mcp_portlog_take(got, 16, &dropped);
+        CHECK(n == 1 && dropped == 0 && got[0].seq == last + 4);
+
+        /* The ring goes round. */
+        for (int round = 0; round < 3; round++) {
+                for (uint32_t i = 0; i < 6; i++)
+                        record(0x62, 8, 1, round * 10 + i);
+                n = mcp_portlog_take(got, 16, &dropped);
+                CHECK(n == 6 && dropped == 0 && got[0].val == (uint32_t)round * 10 && got[5].val == (uint32_t)round * 10 + 5);
+        }
+
+        /* Unwatching part of a range. */
+        mcp_portlog_unwatch(0x62, 0x63, MCP_PORTLOG_BOTH);
+        mcp_portlog_unwatch(0x3f8, 0x3ff, MCP_PORTLOG_IN); /* not watched that way: no change */
+        CHECK(describe() == "0060-0061 in/out, 0064 in/out, 0080 in, 03F8-03FF out");
+        mcp_portlog_unwatch(0x60, 0x64, MCP_PORTLOG_OUT);
+        CHECK(describe() == "0060-0061 in, 0064 in, 0080 in, 03F8-03FF out");
+        mcp_portlog_unwatch(0, 0xffff, MCP_PORTLOG_BOTH);
+        CHECK(!mcp_portlog_watching() && describe() == "none");
+
+        /* The last port, and a new size empties the log. */
+        mcp_portlog_watch(0xfffe, 0xffff, MCP_PORTLOG_IN);
+        CHECK(describe() == "FFFE-FFFF in");
+        record(0xffff, 8, 0, 1);
+        CHECK(mcp_portlog_count() == 1);
+        mcp_portlog_set_size(0);
+        CHECK(mcp_portlog_size() == 1 && mcp_portlog_count() == 0);
+        record(0xffff, 8, 0, 1);
+        record(0xffff, 8, 0, 2);
+        CHECK(mcp_portlog_take(got, 16, &dropped) == 1 && dropped == 1);
+        mcp_portlog_set_size(MCP_PORTLOG_MAX_SIZE + 1);
+        CHECK(mcp_portlog_size() == MCP_PORTLOG_MAX_SIZE);
+        record(0xffff, 8, 0, 3);
+        mcp_portlog_clear();
+        CHECK(mcp_portlog_count() == 0);
+        mcp_portlog_unwatch_all();
+        mcp_portlog_set_size(MCP_PORTLOG_DEFAULT_SIZE);
+}
+
 int main() {
         test_json();
         test_http();
+        test_portlog();
         if (failures) {
                 fprintf(stderr, "%d check(s) failed\n", failures);
                 return 1;

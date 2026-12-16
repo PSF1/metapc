@@ -968,6 +968,161 @@ static Json tool_write_port(const Json &args) {
         return mcp_text_result(strf("Wrote %u %d-bit value(s) to port %04X.", (unsigned)vals.size(), width, port));
 }
 
+/* ---- Watched port accesses ---- */
+
+/* A port or a range of them: a number, "0x60", "60h", or "0x60-0x64" / "3F8h-3FFh". */
+static bool parse_port_range(const Json &v, uint16_t &first, uint16_t &last) {
+        uint32_t a, b;
+        if (v.is_number()) {
+                if (v.as_int() < 0 || v.as_int() > 0xffff)
+                        return false;
+                first = last = (uint16_t)v.as_int();
+                return true;
+        }
+        if (!v.is_string())
+                return false;
+        std::string s = v.as_string();
+        size_t dash = s.find('-');
+        if (s.find(':') != std::string::npos)
+                return false;
+        if (dash == std::string::npos) {
+                if (!parse_address(v, a) || a > 0xffff)
+                        return false;
+                first = last = (uint16_t)a;
+                return true;
+        }
+        if (!parse_address(Json(s.substr(0, dash)), a) || !parse_address(Json(s.substr(dash + 1)), b) || a > b || b > 0xffff)
+                return false;
+        first = (uint16_t)a;
+        last = (uint16_t)b;
+        return true;
+}
+
+static bool parse_direction(const Json &args, int &dirs) {
+        std::string d = args["direction"].as_string();
+        if (d.empty() || d == "both")
+                dirs = MCP_PORTLOG_BOTH;
+        else if (d == "in")
+                dirs = MCP_PORTLOG_IN;
+        else if (d == "out")
+                dirs = MCP_PORTLOG_OUT;
+        else
+                return false;
+        return true;
+}
+
+/* The ranges of args["ports"] into op; "" or why not. */
+static std::string parse_port_ranges(const Json &ports, mcp_watch_op_t &op) {
+        const char *bad = "ports must be a port or a range (0x60, 3F8h, \"0x60-0x64\", \"3F8h-3FFh\"), or an array of them.";
+        if (ports.is_array()) {
+                if (ports.size() == 0 || ports.size() > MCP_WATCH_MAX_RANGES)
+                        return strf("Give 1 to %d ports or ranges.", MCP_WATCH_MAX_RANGES);
+                for (size_t k = 0; k < ports.size(); k++, op.n++)
+                        if (!parse_port_range(ports[k], op.first[op.n], op.last[op.n]))
+                                return bad;
+                return "";
+        }
+        if (!parse_port_range(ports, op.first[0], op.last[0]))
+                return bad;
+        op.n = 1;
+        return "";
+}
+
+static Json tool_watch_ports(const Json &args) {
+        mcp_watch_op_t op;
+        memset(&op, 0, sizeof(op));
+        std::string err = parse_port_ranges(args["ports"], op);
+        if (!err.empty())
+                return mcp_error_result(err);
+        if (!parse_direction(args, op.dirs))
+                return mcp_error_result("direction must be both, in or out.");
+        if (args.has("log_size")) {
+                int64_t size = args["log_size"].as_int(0);
+                if (size < 1 || size > MCP_PORTLOG_MAX_SIZE)
+                        return mcp_error_result(strf("log_size must be 1 to %d.", MCP_PORTLOG_MAX_SIZE));
+                op.size = (int)size;
+        }
+        err = emu_call(mcp_emu_watch_op, &op);
+        if (!err.empty())
+                return mcp_error_result(err);
+        return mcp_text_result(strf("Watching: %s. The log keeps %d accesses%s; %d in it now.", op.watched, op.log_size,
+                                    op.size ? " (emptied)" : "", op.count));
+}
+
+static Json tool_unwatch_ports(const Json &args) {
+        mcp_watch_op_t op;
+        memset(&op, 0, sizeof(op));
+        op.unwatch = 1;
+        if (args.has("ports")) {
+                std::string err = parse_port_ranges(args["ports"], op);
+                if (!err.empty())
+                        return mcp_error_result(err);
+        } else
+                op.all = 1;
+        if (!parse_direction(args, op.dirs))
+                return mcp_error_result("direction must be both, in or out.");
+        std::string err = emu_call(mcp_emu_watch_op, &op);
+        if (!err.empty())
+                return mcp_error_result(err);
+        return mcp_text_result(strf("Watching: %s. %d access(es) still in the log (read_port_log).", op.watched, op.count));
+}
+
+static Json tool_read_port_log(const Json &args) {
+        int64_t max = args["max"].as_int(1000);
+        if (max < 1 || max > MCP_PORTLOG_MAX_SIZE)
+                return mcp_error_result(strf("max must be 1 to %d.", MCP_PORTLOG_MAX_SIZE));
+        std::vector<mcp_port_access_t> got((size_t)max);
+        mcp_portlog_read_t op;
+        memset(&op, 0, sizeof(op));
+        op.out = got.data();
+        op.max = (int)max;
+        std::string err = emu_call(mcp_emu_portlog_read, &op);
+        if (!err.empty())
+                return mcp_error_result(err);
+        bool smp = false;
+        for (int i = 0; i < op.n; i++)
+                smp = smp || got[i].cpu;
+        if (args["format"].as_string() == "json") {
+                Json list = Json::array();
+                for (int i = 0; i < op.n; i++) {
+                        const mcp_port_access_t &a = got[i];
+                        Json o = Json::object();
+                        o.set("seq", (int64_t)a.seq);
+                        o.set("time_us", a.time_us);
+                        o.set("cpu", (int)a.cpu);
+                        o.set("cs", (int)a.code_seg);
+                        o.set("ip", (int64_t)a.ip);
+                        o.set("dir", a.out ? "out" : "in");
+                        o.set("port", (int)a.port);
+                        o.set("width", (int)a.width);
+                        o.set("value", (int64_t)a.val);
+                        list.push(o);
+                }
+                Json r = Json::object();
+                r.set("accesses", list);
+                r.set("dropped", (int64_t)op.dropped);
+                r.set("left", op.left);
+                r.set("now_us", op.now_us);
+                r.set("watching", std::string(op.watched));
+                return mcp_text_result(r.dump());
+        }
+        std::string out = strf("%d access(es)", op.n);
+        if (op.left)
+                out += strf(", %d more in the log", op.left);
+        if (op.dropped)
+                out += strf(", %llu dropped after the last one kept (the log was full)", (unsigned long long)op.dropped);
+        out += strf(". Emulated time now %.3f us. Watching: %s.\n", op.now_us, op.watched);
+        for (int i = 0; i < op.n; i++) {
+                const mcp_port_access_t &a = got[i];
+                out += strf("#%llu %.3f us ", (unsigned long long)a.seq, a.time_us);
+                if (smp)
+                        out += strf("CPU %d ", a.cpu);
+                out += strf("%04X:%0*X %-3s %04X %2d-bit %0*X\n", a.code_seg, a.ip > 0xffff ? 8 : 4, a.ip, a.out ? "out" : "in", a.port,
+                            a.width, a.width / 4, a.val);
+        }
+        return mcp_text_result(out);
+}
+
 static Json tool_read_cmos(const Json &args) {
         uint8_t buf[128];
         mcp_mem_op_t op = {0, 128, buf, 0};
@@ -1173,6 +1328,29 @@ const McpTool mcp_machine_tools[] = {
          "\"enum\":[8,16,32]},\"values\":{\"type\":[\"integer\",\"string\",\"array\"],\"description\":\"One value or an array, "
          "numbers or strings (\\\"0x80001000\\\"), each width bits.\"}},\"required\":[\"port\"]}",
          tool_write_port},
+        {"watch_ports",
+         "Starts recording the machine's accesses (IN, OUT, also INS/OUTS) to I/O ports or ranges of them, on top of those "
+         "already watched; read_port_log returns them. Each access as the CPU makes it: a 16-bit IN is one access, even "
+         "where the device answers it a byte at a time. The MCP's own read_port and write_port are not recorded. The log "
+         "keeps log_size accesses: once full, later ones are counted as dropped.",
+         "{\"type\":\"object\",\"properties\":{\"ports\":{\"type\":[\"integer\",\"string\",\"array\"],\"description\":\"A "
+         "port or a range (0x60, \\\"3F8h\\\", \\\"0x60-0x64\\\", \\\"3F8h-3FFh\\\"), or an array of them.\"},\"direction\":{"
+         "\"type\":\"string\",\"enum\":[\"both\",\"in\",\"out\"],\"description\":\"Default both.\"},\"log_size\":{\"type\":"
+         "\"integer\",\"description\":\"How many accesses the log keeps, 1 to 262144 (default 4096); setting it empties the "
+         "log.\"}},\"required\":[\"ports\"]}",
+         tool_watch_ports},
+        {"read_port_log",
+         "Takes the port accesses recorded since the last call (watch_ports), oldest first: number, emulated time, CS:IP of "
+         "the instruction, in or out, port, width and value. Also says how many were dropped while the log was full: they "
+         "came after the last one kept.",
+         "{\"type\":\"object\",\"properties\":{\"max\":{\"type\":\"integer\",\"description\":\"Most accesses to take "
+         "(default 1000); the rest stay for the next call.\"},\"format\":{\"type\":\"string\",\"enum\":[\"text\",\"json\"]}}}",
+         tool_read_port_log},
+        {"unwatch_ports",
+         "Stops recording accesses to ports or ranges (all of them without ports). What the log holds can still be read.",
+         "{\"type\":\"object\",\"properties\":{\"ports\":{\"type\":[\"integer\",\"string\",\"array\"]},\"direction\":{"
+         "\"type\":\"string\",\"enum\":[\"both\",\"in\",\"out\"]}}}",
+         tool_unwatch_ports},
         {"read_sound",
          "What the machine sent to its speakers in the last ms of emulated time (as its sound devices mixed it, before the "
          "host's volume): the first line says the size and the peaks, the second is the samples in base64.",

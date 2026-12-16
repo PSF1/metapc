@@ -317,12 +317,13 @@ if(PCEM_TINYCC)
         endforeach()
 endif()
 
-# The MCP server's JSON and loopback HTTP (src/mcp/). Driving a machine
+# The MCP server's JSON, loopback HTTP and port access log (src/mcp/). Driving a machine
 # through it needs an installed MetaPC: tests/mcp/boot_test.py boots one on
 # the free Bochs BIOS, after the build, on the package (.github/workflows).
 add_executable(test-mcp
         ${CMAKE_SOURCE_DIR}/src/mcp/mcp-json.cc
         ${CMAKE_SOURCE_DIR}/src/mcp/mcp-net.cc
+        ${CMAKE_SOURCE_DIR}/src/mcp/mcp-portlog.c
         mcp/test_mcp.cc
         )
 target_include_directories(test-mcp PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/mcp ${CMAKE_SOURCE_DIR}/src/mcp)

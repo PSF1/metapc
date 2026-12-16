@@ -65,6 +65,9 @@ nothing waits for someone to click OK.
 | `read_registers` | General registers, EIP, flags, segments with their base and limit, control registers, mode |
 | `read_memory` / `write_memory` | Physical memory, as the CPU sees it (`0xF0000`, `F0000h` or `F000:FFF0`) |
 | `read_port` / `write_port` | I/O port accesses, as the CPU would make them: 8 bits (`bytes`), or 16 or 32 with `width` (`values`; PCI configuration through 0xCF8/0xCFC needs 32) |
+| `watch_ports` | Starts recording the machine's accesses to ports or ranges (`0x60-0x64`, `3F8h-3FFh`), reads, writes or both; `log_size` accesses kept (default 4096) |
+| `read_port_log` | The accesses recorded since the last call, oldest first: number, emulated time, CS:IP, in or out, port, width, value; how many were dropped while the log was full; `format: json` for a program |
+| `unwatch_ports` | Stops recording some ports, or all |
 | `read_sound` | The machine's output over the last `ms` (up to 2000) of emulated time, as its sound devices mixed it: 48 kHz stereo 16-bit in base64, and the peaks |
 | `read_cmos` / `write_cmos` | The 128 bytes of CMOS; `fix_checksum` recomputes the AT checksum (0x10-0x2D, at 0x2E) |
 | `log_tail` | The end of the machine's log |
@@ -89,6 +92,11 @@ The guest behaves like a real PC, and some things a person never notices matter 
 - **Graphics modes** have no text to read: `read_text_screen` says so; use `screenshot`.
 - **Speed.** `speed unlimited` makes boots fast. Set it back to 1 before typing or moving the mouse, so the
   guest sees ordinary timing.
+- **Watching ports.** `read_port_log` shows each access as the CPU makes it: a 16-bit `IN` is one access,
+  even where MetaPC hands it to a device a byte at a time; an 8088, whose bus is 8 bits wide, makes two.
+  CS:IP is the instruction's (its first prefix). The tool's own `read_port` and `write_port` are left out. When
+  the log is full the first accesses stay and the later ones are only counted, so read it often or give a
+  bigger `log_size`. While no port is watched, the I/O paths cost one test of a pointer more than before.
 - **The machine's own windows.** The settings dialog opens from the machine window's `Misc > Machine`
   status window, menu `Configure > Machine`. An action that opens a modal dialog (the settings dialog, a
   confirmation, a file dialog) answers before the dialog closes; list it with `ui_windows` and `ui_tree`.
@@ -108,5 +116,10 @@ call expect, with a time limit. A dialog of Windows' own (a message box, a file 
 while it is open, so those are read and used through Win32 from the server's thread; a message box's text
 comes from Windows' accessibility API.
 
-Tests: `ctest -R mcp` checks the JSON and the loopback HTTP. `tests/mcp/boot_test.py` boots a real machine
-through `--mcp` (it needs the machine's ROMs).
+Watched port accesses go through `io_watch_hook` (`src/io.c`), set only while a port is watched; the hook
+records into a bounded log (`mcp-portlog.c`) on the emulation thread, and `read_port_log` takes them out
+between two slices.
+
+Tests: `ctest -R mcp` checks the JSON, the loopback HTTP and the port access log. `tests/mcp/boot_test.py`
+boots a real machine through `--mcp` (on the free Bochs BIOS, or on a machine of yours with its ROMs), and
+`tests/machine/port_watch.py` checks `watch_ports` and `read_port_log` on the test BIOS.

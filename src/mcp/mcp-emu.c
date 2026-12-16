@@ -40,6 +40,8 @@
 #include "gameport.h"
 #include "logging-internal.h"
 #include "smp.h"
+#include "io.h"
+#include "timer.h"
 
 
 uint8_t mcp_key_state[272];
@@ -359,7 +361,10 @@ void mcp_emu_read_sound(void *p) {
 
 void mcp_emu_port_op(void *p) {
         mcp_port_op_t *op = (mcp_port_op_t *)p;
+        void (*hook)(uint16_t port, int width, int out, uint32_t val) = io_watch_hook;
         uint32_t i;
+
+        io_watch_hook = NULL; /* the log holds the machine's accesses, not these */
         for (i = 0; i < op->count; i++) {
                 if (op->write) {
                         if (op->width == 32)
@@ -377,6 +382,61 @@ void mcp_emu_port_op(void *p) {
                                 op->vals[i] = inb(op->port);
                 }
         }
+        io_watch_hook = hook;
+}
+
+/* ---- Watched port accesses ---- */
+
+static double emulated_us(void) {
+        return TIMER_USEC ? (double)tsc * 4294967296.0 / (double)TIMER_USEC : 0.0;
+}
+
+/* io_watch_hook while a port is watched. CS:IP is the instruction's: the cores set oldpc at its start. */
+static void port_watch_hook(uint16_t port, int width, int out, uint32_t val) {
+        mcp_port_access_t a;
+
+        if (!mcp_portlog_watched(port, width, out ? MCP_PORTLOG_OUT : MCP_PORTLOG_IN))
+                return;
+        timer_sync_tsc();
+        memset(&a, 0, sizeof(a));
+        a.time_us = emulated_us();
+        a.code_seg = CS;
+        a.ip = cpu_state.oldpc;
+        a.val = val;
+        a.port = port;
+        a.width = (uint8_t)width;
+        a.out = (uint8_t)(out != 0);
+        a.cpu = smp_cpus > 1 ? (uint8_t)smp_cpu : 0;
+        mcp_portlog_record(&a);
+}
+
+void mcp_emu_watch_op(void *p) {
+        mcp_watch_op_t *op = (mcp_watch_op_t *)p;
+        int i;
+
+        if (op->all)
+                mcp_portlog_unwatch_all();
+        for (i = 0; i < op->n; i++) {
+                if (op->unwatch)
+                        mcp_portlog_unwatch(op->first[i], op->last[i], op->dirs);
+                else
+                        mcp_portlog_watch(op->first[i], op->last[i], op->dirs);
+        }
+        if (op->size)
+                mcp_portlog_set_size(op->size);
+        io_watch_hook = mcp_portlog_watching() ? port_watch_hook : NULL;
+        mcp_portlog_describe(op->watched, sizeof(op->watched));
+        op->count = mcp_portlog_count();
+        op->log_size = mcp_portlog_size();
+}
+
+void mcp_emu_portlog_read(void *p) {
+        mcp_portlog_read_t *op = (mcp_portlog_read_t *)p;
+
+        op->n = mcp_portlog_take(op->out, op->max, &op->dropped);
+        op->left = mcp_portlog_count();
+        op->now_us = emulated_us();
+        mcp_portlog_describe(op->watched, sizeof(op->watched));
 }
 
 void mcp_emu_cmos_op(void *p) {

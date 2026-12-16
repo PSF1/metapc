@@ -301,6 +301,33 @@ BIOS's MP table and starts the second one ("SMP: AP CPU #1 Launched!").
 
 GitHub Actions runs it after `agp_machines.py`, on the package.
 
+# Watching ports through the MCP server
+
+`port_watch.py` checks the MCP tools `watch_ports`, `read_port_log` and
+`unwatch_ports`. Each machine boots the test BIOS; then a program of the
+test's own (`PROG_PTR`/`PROG_GO`) goes three times round a loop that writes
+known values to port 2F0h (8, 16 and, from the 386 on, 32 bits wide), reads
+it back and writes to 2E0h, which is not watched. The test watches
+2F0h-2F3h and asks for every access in order, with its instruction's CS:IP,
+direction, width and value, numbered in a row, in emulated time going
+forward; nothing of 2E0h, and nothing of the MCP's own `read_port`.
+
+| Case | CPU | Checks |
+|---|---|---|
+| `8088` | IBM XT, 8088 (plugin 808x) | the 16-bit OUT as two 8-bit ones, as its 8-bit bus makes it |
+| `386` | AMI 386DX, plugin 386 | one access per instruction, also where no device answers it |
+| `486` | AMI 486, plugin 486 | the same, the loop run compiled |
+| `486-builtin` | the same, plugin off | on the built-in dynarec |
+| `486-nodynarec` | the same, "Dynamic recompiler" off | on the plugin's interpreter |
+| `386-small-log` | as `386`, `log_size` 5 | the first 5 kept, the rest counted as dropped |
+
+```
+python tests/machine/port_watch.py build/dist/bin/pcem.exe
+python tests/machine/port_watch.py build/dist/bin/pcem.exe --only 486 --keep
+```
+
+GitHub Actions runs it after `smp_machines.py`, on the package.
+
 # A boot through the MCP server
 
 `tests/mcp/boot_test.py` boots an AMI 386 on the free Bochs BIOS
@@ -315,4 +342,4 @@ python tests/mcp/boot_test.py build/dist/bin/pcem.exe
 python tests/mcp/boot_test.py build/dist/bin/pcem.exe --work DIR
 ```
 
-GitHub Actions runs it after `smp_machines.py`, on the package.
+GitHub Actions runs it after `port_watch.py`, on the package.

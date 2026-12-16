@@ -5,6 +5,8 @@
 
 #include <stdint.h>
 
+#include "mcp-portlog.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -92,6 +94,34 @@ typedef struct mcp_port_op_t {
         int write;
 } mcp_port_op_t;
 void mcp_emu_port_op(void *op); /* mcp_port_op_t */
+/* Watching port accesses (watch_ports, unwatch_ports): ranges added or taken away, in the directions
+   dirs (MCP_PORTLOG_IN, _OUT); all drops every watched port. size (if not 0) sets how many accesses the
+   log keeps, which empties it. Afterwards watched describes the ports watched and count how many
+   accesses the log holds. The MCP server's own read_port and write_port are never recorded. */
+#define MCP_WATCH_MAX_RANGES 64
+typedef struct mcp_watch_op_t {
+        int unwatch;
+        int all;
+        int n;
+        uint16_t first[MCP_WATCH_MAX_RANGES], last[MCP_WATCH_MAX_RANGES];
+        int dirs;
+        int size;
+        char watched[2048];
+        int count, log_size;
+} mcp_watch_op_t;
+void mcp_emu_watch_op(void *op); /* mcp_watch_op_t */
+/* read_port_log: takes up to max accesses into out (n, dropped as mcp_portlog_take()); left is how many
+   stay in the log, now_us the emulated time. */
+typedef struct mcp_portlog_read_t {
+        mcp_port_access_t *out;
+        int max;
+        int n;
+        uint64_t dropped;
+        int left;
+        double now_us;
+        char watched[2048];
+} mcp_portlog_read_t;
+void mcp_emu_portlog_read(void *op); /* mcp_portlog_read_t */
 /* The machine's last output: frames stereo samples at 48 kHz into buf. */
 typedef struct mcp_sound_op_t {
         int frames;

@@ -102,7 +102,12 @@ int hsync;
 uint8_t lpt2dat;
 int sw9;
 int t237 = 0;
-uint8_t inb(uint16_t port) {
+/* The accesses as the CPU makes them. A 16 or 32-bit access to a port that has no handler that wide is
+   made of narrower ones (io_inw() of two io_inb()): only the outer one is the CPU's. io_watch_hook (the
+   MCP server's watch_ports) sees the CPU's accesses, once each; while it is NULL it costs one test. */
+void (*io_watch_hook)(uint16_t port, int width, int out, uint32_t val) = NULL;
+
+static uint8_t io_inb(uint16_t port) {
         uint8_t temp = 0xff;
 
         timer_sync_tsc();
@@ -124,9 +129,7 @@ uint8_t inb(uint16_t port) {
         return temp;
 }
 
-uint8_t cpu_readport(uint32_t port) { return inb(port); }
-
-void outb(uint16_t port, uint8_t val) {
+static void io_outb(uint16_t port, uint8_t val) {
         timer_sync_tsc();
         /* A POST card sees every write to port 80h, whoever else decodes it (the DMA page registers). */
         if (port == POST_CARD_PORT)
@@ -138,10 +141,9 @@ void outb(uint16_t port, uint8_t val) {
 
         /*        if (!port_outb[port][0] && !port_outb[port][1])
                         pclog("Bad OUTB %04X %02X %04X:%08X\n", port, val, CS, pc);*/
-        return;
 }
 
-uint16_t inw(uint16_t port) {
+static uint16_t io_inw(uint16_t port) {
         //        pclog("INW %04X\n", port);
         timer_sync_tsc();
         if (port_inw[port][0])
@@ -149,10 +151,10 @@ uint16_t inw(uint16_t port) {
         if (port_inw[port][1])
                 return port_inw[port][1](port, port_priv[port][1]);
 
-        return inb(port) | (inb(port + 1) << 8);
+        return io_inb(port) | (io_inb(port + 1) << 8);
 }
 
-void outw(uint16_t port, uint16_t val) {
+static void io_outw(uint16_t port, uint16_t val) {
         //        printf("OUTW %04X %04X %04X:%08X\n",port,val, CS, pc);
         /*        if ((port & ~0xf) == 0xf000)
                    pclog("OUTW %04X %04X\n", port, val);*/
@@ -166,11 +168,11 @@ void outw(uint16_t port, uint16_t val) {
         if (port_outw[port][0] || port_outw[port][1])
                 return;
 
-        outb(port, val);
-        outb(port + 1, val >> 8);
+        io_outb(port, val);
+        io_outb(port + 1, val >> 8);
 }
 
-uint32_t inl(uint16_t port) {
+static uint32_t io_inl(uint16_t port) {
         //        pclog("INL %04X\n", port);
         timer_sync_tsc();
         if (port_inl[port][0])
@@ -178,10 +180,10 @@ uint32_t inl(uint16_t port) {
         if (port_inl[port][1])
                 return port_inl[port][1](port, port_priv[port][1]);
 
-        return inw(port) | (inw(port + 2) << 16);
+        return io_inw(port) | (io_inw(port + 2) << 16);
 }
 
-void outl(uint16_t port, uint32_t val) {
+static void io_outl(uint16_t port, uint32_t val) {
         /*        if ((port & ~0xf) == 0xf000)
                    pclog("OUTL %04X %08X\n", port, val);*/
 
@@ -194,6 +196,47 @@ void outl(uint16_t port, uint32_t val) {
         if (port_outl[port][0] || port_outl[port][1])
                 return;
 
-        outw(port, val);
-        outw(port + 2, val >> 16);
+        io_outw(port, val);
+        io_outw(port + 2, val >> 16);
+}
+
+uint8_t inb(uint16_t port) {
+        uint8_t val = io_inb(port);
+        if (io_watch_hook)
+                io_watch_hook(port, 8, 0, val);
+        return val;
+}
+
+uint8_t cpu_readport(uint32_t port) { return inb(port); }
+
+void outb(uint16_t port, uint8_t val) {
+        if (io_watch_hook)
+                io_watch_hook(port, 8, 1, val);
+        io_outb(port, val);
+}
+
+uint16_t inw(uint16_t port) {
+        uint16_t val = io_inw(port);
+        if (io_watch_hook)
+                io_watch_hook(port, 16, 0, val);
+        return val;
+}
+
+void outw(uint16_t port, uint16_t val) {
+        if (io_watch_hook)
+                io_watch_hook(port, 16, 1, val);
+        io_outw(port, val);
+}
+
+uint32_t inl(uint16_t port) {
+        uint32_t val = io_inl(port);
+        if (io_watch_hook)
+                io_watch_hook(port, 32, 0, val);
+        return val;
+}
+
+void outl(uint16_t port, uint32_t val) {
+        if (io_watch_hook)
+                io_watch_hook(port, 32, 1, val);
+        io_outl(port, val);
 }

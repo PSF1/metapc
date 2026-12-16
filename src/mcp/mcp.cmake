@@ -2,6 +2,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/mcp/mcp.h
         ${CMAKE_SOURCE_DIR}/includes/private/mcp/mcp-emu.h
         ${CMAKE_SOURCE_DIR}/includes/private/mcp/mcp-json.h
+        ${CMAKE_SOURCE_DIR}/includes/private/mcp/mcp-portlog.h
         ${CMAKE_SOURCE_DIR}/includes/private/mcp/mcp-ui.h
         )
 
@@ -11,6 +12,7 @@ set(PCEM_SRC ${PCEM_SRC}
         mcp/mcp-launcher.cc
         mcp/mcp-net.cc
         mcp/mcp-png.c
+        mcp/mcp-portlog.c
         mcp/mcp-server.cc
         mcp/mcp-tools.cc
         )
