@@ -19,6 +19,8 @@
 #   RUN_GUI      a prefix for the commands that open MetaPC's window, such as
 #                "xvfb-run -a -s '-screen 0 1280x1024x24'" on a Linux without a display
 #   COVERAGE_SKIP_MACHINES=1   only ctest
+#   COVERAGE_JOBS=N            ctest tests run at once (default: the processors;
+#                gcov locks each .gcda file while it merges its counters)
 #   COVERAGE_REPORT_ONLY=1     no build and no tests: the report of the counters already there
 #
 # A test that fails does not stop the measurement: the summary says which
@@ -70,7 +72,10 @@ if [ "${COVERAGE_REPORT_ONLY:-0}" != 1 ]; then
         rm -rf "$BUILD/coverage-work"
         mkdir -p "$BUILD/coverage-work"
 
-        ctest --test-dir "$BUILD" --output-on-failure || FAILED="$FAILED ctest"
+        # In parallel: the CPU family tests alone take about half an hour
+        # one after another at -O0 with gcov.
+        ctest --test-dir "$BUILD" --output-on-failure \
+                -j "${COVERAGE_JOBS:-$(nproc 2>/dev/null || echo 2)}" || FAILED="$FAILED ctest"
 
         if [ "${COVERAGE_SKIP_MACHINES:-0}" != 1 ]; then
                 PCEM="$BUILD/dist/bin/pcem"
