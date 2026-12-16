@@ -28,16 +28,33 @@ machines' folders are kept as an artifact.
 | Machine | CPU | Core | Compared with |
 |---|---|---|---|
 | `ref-8088` | IBM XT, 8088/8 | built-in | the BIOS's own expected hashes |
-| `ref-k6` | FIC VA-503+, K6-2/300 | built-in dynarec | the same |
+| `ref-NAME` | as `NAME` below | built-in dynarec | the same |
+| `386` | AMI 386DX, i386DX/33, no FPU | plugin 386 | `ref-386`, every part it has |
+| `cx486dlc` | AMI 386DX, Cx486DLC/33, 387 | plugin cyrix | `ref-cx486dlc`, the same |
+| `486` | AMI 486, i486DX2/66 | plugin 486 | `ref-486`, the same |
+| `am486` | AMI 486, Am486DX4/120 | plugin 486 | `ref-am486`, the same |
+| `cx5x86` | AMI 486, Cx5x86/133 | plugin cyrix | `ref-cx5x86`, the same |
+| `pentium` | FIC VA-503+, Pentium MMX 233 | plugin pentium | `ref-pentium`, the same |
+| `k6` | FIC VA-503+, K6-2/300 | plugin k6 | `ref-k6`, the same |
+| `winchip` | FIC VA-503+, WinChip 2/240 | plugin winchip | `ref-winchip`, the same |
+| `6x86` | FIC VA-503+, 6x86MX-PR233 | plugin cyrix | `ref-6x86`, the same |
+| `pentiumpro` | Intel VS440FX, Pentium Pro 200 | plugin p6 | `ref-pentiumpro`, the same |
+| `pentium2` | Gigabyte GA-686BX, Pentium II/450 | plugin p6 | `ref-pentium2`, the same |
+| `cyrix3` | Gigabyte GA-686BX, Cyrix III/500 | plugin winchip | `ref-cyrix3`, the same |
 | `8088` | IBM XT, 8088/8 | plugin 808x | `ref-8088` |
 | `80188` | IBM XT, 80188/8 | plugin 186 | 8086 part: `ref-8088`; 186 part: `ref-k6` |
 | `v20` | IBM XT, V20/8 | plugin nec | the same |
-| `k6` | FIC VA-503+, K6-2/300 | plugin k6 | `ref-k6`, every part |
+
+The 386 has no 387: with one, the built-in core fails the test BIOS's FPU
+part on the i386DX (not on the Cx486DLC, which has the same 387), which is
+not the plugins' to fix. The 387 on a 386 is compared in `tests/cpu386`
+(`same_hash.cmake`, `tools/cdiff-suite.sh`).
 
 The built-in core runs a reference machine because the test puts a
 `plugin.ini` with `enabled = 0` in that machine's own plugin folder, which
 turns the installed plugin of that name off. The script also checks the log
-to confirm the plugin was compiled, or that no plugin was. A machine fails
+to confirm the plugin was compiled and no other CPU plugin was, or that no
+CPU plugin was (chipset plugins may run on any of them). A machine fails
 when its CPU is not the one asked for, the BIOS does not finish, reports a
 failure (unexpected interrupts included), or a hash differs.
 
@@ -253,7 +270,10 @@ GitHub Actions runs it after `machine_paths.py`, on the package.
 # Two processors
 
 `smp_machines.py` boots the test BIOS on the Tyan S1564D (i430HX, two
-Socket 7, an 82093AA I/O APIC) with two Pentium 200s, then with one. Once
+Socket 7, an 82093AA I/O APIC) with two Pentium 200s, then with one, on
+the Pentium's C plugin (`plugins/c/pentium`, which then runs both CPUs'
+turns); then with two on the built-in dynarec (`s1564d-2-builtin`, the
+plugin turned off as above). Once
 the BIOS is done, `smp.bin` (`smp.S`, assembled by `make-smp.sh`) runs on
 the first CPU and does what a multiprocessor operating system does at
 start: INIT and STARTUP IPIs to wake the second CPU, then interrupts

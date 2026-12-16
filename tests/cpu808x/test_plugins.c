@@ -150,6 +150,72 @@ int test_plugins(const char *dir) {
                 CHECK(cpu_type_add("8086", CPU_8086, &error) == -1);
         }
 
+        /* A plugin built on another (base =, api 4) compiles the base's files
+           with its own; a file of its own replaces the base's file at the
+           same path. The base, which implements nothing, runs nothing. */
+        CHECK(load(dir, "base-old-api") != 0);
+        CHECK(find_model(cpu_table_get("8088"), "OldApi/8") == NULL);
+        CHECK(load(dir, "inherits") == 0); /* found before its base */
+        CHECK(load(dir, "base-lib") == 0);
+        CHECK(load(dir, "overrides") == 0);
+        model = find_model(cpu_table_get("8088"), "Inherits/8");
+        CHECK(model && is(core_of(model), "test-inherits"));
+        if (model && core_of(model)) {
+                start = ins;
+                c_cpu_exec(100);
+                CHECK(ins == start + 100);
+        }
+        model = find_model(cpu_table_get("8088"), "Overrides/8");
+        CHECK(model && is(core_of(model), "test-overrides"));
+        if (model && core_of(model)) {
+                start = ins;
+                c_cpu_exec(100);
+                CHECK(ins == start + 200);
+        }
+
+        /* A base that is not loaded, or a loop of bases: the plugin does not
+           compile, and its model runs on the built-in core. */
+        CHECK(load(dir, "bad-base") == 0);
+        model = find_model(cpu_table_get("8088"), "BadBase/8");
+        CHECK(model && core_of(model) == NULL);
+        CHECK(load(dir, "base-loop-a") == 0);
+        CHECK(load(dir, "base-loop-b") == 0);
+        model = find_model(cpu_table_get("8088"), "LoopA/8");
+        CHECK(model && core_of(model) == NULL);
+
+        /* dynarec = 1: the core runs only when the machine has the dynamic
+           recompiler on (or its CPU needs it); otherwise the built-in core
+           does. */
+        CHECK(load(dir, "dynarec-only") == 0);
+        model = find_model(cpu_table_get("8088"), "Dynarec/8");
+        CHECK(model != NULL);
+        if (model) {
+                cpu_use_dynarec = 0;
+                CHECK(core_of(model) == NULL);
+                model->cpu_flags |= CPU_REQUIRES_DYNAREC;
+                CHECK(is(core_of(model), "test-dynarec-only"));
+                model->cpu_flags &= ~CPU_REQUIRES_DYNAREC;
+                CHECK(core_of(model) == NULL);
+                cpu_use_dynarec = 1;
+                CHECK(is(core_of(model), "test-dynarec-only"));
+                cpu_use_dynarec = 0;
+        }
+
+        /* More than one CPU context (a multiprocessor board, cpu/smp.c): only
+           a core with metapc_cpu_run() runs the CPUs, which the scheduler
+           runs through c_cpu_run(). */
+        c_cpu_contexts = 2;
+        CHECK(core_of(find_model(cpu_table_get("8088"), "Test/9")) == NULL);
+        model = find_model(cpu_table_get("8088"), "Inherits/8");
+        CHECK(model && is(core_of(model), "test-inherits"));
+        if (model && core_of(model)) {
+                start = ins;
+                c_cpu_run();
+                CHECK(ins == start + 1000);
+        }
+        c_cpu_contexts = 1;
+        CHECK(is(core_of(find_model(cpu_table_get("8088"), "Test/9")), "test-model"));
+
         /* A plugin that does not compile: its model runs on the built-in core,
            from then on without trying the plugin again. */
         CHECK(load(dir, "broken") == 0);

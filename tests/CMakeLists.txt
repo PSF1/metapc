@@ -138,6 +138,7 @@ add_executable(test-386
         ${CMAKE_SOURCE_DIR}/src/cpu/386_dynarec.c
         ${CMAKE_SOURCE_DIR}/src/cpu/386_dynarec_ops.c
         ${CMAKE_SOURCE_DIR}/src/cpu/cpu.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c
         ${CMAKE_SOURCE_DIR}/src/cpu/cpu_tables.c
         ${CMAKE_SOURCE_DIR}/src/cpu/x86seg.c
         ${CMAKE_SOURCE_DIR}/src/cpu/x87.c
@@ -161,7 +162,6 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/memory/mem_window.c
                 cpu386/test_cdiff.c
                 )
-        target_sources(test-386 PRIVATE ${CMAKE_SOURCE_DIR}/src/cpu/cpu_plugins.c)
         target_include_directories(test-386 PRIVATE ${TINYCC_INCLUDE_DIR})
         target_compile_definitions(test-386 PRIVATE
                 TEST_WITH_TINYCC
@@ -190,19 +190,37 @@ add_test(NAME cpu386-c-interpreter-mmx COMMAND test-386 check mmx --core interp)
 # middle of a dynarec block (the DTK 386SX BIOS's 8254 test)
 add_test(NAME cpu386-c-dynarec-io-time COMMAND test-386 check io-time --core dynarec)
 add_test(NAME cpu386-c-interpreter-io-time COMMAND test-386 check io-time --core interp)
-# The K6-2 C plugin (plugins/c/k6) compiles and runs the same programs. It
-# carries the dynarec's x86-64 and arm64 backends.
+# The CPU plugins of the 386 to the P6 (plugins/c/386, 486, cyrix, winchip,
+# pentium, k6, p6), all built on the dynarec plugin (plugins/c/dynarec, a
+# copy of the C dynarec with its x86-64 and arm64 backends): each runs the
+# same programs as the C dynarec, with the same results, on every CPU type
+# it implements. The K6-2+ plugin also on the checks above.
 if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
+        set(K6_PLUGIN ${CMAKE_SOURCE_DIR}/plugins/c/dynarec,${CMAKE_SOURCE_DIR}/plugins/c/k6)
         add_test(NAME cpu386-c-plugin-k6
-                COMMAND test-386 hash int --core c --slices 2 --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
+                COMMAND test-386 hash int --core c --slices 2 --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-outside-ram
-                COMMAND test-386 check outside-ram --core c --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
+                COMMAND test-386 check outside-ram --core c --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-nans
-                COMMAND test-386 check nans --core c --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
+                COMMAND test-386 check nans --core c --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-mmx
-                COMMAND test-386 check mmx --core c --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
+                COMMAND test-386 check mmx --core c --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-io-time
-                COMMAND test-386 check io-time --core c --cplugin ${CMAKE_SOURCE_DIR}/plugins/c/k6)
+                COMMAND test-386 check io-time --core c --cplugin ${K6_PLUGIN})
+        # plugin|TABLE:MODEL|FPU, one model of each CPU type (also tools/cdiff-families.sh's list)
+        file(STRINGS ${CMAKE_SOURCE_DIR}/tools/cdiff-cpus.txt CPU_PLUGIN_MODELS REGEX "^[^#]")
+        foreach(entry ${CPU_PLUGIN_MODELS})
+                string(STRIP "${entry}" entry)
+                string(REPLACE "|" ";" fields "${entry}")
+                list(GET fields 0 plugin)
+                list(GET fields 1 cpu)
+                list(GET fields 2 fpu)
+                string(REGEX REPLACE "[^A-Za-z0-9+.-]" "_" name "${cpu}")
+                add_test(NAME cpu386-c-plugin-${plugin}-${name}
+                        COMMAND ${CMAKE_COMMAND} -DTEST386=$<TARGET_FILE:test-386> "-DCPU=${cpu}" -DFPU=${fpu}
+                                "-DPLUGIN=${CMAKE_SOURCE_DIR}/plugins/c/dynarec,${CMAKE_SOURCE_DIR}/plugins/c/${plugin}"
+                                -P ${CMAKE_CURRENT_SOURCE_DIR}/cpu386/same_hash.cmake)
+        endforeach()
 endif()
 # Chipsets as C plugins against C code: the OPTi 82C495 plugin
 # (plugins/c/opti495) against src/models/opti495.c, the OPTi 82C802G plugin

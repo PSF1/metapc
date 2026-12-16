@@ -1,6 +1,7 @@
 /*
   MetaPC multiprocessor boards (Copyright 2026 Pedro A. Pelaez, GPL v2): the
-  CPUs taking turns on the built-in core, their saved contexts, INIT and
+  CPUs taking turns on one core (the built-in dynarec, or the C plugin's
+  core that runs the CPU, src/cplugin), their saved contexts, INIT and
   STARTUP (see smp.h).
 */
 
@@ -17,6 +18,9 @@
 #include "cpu_irq.h"
 #include "apic.h"
 #include "smp.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 extern int cgate16, cgate32, intgatesize;
 extern uint32_t abrt_error;
@@ -222,6 +226,18 @@ static int wants_to_run(int c) {
         return apic_cpu_wakeup(c, smp_cpu_if(c)) || cpus[c].ctx.state.smi_pending;
 }
 
+/*Runs the running CPU's turn on the core that runs the BSP: a C plugin's core, when the BSP's
+  period ran there, or the built-in dynarec.*/
+static void run_turn(void) {
+#ifdef PCEM_TINYCC
+        if (c_cpu_running()) {
+                c_cpu_run();
+                return;
+        }
+#endif
+        exec386_dynarec_run();
+}
+
 /*cpu_smp_period_hook: the BSP has run for `ran` cycles; the APs run as long, from the same time.*/
 /*How busy each CPU is: the cycles of its turns that did not end stopped on a HLT, over windows
   of half a second of emulated time.*/
@@ -259,7 +275,7 @@ static void smp_period(int ran) {
                 if (cpus[c].run_state == SMP_RUNNING) {
                         cycles += ran;
                         cpu_halted = 0;
-                        exec386_dynarec_run();
+                        run_turn();
                         cpus[c].halted = cpu_halted && (cs + cpu_state.pc == cpu_halted_pc);
                         busy[c] = !cpus[c].halted;
                 } else
@@ -359,6 +375,10 @@ void smp_init(int n) {
         apic_init(n);
         cpu_reset_hook = smp_cpu_reset;
         cpu_smp_period_hook = (n > 1) ? smp_period : NULL;
+#ifdef PCEM_TINYCC
+        /*Only a C core that can run the other CPUs' turns runs the CPU now*/
+        c_cpu_contexts = n;
+#endif
         pclog("SMP: %i CPU(s) with local APICs\n", n);
 }
 
@@ -368,6 +388,9 @@ void smp_close(void) {
         cpu_reset_hook = NULL;
         cpu_smp_period_hook = NULL;
         cpu_is_dual_processor = 0;
+#ifdef PCEM_TINYCC
+        c_cpu_contexts = 1;
+#endif
         apic_close();
         smp_cpus = 1;
 }

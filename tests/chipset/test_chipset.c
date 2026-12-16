@@ -143,6 +143,7 @@ void fatal(const char *format, ...) {
 /*What the plugin loader (c-plugins.c) needs for CPU plugins, which this
   test does not load.*/
 CPU *cpu_s;
+int cpu_use_dynarec;
 void (*codegen_reset_hook)(void);
 int cpu_type_from_name(const char *name) { return -1; }
 const char *cpu_type_name(int type) { return "?"; }

@@ -26,6 +26,14 @@
     hosts = x86_64            the host processors it runs on (x86_64, arm64);
                               left out, any. On another host it is left out,
                               and its CPUs run on the built-in C cores.
+    base = dynarec            (api 4) the plugin is built on the plugin of
+                              that name: see "Plugins built on another" below
+    dynarec = 1               (cpu, api 4) the core is a dynamic recompiler:
+                              it runs a CPU only when the machine has the
+                              recompiler on (cpu_use_dynarec), or the CPU
+                              needs it (CPU_REQUIRES_DYNAREC); otherwise the
+                              built-in core runs it, the interpreter the
+                              configuration asks for
 
   A new model keeps the CPU type of the model it copies, which decides how
   the rest of MetaPC sets the machine up for it; "type" (one set up like that
@@ -44,6 +52,19 @@
   TinyCC's on Windows; on Linux and macOS they are the SDK's own (libc/),
   which declare only what c-exports.h lists, as the system's may not be
   installed.
+
+  Plugins built on another (base = NAME): the plugin compiles the files of
+  plugin NAME (and of NAME's own base, and so on) together with its own. A
+  file of its own replaces the base's file at the same path within the
+  plugin (sub/step.c replaces the base's sub/step.c); its directories come
+  ahead of the base's on the include path. Only files are taken from the
+  base, nothing of its plugin.ini: the plugin says itself what it
+  implements, its hosts and so on. A base that implements nothing is only
+  there to be built on, and runs nothing itself. The base must be loaded
+  (found, enabled, for this host): otherwise the plugin does not compile,
+  and its CPUs run on the built-in cores. Each plugin built on a base is
+  compiled on its own, the first time one of its CPUs runs, with its own
+  copy of the code and of the code's variables.
 
   Linking: what c-exports.h lists is MetaPC's. Functions are linked to
   MetaPC's (tcc_add_symbol). Variables are reached through a pointer: each
@@ -64,6 +85,14 @@
     void metapc_cpu_reset(void)       the CPU was reset, or the core is about
                                       to run again after other cores ran:
                                       forget translated code (optional)
+    void metapc_cpu_run(void)         (api 4) run blocks until the CPU has
+                                      used up its cycles (cycles <= 0), as
+                                      exec386_dynarec_run() does: the
+                                      multiprocessor scheduler (cpu/smp.c)
+                                      runs the other CPUs' turns through it,
+                                      from metapc_cpu_exec(). Optional; a
+                                      core without it does not run the CPUs
+                                      of a multiprocessor board
 
   and may have their own copies of MetaPC's opcode tables (ops_386,
   dynarec_ops_386, ...): while the plugin runs, the table pointers
@@ -132,7 +161,8 @@
 #include "c-exports-table.h"
 #include "c-plugins.h"
 
-#define MAX_PLUGINS 32
+#define MAX_PLUGINS 64
+#define MAX_BASE_DEPTH 8 /*plugins built on plugins built on ...*/
 #define MAX_TYPES 64
 #define MAX_FILES 512
 #define MAX_TABLES 128
@@ -149,6 +179,8 @@ typedef struct c_plugin_t {
         int api;
         int enabled;
         int other_host; /*hosts = leaves this host out*/
+        int dynarec;    /*dynarec = 1: runs only with the recompiler on*/
+        char base[64];  /*base =: the plugin whose files it is built on*/
         int types[MAX_TYPES];
         int type_count;
         const char *chipsets[MAX_CHIPSETS]; /*kind chipset: what it implements*/
@@ -164,6 +196,7 @@ typedef struct c_plugin_t {
         int messages;
         void (*exec)(int cycs);
         void (*reset)(void);
+        void (*run)(void);
         int (*chipset_start)(const char *name);
         void (*chipset_reset)(const char *name);
         struct {
@@ -571,6 +604,10 @@ static int read_manifest(c_plugin_t *p) {
                         p->enabled = atoi(value) != 0;
                 else if (!strcmp(key, "hosts"))
                         p->other_host = !read_hosts(value);
+                else if (!strcmp(key, "base"))
+                        snprintf(p->base, sizeof(p->base), "%s", value);
+                else if (!strcmp(key, "dynarec"))
+                        p->dynarec = atoi(value) != 0;
                 else if (!strcmp(key, "types"))
                         snprintf(p->types_line, sizeof(p->types_line), "%s", value);
                 else if (!strcmp(key, "implements"))
@@ -597,6 +634,10 @@ static int read_manifest(c_plugin_t *p) {
         }
         if (p->api < 2 && (p->types_line[0] || p->model_line_count)) {
                 pclog("C plugin %s: types and model need api = 2\n", p->name);
+                return -1;
+        }
+        if (p->api < 4 && (p->base[0] || p->dynarec)) {
+                pclog("C plugin %s: base and dynarec need api = 4\n", p->name);
                 return -1;
         }
         if (!strcmp(p->kind, "chipset") && (p->api < 3 || p->types_line[0] || p->model_line_count)) {
@@ -763,6 +804,69 @@ static void define_host_build(TCCState *s) {
         tcc_define_symbol(s, "METAPC_C_PLUGIN", v);
 }
 
+/*The loaded plugin named name, or NULL.*/
+static c_plugin_t *find_plugin(const char *name) {
+        int c;
+
+        for (c = 0; c < plugin_count; c++)
+                if (!strcmp(plugins[c].name, name))
+                        return &plugins[c];
+        return NULL;
+}
+
+/*The directories and the .c files p compiles: its own, then those of its
+  base, the base's base, ... (each directory ahead of the bases' on the
+  include path), where a file of a plugin replaces the file at the same path
+  in the plugins it is built on.*/
+static int plugin_files(c_plugin_t *p, name_list_t *dirs, name_list_t *files) {
+        c_plugin_t *chain[MAX_BASE_DEPTH + 1];
+        name_list_t rels = {{0}, 0}; /*the paths of files within their plugin*/
+        int depth = 0, c, f, g;
+
+        chain[depth++] = p;
+        while (chain[depth - 1]->base[0]) {
+                c_plugin_t *base = find_plugin(chain[depth - 1]->base);
+
+                if (!base || strcmp(base->kind, p->kind)) {
+                        pclog("C plugin %s: its base %s is not loaded (missing, disabled, for another host, or not a %s "
+                              "plugin)\n",
+                              p->name, chain[depth - 1]->base, p->kind);
+                        return -1;
+                }
+                for (c = 0; c < depth; c++) {
+                        if (chain[c] == base) {
+                                pclog("C plugin %s: its bases make a loop (%s)\n", p->name, base->name);
+                                return -1;
+                        }
+                }
+                if (depth > MAX_BASE_DEPTH) {
+                        pclog("C plugin %s: more than %d bases deep\n", p->name, MAX_BASE_DEPTH);
+                        return -1;
+                }
+                chain[depth++] = base;
+        }
+        for (c = 0; c < depth; c++) {
+                name_list_t own = {{0}, 0};
+                size_t len = strlen(chain[c]->dir);
+
+                walk(chain[c]->dir, dirs, &own);
+                for (f = 0; f < own.count; f++) {
+                        const char *rel = own.names[f] + len;
+
+                        for (g = 0; g < rels.count; g++)
+                                if (!strcmp(rels.names[g], rel))
+                                        break;
+                        if (g == rels.count) {
+                                list_add(&rels, rel);
+                                list_add(files, own.names[f]);
+                        }
+                }
+                list_free(&own);
+        }
+        list_free(&rels);
+        return 0;
+}
+
 static int compile(c_plugin_t *p) {
         name_list_t dirs = {{0}, 0}, files = {{0}, 0};
         const c_export_t *e;
@@ -801,7 +905,8 @@ static int compile(c_plugin_t *p) {
 #endif
         tcc_set_output_type(p->tcc, TCC_OUTPUT_MEMORY);
 
-        walk(p->dir, &dirs, &files);
+        if (plugin_files(p, &dirs, &files))
+                goto out;
         for (c = 0; c < dirs.count; c++)
                 tcc_add_include_path(p->tcc, dirs.names[c]);
         add_sdk_paths(p->tcc);
@@ -906,6 +1011,7 @@ static int compile(c_plugin_t *p) {
         } else {
                 p->exec = (void (*)(int))tcc_get_symbol(p->tcc, "metapc_cpu_exec");
                 p->reset = (void (*)(void))tcc_get_symbol(p->tcc, "metapc_cpu_reset");
+                p->run = (void (*)(void))tcc_get_symbol(p->tcc, "metapc_cpu_run");
                 init = (int (*)(void))tcc_get_symbol(p->tcc, "metapc_cpu_init");
                 if (!p->exec) {
                         pclog("C plugin %s: no metapc_cpu_exec()\n", p->name);
@@ -940,6 +1046,9 @@ out:
 static CPU *selected_for;
 static c_plugin_t *selected;
 static c_plugin_t *running; /*the core whose tables are in, or NULL*/
+static int in_exec;         /*running is in c_cpu_exec()*/
+
+int c_cpu_contexts = 1;
 
 /*The entry of models_added for a model, or NULL for a built-in model.*/
 static c_plugin_model_t *added_model(CPU *cpu) {
@@ -1018,9 +1127,16 @@ int c_cpu_ready(void) {
                 selected_for = cpu_s;
                 selected = plugin_for(cpu_s);
         }
-        if (selected && !selected->state)
+        /*A recompiler steps aside when the configuration asks for the
+          interpreter; a core that cannot run the other CPUs' turns, on a
+          multiprocessor board.*/
+        if (!selected || (selected->dynarec && !cpu_use_dynarec && !(cpu_s->cpu_flags & CPU_REQUIRES_DYNAREC))) {
+                stop_running();
+                return 0;
+        }
+        if (!selected->state)
                 selected->state = compile(selected) ? -1 : 1;
-        if (!selected || selected->state < 0) {
+        if (selected->state < 0 || (c_cpu_contexts > 1 && !selected->run)) {
                 stop_running();
                 return 0;
         }
@@ -1039,8 +1155,14 @@ void c_cpu_exec(int cycs) {
         /*cpu_set() points the table pointers at MetaPC's tables again whenever
           it sets the CPU up.*/
         swap_tables(running, 1);
+        in_exec = 1;
         running->exec(cycs);
+        in_exec = 0;
 }
+
+void c_cpu_run(void) { running->run(); }
+
+int c_cpu_running(void) { return in_exec && running && running->run; }
 
 const char *c_cpu_name(void) { return c_cpu_ready() ? running->name : NULL; }
 

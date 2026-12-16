@@ -12,3 +12,6 @@
 # DOS programs (tests/cpunec/probe80): bytes.
 *.COM binary
 *.BIN binary
+
+# Read line by line by shell scripts and CMake (tools/cdiff-families.sh).
+tools/cdiff-cpus.txt text eol=lf

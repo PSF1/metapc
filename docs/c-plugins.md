@@ -16,7 +16,14 @@ The plugins:
 |---|---|
 | [`plugins/c/808x`](../plugins/c/808x/README.md) | the Intel 8088 and 8086: a copy of MetaPC's 808x core |
 | [`plugins/c/186`](../plugins/c/186/README.md) | the Intel 80186 and 80188, which PCem never had ([below](#the-80186-and-80188)) |
-| [`plugins/c/k6`](../plugins/c/k6/README.md) | the AMD K6-2 and K6-2+: a copy of the 386 dynamic recompiler |
+| [`plugins/c/dynarec`](../plugins/c/dynarec/README.md) | a copy of the 386 dynamic recompiler, which the seven plugins below are built on (`base = dynarec`); it runs no CPU itself |
+| `plugins/c/386` | the Intel and AMD 386SX and 386DX |
+| `plugins/c/486` | the Intel and AMD 486 (SX, DX, DX2, DX4, Am5x86) |
+| `plugins/c/cyrix` | the Cyrix 486SLC/DLC, Cx486, 5x86, 6x86, 6x86L, 6x86MX and MediaGX |
+| `plugins/c/winchip` | the IDT WinChip and WinChip 2, and the VIA Cyrix III |
+| `plugins/c/pentium` | the Intel Pentium and Pentium MMX, also two of them on a dual-processor board |
+| `plugins/c/k6` | the AMD K6, K6-2, K6-III, K6-2+ and K6-III+ |
+| `plugins/c/p6` | the Intel Pentium Pro, Pentium II and Celeron |
 | [`plugins/c/nec`](../plugins/c/nec/README.md) | the NEC V20 and V30, with their 8080 emulation mode ([below](#the-nec-v20-and-v30)) |
 | [`plugins/c/opti495`](../plugins/c/opti495/README.md) | the OPTi 82C495 chipset (AMI 386DX, MR 386DX): a copy of MetaPC's C code |
 | [`plugins/c/opti802g`](../plugins/c/opti802g/README.md) | the OPTi 82C802G chipset, which PCem never had ([below](#the-opti-82c802g)) |
@@ -81,9 +88,9 @@ TinyCC has no `__builtin___clear_cache`, and its run-time library has
 processor). A plugin declares it itself, as gcc and clang know it without a
 declaration.
 
-The K6-2 plugin carries the dynarec's x86-64 and arm64 backends (each file
-is compiled only on its host), so its `plugin.ini` says
-`hosts = x86_64, arm64`. On arm64 it is checked on GitHub's runners only:
+The dynarec plugin carries the dynarec's x86-64 and arm64 backends (each
+file is compiled only on its host), so its `plugin.ini` and those of the
+plugins built on it say `hosts = x86_64, arm64`. On arm64 it is checked on GitHub's runners only:
 the "C plugin diff" workflow (`.github/workflows/cdiff.yml`, started by hand)
 runs `tools/cdiff-suite.sh` on Linux aarch64, Windows arm64 and macOS arm64,
 and on Linux x86_64 for comparison.
@@ -115,6 +122,16 @@ model = 8086, 8086/8, V30/8, V30
 hosts = x86_64, arm64
 ```
 
+```ini
+name = pentium
+kind = cpu
+api = 4
+base = dynarec
+implements = Pentium, PentiumMMX
+dynarec = 1
+hosts = x86_64, arm64
+```
+
 - `implements` lists the CPU types the plugin runs in place of the built-in
   core, by the names in `src/cpu/cpu_plugins.c` (`8088`, `8086`, `286`, ...
   `K6-2+`), or types from `types`. Every model of those types runs on the
@@ -140,6 +157,13 @@ hosts = x86_64, arm64
 - `hosts` lists the host processors the plugin runs on (`x86_64`, `arm64`);
   on any other it is left out. Without it, the plugin is tried on every
   host.
+- `base` (API 4) builds the plugin on another plugin's code: see
+  [Plugins built on another](#plugins-built-on-another).
+- `dynarec = 1` (API 4) says the core is a dynamic recompiler. It runs a CPU
+  only when the machine has the recompiler on (`cpu_use_dynarec`, the
+  "Dynamic recompiler" box), or when the CPU needs it
+  (`CPU_REQUIRES_DYNAREC`). With the box off, the built-in interpreter runs
+  the CPU, as it would without the plugin.
 
 Machine configurations store the position of the CPU in its table, so
 plugins are found in name order and their models go in in the order of their
@@ -162,6 +186,30 @@ A CPU plugin defines:
 | `void metapc_cpu_exec(int cycles)` | Run the CPU for that many cycles, as `exec386_dynarec()` does. Required. |
 | `int metapc_cpu_init(void)` | Called once the plugin is loaded. Non-zero refuses the plugin. |
 | `void metapc_cpu_reset(void)` | The CPU was reset (`codegen_reset()`), or the core runs again after other cores ran. Forget translated code. |
+| `void metapc_cpu_run(void)` | (API 4) Run blocks until the CPU has used up its cycles (`cycles <= 0`), as `exec386_dynarec_run()` does. A dual-processor board (`src/cpu/smp.c`) runs the other CPU's turns through it, from inside `metapc_cpu_exec()`. A core without it does not run the CPUs of such a board: the built-in core does. |
+
+### Plugins built on another
+
+With `base = NAME` (API 4), a plugin compiles the files of plugin `NAME`
+together with its own, and `NAME`'s base's files too if it has one. A file of
+its own replaces the base's file at the same path within the plugin: a
+plugin with only `codegen/codegen.c` of its own is the base with that file
+changed. Its own directories come ahead of the
+base's on the include path. (A base's `.c` file still finds a header in its
+own directory first, as C's `#include "..."` does: to change such a header,
+the plugin needs its own copy of the `.c` files next to it too.)
+
+Only files come from the base, nothing of its `plugin.ini`: the plugin gives
+its own `implements`, `hosts`, `dynarec` and so on. A base that implements
+nothing (`plugins/c/dynarec`) is only there to be built on and runs nothing
+itself. The base must be loaded, that is found, enabled and for this host:
+otherwise the plugin does not compile, its log says why, and its CPUs run on
+the built-in core. So `enabled = 0` in the dynarec plugin turns off all seven
+plugins built on it, and `enabled = 0` in one of them turns off that family
+only.
+
+Each plugin built on a base is compiled on its own, the first time one of its
+CPUs runs, with its own copy of the code and of the code's variables.
 
 ### Chipset plugins
 
@@ -267,13 +315,18 @@ compiler messages included), and runs its CPUs on the built-in cores.
 
 `tests/cpu808x`, `tests/cpu186` and `tests/cpunec` check the 808x-class
 plugins (see [below](#testing-the-808x-class-plugins)), and `test-808x plugins`
-the parts of the plugin API CPU plugins use (`types`, `model`, refused and
-broken plugins: `tests/cpu808x/plugins`).
+the parts of the plugin API CPU plugins use (`types`, `model`, `base`,
+`dynarec`, `metapc_cpu_run()`, refused and broken plugins:
+`tests/cpu808x/plugins`).
 
 `tests/cpu386` (`test-386`, built with `PCEM_TINYCC`):
 
-- `test-386 hash WORKLOAD --core c --cplugin plugins/c/k6`: a workload on
-  the plugin, the same hash as `--core dynarec`.
+- `test-386 hash WORKLOAD --core c --cplugin plugins/c/dynarec,plugins/c/k6`:
+  a workload on the plugin, the same hash as `--core dynarec`. `--cplugin`
+  takes the plugin and the plugins it is built on; `--cpu TABLE:MODEL`
+  (`Pentium:Pentium MMX 233`) and `--fpu NAME` pick another CPU than the
+  K6-2+. `tests/cpu386/same_hash.cmake` compares the two for one model of
+  each CPU type of the seven plugins (the `cpu386-c-plugin-*` tests).
 - `test-386 cdiff-run SEED FILE --core dynarec|c [--cplugin DIR]` runs one
   random program on one core and writes the state after every slice of
   emulated time (the whole CPU state, the cycle count included) and the RAM
@@ -290,15 +343,20 @@ broken plugins: `tests/cpu808x/plugins`).
   The test leaves out what the C dynarec does not define: 16-bit SHLD/SHRD
   m16,imm8 (issue #3) and NaNs (3DNow! with NaN operands, whose result
   depends on the C compiler). See `tests/cpu386/test_cdiff.c`.
+  `CDIFF_CPU=TABLE:MODEL` and `CDIFF_FPU=NAME` run the suite on another CPU
+  than the K6-2+ (`CDIFF_CPU="Pentium:Pentium MMX 233" sh
+  tools/cdiff-suite.sh build/tests/test-386 plugins/c/dynarec,plugins/c/pentium`).
 
 `tests/chipset` (`test-chipset`, built with `PCEM_TINYCC`) checks the
 chipset plugins: see [below](#testing-a-chipset-plugin).
 
 `tests/machine/cplugin_machines.py` runs the plugins in whole machines (an
-IBM XT with an 8088, 80188 or V20, a Super Socket 7 board with a K6-2)
+IBM XT with an 8088, 80188 or V20; 386, 486, Super Socket 7, Socket 8 and
+Slot 1 boards with a model of each kind the seven dynarec plugins run)
 booting the MetaPC test BIOS (`src/testbios`), and compares them with the
-built-in cores on the same machines. It needs an installed MetaPC and no
-ROMs; see `tests/machine/README.md`.
+built-in cores on the same machines. `tests/machine/smp_machines.py` runs
+the dual-Pentium Tyan S1564D on the Pentium plugin and on the built-in core.
+They need an installed MetaPC and no ROMs; see `tests/machine/README.md`.
 
 ## The 80186 and 80188
 

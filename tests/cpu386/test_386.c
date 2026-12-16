@@ -20,6 +20,7 @@
 #include "mem.h"
 #include "model.h"
 #include "codegen.h"
+#include "cpu_plugins.h"
 
 #include "test_386.h"
 #include "programs.h"
@@ -79,23 +80,41 @@ static uint32_t entry_of(const char *workload) {
         exit(2);
 }
 
-void test_machine_init(const char *cpu_name) {
+/* cpu_spec is a model of the K6-2 table (K6_SS7), or TABLE:MODEL for a model
+   of another CPU table (cpu_plugins.c names them: i386DX:i386DX/25,
+   Pentium:Pentium 75, ...); fpu the FPU's internal name, as in a
+   configuration ("none" picks the CPU's first, its built-in one if it has
+   one). */
+void test_machine_init(const char *cpu_spec, const char *fpu) {
         static int mem_ready;
+        const char *colon = strchr(cpu_spec, ':');
+        CPU *table = cpus_K6_SS7;
 
-        test_model.cpu[0].cpus = cpus_K6_SS7;
+        if (colon) {
+                char name[64];
+
+                snprintf(name, sizeof(name), "%.*s", (int)(colon - cpu_spec), cpu_spec);
+                table = cpu_table_get(name);
+                if (!table) {
+                        fprintf(stderr, "no CPU table '%s'\n", name);
+                        exit(2);
+                }
+                cpu_spec = colon + 1;
+        }
+        test_model.cpu[0].cpus = table;
         models[0] = &test_model;
         model = 0;
         cpu_manufacturer = 0;
-        cpu = find_cpu(cpus_K6_SS7, cpu_name);
+        cpu = find_cpu(table, cpu_spec);
         mem_size = 16384;
         if (!mem_ready) {
                 mem_init();
                 mem_ready = 1;
         }
         mem_alloc();
-        /* the CPU's FPU, as the emulator picks it (pc.c) when the configuration
-           names none: built in, for the K6-2 */
-        fpu_type = fpu_get_type(model, cpu_manufacturer, cpu, "none");
+        /* the CPU's FPU, as the emulator picks it (pc.c) from the configuration:
+           with "none", built in for the K6-2 */
+        fpu_type = fpu_get_type(model, cpu_manufacturer, cpu, fpu);
         cpu_set();
         codegen_init();
 }
@@ -183,13 +202,27 @@ static void exec_c(int cycs) {
 
 /* Load the C plugin in dir (--cplugin, or TEST_386_CPLUGIN), with the SDK
    and TinyCC's files of this build. */
-static void load_c_plugin(const char *dir) {
+static void load_c_plugin(const char *dirs) {
+        char list[2048], *dir, *next;
+
         test_verbose = 1; /* show why loading fails, if it does */
         c_plugins_set_sdk_dir(TEST_C_PLUGIN_SDK);
         c_plugins_set_tcc_dir(TEST_C_PLUGIN_TCC);
-        if (!dir || c_plugins_load_dir(dir)) {
-                fprintf(stderr, "cannot load the C plugin (give its directory with --cplugin DIR)\n");
+        if (!dirs) {
+                fprintf(stderr, "give the C plugin's directory with --cplugin DIR\n");
                 exit(2);
+        }
+        /* DIR,DIR...: a plugin and the plugins it is built on (base =); not
+           strtok(), which the loader uses too */
+        snprintf(list, sizeof(list), "%s", dirs);
+        for (dir = list; dir; dir = next) {
+                next = strchr(dir, ',');
+                if (next)
+                        *next++ = 0;
+                if (c_plugins_load_dir(dir)) {
+                        fprintf(stderr, "cannot load the C plugin in %s\n", dir);
+                        exit(2);
+                }
         }
         test_verbose = getenv("TEST_VERBOSE") != NULL;
 }
@@ -467,7 +500,11 @@ static void usage(void) {
                         "       test-386 check outside-ram|nans|mmx|io-time [--core dynarec|interp|c]\n"
                         "       test-386 cdiff-run SEED FILE [--core dynarec|c] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
-                        "--core c runs the C plugin in --cplugin DIR (or TEST_386_CPLUGIN). cdiff-run\n"
+                        "--cpu NAME is a K6-2 model (K6-2+/550, the default) or TABLE:NAME, a model of\n"
+                        "another CPU table (i386DX:i386DX/25, Pentium:Pentium 75); --fpu NAME its FPU\n"
+                        "(none, 387, builtin, ...). --core c runs the C plugin in --cplugin DIR (or\n"
+                        "TEST_386_CPLUGIN): DIR,DIR... for a plugin and the plugins it is built on\n"
+                        "(plugins/c/dynarec,plugins/c/k6). cdiff-run\n"
                         "runs one random\n"
                         "program and writes the state after every slice to FILE; cdiff-compare compares\n"
                         "two runs (the C plugin's core against the C dynarec, see test_cdiff.c).\n"
@@ -492,7 +529,7 @@ int main(int argc, char **argv) {
         test_verbose = getenv("TEST_VERBOSE") != NULL;
         /*Unbuffered: what was printed before a crash is not lost*/
         setvbuf(stdout, NULL, _IONBF, 0);
-        test_machine_init(arg(argc, argv, "--cpu", "K6-2+/550"));
+        test_machine_init(arg(argc, argv, "--cpu", "K6-2+/550"), arg(argc, argv, "--fpu", "none"));
 #ifdef TEST_WITH_TINYCC
         if (!strcmp(arg(argc, argv, "--core", "dynarec"), "c"))
                 load_c_plugin(arg(argc, argv, "--cplugin", getenv("TEST_386_CPLUGIN")));

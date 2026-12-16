@@ -1,0 +1,34 @@
+# The CPUs the 386 to P6 C plugins (plugins/c/*, built on plugins/c/dynarec)
+# are checked on against the C dynarec: one model of each CPU type they
+# implement. One per line: plugin|TABLE:MODEL|FPU, as test-386 --cpu and
+# --fpu take them. Read by tests/CMakeLists.txt (cpu386-c-plugin-* tests,
+# tests/cpu386/same_hash.cmake) and tools/cdiff-families.sh.
+386|i386SX:i386SX/33|387
+386|i386DX:i386DX/33|387
+486|i486:i486SX/33|none
+486|i486:i486DX2/66|builtin
+486|i486:iDX4/100|builtin
+486|Am486:Am486SX2/66|none
+486|Am486:Am486DX4/120|builtin
+cyrix|486SLC:Cx486SLC/33|387
+cyrix|486DLC:Cx486DLC/33|387
+cyrix|Cx486:Cx486S/40|none
+cyrix|Cx486:Cx486DX2/66|builtin
+cyrix|Cx486:Cx5x86/133|builtin
+cyrix|6x86:6x86-PR200+|builtin
+cyrix|6x86:6x86L-PR200+|builtin
+cyrix|6x86:6x86MX-PR233|builtin
+winchip|WinChip:WinChip 200|builtin
+winchip|WinChip:WinChip 2/240|builtin
+winchip|VIA_100MHz:Cyrix III/500|builtin
+pentium|Pentium:Pentium 200|builtin
+pentium|Pentium:Pentium MMX 233|builtin
+k6|K6_SS7:K6/300|builtin
+k6|K6_SS7:K6-2/550|builtin
+k6|K6_SS7:K6-III/450|builtin
+k6|K6_SS7:K6-2+/550|builtin
+k6|K6_SS7:K6-III+/500|builtin
+p6|PentiumPro:Pentium Pro 200|builtin
+p6|Slot1_100MHz:Pentium II/450|builtin
+p6|Slot1_100MHz:Celeron 300|builtin
+p6|Slot1_100MHz:Celeron-A 300|builtin

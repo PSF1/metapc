@@ -152,6 +152,18 @@ C_PLUGIN_DATA(pic_intpending)
 C_PLUGIN_DATA(timer_target)
 C_PLUGIN_DATA(tsc_sync_cycles)
 C_PLUGIN_DATA(tsc_sync_on)
+/* (api 4) where the CPU takes its interrupts and NMIs from (cpu_irq.h: the
+   8259s, or the running CPU's local APIC on a multiprocessor board), and the
+   multiprocessor scheduler (cpu/smp.c), which exec386_dynarec() runs between
+   periods and which skips a CPU stopped on a HLT */
+C_PLUGIN_DATA(cpu_apic_active)
+C_PLUGIN_DATA(cpu_apic_irq_pending)
+C_PLUGIN_DATA(cpu_apic_irq_ack)
+C_PLUGIN_DATA(cpu_apic_nmi_pending)
+C_PLUGIN_DATA(cpu_apic_nmi_ack)
+C_PLUGIN_DATA(cpu_smp_period_hook)
+C_PLUGIN_DATA(cpu_halted)
+C_PLUGIN_DATA(cpu_halted_pc)
 
 /* ---- The motherboard's chipset (api 3): its ports, where the memory
    areas are read and written from, RAM windows (mem_window.h), the A20 gate

@@ -234,8 +234,14 @@ milliseconds. Every release package ships them. See [docs/c-plugins.md](docs/c-p
   (IBM PC/XT, Turbo XT clones, Amstrad, Tandy...). It behaves exactly like the built-in core, cycle
   for cycle: the tests run both on about two million random instructions and compare every
   register, flag, memory and port access and cycle.
-- **The AMD K6-2 and K6-2+** (`plugins/c/k6`): a copy of the 386 dynamic recompiler, with its
-  x86-64 and arm64 backends.
+- **Every CPU from the 386 to the P6**: the 386, 486, Cyrix (486SLC/DLC to 6x86MX), WinChip and
+  Cyrix III, Pentium and Pentium MMX, AMD K6 family and Pentium Pro/II/Celeron plugins
+  (`plugins/c/386`, `486`, `cyrix`, `winchip`, `pentium`, `k6`, `p6`). They share one copy of the
+  386 dynamic recompiler with its x86-64 and arm64 backends (`plugins/c/dynarec`): each is a
+  `plugin.ini` that builds on it (`base = dynarec`) and names its CPUs, so a family can be switched
+  off alone. Both Pentiums of the dual-processor Tyan S1564D run on the Pentium plugin. With the
+  dynamic recompiler off in a machine's configuration, its CPU runs on the built-in interpreter.
+  They run Windows 95 about a third slower than the built-in core.
 - The built-in C cores are still there. They take over if no plugin is found, a plugin is switched
   off (`enabled = 0` in its `plugin.ini`) or it does not compile.
 - Any CPU can be a plugin: a CPU plugin says which CPU types it runs, can define new CPU types and

@@ -1,8 +1,10 @@
-# The K6-2 C plugin (plugins/c/k6) against the C dynarec on many random
-# programs (tools/cdiff-suite.sh, tests/cpu386/test_cdiff.c), on the hosts
-# the plugin runs on. Started by hand (Actions > C plugin diff > Run
-# workflow): it takes long, and the ARM hosts are where it matters, as the
-# plugin's arm64 backend can only be checked there.
+# The C plugins of the 386 to the P6 (plugins/c/386 ... p6, built on
+# plugins/c/dynarec) against the C dynarec on many random programs
+# (tools/cdiff-families.sh, tools/cdiff-suite.sh, tests/cpu386/test_cdiff.c),
+# on the hosts the plugins run on, for the CPUs of tools/cdiff-cpus.txt.
+# Started by hand (Actions > C plugin diff > Run workflow): it takes long,
+# and the ARM hosts are where it matters, as the dynarec's arm64 backend can
+# only be checked there.
 name: C plugin diff
 
 on:
@@ -13,10 +15,15 @@ on:
         required: false
         default: '1'
         type: string
-      count:
-        description: 'Number of seeds'
+      cpus:
+        description: 'CPUs: all, a plugin (386, 486, cyrix, winchip, pentium, k6, p6) or a TABLE:MODEL of tools/cdiff-cpus.txt'
         required: false
-        default: '200'
+        default: 'all'
+        type: string
+      count:
+        description: 'Number of seeds, for each CPU'
+        required: false
+        default: '100'
         type: string
       slices:
         description: 'Slices of emulated time per run'
@@ -24,7 +31,7 @@ on:
         default: '300'
         type: string
       debug_seed:
-        description: 'Debug one seed instead (Linux and macOS): run it under gdb or lldb on both cores'
+        description: 'Debug one seed instead (Linux and macOS): run it under gdb or lldb on both cores, on the CPU cpus names (TABLE:MODEL; else the K6-2+)'
         required: false
         default: ''
         type: string
@@ -43,6 +50,7 @@ env:
   FIRST: ${{ inputs.first }}
   COUNT: ${{ inputs.count }}
   SLICES: ${{ inputs.slices }}
+  CPUS: ${{ inputs.cpus }}
 
 jobs:
   linux:
@@ -93,7 +101,7 @@ jobs:
 
       - name: Diff
         if: inputs.debug_seed == ''
-        run: sh tools/cdiff-suite.sh build/tests/test-386 plugins/c/k6 "$FIRST" "$COUNT" "$SLICES"
+        run: sh tools/cdiff-families.sh build/tests/test-386 "$CPUS" "$FIRST" "$COUNT" "$SLICES"
 
       # Where a C core crashes on that seed: gdb stops at the signal, before
       # test-386's crash handler. The plugin's code has no symbols (TinyCC
@@ -101,13 +109,18 @@ jobs:
       - name: Debug seed
         if: inputs.debug_seed != ''
         run: |
-          for core in "--core dynarec" "--core c --cplugin plugins/c/k6"; do
-            echo "=== seed $DEBUG_SEED, $core"
+          # the CPU: the line of tools/cdiff-cpus.txt cpus names, or the K6-2+
+          line=$(grep -F "|$CPUS|" tools/cdiff-cpus.txt | head -n 1)
+          [ -n "$line" ] || line="k6|K6_SS7:K6-2+/550|builtin"
+          plugin=${line%%|*}; rest=${line#*|}; cpu=${rest%%|*}; fpu=${rest#*|}
+          for core in "--core dynarec" "--core c --cplugin plugins/c/dynarec,plugins/c/$plugin"; do
+            echo "=== seed $DEBUG_SEED, $cpu, $core"
             gdb -batch -ex 'handle SIGALRM nostop noprint pass' -ex run -ex bt -ex 'info registers' \
               -ex 'x/16i $pc-32' -ex 'info symbol $pc' -ex 'x/24i $x30-80' -ex 'x/24xw $x30-80' \
               -ex 'p codegen_mem_load_long' -ex 'p codegen_mem_store_long' -ex 'p codegen_exit_rout' \
               -ex 'p mem_block_alloc' -ex 'p block_current' \
-              --args build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $core --slices "$SLICES" || true
+              --args build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $core --slices "$SLICES" \
+              --cpu "$cpu" --fpu "$fpu" || true
           done
           # gdb turns off address randomisation, so the C dynarec puts its
           # code at the same host addresses as in the run above. Once its
@@ -118,7 +131,7 @@ jobs:
           if [ -n "$DEBUG_ADDR" ] && [ "$(uname -m)" = aarch64 ]; then
             a=$((DEBUG_ADDR))
             watched="--core dynarec"
-            [ "$DEBUG_CORE" = plugin ] && watched="--core c --cplugin plugins/c/k6"
+            [ "$DEBUG_CORE" = plugin ] && watched="--core c --cplugin plugins/c/dynarec,plugins/c/$plugin"
             cat > "$RUNNER_TEMP/watch.gdb" <<EOT
           set pagination off
           handle SIGALRM nostop noprint pass
@@ -147,7 +160,8 @@ jobs:
           EOT
             echo "=== seed $DEBUG_SEED, $watched, writes to and runs of $DEBUG_ADDR"
             TEST_CDIFF_HANG=3600 gdb -batch -x "$RUNNER_TEMP/watch.gdb" \
-              --args build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $watched --slices "$SLICES" 2>&1 |
+              --args build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $watched --slices "$SLICES" \
+              --cpu "$cpu" --fpu "$fpu" 2>&1 |
               tail -n 600 || true
           fi
 
@@ -201,7 +215,7 @@ jobs:
           ninja -C build test-386
 
       - name: Diff
-        run: sh tools/cdiff-suite.sh build/tests/test-386.exe plugins/c/k6 "$FIRST" "$COUNT" "$SLICES"
+        run: sh tools/cdiff-families.sh build/tests/test-386.exe "$CPUS" "$FIRST" "$COUNT" "$SLICES"
 
   macos:
     name: macOS arm64
@@ -237,7 +251,7 @@ jobs:
 
       - name: Diff
         if: inputs.debug_seed == ''
-        run: sh tools/cdiff-suite.sh build/tests/test-386 plugins/c/k6 "$FIRST" "$COUNT" "$SLICES"
+        run: sh tools/cdiff-families.sh build/tests/test-386 "$CPUS" "$FIRST" "$COUNT" "$SLICES"
 
       # As on Linux, with lldb: it stops at the crash's signal, before
       # test-386's handler. The watchdog's SIGALRM (once a second) goes on
@@ -245,13 +259,17 @@ jobs:
       - name: Debug seed
         if: inputs.debug_seed != ''
         run: |
-          for core in "--core dynarec" "--core c --cplugin plugins/c/k6"; do
-            echo "=== seed $DEBUG_SEED, $core"
+          line=$(grep -F "|$CPUS|" tools/cdiff-cpus.txt | head -n 1)
+          [ -n "$line" ] || line="k6|K6_SS7:K6-2+/550|builtin"
+          plugin=${line%%|*}; rest=${line#*|}; cpu=${rest%%|*}; fpu=${rest#*|}
+          for core in "--core dynarec" "--core c --cplugin plugins/c/dynarec,plugins/c/$plugin"; do
+            echo "=== seed $DEBUG_SEED, $cpu, $core"
             lldb --batch -o 'process launch --stop-at-entry' \
               -o 'process handle SIGALRM --notify false --pass true --stop false' -o continue \
               -k bt -k 'register read' -k 'disassemble -s $lr-80 -c 24' -k 'memory read -f x -s 4 -c 24 $lr-80' \
               -k 'image lookup -a $pc' -k 'disassemble -s $pc-32 -c 16' \
-              -- build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $core --slices "$SLICES" || true
+              -- build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $core --slices "$SLICES" \
+              --cpu "$cpu" --fpu "$fpu" || true
           done
           # On macOS the code memory is not at the same address from run to
           # run, so DEBUG_ADDR is an offset in it: stop where the core maps
@@ -264,7 +282,7 @@ jobs:
             watched="--core dynarec"
             skip=0
             # the plugin maps its own after MetaPC's dynarec has mapped one
-            [ "$DEBUG_CORE" = plugin ] && watched="--core c --cplugin plugins/c/k6" && skip=1
+            [ "$DEBUG_CORE" = plugin ] && watched="--core c --cplugin plugins/c/dynarec,plugins/c/$plugin" && skip=1
             cat > "$RUNNER_TEMP/watch.lldb" <<EOT
           process launch --stop-at-entry
           process handle SIGALRM --notify false --pass true --stop false
@@ -287,6 +305,7 @@ jobs:
           EOT
             echo "=== seed $DEBUG_SEED, $watched, runs of the code memory + $DEBUG_ADDR"
             TEST_CDIFF_HANG=3600 lldb --batch -s "$RUNNER_TEMP/watch.lldb" \
-              -- build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $watched --slices "$SLICES" 2>&1 |
+              -- build/tests/test-386 cdiff-run "$DEBUG_SEED" "$RUNNER_TEMP/run" $watched --slices "$SLICES" \
+              --cpu "$cpu" --fpu "$fpu" 2>&1 |
               tail -n 600 || true
           fi

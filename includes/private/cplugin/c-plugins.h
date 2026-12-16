@@ -12,8 +12,12 @@
 /*1: the first version. 2: types and model in plugin.ini; cpu808x_fpu_op()
   takes the ModR/M byte, and the 808x core's state is exported. 3: chipset
   plugins (kind "chipset"); the chipset functions are exported (ports,
-  memory states, RAM windows, A20, the external cache).*/
-#define C_PLUGIN_API_VERSION 3
+  memory states, RAM windows, A20, the external cache). 4: base and dynarec
+  in plugin.ini (a plugin built on another's files; a core that runs only
+  with the dynamic recompiler on); metapc_cpu_run() for multiprocessor
+  boards; the CPU interrupt hooks (cpu_irq.h) and the multiprocessor
+  scheduler's variables are exported.*/
+#define C_PLUGIN_API_VERSION 4
 
 /*Find the C plugins and read their manifests (plugin.ini). Nothing is
   compiled yet: a plugin is compiled the first time the machine needs it.*/
@@ -38,6 +42,19 @@ int c_cpu_ready(void);
 
 /*Run the current CPU's C core for cycs cycles (after c_cpu_ready()).*/
 void c_cpu_exec(int cycs);
+
+/*How many CPU contexts the machine has (cpu/smp.c sets it; 1 by default).
+  With more than one, only a core with metapc_cpu_run() runs the CPU: the
+  multiprocessor scheduler runs the other CPUs through c_cpu_run().*/
+extern int c_cpu_contexts;
+
+/*Run the running C core's blocks until the CPU has used up its cycles, as
+  exec386_dynarec_run() does (for the multiprocessor scheduler, while the
+  core runs).*/
+void c_cpu_run(void);
+
+/*Non-zero while a C core runs the CPU (between c_cpu_exec() and its end).*/
+int c_cpu_running(void);
 
 /*Stop running the C core until the next c_cpu_ready(): MetaPC's opcode
   tables are put back (used by the tests, which run the built-in core in

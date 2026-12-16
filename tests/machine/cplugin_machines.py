@@ -12,7 +12,10 @@ enabled = 0 in the data folder):
   8088 (plugin 808x)   against the built-in 8088 core
   80188 (plugin 186)   8086 part against the 8088, 186 part against the K6-2's
   V20 (plugin nec)     the same
-  K6-2 (plugin k6)     against the built-in dynamic recompiler
+  386 to P6            (plugins 386, 486, cyrix, winchip, pentium, k6, p6,
+                       built on plugins/c/dynarec) a model of each kind on a
+                       board for it, every hash against the same machine on
+                       the built-in dynamic recompiler
 
   python tests/machine/cplugin_machines.py PCEM_EXE [--bios FILE]
          [--work DIR] [--only NAME ...] [--keep]
@@ -38,24 +41,58 @@ RESULTS = 0x600
 HASHES = [("8086", 20), ("186", 24), ("386", 28), ("FPU", 32), ("MMX", 36), ("3DNow!", 40), ("protected mode", 44)]
 CLASSES = {0: "8086", 1: "186", 2: "286", 3: "386+"}
 
-# name, board, CPU table, CPU index, CPU name, plugin that runs it, plugins turned off
-XT = ("ibmxt", 0, "cga", 640)
-K6 = ("fic_va503p", 1, "cga", 16384)
-MACHINES = [
-    ("ref-8088", XT, 2, "8088/8", None, ["808x"]),
-    ("ref-k6", K6, 7, "K6-2/300", None, ["k6"]),
-    ("8088", XT, 2, "8088/8", "808x", []),
-    ("80188", XT, 6, "80188/8", "186", []),
-    ("v20", XT, 10, "V20/8", "nec", []),
-    ("k6", K6, 7, "K6-2/300", "k6", []),
+# The CPU plugins: the log names the ones that ran (cores_run()).
+CPU_PLUGINS = ["808x", "186", "nec", "386", "486", "cyrix", "winchip", "pentium", "k6", "p6"]
+
+# board, graphics card, memory (KB)
+XT = ("ibmxt", "cga", 640)
+AT386 = ("ami386dx", "cga", 4096)
+AT486 = ("ami486", "cga", 8192)
+SS7 = ("fic_va503p", "cga", 16384)
+SOCKET8 = ("vs440fx", "cga", 16384)
+SLOT1 = ("ga686bx", "cga", 16384)
+
+# name, board, CPU table (index among the board's makers), CPU index, CPU name, FPU, plugin that runs it,
+# plugins turned off
+# (a reference runs before the machines compared with it)
+MACHINES = [("ref-8088", XT, 0, 2, "8088/8", "builtin", None, ["808x"])]
+# the 386 to the P6: each against itself on the built-in core (ref-NAME)
+DYNAREC_MACHINES = [
+    # no 387: with one the built-in core fails the test BIOS's FPU part on a 386DX (not on a
+    # Cx486DLC), so the 387 is left to the random programs of tests/cpu386 (same_hash.cmake)
+    ("386", AT386, 0, 3, "i386DX/33", "none", "386"),
+    ("cx486dlc", AT386, 2, 1, "Cx486DLC/33", "387", "cyrix"),
+    ("486", AT486, 0, 10, "i486DX2/66", "builtin", "486"),
+    ("am486", AT486, 1, 12, "Am486DX4/120", "builtin", "486"),
+    ("cx5x86", AT486, 2, 12, "Cx5x86/133", "builtin", "cyrix"),
+    ("pentium", SS7, 0, 11, "Pentium MMX 233", "builtin", "pentium"),
+    ("k6", SS7, 1, 7, "K6-2/300", "builtin", "k6"),
+    ("winchip", SS7, 2, 5, "WinChip 2/240", "builtin", "winchip"),
+    ("6x86", SS7, 3, 12, "6x86MX-PR233", "builtin", "cyrix"),
+    ("pentiumpro", SOCKET8, 0, 3, "Pentium Pro 200", "builtin", "p6"),
+    ("pentium2", SLOT1, 0, 6, "Pentium II/450", "builtin", "p6"),
+    ("cyrix3", SLOT1, 1, 0, "Cyrix III/500", "builtin", "winchip"),
 ]
-# which hashes each machine must share with which reference
+for _name, _board, _table, _cpu, _cpu_name, _fpu, _plugin in DYNAREC_MACHINES:
+    MACHINES.append(("ref-" + _name, _board, _table, _cpu, _cpu_name, _fpu, None, [_plugin]))
+    MACHINES.append((_name, _board, _table, _cpu, _cpu_name, _fpu, _plugin, []))
+MACHINES += [
+    ("8088", XT, 0, 2, "8088/8", "builtin", "808x", []),
+    ("80188", XT, 0, 6, "80188/8", "builtin", "186", []),
+    ("v20", XT, 0, 10, "V20/8", "builtin", "nec", []),
+]
+
+# which hashes each machine must share with which reference: these all of them, the dynarec
+# machines all those their reference has (a CPU without MMX has no MMX hash)
 COMPARE = {
     "8088": [("ref-8088", "8086")],
     "80188": [("ref-8088", "8086"), ("ref-k6", "186")],
     "v20": [("ref-8088", "8086"), ("ref-k6", "186")],
-    "k6": [("ref-k6", h) for h, _ in HASHES],
 }
+OPTIONAL_HASHES = set()
+for _m in DYNAREC_MACHINES:
+    COMPARE[_m[0]] = [("ref-" + _m[0], h) for h, _ in HASHES]
+    OPTIONAL_HASHES |= {(_m[0], h) for h in ("FPU", "MMX", "3DNow!")}
 
 
 # Wall-clock seconds MetaPC gets to answer one request. A package that
@@ -137,10 +174,10 @@ class McpClient:
             return None
 
 
-def write_config(path, machine, cpu, bios):
-    board, table, gfx, mem = machine
+def write_config(path, machine, table, cpu, fpu, bios):
+    board, gfx, mem = machine
     with open(path, "w") as f:
-        f.write(f"model = {board}\ncpu_manufacturer = {table}\ncpu = {cpu}\nfpu = builtin\n"
+        f.write(f"model = {board}\ncpu_manufacturer = {table}\ncpu = {cpu}\nfpu = {fpu}\n"
                 f"cpu_use_dynarec = 1\ngfxcard = {gfx}\nsndcard = none\nmem_size = {mem}\n"
                 f"hdd_controller = none\ndrive_sounds = 0\ndisc_a = \ndisc_b = \n"
                 f"custom_bios = {bios}\ncustom_bios_model = {board}\n")
@@ -151,6 +188,18 @@ def turn_off(data, plugin):
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "plugin.ini"), "w") as f:
         f.write(f"# Written by the test: the built-in core runs instead.\nname = {plugin}\nkind = cpu\napi = 2\nenabled = 0\n")
+
+
+def cores_run(data, name):
+    """The C CPU plugins the machine's log says were compiled, in the order they were."""
+    machine_log = os.path.join(data, "logs", f"{name}.log")
+    text = open(machine_log, errors="replace").read() if os.path.exists(machine_log) else ""
+    ran = []
+    for line in text.splitlines():
+        for p in CPU_PLUGINS:
+            if line.startswith(f"C plugin {p}: ") and "compiled with TinyCC" in line and p not in ran:
+                ran.append(p)
+    return ran
 
 
 def parse_results(hexdump):
@@ -171,14 +220,14 @@ def parse_results(hexdump):
 
 
 def run_machine(exe, bios, work, case, timeout_ms):
-    name, machine, cpu, cpu_name, plugin, off = case
+    name, machine, table, cpu, cpu_name, fpu, plugin, off = case
     data = os.path.join(work, name)
     shutil.rmtree(data, ignore_errors=True)
     os.makedirs(data)
     for p in off:
         turn_off(data, p)
     cfg = os.path.join(data, f"{name}.cfg")
-    write_config(cfg, machine, cpu, bios)
+    write_config(cfg, machine, table, cpu, fpu, bios)
     log = open(os.path.join(data, "stderr.txt"), "w")
     client = McpClient([exe, "--config", cfg, "--data-dir", data, "--mcp", "--mcp-paused"], log)
     problems = []
@@ -206,14 +255,11 @@ def run_machine(exe, bios, work, case, timeout_ms):
     if code != 0:
         problems.append(f"MetaPC did not exit cleanly (exit code {code})")
 
-    # which core ran: the plugin compiled, or none did
-    machine_log = os.path.join(data, "logs", f"{name}.log")
-    text = open(machine_log, errors="replace").read() if os.path.exists(machine_log) else ""
-    compiled = f"C plugin {plugin}: " if plugin else None
-    if plugin and not any(l.startswith(compiled) and "compiled with TinyCC" in l for l in text.splitlines()):
-        problems.append(f"plugin {plugin} did not run (see {machine_log})")
-    if not plugin and "compiled with TinyCC" in text:
-        problems.append(f"a C plugin ran on the reference machine (see {machine_log})")
+    # which core ran: the plugin compiled, and no other CPU plugin (a chipset plugin may)
+    ran = cores_run(data, name)
+    if ran != ([plugin] if plugin else []):
+        problems.append(f"the C CPU plugins that ran: {ran or 'none'}, want {plugin or 'none'}"
+                        f" (see {os.path.join(data, 'logs', name + '.log')})")
 
     if res is None or res["signature"] != b"MPCT":
         problems.append("the test BIOS left no results")
@@ -254,7 +300,7 @@ def main():
         name = case[0]
         if name not in wanted:
             continue
-        print(f"== {name}: {case[3]} on {case[1][0]}" + (f", plugin {case[4]}" if case[4] else ", built-in core"),
+        print(f"== {name}: {case[4]} on {case[1][0]}" + (f", plugin {case[6]}" if case[6] else ", built-in core"),
               flush=True)
         res, problems, screen = run_machine(exe, bios, work, case, a.timeout_ms)
         results[name] = res
@@ -268,7 +314,7 @@ def main():
                 problems.append(f"no {h} hash to compare with {ref}")
             elif res["hashes"][h] != r["hashes"][h]:
                 problems.append(f"{h} hash {res['hashes'][h]:08X}, {ref} gives {r['hashes'][h]:08X}")
-            elif not res["hashes"][h]:
+            elif not res["hashes"][h] and (name, h) not in OPTIONAL_HASHES:
                 problems.append(f"no {h} hash")
         for p in problems:
             print("   FAIL: " + p)

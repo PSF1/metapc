@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs the K6-2 C plugin against the C dynarec on many random programs:
+# Runs a CPU C plugin against the C dynarec on many random programs:
 # for each seed, test-386 cdiff-run once on each core (a process per run,
 # see tests/cpu386/test_cdiff.c), then cdiff-compare. Prints one line per
 # seed and a summary; exits 1 if any seed differs or a run could not be
@@ -13,7 +13,13 @@
 #   tools/cdiff-suite.sh TEST386 PLUGIN_DIR [FIRST_SEED] [COUNT] [SLICES]
 #
 # TEST386 is the test-386 program (built with -DPCEM_TINYCC=ON), PLUGIN_DIR
-# the plugin (plugins/c/k6). Defaults: seeds 1-200, 300 slices.
+# the plugin and the plugins it is built on, DIR,DIR
+# (plugins/c/dynarec,plugins/c/k6). Defaults: seeds 1-200, 300 slices.
+#
+# The CPU: CDIFF_CPU (default K6-2+/550; TABLE:MODEL for a model of another
+# table, as test-386 --cpu takes it: Pentium:Pentium MMX 233) with the FPU
+# CDIFF_FPU (default none: the CPU's first, built in where it has one; 387
+# for a 386 with one).
 #
 # A run that hangs in a slice ends itself after 10 s (TEST_CDIFF_HANG, see
 # tests/cpu386/test_cdiff.c) and counts as a crash. In case that fails, a run
@@ -31,6 +37,8 @@ COUNT=${4:-200}
 SLICES=${5:-300}
 
 TIMEOUT=${CDIFF_TIMEOUT:-120}
+CPU=${CDIFF_CPU:-K6-2+/550}
+FPU=${CDIFF_FPU:-none}
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -53,7 +61,7 @@ limited() {
 run() {
         core=$1
         shift
-        limited "$TEST386" cdiff-run "$seed" "$@" --slices "$SLICES" >> "$WORK/log" 2>&1
+        limited "$TEST386" cdiff-run "$seed" "$@" --slices "$SLICES" --cpu "$CPU" --fpu "$FPU" >> "$WORK/log" 2>&1
         rc=$?
         case $rc in
         0 | 3) ;;
@@ -137,5 +145,5 @@ while [ "$seed" -le "$last" ]; do
         seed=$((seed + 1))
 done
 
-echo "seeds $FIRST-$last, $SLICES slices: $match match, $differ differ, $failed could not be compared, $undefined undefined"
+echo "$CPU: seeds $FIRST-$last, $SLICES slices: $match match, $differ differ, $failed could not be compared, $undefined undefined"
 [ "$differ" -eq 0 ] && [ "$failed" -eq 0 ]

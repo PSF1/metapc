@@ -15,7 +15,7 @@ void test_hash_bytes(const void *p, size_t n);
 void test_hash_event(int kind, uint32_t a, uint32_t b);
 
 /* The machine: a CPU model set up as in the emulator, 16 MB of RAM. */
-void test_machine_init(const char *cpu_name);
+void test_machine_init(const char *cpu_spec, const char *fpu);
 /* Fresh RAM, a CPU reset, the boot code and the data; the boot code goes to
    entry in 32-bit flat protected mode. */
 void test_boot(uint32_t entry);

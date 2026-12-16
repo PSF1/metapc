@@ -18,6 +18,10 @@ first CPU's APIC timer. The test checks what each CPU saw:
     in service, the timer counting down;
   - with one processor: no second CPU answers, the first works alone.
 
+The Pentium runs on its C plugin (plugins/c/pentium), which then runs both
+CPUs' turns; the -builtin case turns the plugin off (as cplugin_machines.py
+does) and runs them on the built-in dynamic recompiler.
+
   python tests/machine/smp_machines.py build/dist/bin/pcem.exe
   python tests/machine/smp_machines.py build/dist/bin/pcem.exe --only s1564d-2 --keep
 
@@ -32,7 +36,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cplugin_machines import DEFAULT_BIOS, RESULTS, McpClient, parse_results  # noqa: E402
+from cplugin_machines import DEFAULT_BIOS, RESULTS, McpClient, parse_results, turn_off, cores_run  # noqa: E402
 
 SMP_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "smp.bin")
 PROG = 0x10000                     # where smp.bin goes (1000:0000)
@@ -41,7 +45,8 @@ MAILBOX = OUT + 0x90               # smp.S's mailbox: 3 = the AP spins at the en
 PROG_PTR, PROG_GO = 0x7F0, 0x7F4   # the test BIOS runs a program once done (testbios.S)
 
 PENTIUM_200 = 8                    # index in the S1564D's Intel CPUs (cpus_Pentium)
-CASES = [("s1564d-2", 2), ("s1564d-1", 1)]
+# name, processors, plugin that runs them (None: the built-in core)
+CASES = [("s1564d-2", 2, "pentium"), ("s1564d-1", 1, "pentium"), ("s1564d-2-builtin", 2, None)]
 
 FIELDS = ["bsp_id", "bsp_version", "bsp_cpuid_a", "bsp_cpuid_d", "ap_alive", "ap_id", "ap_cpuid_a", "ap_cpuid_d",
           "ap_spin", "spin_seen", "ioapic_id", "ioapic_ver", "timer_cur", "fails", "ap_ppr", "ap_fist"]
@@ -161,10 +166,12 @@ def check(r, cpus, problems):
 
 
 def run_case(exe, bios, work, case, timeout_ms):
-    name, cpus = case
+    name, cpus, plugin = case
     data = os.path.join(work, name)
     shutil.rmtree(data, ignore_errors=True)
     os.makedirs(data)
+    if not plugin:
+        turn_off(data, "pentium")
     cfg = os.path.join(data, f"{name}.cfg")
     write_config(cfg, cpus, bios)
     log = open(os.path.join(data, "stderr.txt"), "w")
@@ -198,6 +205,9 @@ def run_case(exe, bios, work, case, timeout_ms):
         log.close()
     if code != 0:
         problems.append(f"MetaPC did not exit cleanly (exit code {code})")
+    ran = cores_run(data, name)
+    if ran != ([plugin] if plugin else []):
+        problems.append(f"the C plugins that ran: {ran or 'none'}, want {plugin or 'none'}")
     return problems
 
 
@@ -220,7 +230,8 @@ def main():
     for case in CASES:
         if a.only and case[0] not in a.only:
             continue
-        print(f"== {case[0]}: Tyan S1564D, {case[1]} Pentium 200", flush=True)
+        print(f"== {case[0]}: Tyan S1564D, {case[1]} Pentium 200 on " +
+              (f"plugin {case[2]}" if case[2] else "the built-in core"), flush=True)
         problems = run_case(exe, bios, work, case, a.timeout_ms)
         for p in problems:
             print("   FAIL: " + p)
