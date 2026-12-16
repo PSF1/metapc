@@ -861,7 +861,7 @@ static int plugin_files(c_plugin_t *p, name_list_t *dirs, name_list_t *files) {
 static int compile(c_plugin_t *p) {
         name_list_t dirs = {{0}, 0}, files = {{0}, 0};
         const c_export_t *e;
-        char *glue;
+        char *glue = NULL;
         size_t glue_size = 1;
         const unsigned *layout;
         int (*init)(void);
