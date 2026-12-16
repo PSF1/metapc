@@ -1,0 +1,46 @@
+# Re-runs the macOS job of Build when GitHub could not give it a runner.
+# macOS arm64 runners are often short: the job then waits about 15 minutes
+# and is cancelled with "The job was not acquired by Runner of type hosted
+# even after multiple attempts", which turns the run red for no fault of the
+# code. Such a job is cancelled without ever having had a runner, so that is
+# what this workflow looks for. It re-runs that job alone (and the jobs that
+# need it, such as the README badges), at most MAX_ATTEMPTS attempts in all.
+# On a tag, the re-run job adds the Mac package to the release itself.
+name: Retry macOS without runner
+
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+
+env:
+  MAX_ATTEMPTS: 4
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+
+    steps:
+      - name: Re-run the macOS job if it never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          if [ "$ATTEMPT" -ge "$MAX_ATTEMPTS" ]; then
+            echo "Attempt $ATTEMPT of $MAX_ATTEMPTS: no more re-runs."
+            exit 0
+          fi
+          JOB=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name | startswith("macOS"))
+                  | select(.conclusion == "cancelled" and ((.runner_name // "") == ""))
+                  | .id')
+          if [ -z "$JOB" ]; then
+            echo "The macOS job had a runner (or was not cancelled): nothing to do."
+            exit 0
+          fi
+          echo "macOS job $JOB never got a runner (attempt $ATTEMPT): re-running it."
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/jobs/$JOB/rerun"
