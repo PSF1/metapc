@@ -5,6 +5,8 @@
 # code. Such a job is cancelled without ever having had a runner, so that is
 # what this workflow looks for. It re-runs that job alone (and the jobs that
 # need it, such as the README badges), at most MAX_ATTEMPTS attempts in all.
+# Before each re-run it waits WAIT_MINUTES times the attempt number (15, 30,
+# 45 minutes), to give GitHub time to free a runner.
 # On a tag, the re-run job adds the Mac package to the release itself.
 name: Retry macOS without runner
 
@@ -15,6 +17,7 @@ on:
 
 env:
   MAX_ATTEMPTS: 4
+  WAIT_MINUTES: 15
 
 jobs:
   retry:
@@ -42,5 +45,13 @@ jobs:
             echo "The macOS job had a runner (or was not cancelled): nothing to do."
             exit 0
           fi
-          echo "macOS job $JOB never got a runner (attempt $ATTEMPT): re-running it."
+          WAIT=$((WAIT_MINUTES * ATTEMPT))
+          echo "macOS job $JOB never got a runner (attempt $ATTEMPT): re-running it in $WAIT minutes."
+          sleep $((WAIT * 60))
+          # Someone may have re-run it by hand meanwhile.
+          STATUS=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '.status + " " + (.run_attempt|tostring)')
+          if [ "$STATUS" != "completed $ATTEMPT" ]; then
+            echo "The run has moved on ($STATUS): nothing to do."
+            exit 0
+          fi
           gh api -X POST "repos/$GITHUB_REPOSITORY/actions/jobs/$JOB/rerun"
