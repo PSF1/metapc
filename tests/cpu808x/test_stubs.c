@@ -58,7 +58,6 @@ int pic_intpending;
 /* The CPU the "machine" runs: the C plugin is picked by its type. */
 static CPU test_cpu = {"8088/4.77", CPU_8088, NULL, 0, 4772728, 1};
 CPU *cpu_s = &test_cpu;
-int cpu_use_dynarec; /* the plugin loader looks at it for plugins with dynarec = 1 */
 MODEL *models[ROM_MAX];
 uintptr_t *readlookup2;
 uintptr_t *writelookup2;

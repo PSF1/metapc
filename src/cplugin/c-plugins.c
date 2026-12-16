@@ -28,12 +28,6 @@
                               and its CPUs run on the built-in C cores.
     base = dynarec            (api 4) the plugin is built on the plugin of
                               that name: see "Plugins built on another" below
-    dynarec = 1               (cpu, api 4) the core is a dynamic recompiler:
-                              it runs a CPU only when the machine has the
-                              recompiler on (cpu_use_dynarec), or the CPU
-                              needs it (CPU_REQUIRES_DYNAREC); otherwise the
-                              built-in core runs it, the interpreter the
-                              configuration asks for
 
   A new model keeps the CPU type of the model it copies, which decides how
   the rest of MetaPC sets the machine up for it; "type" (one set up like that
@@ -179,7 +173,6 @@ typedef struct c_plugin_t {
         int api;
         int enabled;
         int other_host; /*hosts = leaves this host out*/
-        int dynarec;    /*dynarec = 1: runs only with the recompiler on*/
         char base[64];  /*base =: the plugin whose files it is built on*/
         int types[MAX_TYPES];
         int type_count;
@@ -606,8 +599,6 @@ static int read_manifest(c_plugin_t *p) {
                         p->other_host = !read_hosts(value);
                 else if (!strcmp(key, "base"))
                         snprintf(p->base, sizeof(p->base), "%s", value);
-                else if (!strcmp(key, "dynarec"))
-                        p->dynarec = atoi(value) != 0;
                 else if (!strcmp(key, "types"))
                         snprintf(p->types_line, sizeof(p->types_line), "%s", value);
                 else if (!strcmp(key, "implements"))
@@ -636,8 +627,8 @@ static int read_manifest(c_plugin_t *p) {
                 pclog("C plugin %s: types and model need api = 2\n", p->name);
                 return -1;
         }
-        if (p->api < 4 && (p->base[0] || p->dynarec)) {
-                pclog("C plugin %s: base and dynarec need api = 4\n", p->name);
+        if (p->api < 4 && p->base[0]) {
+                pclog("C plugin %s: base needs api = 4\n", p->name);
                 return -1;
         }
         if (!strcmp(p->kind, "chipset") && (p->api < 3 || p->types_line[0] || p->model_line_count)) {
@@ -1127,10 +1118,11 @@ int c_cpu_ready(void) {
                 selected_for = cpu_s;
                 selected = plugin_for(cpu_s);
         }
-        /*A recompiler steps aside when the configuration asks for the
-          interpreter; a core that cannot run the other CPUs' turns, on a
+        /*The plugin always runs its CPUs, whatever the machine's settings
+          ask of the built-in cores (the recompiler on or off); only a core
+          that cannot run the other CPUs' turns steps aside, on a
           multiprocessor board.*/
-        if (!selected || (selected->dynarec && !cpu_use_dynarec && !(cpu_s->cpu_flags & CPU_REQUIRES_DYNAREC))) {
+        if (!selected) {
                 stop_running();
                 return 0;
         }

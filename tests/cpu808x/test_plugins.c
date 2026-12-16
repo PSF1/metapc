@@ -183,23 +183,11 @@ int test_plugins(const char *dir) {
         model = find_model(cpu_table_get("8088"), "LoopA/8");
         CHECK(model && core_of(model) == NULL);
 
-        /* dynarec = 1: the core runs only when the machine has the dynamic
-           recompiler on (or its CPU needs it); otherwise the built-in core
-           does. */
-        CHECK(load(dir, "dynarec-only") == 0);
+        /* "dynarec" is not a plugin.ini key: a plugin runs its CPUs whatever
+           the machine's settings ask of the built-in cores. */
+        CHECK(load(dir, "dynarec-key") == 0);
         model = find_model(cpu_table_get("8088"), "Dynarec/8");
-        CHECK(model != NULL);
-        if (model) {
-                cpu_use_dynarec = 0;
-                CHECK(core_of(model) == NULL);
-                model->cpu_flags |= CPU_REQUIRES_DYNAREC;
-                CHECK(is(core_of(model), "test-dynarec-only"));
-                model->cpu_flags &= ~CPU_REQUIRES_DYNAREC;
-                CHECK(core_of(model) == NULL);
-                cpu_use_dynarec = 1;
-                CHECK(is(core_of(model), "test-dynarec-only"));
-                cpu_use_dynarec = 0;
-        }
+        CHECK(model && is(core_of(model), "test-dynarec-key"));
 
         /* More than one CPU context (a multiprocessor board, cpu/smp.c): only
            a core with metapc_cpu_run() runs the CPUs, which the scheduler

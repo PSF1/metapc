@@ -23,9 +23,9 @@ core again, or here to do it for all seven. A family's plugin can also have
 files of its own, which replace the files here with the same path (see
 docs/c-plugins.md, "Plugins built on another").
 
-The plugins say `dynarec = 1`: with the "Dynamic recompiler" box off in a
-machine's configuration, its CPU runs on the built-in interpreter, as it
-would without them.
+The plugins always run their CPUs on this recompiler: the "Dynamic
+recompiler" box in a machine's configuration only chooses between the
+built-in cores, for a CPU no plugin runs.
 
 ## Credits
 

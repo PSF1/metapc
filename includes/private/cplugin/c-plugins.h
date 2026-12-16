@@ -12,9 +12,8 @@
 /*1: the first version. 2: types and model in plugin.ini; cpu808x_fpu_op()
   takes the ModR/M byte, and the 808x core's state is exported. 3: chipset
   plugins (kind "chipset"); the chipset functions are exported (ports,
-  memory states, RAM windows, A20, the external cache). 4: base and dynarec
-  in plugin.ini (a plugin built on another's files; a core that runs only
-  with the dynamic recompiler on); metapc_cpu_run() for multiprocessor
+  memory states, RAM windows, A20, the external cache). 4: base in
+  plugin.ini (a plugin built on another's files); metapc_cpu_run() for multiprocessor
   boards; the CPU interrupt hooks (cpu_irq.h) and the multiprocessor
   scheduler's variables are exported.*/
 #define C_PLUGIN_API_VERSION 4

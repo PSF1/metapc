@@ -128,7 +128,6 @@ kind = cpu
 api = 4
 base = dynarec
 implements = Pentium, PentiumMMX
-dynarec = 1
 hosts = x86_64, arm64
 ```
 
@@ -159,11 +158,11 @@ hosts = x86_64, arm64
   host.
 - `base` (API 4) builds the plugin on another plugin's code: see
   [Plugins built on another](#plugins-built-on-another).
-- `dynarec = 1` (API 4) says the core is a dynamic recompiler. It runs a CPU
-  only when the machine has the recompiler on (`cpu_use_dynarec`, the
-  "Dynamic recompiler" box), or when the CPU needs it
-  (`CPU_REQUIRES_DYNAREC`). With the box off, the built-in interpreter runs
-  the CPU, as it would without the plugin.
+
+A plugin that is enabled and loaded always runs the CPUs it implements. The
+machine's settings for the built-in cores (the "Dynamic recompiler" box,
+`cpu_use_dynarec`) do not send them back to the built-in code; they only
+choose between the built-in cores for a CPU no plugin runs.
 
 Machine configurations store the position of the CPU in its table, so
 plugins are found in name order and their models go in in the order of their
@@ -200,7 +199,7 @@ own directory first, as C's `#include "..."` does: to change such a header,
 the plugin needs its own copy of the `.c` files next to it too.)
 
 Only files come from the base, nothing of its `plugin.ini`: the plugin gives
-its own `implements`, `hosts`, `dynarec` and so on. A base that implements
+its own `implements`, `hosts` and so on. A base that implements
 nothing (`plugins/c/dynarec`) is only there to be built on and runs nothing
 itself. The base must be loaded, that is found, enabled and for this host:
 otherwise the plugin does not compile, its log says why, and its CPUs run on
@@ -316,7 +315,7 @@ compiler messages included), and runs its CPUs on the built-in cores.
 `tests/cpu808x`, `tests/cpu186` and `tests/cpunec` check the 808x-class
 plugins (see [below](#testing-the-808x-class-plugins)), and `test-808x plugins`
 the parts of the plugin API CPU plugins use (`types`, `model`, `base`,
-`dynarec`, `metapc_cpu_run()`, refused and broken plugins:
+`metapc_cpu_run()`, refused and broken plugins:
 `tests/cpu808x/plugins`).
 
 `tests/cpu386` (`test-386`, built with `PCEM_TINYCC`):
