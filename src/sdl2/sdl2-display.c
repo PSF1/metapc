@@ -1688,6 +1688,10 @@ void renderer_start() {
 
 void renderer_stop(int timeout) {
         if (host->start_render_loop) {
+                /* A loop that has not started yet must not start after the stop: on macOS SDL_Quit runs the
+                   run loop, and a render timer still pending there would start a loop that never ends. */
+                if (host->stop_render_loop)
+                        host->stop_render_loop();
                 rendering = 0;
                 window_close();
         } else if (rendering) {

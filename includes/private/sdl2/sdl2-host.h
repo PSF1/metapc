@@ -47,6 +47,9 @@ typedef struct sdl_host_t {
         void (*panel_set_fullscreen)(void *panel, int fullscreen);
         void (*panel_set_title)(void *panel, const char *title);
         void (*panel_set_status)(void *panel, const char *message, int speed, int fps);
+
+        /* Cancels a render loop that start_render_loop asked for and that has not started yet. */
+        void (*stop_render_loop)(void);
 } sdl_host_t;
 
 #ifdef __cplusplus

@@ -318,6 +318,11 @@ static void wx_host_start_render_loop(void (*loop)(void)) {
         render_timer->Stop();
         render_timer->StartOnce(500);
 }
+
+static void wx_host_stop_render_loop(void) {
+        if (render_timer)
+                render_timer->Stop();
+}
 #endif
 
 static void wx_host_request_stop(void) { ghwnd->StopEmulation(); }
@@ -417,6 +422,7 @@ void wx_frontend_init() {
         wx_host.ask = wx_host_ask;
 #ifdef PCEM_RENDER_WITH_TIMER
         wx_host.start_render_loop = wx_host_start_render_loop;
+        wx_host.stop_render_loop = wx_host_stop_render_loop;
 #else
         wx_host.ui_call = wx_host_ui_call;
 #endif
