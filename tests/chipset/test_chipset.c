@@ -10,42 +10,42 @@
         serial and parallel ports). Each program also resets the machine
         now and then, as the emulator does, which starts the chipset again.
         CHIPSET is
-          opti495   plugins/c/opti495 against src/models/opti495.c
-          opti802g  plugins/c/opti802g against 86Box's code for it
+          opti495   plugins/chipset/opti495 against src/models/opti495.c
+          opti802g  plugins/chipset/opti802g against 86Box's code for it
                     (86box/opti895.c; see 86box/README.md)
-          acc2036   plugins/c/acc against src/models/acc2036.c
-          acc2168   plugins/c/acc against src/models/acc2168.c
-          acc3221   plugins/c/acc against src/models/acc3221.c
+          acc2036   plugins/chipset/acc against src/models/acc2036.c
+          acc2168   plugins/chipset/acc against src/models/acc2168.c
+          acc3221   plugins/chipset/acc against src/models/acc3221.c
           pb410a    the ACC 2168 and 3221 together, as on the Packard Bell
                     PB410A (they share their ports)
-          ali1429   plugins/c/ali1429 against src/models/ali1429.c; its
+          ali1429   plugins/chipset/ali1429 against src/models/ali1429.c; its
                     programs also reset the PC without starting the machine
                     again (ali1429_reset(), the Reset of the menu), and half
                     of them run with a Cyrix CPU
-          cs8230    plugins/c/cs8230 against src/models/cs8230.c; the
+          cs8230    plugins/chipset/cs8230 against src/models/cs8230.c; the
                     programs run with several amounts of RAM (where the RAM
                     from A0000h goes depends on it)
-          neat      plugins/c/neat against src/models/neat.c
-          sl82c460  plugins/c/sl82c460 against src/models/sl82c460.c
-          vl82c480  plugins/c/vl82c480 against src/models/vl82c480.c; reads
+          neat      plugins/chipset/neat against src/models/neat.c
+          sl82c460  plugins/chipset/sl82c460 against src/models/sl82c460.c
+          vl82c480  plugins/chipset/vl82c480 against src/models/vl82c480.c; reads
                     and writes through the cache SRAM (Direct Access mode)
-          wd76c10   plugins/c/wd76c10 against src/models/wd76c10.c (16-bit
+          wd76c10   plugins/chipset/wd76c10 against src/models/wd76c10.c (16-bit
                     registers, each at its own port: byte and word accesses)
-          um8669f   plugins/c/um866x against src/models/um8669f.c
-          um8881f   plugins/c/um866x against src/models/um8881f.c: PCI
+          um8669f   plugins/chipset/um866x against src/models/um8669f.c
+          um8881f   plugins/chipset/um866x against src/models/um8881f.c: PCI
                     configuration space accesses in place of ports
-          compaq    plugins/c/compaq against src/models/compaq.c: reads and
+          compaq    plugins/chipset/compaq against src/models/compaq.c: reads and
                     writes through the memory mapping it adds, in place of
                     ports
-          i430fx    plugins/c/i430fx against src/models/i430fx.c: PCI
+          i430fx    plugins/chipset/i430fx against src/models/i430fx.c: PCI
                     configuration space, PCI bus resets (i430fx_reset()),
                     and System Management Mode entries and exits
-          scat      plugins/c/scat against src/models/scat.c (the SCAT),
+          scat      plugins/chipset/scat against src/models/scat.c (the SCAT),
           scatsx    and the SCATsx; besides the ports, the programs read
                     and write through the RAM mappings the chipset has on
                     (it maps all of the RAM itself), on two boards, and the
                     RAM at the end is compared
-          headland  plugins/c/headland against src/models/headland.c, the
+          headland  plugins/chipset/headland against src/models/headland.c, the
                     same way, on three boards
 
     test-chipset port92 [--plugin DIR] [-v]
@@ -574,7 +574,7 @@ static const int ram_sizes[] = {512, 640, 768, 896, 1024, 2048, 16384};
 
 typedef struct chipset_t {
         const char *name;
-        const char *plugin;      /*its directory in plugins/c*/
+        const char *plugin;      /*its directory in plugins/chipset*/
         const char *starts[3];   /*the chipsets the machine starts (c_chipset_start)*/
         void (*c_start)(void);   /*the same on the C code*/
         uint16_t index_port;     /*the port that takes a register's number*/

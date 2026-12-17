@@ -34,7 +34,7 @@ function(test_808x_cplugin target)
                 TEST_WITH_TINYCC
                 TEST_C_PLUGIN_SDK="${CMAKE_SOURCE_DIR}/includes"
                 TEST_C_PLUGIN_TCC="${TINYCC_RUNTIME_DIR}"
-                TEST_C_PLUGIN_DIR="${CMAKE_SOURCE_DIR}/plugins/c"
+                TEST_C_PLUGIN_DIR="${CMAKE_SOURCE_DIR}/plugins/cpu"
                 )
         target_link_libraries(${target} PRIVATE ${TINYCC_LIBRARIES})
         if(${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
@@ -44,7 +44,7 @@ function(test_808x_cplugin target)
         endif()
 endfunction()
 
-# The C plugin (plugins/c/808x, a copy of src/cpu/808x.c) against the same
+# The C plugin (plugins/cpu/808x, a copy of src/cpu/808x.c) against the same
 # hashes, and step by step against the C core, which points at the first
 # step where they differ; and the parts of the C plugin API CPU plugins use
 # (new types and models, refused plugins).
@@ -60,7 +60,7 @@ if(PCEM_TINYCC)
                 COMMAND test-808x plugins ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x/plugins)
 endif()
 
-# The 80186/80188 core (plugins/c/186), a CPU PCem has no C core for, on
+# The 80186/80188 core (plugins/cpu/186), a CPU PCem has no C core for, on
 # tests captured from real chips (cpu186/data, from the SingleStepTests
 # suites: see cpu186/README.md).
 find_package(ZLIB)
@@ -87,7 +87,7 @@ if(PCEM_TINYCC AND ZLIB_FOUND)
         # Random code with timer interrupts and NMIs: the core never fails.
         add_test(NAME cpu186-fuzz COMMAND test-186 fuzz 50)
 
-        # The NEC V20/V30 core (plugins/c/nec), on the SingleStepTests V20
+        # The NEC V20/V30 core (plugins/cpu/nec), on the SingleStepTests V20
         # suite (cpunec/data: see cpunec/README.md) and on scenarios, its
         # 8080 emulation mode among them.
         add_executable(test-nec
@@ -110,7 +110,7 @@ if(PCEM_TINYCC AND ZLIB_FOUND)
         add_test(NAME cpunec-scenarios COMMAND test-nec scenarios)
         add_test(NAME cpunec-fuzz COMMAND test-nec fuzz 50)
         # PROBE80.COM (issue #24) on the core: its 8080 flags are the V20's
-        # x86 ones (AC_8080 0 in plugins/c/nec/nec.c) until a real chip says
+        # x86 ones (AC_8080 0 in plugins/cpu/nec/nec.c) until a real chip says
         # otherwise. It writes PROBE80.BIN to its working directory.
         file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/probe80)
         add_test(NAME cpunec-probe80
@@ -193,13 +193,13 @@ add_test(NAME cpu386-c-interpreter-io-time COMMAND test-386 check io-time --core
 # FIST/FISTP of a NaN or a number that does not fit: the integer indefinite
 add_test(NAME cpu386-c-dynarec-fist COMMAND test-386 check fist --core dynarec)
 add_test(NAME cpu386-c-interpreter-fist COMMAND test-386 check fist --core interp)
-# The CPU plugins of the 386 to the P6 (plugins/c/386, 486, cyrix, winchip,
-# pentium, k6, p6), all built on the dynarec plugin (plugins/c/dynarec, a
+# The CPU plugins of the 386 to the P6 (plugins/cpu/386, 486, cyrix, winchip,
+# pentium, k6, p6), all built on the dynarec plugin (plugins/cpu/dynarec, a
 # copy of the C dynarec with its x86-64 and arm64 backends): each runs the
 # same programs as the C dynarec, with the same results, on every CPU type
 # it implements. The K6-2+ plugin also on the checks above.
 if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
-        set(K6_PLUGIN ${CMAKE_SOURCE_DIR}/plugins/c/dynarec,${CMAKE_SOURCE_DIR}/plugins/c/k6)
+        set(K6_PLUGIN ${CMAKE_SOURCE_DIR}/plugins/cpu/dynarec,${CMAKE_SOURCE_DIR}/plugins/cpu/k6)
         add_test(NAME cpu386-c-plugin-k6
                 COMMAND test-386 hash int --core c --slices 2 --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-outside-ram
@@ -223,28 +223,28 @@ if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
                 string(REGEX REPLACE "[^A-Za-z0-9+.-]" "_" name "${cpu}")
                 add_test(NAME cpu386-c-plugin-${plugin}-${name}
                         COMMAND ${CMAKE_COMMAND} -DTEST386=$<TARGET_FILE:test-386> "-DCPU=${cpu}" -DFPU=${fpu}
-                                "-DPLUGIN=${CMAKE_SOURCE_DIR}/plugins/c/dynarec,${CMAKE_SOURCE_DIR}/plugins/c/${plugin}"
+                                "-DPLUGIN=${CMAKE_SOURCE_DIR}/plugins/cpu/dynarec,${CMAKE_SOURCE_DIR}/plugins/cpu/${plugin}"
                                 -P ${CMAKE_CURRENT_SOURCE_DIR}/cpu386/same_hash.cmake)
         endforeach()
 endif()
 # Chipsets as C plugins against C code: the OPTi 82C495 plugin
-# (plugins/c/opti495) against src/models/opti495.c, the OPTi 82C802G plugin
-# (plugins/c/opti802g) against 86Box's code for it (chipset/86box, see its
+# (plugins/chipset/opti495) against src/models/opti495.c, the OPTi 82C802G plugin
+# (plugins/chipset/opti802g) against 86Box's code for it (chipset/86box, see its
 # README.md), the 82C802G's port 92h and DRAM banks; the ACC 2036, 2168
-# and 3221 plugin (plugins/c/acc) against src/models/acc*.c, the last two
+# and 3221 plugin (plugins/chipset/acc) against src/models/acc*.c, the last two
 # also together (Packard Bell PB410A); the ALi M1429 plugin
-# (plugins/c/ali1429) against src/models/ali1429.c; the CS8230 plugin
-# (plugins/c/cs8230) against src/models/cs8230.c; the NEAT plugin
-# (plugins/c/neat) against src/models/neat.c; the SL82C460 plugin
-# (plugins/c/sl82c460) against src/models/sl82c460.c; the VL82C480 plugin
-# (plugins/c/vl82c480) against src/models/vl82c480.c; the WD76C10 plugin
-# (plugins/c/wd76c10) against src/models/wd76c10.c; the UMC plugin
-# (plugins/c/um866x) against src/models/um8669f.c and um8881f.c (PCI
-# configuration space); the Compaq Deskpro 386 plugin (plugins/c/compaq)
+# (plugins/chipset/ali1429) against src/models/ali1429.c; the CS8230 plugin
+# (plugins/chipset/cs8230) against src/models/cs8230.c; the NEAT plugin
+# (plugins/chipset/neat) against src/models/neat.c; the SL82C460 plugin
+# (plugins/chipset/sl82c460) against src/models/sl82c460.c; the VL82C480 plugin
+# (plugins/chipset/vl82c480) against src/models/vl82c480.c; the WD76C10 plugin
+# (plugins/chipset/wd76c10) against src/models/wd76c10.c; the UMC plugin
+# (plugins/chipset/um866x) against src/models/um8669f.c and um8881f.c (PCI
+# configuration space); the Compaq Deskpro 386 plugin (plugins/chipset/compaq)
 # against src/models/compaq.c (memory handlers); the i430FX plugin
-# (plugins/c/i430fx) against src/models/i430fx.c (PCI, SMRAM); the SCAT
-# plugin (plugins/c/scat) against src/models/scat.c and the Headland plugin
-# (plugins/c/headland) against src/models/headland.c (ports and the RAM they
+# (plugins/chipset/i430fx) against src/models/i430fx.c (PCI, SMRAM); the SCAT
+# plugin (plugins/chipset/scat) against src/models/scat.c and the Headland plugin
+# (plugins/chipset/headland) against src/models/headland.c (ports and the RAM they
 # map themselves); and the chipset plugin API (plugins that are refused or
 # fail).
 if(PCEM_TINYCC)
@@ -289,7 +289,7 @@ if(PCEM_TINYCC)
                 PCEM_TINYCC
                 TEST_C_PLUGIN_SDK="${CMAKE_SOURCE_DIR}/includes"
                 TEST_C_PLUGIN_TCC="${TINYCC_RUNTIME_DIR}"
-                TEST_C_PLUGIN_DIR="${CMAKE_SOURCE_DIR}/plugins/c"
+                TEST_C_PLUGIN_DIR="${CMAKE_SOURCE_DIR}/plugins/chipset"
                 )
         target_link_libraries(test-chipset PRIVATE ${TINYCC_LIBRARIES})
         if(NOT APPLE)

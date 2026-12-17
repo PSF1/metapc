@@ -107,7 +107,7 @@ static uint8_t acc3221_read(uint16_t addr, void *p) {
 
 void acc3221_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/acc*/
+        /*plugins/chipset/acc*/
         if (c_chipset_start("acc3221"))
                 return;
 #endif

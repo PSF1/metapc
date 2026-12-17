@@ -1,6 +1,6 @@
 # Tests for the 80186/80188 core
 
-The C plugin `plugins/c/186` runs a CPU PCem has no C core for, so it cannot be checked against
+The C plugin `plugins/cpu/186` runs a CPU PCem has no C core for, so it cannot be checked against
 one as the 808x and K6-2 plugins are. It is checked instead against tests captured from real chips.
 
 ## The tests from real chips: `data/`
@@ -62,7 +62,7 @@ tests/test-186 bench 300 8088 80188/16           # speed of a fixed program (any
 ```
 
 `--plugin DIR` runs another copy of the plugin (a directory with its `plugin.ini`), as
-`bench 300 8088 8088/16 --plugin plugins/c/808x` runs the 8088 plugin. The scenarios check what single instructions
+`bench 300 8088 8088/16 --plugin plugins/cpu/808x` runs the 8088 plugin. The scenarios check what single instructions
 cannot show: a REP string instruction interrupted and resumed from its first prefix, HLT woken by
 an interrupt, the interrupt shadow of STI and MOV SS, the single-step trap, the return addresses
 of the exceptions, the peripheral control block (read back, relocation, ESC trap), and that the

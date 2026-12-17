@@ -1,5 +1,5 @@
 /*
-  Tests for the NEC V20/V30 CPU core (plugins/c/nec).
+  Tests for the NEC V20/V30 CPU core (plugins/cpu/nec).
 
   The core runs a CPU PCem has no C core for, so it is checked against tests
   captured from a real chip: the SingleStepTests suite for the NEC V20 (see
@@ -17,7 +17,7 @@
     test-nec probe80 PROBE80.COM|PROBE80.BIN [--expect x86|8080] [--plugin DIR]
                      [--cpu V20|V30]
 
-  --plugin loads another C plugin (a directory) in place of plugins/c/nec.
+  --plugin loads another C plugin (a directory) in place of plugins/cpu/nec.
 
   DATA_DIR holds the folder of test files (v20/); --only runs the files whose
   name starts with NAME (as "v20/0F20"), and -v prints every failing test
@@ -60,7 +60,7 @@ extern int ins;
 void makeznptable();
 void makemod1table();
 
-/* The core's own state in cpu_state.flags (see plugins/c/nec/nec.c) */
+/* The core's own state in cpu_state.flags (see plugins/cpu/nec/nec.c) */
 #define EM_BIT 0x8000
 #define MDW_BIT 0x0020
 

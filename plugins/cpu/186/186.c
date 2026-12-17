@@ -2,7 +2,7 @@
   186.c - Intel 80186/80188 CPU core for MetaPC, as a C plugin.
 
   A new CPU for MetaPC: PCem has no 80186/80188 core. This one is built on
-  PCem's 8088/8086 core (src/cpu/808x.c; plugins/c/808x is a copy of it):
+  PCem's 8088/8086 core (src/cpu/808x.c; plugins/cpu/808x is a copy of it):
   the prefetch queue, the bus and timer bookkeeping and the state it shares
   with the C core come from there; the instructions follow the 80186/80188
   as Intel documents it and as the hardware-generated SingleStepTests suites
@@ -93,7 +93,7 @@
   debugger, the save states) sees them as usual.
 
   To try changes, copy this folder to the "c" folder of your plugin path
-  (~/.pcem/plugins/c/186); a plugin there replaces the one that ships with
+  (~/.pcem/plugins/cpu/186); a plugin there replaces the one that ships with
   MetaPC. Then run the tests: tests/test-186 (see tests/cpu186/README.md).
 */
 #include <stdint.h>

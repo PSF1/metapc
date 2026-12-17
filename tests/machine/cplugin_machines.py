@@ -13,7 +13,7 @@ enabled = 0 in the data folder):
   80188 (plugin 186)   8086 part against the 8088, 186 part against the K6-2's
   V20 (plugin nec)     the same
   386 to P6            (plugins 386, 486, cyrix, winchip, pentium, k6, p6,
-                       built on plugins/c/dynarec) a model of each kind on a
+                       built on plugins/cpu/dynarec) a model of each kind on a
                        board for it, every hash against the same machine on
                        the built-in dynamic recompiler
 

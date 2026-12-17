@@ -1,7 +1,7 @@
 # PROBE80: the flags of the V20/V30 8080 emulation mode
 
 How a real NEC V20 or V30 sets the auxiliary carry (AC) and runs DAA in its 8080 emulation mode
-is not documented, and no test results from a real chip are known (issue #24). `plugins/c/nec`
+is not documented, and no test results from a real chip are known (issue #24). `plugins/cpu/nec`
 can do either: with `#define AC_8080 0` (the default) the 8080 instructions take the flags of
 the V20's own x86 ALU, with `1` the 8080's. `PROBE80.COM` is a DOS program that records what a
 real chip does, so that the question can be settled.

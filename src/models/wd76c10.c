@@ -124,7 +124,7 @@ void wd76c10_writeb(uint16_t port, uint8_t val, void *priv) {
 
 void wd76c10_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/wd76c10*/
+        /*plugins/chipset/wd76c10*/
         if (c_chipset_start("wd76c10"))
                 return;
 #endif

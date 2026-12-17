@@ -1,4 +1,4 @@
-# The CPUs the 386 to P6 C plugins (plugins/c/*, built on plugins/c/dynarec)
+# The CPUs the 386 to P6 C plugins (plugins/cpu/*, built on plugins/cpu/dynarec)
 # are checked on against the C dynarec: one model of each CPU type they
 # implement. One per line: plugin|TABLE:MODEL|FPU, as test-386 --cpu and
 # --fpu take them. Read by tests/CMakeLists.txt (cpu386-c-plugin-* tests,

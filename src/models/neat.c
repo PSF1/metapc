@@ -58,7 +58,7 @@ uint8_t neat_readems(uint32_t addr) { return ram[(neat_emspage[(addr >> 14) & 3]
 
 void neat_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/neat*/
+        /*plugins/chipset/neat*/
         if (c_chipset_start("neat"))
                 return;
 #endif

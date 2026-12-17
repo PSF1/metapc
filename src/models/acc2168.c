@@ -94,7 +94,7 @@ static void port92_write(uint16_t addr, uint8_t val, void *p) {
 
 void acc2168_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/acc*/
+        /*plugins/chipset/acc*/
         if (c_chipset_start("acc2168"))
                 return;
 #endif

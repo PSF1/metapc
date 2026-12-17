@@ -18,7 +18,7 @@ first CPU's APIC timer. The test checks what each CPU saw:
     in service, the timer counting down;
   - with one processor: no second CPU answers, the first works alone.
 
-The Pentium runs on its C plugin (plugins/c/pentium), which then runs both
+The Pentium runs on its C plugin (plugins/cpu/pentium), which then runs both
 CPUs' turns; the -builtin case turns the plugin off (as cplugin_machines.py
 does) and runs them on the built-in dynamic recompiler.
 

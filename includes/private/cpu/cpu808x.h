@@ -5,7 +5,7 @@
 
 /*Internal state of the 8088/8086 core: the prefetch queue, the bus timing
   bookkeeping and the interrupt latches. It lives in one structure, rather than
-  in statics inside 808x.c, so that the C core and a C plugin core (plugins/c)
+  in statics inside 808x.c, so that the C core and a C plugin core (plugins/cpu/808x)
   run on exactly the same state and either one can take over from the other.*/
 typedef struct cpu808x_t {
         int nextcyc;

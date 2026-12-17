@@ -187,7 +187,7 @@ uint8_t um8669f_read(uint16_t port, void *p) {
 
 void um8669f_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/um866x*/
+        /*plugins/chipset/um866x*/
         if (c_chipset_start("um8669f"))
                 return;
 #endif

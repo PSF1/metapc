@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs tools/cdiff-suite.sh (a C plugin against the C dynarec on random
 # programs) for the CPUs of tools/cdiff-cpus.txt, JOBS at a time, each on
-# the plugin that runs it (plugins/c/dynarec,plugins/c/PLUGIN). Prints each
+# the plugin that runs it (plugins/cpu/dynarec,plugins/cpu/PLUGIN). Prints each
 # CPU's summary line as it ends, and the whole output of those that failed;
 # exits 1 if any did.
 #
@@ -48,7 +48,7 @@ one() {
         cpu=${rest%%|*}
         fpu=${rest#*|}
         if CDIFF_CPU=$cpu CDIFF_FPU=$fpu sh "$HERE/cdiff-suite.sh" "$TEST386" \
-                "$ROOT/plugins/c/dynarec,$ROOT/plugins/c/$plugin" "$FIRST" "$COUNT" "$SLICES" > "$WORK/out.$n" 2>&1; then
+                "$ROOT/plugins/cpu/dynarec,$ROOT/plugins/cpu/$plugin" "$FIRST" "$COUNT" "$SLICES" > "$WORK/out.$n" 2>&1; then
                 tail -n 1 "$WORK/out.$n"
         else
                 touch "$WORK/failed.$n"

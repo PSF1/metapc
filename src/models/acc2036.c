@@ -87,7 +87,7 @@ static uint8_t acc2036_read(uint16_t addr, void *p) {
 
 void acc2036_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/acc*/
+        /*plugins/chipset/acc*/
         if (c_chipset_start("acc2036"))
                 return;
 #endif

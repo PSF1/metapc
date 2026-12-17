@@ -189,7 +189,7 @@ uint8_t vl82c480_read(uint16_t addr, void *p) {
 
 void vl82c480_init(void) {
 #ifdef PCEM_TINYCC
-        /*plugins/c/vl82c480*/
+        /*plugins/chipset/vl82c480*/
         if (c_chipset_start("vl82c480"))
                 return;
 #endif

@@ -2,7 +2,7 @@
   A CPU core of a C plugin (src/cplugin) against the C dynarec, on random
   programs (test_gen.c).
 
-  The K6-2 C plugin (plugins/c/k6) is a copy of the C dynarec, compiled by
+  The K6-2 C plugin (plugins/cpu/k6) is a copy of the C dynarec, compiled by
   TinyCC when it loads. So it must do exactly what the C dynarec does, down to
   the cycle: what this test checks is that the copy, the way MetaPC links it
   (its variables, functions and opcode tables) and TinyCC's code behave as

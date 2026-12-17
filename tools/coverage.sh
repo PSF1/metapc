@@ -26,7 +26,7 @@
 # A test that fails does not stop the measurement: the summary says which
 # failed and the exit status is 1.
 #
-# What gcov does not see: the C plugins (plugins/c), which TinyCC compiles at
+# What gcov does not see: the C plugins (plugins/cpu, plugins/chipset), which TinyCC compiles at
 # run time, the code the dynarec generates (only its generator is measured),
 # and code that only runs with ROMs MetaPC cannot ship.
 #

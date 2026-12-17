@@ -439,7 +439,7 @@ void mem_write_headlandl(uint32_t addr, uint32_t val, void *priv) {
 
 void headland_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/headland*/
+        /*plugins/chipset/headland*/
         if (c_chipset_start("headland"))
                 return;
 #endif

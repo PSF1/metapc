@@ -67,7 +67,7 @@ static uint8_t sl82c460_read(uint16_t addr, void *p) {
 
 void sl82c460_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/sl82c460*/
+        /*plugins/chipset/sl82c460*/
         if (c_chipset_start("sl82c460"))
                 return;
 #endif

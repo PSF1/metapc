@@ -41,7 +41,7 @@ void compaq_write_raml(uint32_t addr, uint32_t val, void *priv) {
 
 void compaq_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/compaq*/
+        /*plugins/chipset/compaq*/
         if (c_chipset_start("compaq"))
                 return;
 #endif

@@ -67,7 +67,7 @@ uint8_t ali1429_read(uint16_t port, void *priv) {
 /*Called on every reset of the PC, whatever the machine.*/
 void ali1429_reset() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/ali1429, when the chipset runs on it*/
+        /*plugins/chipset/ali1429, when the chipset runs on it*/
         c_chipset_reset("ali1429");
 #endif
         memset(ali1429_regs, 0xff, 256);
@@ -75,7 +75,7 @@ void ali1429_reset() {
 
 void ali1429_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/ali1429*/
+        /*plugins/chipset/ali1429*/
         if (c_chipset_start("ali1429"))
                 return;
 #endif

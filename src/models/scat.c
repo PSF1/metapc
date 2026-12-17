@@ -1229,7 +1229,7 @@ void mem_write_scatl(uint32_t addr, uint32_t val, void *priv) {
 
 void scat_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/scat*/
+        /*plugins/chipset/scat*/
         if (c_chipset_start("scat"))
                 return;
 #endif
@@ -1324,7 +1324,7 @@ void scat_init() {
 
 void scatsx_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/scat*/
+        /*plugins/chipset/scat*/
         if (c_chipset_start("scatsx"))
                 return;
 #endif

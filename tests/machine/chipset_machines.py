@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The C chipset plugins on real boots, with no ROM we may not ship.
 
-Each case boots a board whose chipset is a C plugin (plugins/c) on the
+Each case boots a board whose chipset is a C plugin (plugins/chipset) on the
 MetaPC test BIOS (src/testbios) through the MCP server, twice at once: on
 the plugin, and on MetaPC's built-in C code for that chipset (the plugin turned
 off by a copy of its plugin.ini with enabled = 0 in the machine's own data
@@ -31,7 +31,7 @@ BIOS's "No bootable device", on the plugin and on the built-in code.
          [--work DIR] [--only NAME ...] [--keep] [--plugin DIR]
 
 --plugin DIR runs a copy of a chipset plugin (a folder named as its folder
-in plugins/c) in place of the installed one, such as one changed on
+in plugins/chipset) in place of the installed one, such as one changed on
 purpose, to see that the test finds the change.
 
 PCEM_EXE must find its C plugins and their SDK (an installed MetaPC, such
@@ -72,7 +72,7 @@ def pci(dev, regs, bus=0, func=0):
 
 
 # name: the case. board: the model, its CPU (table, index), memory (KB), video card;
-# chipsets: those the log must say the plugin set up; plugin: its folder in plugins/c;
+# chipsets: those the log must say the plugin set up; plugin: its folder in plugins/chipset;
 # builtin: the chipset has built-in code to compare with; walk: the registers;
 # steps: settings of several registers at once ([(register, value)...]), as a
 # BIOS makes them, each looked at as a walk's value is;
@@ -607,7 +607,7 @@ def main():
     ap.add_argument("--work", help="folder for the machines' data (default: a temporary one)")
     ap.add_argument("--only", nargs="*", help="cases to run")
     ap.add_argument("--keep", action="store_true", help="keep the work folder")
-    ap.add_argument("--plugin", help="a copy of a chipset plugin (a folder named as in plugins/c) to run in place"
+    ap.add_argument("--plugin", help="a copy of a chipset plugin (a folder named as in plugins/chipset) to run in place"
                     " of the installed one, such as one changed on purpose to see the test fail")
     ap.add_argument("--timeout-ms", type=int, default=60000, help="emulated time each boot gets")
     a = ap.parse_args()

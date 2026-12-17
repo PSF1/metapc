@@ -161,7 +161,7 @@ if(${CMAKE_SYSTEM_NAME} STREQUAL "Darwin")
                 # before the bundle is signed.
                 set(PCEM_BUNDLE_CPLUGINS "$<TARGET_BUNDLE_DIR:pcem>/Contents/Resources/plugins/c")
                 add_custom_command(TARGET pcem POST_BUILD
-                        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/plugins/c ${PCEM_BUNDLE_CPLUGINS}
+                        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/plugins ${PCEM_BUNDLE_CPLUGINS}
                         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/includes/private ${PCEM_BUNDLE_CPLUGINS}/include/private
                         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/includes/public ${PCEM_BUNDLE_CPLUGINS}/include/public
                         COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/includes/libc ${PCEM_BUNDLE_CPLUGINS}/include/libc

@@ -1,6 +1,6 @@
 # Tests for the NEC V20/V30 core
 
-The C plugin `plugins/c/nec` runs a CPU PCem has no C core for, so it cannot be checked against one
+The C plugin `plugins/cpu/nec` runs a CPU PCem has no C core for, so it cannot be checked against one
 as the 808x plugin is. It is checked instead against tests captured from a real chip.
 
 ## The tests from a real chip: `data/`

@@ -594,7 +594,7 @@ static void usage(void) {
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "CORE is dynarec (the default), interp, c or c-interp: c runs the C plugin in\n"
                         "--cplugin DIR (or TEST_386_CPLUGIN), DIR,DIR... for a plugin and the plugins\n"
-                        "it is built on (plugins/c/dynarec,plugins/c/k6), with the dynamic recompiler\n"
+                        "it is built on (plugins/cpu/dynarec,plugins/cpu/k6), with the dynamic recompiler\n"
                         "on; c-interp the same plugin with it off (the plugin interprets).\n"
                         "--cpu NAME is a K6-2 model (K6-2+/550, the default) or TABLE:NAME, a model of\n"
                         "another CPU table (i386DX:i386DX/25, Pentium:Pentium 75); --fpu NAME its FPU\n"

@@ -27,7 +27,7 @@ flag). See the top of `nec.c` for the details.
 
 ## Credits
 
-Built on the 80186/80188 plugin (`plugins/c/186`), itself built on
+Built on the 80186/80188 plugin (`plugins/cpu/186`), itself built on
 `src/cpu/808x.c`, the 8088/8086 core of PCem: the prefetch queue and the bus
 and timer bookkeeping come from there.
 

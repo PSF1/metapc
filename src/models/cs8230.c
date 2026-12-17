@@ -115,7 +115,7 @@ static void cs8230_write(uint16_t port, uint8_t val, void *p) {
 
 void cs8230_init(void) {
 #ifdef PCEM_TINYCC
-        /*plugins/c/cs8230*/
+        /*plugins/chipset/cs8230*/
         if (c_chipset_start("cs8230"))
                 return;
 #endif

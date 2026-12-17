@@ -48,7 +48,7 @@ static uint8_t opti495_read(uint16_t addr, void *p) {
 
 void opti495_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/opti495*/
+        /*plugins/chipset/opti495*/
         if (c_chipset_start("opti495"))
                 return;
 #endif

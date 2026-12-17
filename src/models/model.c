@@ -526,7 +526,7 @@ void at_pb410a_init() {
 
 /*A 486 board with the OPTi 82C802G (such as the IBM PS/ValuePoint
   433DX/Sp), for boards found on The Retro Web. The chipset has no C code,
-  only the C plugin plugins/c/opti802g (ported from 86Box).*/
+  only the C plugin plugins/chipset/opti802g (ported from 86Box).*/
 void at_opti802g_init() {
         at_init();
 #ifdef PCEM_TINYCC

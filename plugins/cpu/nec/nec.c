@@ -3,7 +3,7 @@
   plugin (see README.md).
 
   A new CPU for MetaPC: PCem has no V20/V30 core. This one is built on the
-  80186/80188 plugin (plugins/c/186, itself built on src/cpu/808x.c, the
+  80186/80188 plugin (plugins/cpu/186, itself built on src/cpu/808x.c, the
   8088/8086 core of PCem): the prefetch queue, the bus and timer bookkeeping
   and the state it shares with the C core come from there; the instructions
   follow the V20/V30 as NEC documents them and as the hardware-generated
@@ -120,7 +120,7 @@
   emulation mode (MD = 0), bit 5 set means MD may be written (after BRKEM).
 
   To try changes, copy this folder to the "c" folder of your plugin path
-  (~/.pcem/plugins/c/nec); a plugin there replaces the one that ships with
+  (~/.pcem/plugins/cpu/nec); a plugin there replaces the one that ships with
   MetaPC. Then run the tests: tests/test-nec (see tests/cpunec/README.md).
 */
 #include <stdint.h>

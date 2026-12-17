@@ -51,7 +51,7 @@ uint8_t um8886f_read(int func, int addr, void *priv) { return card_18[addr]; }
 
 void um8881f_init() {
 #ifdef PCEM_TINYCC
-        /*plugins/c/um866x*/
+        /*plugins/chipset/um866x*/
         if (c_chipset_start("um8881f"))
                 return;
 #endif

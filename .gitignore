@@ -48,7 +48,7 @@ x86/
 [Aa][Rr][Mm]/
 [Aa][Rr][Mm]64/
 # the dynarec's arm64 backend, as a C plugin carries it
-!plugins/c/*/codegen/arm64/
+!plugins/*/*/codegen/arm64/
 bld/
 [Bb]in/
 [Oo]bj/

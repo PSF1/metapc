@@ -1,5 +1,5 @@
-# The C plugins of the 386 to the P6 (plugins/c/386 ... p6, built on
-# plugins/c/dynarec) against the C dynarec on many random programs
+# The C plugins of the 386 to the P6 (plugins/cpu/386 ... p6, built on
+# plugins/cpu/dynarec) against the C dynarec on many random programs
 # (tools/cdiff-families.sh, tools/cdiff-suite.sh, tests/cpu386/test_cdiff.c),
 # on the hosts the plugins run on, for the CPUs of tools/cdiff-cpus.txt.
 # Started by hand (Actions > C plugin diff > Run workflow): it takes long,
@@ -113,7 +113,7 @@ jobs:
           line=$(grep -F "|$CPUS|" tools/cdiff-cpus.txt | head -n 1)
           [ -n "$line" ] || line="k6|K6_SS7:K6-2+/550|builtin"
           plugin=${line%%|*}; rest=${line#*|}; cpu=${rest%%|*}; fpu=${rest#*|}
-          for core in "--core dynarec" "--core c --cplugin plugins/c/dynarec,plugins/c/$plugin"; do
+          for core in "--core dynarec" "--core c --cplugin plugins/cpu/dynarec,plugins/cpu/$plugin"; do
             echo "=== seed $DEBUG_SEED, $cpu, $core"
             gdb -batch -ex 'handle SIGALRM nostop noprint pass' -ex run -ex bt -ex 'info registers' \
               -ex 'x/16i $pc-32' -ex 'info symbol $pc' -ex 'x/24i $x30-80' -ex 'x/24xw $x30-80' \
@@ -131,7 +131,7 @@ jobs:
           if [ -n "$DEBUG_ADDR" ] && [ "$(uname -m)" = aarch64 ]; then
             a=$((DEBUG_ADDR))
             watched="--core dynarec"
-            [ "$DEBUG_CORE" = plugin ] && watched="--core c --cplugin plugins/c/dynarec,plugins/c/$plugin"
+            [ "$DEBUG_CORE" = plugin ] && watched="--core c --cplugin plugins/cpu/dynarec,plugins/cpu/$plugin"
             cat > "$RUNNER_TEMP/watch.gdb" <<EOT
           set pagination off
           handle SIGALRM nostop noprint pass
@@ -262,7 +262,7 @@ jobs:
           line=$(grep -F "|$CPUS|" tools/cdiff-cpus.txt | head -n 1)
           [ -n "$line" ] || line="k6|K6_SS7:K6-2+/550|builtin"
           plugin=${line%%|*}; rest=${line#*|}; cpu=${rest%%|*}; fpu=${rest#*|}
-          for core in "--core dynarec" "--core c --cplugin plugins/c/dynarec,plugins/c/$plugin"; do
+          for core in "--core dynarec" "--core c --cplugin plugins/cpu/dynarec,plugins/cpu/$plugin"; do
             echo "=== seed $DEBUG_SEED, $cpu, $core"
             lldb --batch -o 'process launch --stop-at-entry' \
               -o 'process handle SIGALRM --notify false --pass true --stop false' -o continue \
@@ -282,7 +282,7 @@ jobs:
             watched="--core dynarec"
             skip=0
             # the plugin maps its own after MetaPC's dynarec has mapped one
-            [ "$DEBUG_CORE" = plugin ] && watched="--core c --cplugin plugins/c/dynarec,plugins/c/$plugin" && skip=1
+            [ "$DEBUG_CORE" = plugin ] && watched="--core c --cplugin plugins/cpu/dynarec,plugins/cpu/$plugin" && skip=1
             cat > "$RUNNER_TEMP/watch.lldb" <<EOT
           process launch --stop-at-entry
           process handle SIGALRM --notify false --pass true --stop false

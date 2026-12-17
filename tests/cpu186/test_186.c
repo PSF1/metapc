@@ -1,5 +1,5 @@
 /*
-  Tests for the 80186/80188 CPU core (plugins/c/186) on tests taken
+  Tests for the 80186/80188 CPU core (plugins/cpu/186) on tests taken
   from real chips: the SingleStepTests suites for the 8086 and the NEC V20,
   the parts of them that hold for the 80186 (see README.md and
   make-tests.py, which built data/ from them).
@@ -18,7 +18,7 @@
     test-186 fuzz PROGRAMS [--plugin DIR] [--cpu 80186|80188]
     test-186 bench SLICES TABLE MODEL [--plugin DIR]
 
-  --plugin loads another C plugin (a directory) in place of plugins/c/186.
+  --plugin loads another C plugin (a directory) in place of plugins/cpu/186.
 
   DATA_DIR holds the folders of test files (8086/, v20/). Every file runs on
   the 80186 and on the 80188 (the 16-bit and the 8-bit bus) unless --cpu
@@ -27,7 +27,7 @@
 
   bench runs a fixed program on MODEL of CPU table TABLE for SLICES slices
   of 1/100 s of its clock and prints the speed, to compare cores: as
-  "bench 300 8088 8088/16 --plugin plugins/c/808x" and "bench 300 8088
+  "bench 300 8088 8088/16 --plugin plugins/cpu/808x" and "bench 300 8088
   80188/16".
   BENCH_IO=1 runs a loop on IN AL,DX instead, BENCH_IRQ=1 adds timer
   interrupts.

@@ -1,6 +1,6 @@
 /*Stand-in for 86Box's mem.h. The memory states have MetaPC's values; 86Box's
   EXTANY states (the bus, or whatever answers) are MetaPC's EXTERNAL, as in
-  plugins/c/opti802g.*/
+  plugins/chipset/opti802g.*/
 #ifndef TEST_86BOX_MEM_H
 #define TEST_86BOX_MEM_H
 #include <stdint.h>

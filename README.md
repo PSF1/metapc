@@ -227,17 +227,17 @@ Parts of the emulated machine can be plugins: plain-text source files that ship 
 anyone can read them, change them and start new ones from them without rebuilding MetaPC. A plugin
 in the user's plugin path (`~/.pcem/plugins`) replaces the one that ships with MetaPC.
 
-**CPU cores are C plugins** (`plugins/c`): plain C that MetaPC compiles with
+**CPU cores are C plugins** (`plugins/cpu`): plain C that MetaPC compiles with
 [TinyCC](https://repo.or.cz/tinycc.git) when a machine first needs it, in a few tens of
 milliseconds. Every release package ships them. See [docs/c-plugins.md](docs/c-plugins.md).
-- **The 8088/8086** (`plugins/c/808x`): a copy of PCem's C core that runs every XT-class machine
+- **The 8088/8086** (`plugins/cpu/808x`): a copy of PCem's C core that runs every XT-class machine
   (IBM PC/XT, Turbo XT clones, Amstrad, Tandy...). It behaves exactly like the built-in core, cycle
   for cycle: the tests run both on about two million random instructions and compare every
   register, flag, memory and port access and cycle.
 - **Every CPU from the 386 to the P6**: the 386, 486, Cyrix (486SLC/DLC to 6x86MX), WinChip and
   Cyrix III, Pentium and Pentium MMX, AMD K6 family and Pentium Pro/II/Celeron plugins
-  (`plugins/c/386`, `486`, `cyrix`, `winchip`, `pentium`, `k6`, `p6`). They share one copy of the
-  386 dynamic recompiler with its x86-64 and arm64 backends (`plugins/c/dynarec`): each is a
+  (`plugins/cpu/386`, `486`, `cyrix`, `winchip`, `pentium`, `k6`, `p6`). They share one copy of the
+  386 dynamic recompiler with its x86-64 and arm64 backends (`plugins/cpu/dynarec`): each is a
   `plugin.ini` that builds on it (`base = dynarec`) and names its CPUs, so a family can be switched
   off alone. Both Pentiums of the dual-processor Tyan S1564D run on the Pentium plugin. A plugin
   always runs its CPUs; with the "Dynamic recompiler" box off it interprets, as the built-in core.
@@ -246,14 +246,14 @@ milliseconds. Every release package ships them. See [docs/c-plugins.md](docs/c-p
   off (`enabled = 0` in its `plugin.ini`) or it does not compile.
 - Any CPU can be a plugin: a CPU plugin says which CPU types it runs, can define new CPU types and
   can add new CPU models to the lists machines offer, all from its `plugin.ini`.
-- **New CPUs: the Intel 80186 and 80188** (`plugins/c/186`), which PCem never had. The 8086
+- **New CPUs: the Intel 80186 and 80188** (`plugins/cpu/186`), which PCem never had. The 8086
   machines offer the 80186 at 8, 10, 12 and 16 MHz, the 8088 machines the 80188, as a chip put in
   place of the 8086/8088. It runs the 80186 instruction set and is tested on 65,000 tests captured
   from real chips (the parts of the [SingleStepTests](https://github.com/SingleStepTests) 8086 and
   V20 suites that hold for the 80186). Two limits, also written to the machine's log: its clock
   counts are approximate (from Intel's data sheet), and the chip's integrated peripherals (timers,
   DMA, interrupt controller) are not emulated, as in a PC they would clash with the PC's own.
-- **New CPUs: the NEC V20 and V30** (`plugins/c/nec`), the chips sold to replace the 8088
+- **New CPUs: the NEC V20 and V30** (`plugins/cpu/nec`), the chips sold to replace the 8088
   and 8086. The 8088 machines offer the V20 at 8, 10, 12 and 16 MHz, the 8086 machines the V30
   (the Amstrad PC1512 at its own 8 MHz).
   It runs NEC's whole native instruction set (with the 80186 instructions and NEC's own: bit,
@@ -266,7 +266,7 @@ milliseconds. Every release package ships them. See [docs/c-plugins.md](docs/c-p
   ones, since no tests from a real V20 in 8080 mode exist yet to say which the chip does. Its
   sources are listed in the plugin's header.
 
-**Chipsets are C plugins** too (`plugins/c`): the OPTi 82C495, the ACC Micro 2036, 2168 and
+**Chipsets are C plugins** too (`plugins/chipset`): the OPTi 82C495, the ACC Micro 2036, 2168 and
 3221, the ALi M1429, the Chips and Technologies CS8230 and NEAT, the Symphony Labs SL82C460, the VLSI VL82C480, the Western Digital WD76C10, the UMC UM8669F and UM8881F, the memory remapping of the Compaq Deskpro 386, the Intel 430FX, the C&T SCAT and SCATsx, the Headland HT18, and the OPTi 82C802G, a chipset PCem has no C code for. See [docs/c-plugins.md](docs/c-plugins.md#chipset-plugins).
 
 ### Machines Driven by an AI Agent (MCP)

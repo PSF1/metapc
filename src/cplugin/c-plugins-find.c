@@ -4,6 +4,12 @@
   share/pcem/plugins/c on Linux). A plugin found earlier replaces one of the
   same name found later, so a user can change a copy of an installed plugin.
 
+  A plugin is a directory with a plugin.ini. The installed ones are sorted
+  by kind (plugins/c/cpu/808x, plugins/c/chipset/acc, as plugins/ in the
+  source tree): a directory without a plugin.ini is looked into one level
+  down, so a user's plugin can be at <plugin path>/c/NAME or in a kind's
+  directory.
+
   The plugin SDK (plugins/c/include) and TinyCC's own files (plugins/c/tcc)
   are taken from the installed plugins directory.
 */
@@ -82,13 +88,14 @@ static int already_scanned(const char *dir) {
         return 0;
 }
 
-/*Every subdirectory of dir with a plugin.ini, in name order.*/
-static void scan(const char *dir) {
+/*Every subdirectory of dir with a plugin.ini, in name order; depth 0 also
+  looks into the subdirectories without one (the kinds' directories).*/
+static void scan_level(const char *dir, int depth) {
         char *names[256];
         int count = 0, c, d;
         char full[1100];
 
-        if (already_scanned(dir))
+        if (!depth && already_scanned(dir))
                 return;
 
 #if defined(_WIN32)
@@ -130,9 +137,13 @@ static void scan(const char *dir) {
                 snprintf(ini, sizeof(ini), "%s/plugin.ini", full);
                 if (is_file(ini))
                         c_plugins_found(full);
+                else if (!depth && strcmp(names[c], "include") && strcmp(names[c], "tcc"))
+                        scan_level(full, 1); /*a kind's directory; the SDK and TinyCC's are not*/
                 free(names[c]);
         }
 }
+
+static void scan(const char *dir) { scan_level(dir, 0); }
 
 /*An installed plugins directory: the SDK and TinyCC's files come from the
   first one that has them.*/

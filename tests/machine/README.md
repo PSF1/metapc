@@ -275,7 +275,7 @@ GitHub Actions runs it after `machine_paths.py`, on the package.
 
 `smp_machines.py` boots the test BIOS on the Tyan S1564D (i430HX, two
 Socket 7, an 82093AA I/O APIC) with two Pentium 200s, then with one, on
-the Pentium's C plugin (`plugins/c/pentium`, which then runs both CPUs'
+the Pentium's C plugin (`plugins/cpu/pentium`, which then runs both CPUs'
 turns); then with two on the built-in dynarec (`s1564d-2-builtin`, the
 plugin turned off as above). Once
 the BIOS is done, `smp.bin` (`smp.S`, assembled by `make-smp.sh`) runs on
@@ -347,7 +347,7 @@ GitHub Actions runs it after `port_watch.py`, on the package.
 # The chipset plugins on real boots
 
 `chipset_machines.py` boots a board for each C chipset plugin
-(`plugins/c`) on the test BIOS, twice at once: on the plugin, and on
+(`plugins/chipset`) on the test BIOS, twice at once: on the plugin, and on
 MetaPC's built-in C code for that chipset (the plugin turned off by a
 `plugin.ini` with `enabled = 0` in that machine's own folder, as above).
 The log must say that the plugin set the chipset up ("Chipset X set up by
@@ -398,7 +398,7 @@ python tests/machine/chipset_machines.py build/dist/bin/pcem.exe --only opti495 
 python tests/machine/chipset_machines.py build/dist/bin/pcem.exe --only scat scatsx --plugin COPY/scat
 ```
 
-`--plugin DIR` runs a copy of a plugin (a folder named as in `plugins/c`) in
+`--plugin DIR` runs a copy of a plugin (a folder named as in `plugins/chipset`) in
 place of the installed one: a copy changed on purpose shows whether the test
 reaches the code. Changes to the shadow RAM of each plugin, the NEAT's
 registers, the WD76C10's serial port, the UM8669F's and the Compaq's

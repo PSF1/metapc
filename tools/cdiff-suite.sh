@@ -14,7 +14,7 @@
 #
 # TEST386 is the test-386 program (built with -DPCEM_TINYCC=ON), PLUGIN_DIR
 # the plugin and the plugins it is built on, DIR,DIR
-# (plugins/c/dynarec,plugins/c/k6). Defaults: seeds 1-200, 300 slices.
+# (plugins/cpu/dynarec,plugins/cpu/k6). Defaults: seeds 1-200, 300 slices.
 #
 # The CPU: CDIFF_CPU (default K6-2+/550; TABLE:MODEL for a model of another
 # table, as test-386 --cpu takes it: Pentium:Pentium MMX 233) with the FPU

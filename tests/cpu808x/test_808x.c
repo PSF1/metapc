@@ -17,12 +17,12 @@
     test-808x golden FIRST COUNT          print "index hash" for each case
     test-808x check GOLDEN [--core NAME]  compare every case with a golden file
     test-808x diff FIRST COUNT            run each case on the C core and the
-                                          C plugin (plugins/c/808x) and report
+                                          C plugin (plugins/cpu/808x) and report
                                           where they part
     test-808x plugins DIR                 the CPU plugin API tests
                                           (test_plugins.c)
 
-  The core is "c" (src/cpu/808x.c, built in) or "plugin" (plugins/c/808x,
+  The core is "c" (src/cpu/808x.c, built in) or "plugin" (plugins/cpu/808x,
   compiled with TinyCC; TEST_808X_PLUGIN names another copy of it).
     test-808x trace INDEX [--core NAME]   print the state after every step
     test-808x bench INDEX [--core NAME]   measure the speed of a core

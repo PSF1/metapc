@@ -14,31 +14,31 @@ The plugins:
 
 | Plugin | What it runs |
 |---|---|
-| [`plugins/c/808x`](../plugins/c/808x/README.md) | the Intel 8088 and 8086: a copy of MetaPC's 808x core |
-| [`plugins/c/186`](../plugins/c/186/README.md) | the Intel 80186 and 80188, which PCem never had ([below](#the-80186-and-80188)) |
-| [`plugins/c/dynarec`](../plugins/c/dynarec/README.md) | a copy of the 386 dynamic recompiler, which the seven plugins below are built on (`base = dynarec`); it runs no CPU itself |
-| `plugins/c/386` | the Intel and AMD 386SX and 386DX |
-| `plugins/c/486` | the Intel and AMD 486 (SX, DX, DX2, DX4, Am5x86) |
-| `plugins/c/cyrix` | the Cyrix 486SLC/DLC, Cx486, 5x86, 6x86, 6x86L, 6x86MX and MediaGX |
-| `plugins/c/winchip` | the IDT WinChip and WinChip 2, and the VIA Cyrix III |
-| `plugins/c/pentium` | the Intel Pentium and Pentium MMX, also two of them on a dual-processor board |
-| `plugins/c/k6` | the AMD K6, K6-2, K6-III, K6-2+ and K6-III+ |
-| `plugins/c/p6` | the Intel Pentium Pro, Pentium II and Celeron |
-| [`plugins/c/nec`](../plugins/c/nec/README.md) | the NEC V20 and V30, with their 8080 emulation mode ([below](#the-nec-v20-and-v30)) |
-| [`plugins/c/opti495`](../plugins/c/opti495/README.md) | the OPTi 82C495 chipset (AMI 386DX, MR 386DX): a copy of MetaPC's C code |
-| [`plugins/c/opti802g`](../plugins/c/opti802g/README.md) | the OPTi 82C802G chipset, which PCem never had ([below](#the-opti-82c802g)) |
-| [`plugins/c/acc`](../plugins/c/acc/README.md) | the ACC Micro 2036, 2168 and 3221 chipsets (Packard Bell Legend 300SX, PB410A): a copy of MetaPC's C code |
-| [`plugins/c/ali1429`](../plugins/c/ali1429/README.md) | the ALi M1429 chipset (AMI 486 clone, AMI WinBIOS 486): a copy of MetaPC's C code |
-| [`plugins/c/cs8230`](../plugins/c/cs8230/README.md) | the Chips and Technologies CS8230 chipset (ECS 386/32, Samsung SPC-6000A): a copy of MetaPC's C code |
-| [`plugins/c/neat`](../plugins/c/neat/README.md) | the Chips and Technologies NEAT chipset (AMI 286 clone, DTK 386SX clone): a copy of MetaPC's C code |
-| [`plugins/c/sl82c460`](../plugins/c/sl82c460/README.md) | the Symphony Labs SL82C460 chipset (Elonex PC-425X): a copy of MetaPC's C code |
-| [`plugins/c/vl82c480`](../plugins/c/vl82c480/README.md) | the VLSI VL82C480 chipset (IBM PS/1 model 2133): a copy of MetaPC's C code |
-| [`plugins/c/wd76c10`](../plugins/c/wd76c10/README.md) | the Western Digital WD76C10 chipset (Amstrad MegaPC): a copy of MetaPC's C code |
-| [`plugins/c/um866x`](../plugins/c/um866x/README.md) | the UMC UM8669F Super I/O (Award 430VX PCI) and UM8881F/UM8886F PCI bridges: a copy of MetaPC's C code |
-| [`plugins/c/compaq`](../plugins/c/compaq/README.md) | the memory remapping of the Compaq Deskpro 386: a copy of MetaPC's C code |
-| [`plugins/c/i430fx`](../plugins/c/i430fx/README.md) | the Intel 430FX chipset (Intel Advanced/EV, Advanced/ZP, Packard Bell PB570, Itautec Infoway Multimidia): a copy of MetaPC's C code |
-| [`plugins/c/scat`](../plugins/c/scat/README.md) | the C&T SCAT and SCATsx chipsets (Award 286, GW-286CT, Hyundai Super-286TR, Samsung SPC-4200P/4216P/4620P, Goldstar GDC-212M, KMX-C-02): a copy of MetaPC's C code |
-| [`plugins/c/headland`](../plugins/c/headland/README.md) | the Headland HT18 chipset (Trigem 286M, Arche AMA-932J, AMI 386SX): a copy of MetaPC's C code |
+| [`plugins/cpu/808x`](../plugins/cpu/808x/README.md) | the Intel 8088 and 8086: a copy of MetaPC's 808x core |
+| [`plugins/cpu/186`](../plugins/cpu/186/README.md) | the Intel 80186 and 80188, which PCem never had ([below](#the-80186-and-80188)) |
+| [`plugins/cpu/dynarec`](../plugins/cpu/dynarec/README.md) | a copy of the 386 dynamic recompiler, which the seven plugins below are built on (`base = dynarec`); it runs no CPU itself |
+| `plugins/cpu/386` | the Intel and AMD 386SX and 386DX |
+| `plugins/cpu/486` | the Intel and AMD 486 (SX, DX, DX2, DX4, Am5x86) |
+| `plugins/cpu/cyrix` | the Cyrix 486SLC/DLC, Cx486, 5x86, 6x86, 6x86L, 6x86MX and MediaGX |
+| `plugins/cpu/winchip` | the IDT WinChip and WinChip 2, and the VIA Cyrix III |
+| `plugins/cpu/pentium` | the Intel Pentium and Pentium MMX, also two of them on a dual-processor board |
+| `plugins/cpu/k6` | the AMD K6, K6-2, K6-III, K6-2+ and K6-III+ |
+| `plugins/cpu/p6` | the Intel Pentium Pro, Pentium II and Celeron |
+| [`plugins/cpu/nec`](../plugins/cpu/nec/README.md) | the NEC V20 and V30, with their 8080 emulation mode ([below](#the-nec-v20-and-v30)) |
+| [`plugins/chipset/opti495`](../plugins/chipset/opti495/README.md) | the OPTi 82C495 chipset (AMI 386DX, MR 386DX): a copy of MetaPC's C code |
+| [`plugins/chipset/opti802g`](../plugins/chipset/opti802g/README.md) | the OPTi 82C802G chipset, which PCem never had ([below](#the-opti-82c802g)) |
+| [`plugins/chipset/acc`](../plugins/chipset/acc/README.md) | the ACC Micro 2036, 2168 and 3221 chipsets (Packard Bell Legend 300SX, PB410A): a copy of MetaPC's C code |
+| [`plugins/chipset/ali1429`](../plugins/chipset/ali1429/README.md) | the ALi M1429 chipset (AMI 486 clone, AMI WinBIOS 486): a copy of MetaPC's C code |
+| [`plugins/chipset/cs8230`](../plugins/chipset/cs8230/README.md) | the Chips and Technologies CS8230 chipset (ECS 386/32, Samsung SPC-6000A): a copy of MetaPC's C code |
+| [`plugins/chipset/neat`](../plugins/chipset/neat/README.md) | the Chips and Technologies NEAT chipset (AMI 286 clone, DTK 386SX clone): a copy of MetaPC's C code |
+| [`plugins/chipset/sl82c460`](../plugins/chipset/sl82c460/README.md) | the Symphony Labs SL82C460 chipset (Elonex PC-425X): a copy of MetaPC's C code |
+| [`plugins/chipset/vl82c480`](../plugins/chipset/vl82c480/README.md) | the VLSI VL82C480 chipset (IBM PS/1 model 2133): a copy of MetaPC's C code |
+| [`plugins/chipset/wd76c10`](../plugins/chipset/wd76c10/README.md) | the Western Digital WD76C10 chipset (Amstrad MegaPC): a copy of MetaPC's C code |
+| [`plugins/chipset/um866x`](../plugins/chipset/um866x/README.md) | the UMC UM8669F Super I/O (Award 430VX PCI) and UM8881F/UM8886F PCI bridges: a copy of MetaPC's C code |
+| [`plugins/chipset/compaq`](../plugins/chipset/compaq/README.md) | the memory remapping of the Compaq Deskpro 386: a copy of MetaPC's C code |
+| [`plugins/chipset/i430fx`](../plugins/chipset/i430fx/README.md) | the Intel 430FX chipset (Intel Advanced/EV, Advanced/ZP, Packard Bell PB570, Itautec Infoway Multimidia): a copy of MetaPC's C code |
+| [`plugins/chipset/scat`](../plugins/chipset/scat/README.md) | the C&T SCAT and SCATsx chipsets (Award 286, GW-286CT, Hyundai Super-286TR, Samsung SPC-4200P/4216P/4620P, Goldstar GDC-212M, KMX-C-02): a copy of MetaPC's C code |
+| [`plugins/chipset/headland`](../plugins/chipset/headland/README.md) | the Headland HT18 chipset (Trigem 286M, Arche AMA-932J, AMI 386SX): a copy of MetaPC's C code |
 
 ## Building
 
@@ -57,7 +57,7 @@ The install step puts these next to the plugins (`bin/plugins/c` on Windows,
 
 | Path | What it is |
 |---|---|
-| `<name>/` | each plugin |
+| `cpu/<name>/`, `chipset/<name>/` | each plugin, in its kind's directory (as `plugins/` in the source tree) |
 | `include/private`, `include/public` | the plugin SDK: MetaPC's headers, as the build used them |
 | `include/libc` | the C library headers plugins use on Linux and macOS |
 | `tcc/` | TinyCC's own headers and run-time library |
@@ -102,10 +102,13 @@ and on Linux x86_64 for comparison.
    touching the installed one. A copy with `enabled = 0` turns the installed
    plugin off: its CPUs run on the built-in cores, its chipsets on their
    built-in code.
-2. `plugins/c/<name>/` next to the executable, `../share/pcem/plugins/c/` on
-   Linux, or the install prefix the build was made for.
+2. `plugins/c/<kind>/<name>/` next to the executable (`<kind>` is `cpu` or
+   `chipset`), `../share/pcem/plugins/c/<kind>/` on Linux, or the install
+   prefix the build was made for.
 
-A directory is a plugin if it holds a `plugin.ini`.
+A directory is a plugin if it holds a `plugin.ini`. A directory without one
+is looked into one level down, so a user's plugin can be at
+`<plugin path>/c/<name>/` or at `<plugin path>/c/<kind>/<name>/`.
 
 ## A plugin
 
@@ -203,7 +206,7 @@ the plugin needs its own copy of the `.c` files next to it too.)
 
 Only files come from the base, nothing of its `plugin.ini`: the plugin gives
 its own `implements`, `hosts` and so on. A base that implements
-nothing (`plugins/c/dynarec`) is only there to be built on and runs nothing
+nothing (`plugins/cpu/dynarec`) is only there to be built on and runs nothing
 itself. The base must be loaded, that is found, enabled and for this host:
 otherwise the plugin does not compile, its log says why, and its CPUs run on
 the built-in core. So `enabled = 0` in the dynarec plugin turns off all seven
@@ -228,7 +231,7 @@ implements = opti495
 by the names in `chipset_names` in `src/cplugin/c-plugins.c`: the chipsets
 whose C code asks for a plugin when the machine starts (`opti495`), and the
 chipsets with no C code at all, which only a plugin provides (`opti802g`).
-One plugin can implement several chipsets (`plugins/c/acc` has three):
+One plugin can implement several chipsets (`plugins/chipset/acc` has three):
 `metapc_chipset_start()` is told which one starts. When two plugins
 implement the same chipset, the first one found keeps it.
 A chipset plugin needs `api = 3` and has no `types` or `model` lines.
@@ -247,7 +250,7 @@ dropped and the chipset is set up by its C code from then on (a chipset with
 no C code is then missing, and the BIOS does not start); the port handlers a
 failed start had set are taken out again. Keep the chipset's registers in the
 plugin's own static variables: start from
-[`plugins/c/opti495`](../plugins/c/opti495/opti495.c), the smallest one.
+[`plugins/chipset/opti495`](../plugins/chipset/opti495/opti495.c), the smallest one.
 
 ## What a plugin can use
 
@@ -323,7 +326,7 @@ the parts of the plugin API CPU plugins use (`types`, `model`, `base`,
 
 `tests/cpu386` (`test-386`, built with `PCEM_TINYCC`):
 
-- `test-386 hash WORKLOAD --core c --cplugin plugins/c/dynarec,plugins/c/k6`:
+- `test-386 hash WORKLOAD --core c --cplugin plugins/cpu/dynarec,plugins/cpu/k6`:
   a workload on the plugin, the same hash as `--core dynarec`; `--core
   c-interp`, the plugin with the recompiler off, the same hash as `--core
   interp`. `--cplugin` takes the plugin and the plugins it is built on;
@@ -349,7 +352,7 @@ the parts of the plugin API CPU plugins use (`types`, `model`, `base`,
   depends on the C compiler). See `tests/cpu386/test_cdiff.c`.
   `CDIFF_CPU=TABLE:MODEL` and `CDIFF_FPU=NAME` run the suite on another CPU
   than the K6-2+ (`CDIFF_CPU="Pentium:Pentium MMX 233" sh
-  tools/cdiff-suite.sh build/tests/test-386 plugins/c/dynarec,plugins/c/pentium`);
+  tools/cdiff-suite.sh build/tests/test-386 plugins/cpu/dynarec,plugins/cpu/pentium`);
   `CDIFF_INTERP=1` compares the plugin's interpreter with MetaPC's
   (`--core c-interp` against `--core interp`).
 
@@ -366,7 +369,7 @@ They need an installed MetaPC and no ROMs; see `tests/machine/README.md`.
 
 ## The 80186 and 80188
 
-[`plugins/c/186`](../plugins/c/186/README.md) adds a CPU PCem never had: the Intel 80186 and
+[`plugins/cpu/186`](../plugins/cpu/186/README.md) adds a CPU PCem never had: the Intel 80186 and
 80188, as if put in a PC/XT or 8086 machine in place of its 8086/8088. It defines the CPU types
 `80186` (set up like the 8086: 16-bit bus) and `80188` (like the 8088: 8-bit bus), and adds the
 models `80186/8`, `80186/10`, `80186/12` and `80186/16` to the 8086 machines' CPU list and
@@ -394,7 +397,7 @@ It is tested on tests taken from real chips (see [below](#testing-the-808x-class
 
 ## The NEC V20 and V30
 
-[`plugins/c/nec`](../plugins/c/nec/README.md) adds the NEC V20 and V30, the chips sold to
+[`plugins/cpu/nec`](../plugins/cpu/nec/README.md) adds the NEC V20 and V30, the chips sold to
 replace the 8088 and the 8086 in a PC. It defines the CPU types `V20` (set up like the 8088: 8-bit
 bus) and `V30` (like the 8086: 16-bit bus), and adds the models `V20/8`, `V20/10`, `V20/12` and
 `V20/16` to the 8088 machines' CPU list and `V30/8` ... `V30/16` to the 8086 machines'. The
@@ -473,12 +476,12 @@ tests/test-nec fuzz 50                           # random code: the core never f
 tests/test-nec cpm TST8080.COM                   # an 8080 CP/M program, in emulation mode
 ```
 
-These tests are built with `PCEM_TINYCC`. They load the plugins straight from `plugins/c`, with
+These tests are built with `PCEM_TINYCC`. They load the plugins straight from `plugins/cpu`, with
 the part of MetaPC's exports these plugins use (`tests/cpu808x/test_cexports.c`).
 
 ## The OPTi 82C802G
 
-[`plugins/c/opti802g`](../plugins/c/opti802g/opti802g.c) is a chipset PCem
+[`plugins/chipset/opti802g`](../plugins/chipset/opti802g/opti802g.c) is a chipset PCem
 has no C code for: a port of 86Box's emulation of the OPTi 82C802G "GREEN
 PC" (`src/chipset/opti895.c` and `src/port_92.c` in 86Box, GPL version 2 or
 later), with its credits. MetaPC adds no machine for it. It is the hardware
