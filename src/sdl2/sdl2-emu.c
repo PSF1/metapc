@@ -191,8 +191,11 @@ int mainthread(void *param) {
                 }
                 SDL_UnlockMutex(machine_lock);
                 /* Mutexes are not fair: at unlimited speed this thread would take the lock again
-                   at once, and a reset from the interface could wait for ever. */
-                if (!ran || SDL_AtomicGet(&machine_lock_waiters))
+                   at once, and a reset from the interface could wait for ever. With nothing to run,
+                   an MCP-driven machine waits for the next call instead (mcp_emu_idle()). */
+                if (SDL_AtomicGet(&machine_lock_waiters))
+                        SDL_Delay(1);
+                else if (!ran && !mcp_emu_idle(1))
                         SDL_Delay(1);
         }
 

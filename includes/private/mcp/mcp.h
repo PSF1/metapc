@@ -21,6 +21,8 @@ void mcp_start(void);
 
 /* Emulation thread hooks (see mainthread() in sdl2-emu.c). */
 void mcp_emu_poll(void);         /* every loop, running or paused: runs the calls queued by the server */
+int mcp_emu_idle(int ms);        /* nothing to run: waits up to ms, less if a call comes in; 0: not
+                                    driven by MCP, nothing waited */
 void mcp_emu_tick(void);         /* after each runpc() (10 ms of emulated time) */
 void mcp_emu_thread_exit(void);  /* the emulation thread is ending */
 

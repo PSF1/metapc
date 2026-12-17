@@ -91,6 +91,8 @@ int mcp_emu_call(mcp_emu_fn fn, void *data, int timeout_ms) {
         pending_fn = fn;
         pending_data = data;
         pending_done = 0;
+        /* Wakes the emulation thread if it waits in mcp_emu_idle(). */
+        SDL_CondBroadcast(call_cond);
         while (!pending_done && emu_alive) {
                 if ((int)(SDL_GetTicks() - start) >= timeout_ms)
                         break;
@@ -156,6 +158,20 @@ void mcp_emu_poll(void) {
                 SDL_CondBroadcast(call_cond);
         }
         SDL_UnlockMutex(call_lock);
+}
+
+/* The emulation thread has nothing to run (paused, or ahead of real time):
+   it waits for a call instead of sleeping, so a paused machine answers each
+   call at once rather than after a sleep (a call took 2 ms on Windows, now
+   0.7), which made tests that send thousands of calls slow. */
+int mcp_emu_idle(int ms) {
+        if (!call_lock || !emu_alive)
+                return 0;
+        SDL_LockMutex(call_lock);
+        if (!pending_fn)
+                SDL_CondWaitTimeout(call_cond, call_lock, ms);
+        SDL_UnlockMutex(call_lock);
+        return 1;
 }
 
 void mcp_emu_thread_exit(void) {
