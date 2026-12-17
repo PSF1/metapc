@@ -343,3 +343,71 @@ python tests/mcp/boot_test.py build/dist/bin/pcem.exe --work DIR
 ```
 
 GitHub Actions runs it after `port_watch.py`, on the package.
+
+# The chipset plugins on real boots
+
+`chipset_machines.py` boots a board for each C chipset plugin
+(`plugins/c`) on the test BIOS, twice at once: on the plugin, and on
+MetaPC's built-in C code for that chipset (the plugin turned off by a
+`plugin.ini` with `enabled = 0` in that machine's own folder, as above).
+The log must say that the plugin set the chipset up ("Chipset X set up by
+C plugin Y"), only in the first machine; the test BIOS must pass on both,
+with the same hashes.
+
+Then, with the machines paused, the test drives the chipset as a BIOS does,
+through `write_port` and `read_port`: each register it walks gets 00h, FFh,
+55h, AAh and each bit alone, then its value from before. After each write it
+reads the register back and probes memory with `read_memory` and
+`write_memory`: low RAM, each 32 KB of C0000h-FFFFFh, RAM above 1 MB, the
+top of RAM and past it, the BIOS at the top of the address space, and the
+chipset's own areas. A probe is what a read gives, then what it gives after
+a write (FFh, or 00h where it read FFh: a flash chip takes FFh as its read
+array command), so it sees shadow RAM, banks, remapping and the A20 gate.
+Some cases also read ports where the chipset moves the board's serial ports
+and floppy controller, or set several registers at once (`steps`), as a
+BIOS sets shadow RAM on and says how it is read and written. Every value
+read on the plugin must be what the built-in code gives (the machine's
+`walk.txt` lists them).
+
+| Case | Board | Chipset (plugin) | Also |
+|---|---|---|---|
+| `neat` | AMI 286 clone | NEAT (`neat`) | |
+| `scat` | Award 286 clone | SCAT (`scat`) | DRAM set for 4 MB before the BIOS runs |
+| `scatsx` | KMX-C-02 | SCATsx (`scat`) | the same |
+| `headland` | AMI 386SX clone | Headland HT18 (`headland`) | its 22h/23h registers |
+| `wd76c10` | Amstrad MegaPC | WD76C10 (`wd76c10`) | serial ports, floppy controller |
+| `acc2036` | Packard Bell Legend 300SX | ACC 2036 (`acc`) | shadow RAM steps |
+| `compaq` | Compaq Deskpro 386 | Compaq (`compaq`) | the RAM it maps at FA0000h |
+| `opti495` | AMI 386DX clone | OPTi 82C495 (`opti495`) | BIOS shadow copy checked outright |
+| `cs8230` | ECS 386/32 | CS8230 (`cs8230`) | |
+| `ali1429` | AMI 486 clone | ALi M1429 (`ali1429`) | unlocked first |
+| `sl82c460` | Elonex PC-425X | SL82C460 (`sl82c460`) | |
+| `vl82c480` | IBM PS/1 2133 | VL82C480 (`vl82c480`) | |
+| `pb410a` | Packard Bell PB410A | ACC 2168 + 3221 (`acc`) | shadow RAM steps |
+| `opti802g` | OPTi 82C802G board | OPTi 82C802G (`opti802g`) | no built-in code: shadow RAM, write protection, scratch registers, A20 checked outright |
+| `i430fx` | Intel Advanced/ZP | i430FX (`i430fx`) | PCI; PAM shadow checked outright |
+| `um8669f` | Shuttle HOT-557 | UM8669F (`um866x`) | Plug and Play: serial port 1 moved to 2E8h and back |
+| `ami386dx-bochs` | AMI 386DX clone | OPTi 82C495 | the free Bochs BIOS to "No bootable device", on both |
+
+The UM8881F (also in `um866x`) is on no board yet, so it has no case here;
+`test-chipset` covers it.
+
+```
+python tests/machine/chipset_machines.py build/dist/bin/pcem.exe
+python tests/machine/chipset_machines.py build/dist/bin/pcem.exe --only opti495 --keep
+python tests/machine/chipset_machines.py build/dist/bin/pcem.exe --only scat scatsx --plugin COPY/scat
+```
+
+`--plugin DIR` runs a copy of a plugin (a folder named as in `plugins/c`) in
+place of the installed one: a copy changed on purpose shows whether the test
+reaches the code. Changes to the shadow RAM of each plugin, the NEAT's
+registers, the WD76C10's serial port, the UM8669F's and the Compaq's
+remapping were all found; they needed the each-bit values, the steps and
+the SCAT's DRAM setting above.
+
+A paused machine used to answer each MCP call at the next millisecond sleep
+of its emulation thread (2 ms a call on Windows); it now waits for the call
+(`mcp_emu_idle()`), 0.7 ms a call, which brought this test from 12 to under
+4 minutes.
+
+GitHub Actions runs it after `tests/mcp/boot_test.py`, on the package.

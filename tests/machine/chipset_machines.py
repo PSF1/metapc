@@ -1,0 +1,662 @@
+#!/usr/bin/env python3
+"""The C chipset plugins on real boots, with no ROM we may not ship.
+
+Each case boots a board whose chipset is a C plugin (plugins/c) on the
+MetaPC test BIOS (src/testbios) through the MCP server, twice at once: on
+the plugin, and on MetaPC's built-in C code for that chipset (the plugin turned
+off by a copy of its plugin.ini with enabled = 0 in the machine's own data
+folder). The log must say that the plugin set the chipset up, and only in
+the first run; the test BIOS must finish without failures on both, with
+the same hashes.
+
+Then, with the machine paused, the test drives the chipset's registers
+through write_port and read_port as a BIOS does: every register it walks
+gets 00h, FFh, 55h, AAh and each bit alone in turn, then its value from
+before; some cases also set several registers at once (steps). After each
+write it reads the register back, and probes memory through read_memory and
+write_memory (low RAM, each 32 KB of C0000h-FFFFFh, the RAM above 1 MB, its
+top, the BIOS at the top of the address space, and the chipset's own
+areas): what a read gives, and whether a write there lands where reads come
+from (shadow RAM, banks, remapping, the A20 gate). Everything read on the
+plugin must be what the built-in code gives.
+
+Where the effect is known, the test also checks it outright (shadow RAM of
+the BIOS and the option ROM areas, the Super I/O moving a serial port).
+The OPTi 82C802G has no built-in code: it gets those checks alone.
+
+A Bochs BIOS case (bios/bochs, free) boots the OPTi 495 AMI 386DX to the
+BIOS's "No bootable device", on the plugin and on the built-in code.
+
+  python tests/machine/chipset_machines.py PCEM_EXE [--bios FILE]
+         [--work DIR] [--only NAME ...] [--keep] [--plugin DIR]
+
+--plugin DIR runs a copy of a chipset plugin (a folder named as its folder
+in plugins/c) in place of the installed one, such as one changed on
+purpose, to see that the test finds the change.
+
+PCEM_EXE must find its C plugins and their SDK (an installed MetaPC, such
+as build/dist/bin/pcem.exe). Exit status 0 when every case passed.
+"""
+import argparse
+import os
+import shutil
+import sys
+import tempfile
+import threading
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cplugin_machines import DEFAULT_BIOS, RESULTS, McpClient, parse_results  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BOCHS_BIOS = os.path.join(HERE, "..", "..", "bios", "bochs", "bochs-legacy-2.8-metapc.bin")
+
+# All bits, none, every other one, then each bit alone (a field's value
+# of one bit: a serial port's address, a bank's size).
+WALK_VALUES = [0x00, 0xFF, 0x55, 0xAA, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80]
+
+# Bits never written: port 92h bit 0 resets the CPU.
+PORT_MASKS = {0x92: 0xFE}
+
+
+def idx(index_port, data_port, indexes):
+    """Registers behind an index port and a data port: (kind, index port, data port, index)."""
+    return [("idx", index_port, data_port, i) for i in indexes]
+
+
+def ports(*ps, width=8):
+    return [("port", p, width) for p in ps]
+
+
+def pci(dev, regs, bus=0, func=0):
+    return [("pci", bus, dev, func, r) for r in regs]
+
+
+# name: the case. board: the model, its CPU (table, index), memory (KB), video card;
+# chipsets: those the log must say the plugin set up; plugin: its folder in plugins/c;
+# builtin: the chipset has built-in code to compare with; walk: the registers;
+# steps: settings of several registers at once ([(register, value)...]), as a
+# BIOS makes them, each looked at as a walk's value is;
+# preboot: port writes before the BIOS runs; prologue: port writes before the walk
+# (unlocking); extra_probes: addresses of
+# the chipset's own; sense: ports read at each step; check: a function with
+# checks of its own.
+CASES = []
+
+
+def case(name, board, cpu, mem, chipsets, plugin, walk, gfx="cga", builtin=True, prologue=(), extra_probes=(),
+         check=None, bus24=False, sense=(), preboot=(), steps=()):
+    CASES.append(dict(name=name, board=board, cpu=cpu, mem=mem, chipsets=chipsets, plugin=plugin, walk=walk,
+                      gfx=gfx, builtin=builtin, prologue=list(prologue), extra_probes=list(extra_probes),
+                      check=check, bus24=bus24, sense=list(sense), preboot=list(preboot), steps=list(steps)))
+
+
+# Ports read at each step where the chipset moves the board's serial ports
+# and floppy controller: the serial ports' scratch registers, the
+# controller's status.
+UART_FDC = [0x3FF, 0x2FF, 0x3EF, 0x2EF, 0x3F4, 0x37A, 0x27A]
+
+
+# ---- Checks of the effect, where it is known ----
+
+def find_byte(m, base, avoid=(0x00, 0xFF)):
+    """An address in the 4 KB at base whose byte is none of avoid, and that byte."""
+    data = m.read(base, 4096)
+    for i, b in enumerate(data):
+        if b not in avoid:
+            return base + i, b
+    raise RuntimeError(f"no byte other than {avoid} at {base:X}h")
+
+
+def bios_shadow_copy(m, problems, label, rom_read_ram_write, ram_read_protected, base=0xF0000):
+    """A BIOS copying itself into shadow RAM: with reads from the ROM and writes
+    to the RAM below it, a write does not show; once reads come from the RAM,
+    it does, and a write does not land (write protected). The write is FFh
+    where it may reach a flash chip (the read array command, harmless)."""
+    rom_read_ram_write()
+    addr, b = find_byte(m, base)
+    m.write(addr, b ^ 0xFF)
+    if m.read(addr)[0] != b:
+        problems.append(f"{label}: reads from the ROM, but a write to {addr:X}h shows")
+    ram_read_protected()
+    got = m.read(addr)[0]
+    if got != b ^ 0xFF:
+        problems.append(f"{label}: reads from the shadow RAM give {got:02X}h at {addr:X}h, not the {b ^ 0xFF:02X}h"
+                        " written to it")
+    m.write(addr, 0xFF)
+    if m.read(addr)[0] != b ^ 0xFF:
+        problems.append(f"{label}: the shadow RAM is write protected, but a write to {addr:X}h landed")
+
+
+def ram_window(m, problems, label, addr, ram):
+    """Reads and writes at addr go to RAM (ram) or not."""
+    before = m.read(addr)[0]
+    m.write(addr, before ^ 0x5A)
+    landed = m.read(addr)[0] == before ^ 0x5A
+    if landed:
+        m.write(addr, before)
+    if landed != ram:
+        problems.append(f"{label}: a write to {addr:X}h {'did not land' if ram else 'landed'}")
+
+
+def opti495_check(m, problems):
+    def reg22(v):
+        return lambda: m.idx_write(0x22, 0x24, 0x22, v)
+    old = m.idx_read(0x22, 0x24, 0x22)
+    bios_shadow_copy(m, problems, "OPTi 495 register 22h", reg22(old | 0x80), reg22(old & 0x7F))
+    m.idx_write(0x22, 0x24, 0x22, old)
+
+
+def opti802g_check(m, problems):
+    def reg(r, v):
+        return lambda: m.idx_write(0x22, 0x24, r, v)
+    old22 = m.idx_read(0x22, 0x24, 0x22)
+    old23 = m.idx_read(0x22, 0x24, 0x23)
+    old26 = m.idx_read(0x22, 0x24, 0x26)
+    if old22 != 0xE4:
+        problems.append(f"OPTi 82C802G register 22h is {old22:02X}h after reset, not E4h")
+    bios_shadow_copy(m, problems, "OPTi 82C802G register 22h", reg(0x22, old22 | 0x80), reg(0x22, old22 & 0x7F))
+    m.idx_write(0x22, 0x24, 0x22, old22)
+    # C0000h-C3FFFh: shadow RAM (26h bit 0), then write protected (bit 5); D0000h-D3FFFh (23h bit 0)
+    m.idx_write(0x22, 0x24, 0x26, 0x01)
+    ram_window(m, problems, "OPTi 82C802G 26h=01h, C0000h shadow RAM", 0xC0010, True)
+    ram_window(m, problems, "OPTi 82C802G 26h=01h, C4000h no shadow RAM", 0xC4010, False)
+    m.idx_write(0x22, 0x24, 0x26, 0x21)
+    ram_window(m, problems, "OPTi 82C802G 26h=21h, C0000h write protected", 0xC0010, False)
+    m.idx_write(0x22, 0x24, 0x26, old26)
+    m.idx_write(0x22, 0x24, 0x23, 0x01)
+    m.idx_write(0x22, 0x24, 0x22, old22 & ~0x10)
+    ram_window(m, problems, "OPTi 82C802G 23h=01h, D0000h shadow RAM", 0xD0010, True)
+    m.idx_write(0x22, 0x24, 0x22, old22 | 0x10)
+    ram_window(m, problems, "OPTi 82C802G 22h bit 4, D0000h write protected", 0xD0010, False)
+    m.idx_write(0x22, 0x24, 0x22, old22)
+    m.idx_write(0x22, 0x24, 0x23, old23)
+    # the scratch registers, and port 92h's A20 bit
+    m.out(0xE1, 0x3C)
+    if m.inp(0xE1) != 0x3C:
+        problems.append("OPTi 82C802G scratch register E1h does not keep 3Ch")
+    old92 = m.inp(0x92)
+    m.out(0x92, (old92 | 0x02) & 0xFE)
+    if not m.inp(0x92) & 0x02:
+        problems.append("port 92h bit 1 (A20) does not read back set")
+    m.write(0x700, 0x11)
+    m.write(0x100700, 0x22)
+    if m.read(0x700)[0] != 0x11:
+        problems.append("with A20 on (port 92h), a write at 100700h reached 700h")
+    m.out(0x92, old92 & 0xFE)
+
+
+def i430fx_check(m, problems):
+    def pam0(v):
+        return lambda: m.pci_write(0, 0, 0, 0x59, v)
+    old = m.pci_read(0, 0, 0, 0x59)
+    # PAM0 bits 5-4: F0000h-FFFFFh, 2 = writes to the RAM, 1 = reads from it
+    bios_shadow_copy(m, problems, "i430FX PAM0", pam0((old & 0x0F) | 0x20), pam0((old & 0x0F) | 0x10))
+    m.pci_write(0, 0, 0, 0x59, old)
+    # PAM1 bits 1-0: C0000h-C3FFFh
+    old5a = m.pci_read(0, 0, 0, 0x5A)
+    m.pci_write(0, 0, 0, 0x5A, (old5a & 0xF0) | 0x03)
+    ram_window(m, problems, "i430FX PAM1=x3h, C0000h RAM", 0xC0010, True)
+    m.pci_write(0, 0, 0, 0x5A, old5a & 0xF0)
+    ram_window(m, problems, "i430FX PAM1=x0h, C0000h not RAM", 0xC0010, False)
+    m.pci_write(0, 0, 0, 0x5A, old5a)
+
+
+def um8669f_check(m, problems):
+    """The Super I/O moves serial port 1 (logical device 1) to 2E8h as a BIOS's
+    Plug and Play setup does: its scratch register (base + 7) answers there."""
+    for p, v in [(0x108, 0xAA), (0x108, 0xC1), (0x109, 0x80)]:
+        m.out(p, v)
+    pnp = [(0x07, 0x01), (0x60, 0x02), (0x61, 0xE8), (0x70, 0x03), (0x30, 0x01)]
+    for r, v in pnp:
+        m.out(0x279, r)
+        m.out(0xA79, v)
+    m.out(0x2EF, 0x5A)
+    if m.inp(0x2EF) != 0x5A:
+        problems.append("UM8669F: serial port 1 moved to 2E8h, but its scratch register (2EFh) does not keep 5Ah")
+    m.out(0x3FF, 0xA5)
+    if m.inp(0x3FF) == 0xA5:
+        problems.append("UM8669F: serial port 1 moved to 2E8h, but 3FFh still keeps what is written")
+    for r, v in [(0x07, 0x01), (0x60, 0x03), (0x61, 0xF8), (0x70, 0x04), (0x30, 0x01)]:
+        m.out(0x279, r)
+        m.out(0xA79, v)
+    m.out(0x3FF, 0x3C)
+    if m.inp(0x3FF) != 0x3C:
+        problems.append("UM8669F: serial port 1 back at 3F8h, but its scratch register (3FFh) does not keep 3Ch")
+    m.out(0x108, 0x55)
+
+
+# ---- The boards ----
+# CPU: (table, index) in the board's CPU tables; the first model of each kind
+
+case("neat", "ami286", (0, 0), 4096, ["neat"], "neat", idx(0x22, 0x23, [0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66,
+                                                                          0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d,
+                                                                          0x6e, 0x6f]), bus24=True)
+# The SCAT after a reset has less than 1 MB of RAM set up, so no shadow RAM:
+# as a BIOS does first, the DRAM configuration (4Dh) is set for the 4 MB, 07h.
+case("scat", "award286", (0, 0), 4096, ["scat"], "scat",
+     idx(0x22, 0x23, [0x01, 0x40, 0x41, 0x44, 0x45, 0x46, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f])
+     + ports(0x92), bus24=True, preboot=[(0x22, 0x4d), (0x23, 0x07)])
+# The SCATsx after a reset maps too little RAM for the test BIOS: as a BIOS
+# does first, the DRAM configuration (4Dh) is set for the 4 MB, 0Ch.
+case("scatsx", "kmxc02", (0, 0), 4096, ["scatsx"], "scat",
+     idx(0x22, 0x23, [0x01, 0x40, 0x41, 0x44, 0x45, 0x46, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f, 0x60,
+                      0x61, 0x62, 0x63, 0x64]) + ports(0x92), bus24=True, preboot=[(0x22, 0x4d), (0x23, 0x0c)])
+# Headland: its control registers (1EDh/1EFh), and on the AMI 386SX the
+# registers at 22h/23h (82h: the BIOS's shadow RAM; 87h bit 0 resets the CPU, left out)
+case("headland", "ami386", (0, 0), 4096, ["headland"], "headland",
+     idx(0x1ed, 0x1ef, [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07]) + idx(0x22, 0x23, [0x82, 0xc1])
+     + ports(0x92), bus24=True)
+case("wd76c10", "megapc", (0, 0), 4096, ["wd76c10"], "wd76c10",
+     ports(0x2072, 0x2872, 0x5872, 0x6072, width=16) + ports(0x92), bus24=True, sense=UART_FDC)
+# ACC 2036: shadow RAM at E0000h/F0000h on (2Ch bits 2, 3), then how it is read
+# and written (22h bits 1-0)
+ACC2036 = lambda i: idx(0xf2, 0xf3, [i])[0]
+case("acc2036", "pb_l300sx", (0, 0), 4096, ["acc2036"], "acc",
+     idx(0xf2, 0xf3, [0x20, 0x21, 0x22, 0x23, 0x2b, 0x2c, 0x2d, 0xbb, 0xbc]), bus24=True,
+     steps=[[(ACC2036(0x2c), on), (ACC2036(0x22), v)] for on in (0x04, 0x08, 0x0c) for v in range(4)])
+case("compaq", "deskpro386", (0, 0), 4096, ["compaq"], "compaq", [],
+     extra_probes=[0xFA0000, 0xFA8010, 0xFB0000, 0xFC0000, 0xFE0000, 0xFF8000])
+case("opti495", "ami386dx", (0, 3), 4096, ["opti495"], "opti495",
+     idx(0x22, 0x24, list(range(0x1e, 0x2f))), check=opti495_check)
+case("cs8230", "ecs_386_32", (0, 0), 4096, ["cs8230"], "cs8230",
+     idx(0x22, 0x23, [0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x13,
+                      0x14, 0x28, 0x2a, 0x2b]))
+case("ali1429", "ami486", (0, 0), 8192, ["ali1429"], "ali1429",
+     idx(0x22, 0x23, [0x03, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d,
+                      0x1e, 0x1f, 0x20, 0x21]),
+     prologue=[(0x22, 0x03), (0x23, 0xc5)])
+case("sl82c460", "elx_pc425x", (0, 0), 8192, ["sl82c460"], "sl82c460",
+     idx(0xa8, 0xa9, [0x00, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c]))
+case("vl82c480", "ibmps1_2133", (0, 0), 8192, ["vl82c480"], "vl82c480",
+     idx(0xec, 0xed, [0x00, 0x01, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x19, 0x24, 0x25]) + ports(0x92))
+case("pb410a", "pb410a", (0, 0), 8192, ["acc2168", "acc3221"], "acc",
+     idx(0xf2, 0xf3, [0x00, 0x01, 0x02, 0x03, 0x04, 0xbb, 0xbc, 0xbe, 0xbf, 0xdb, 0xdc, 0xdd, 0xde, 0xfb, 0xfe, 0xff])
+     + ports(0x92, 0x78),
+     # ACC 2168 register 02h: shadow RAM at E0000h/F0000h (bits 2, 3), how it is read and written (bits 5-4)
+     steps=[[(idx(0xf2, 0xf3, [0x02])[0], v)] for v in range(0, 0x40, 4)])
+case("opti802g", "opti802g", (0, 0), 8192, ["opti802g"], "opti802g",
+     idx(0x22, 0x24, list(range(0x20, 0x30)) + [0xe0, 0xe2, 0xe3, 0xe8, 0xeb, 0xef]) + ports(0xe1, 0xe2, 0x92),
+     builtin=False, check=opti802g_check)
+case("i430fx", "zappa", (0, 0), 16384, ["i430fx"], "i430fx",
+     pci(0, [0x04, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
+             0x64, 0x65, 0x72]), check=i430fx_check)
+case("um8669f", "430vx", (0, 0), 16384, ["um8669f"], "um866x",
+     [("pnp", d, r) for d in (0, 1, 2, 3) for r in (0x30, 0x60, 0x61, 0x70)],
+     prologue=[(0x108, 0xaa), (0x108, 0xc1), (0x109, 0x80)], check=um8669f_check, sense=UART_FDC)
+
+# The free Bochs BIOS on the OPTi 495 board, to its prompt
+BOCHS_CASES = ["ami386dx-bochs"]
+
+
+class Machine:
+    def __init__(self, client):
+        self.c = client
+
+    def out(self, port, val, width=8):
+        if width == 8:
+            self.c.tool("write_port", port=port, bytes=[val])
+        else:
+            self.c.tool("write_port", port=port, values=val, width=width)
+
+    def inp(self, port, width=8):
+        return int(self.c.tool("read_port", port=port, width=width).split(":")[1].split()[0], 16)
+
+    def read(self, addr, length=1):
+        return bytes.fromhex("".join(self.c.tool("read_memory", address=addr, length=length, format="hex").split()))
+
+    def write(self, addr, val):
+        self.c.tool("write_memory", address=addr, bytes=[val])
+
+    def idx_write(self, ip, dp, i, v):
+        self.out(ip, i)
+        self.out(dp, v)
+
+    def idx_read(self, ip, dp, i):
+        self.out(ip, i)
+        return self.inp(dp)
+
+    def pci_addr(self, bus, dev, func, reg):
+        return 0x80000000 | bus << 16 | dev << 11 | func << 8 | (reg & 0xFC)
+
+    def pci_write(self, bus, dev, func, reg, v):
+        self.out(0xCF8, self.pci_addr(bus, dev, func, reg), 32)
+        self.out(0xCFC + (reg & 3), v)
+
+    def pci_read(self, bus, dev, func, reg):
+        self.out(0xCF8, self.pci_addr(bus, dev, func, reg), 32)
+        return self.inp(0xCFC + (reg & 3))
+
+    def pnp_write(self, dev, reg, v):
+        self.out(0x279, 0x07)
+        self.out(0xA79, dev)
+        self.out(0x279, reg)
+        self.out(0xA79, v)
+
+    def pnp_read(self, dev, reg):
+        self.out(0x279, 0x07)
+        self.out(0xA79, dev)
+        self.out(0x279, reg)
+        return self.inp(0x3E3)
+
+    # a register of a walk
+    def reg_read(self, r):
+        if r[0] == "idx":
+            return self.idx_read(r[1], r[2], r[3])
+        if r[0] == "port":
+            return self.inp(r[1], r[2])
+        if r[0] == "pci":
+            return self.pci_read(*r[1:])
+        return self.pnp_read(r[1], r[2])
+
+    def reg_write(self, r, v):
+        if r[0] == "idx":
+            self.idx_write(r[1], r[2], r[3], v)
+        elif r[0] == "port":
+            v &= PORT_MASKS.get(r[1], 0xFFFF)
+            self.out(r[1], v if r[2] == 8 else v | v << 8, r[2])
+        elif r[0] == "pci":
+            self.pci_write(*r[1:], v)
+        else:
+            self.pnp_write(r[1], r[2], v)
+
+    def probe(self, addr):
+        """What a read at addr gives, and what it gives after a write there
+        (FFh, or 00h where it read FFh: a flash chip takes FFh as its read
+        array command); a write that shows is undone."""
+        before = self.read(addr)[0]
+        w = 0x00 if before == 0xFF else 0xFF
+        self.write(addr, w)
+        after = self.read(addr)[0]
+        if after != before:
+            self.write(addr, before)
+        return before, after
+
+
+def reg_name(r):
+    if r[0] == "idx":
+        return f"{r[1]:X}h[{r[3]:02X}h]"
+    if r[0] == "port":
+        return f"port {r[1]:X}h"
+    if r[0] == "pci":
+        return f"PCI {r[1]}:{r[2]}.{r[3]} {r[4]:02X}h"
+    return f"PnP device {r[1]} {r[2]:02X}h"
+
+
+def probes(c):
+    kb = c["mem"]
+    top = kb * 1024
+    p = [0x80010, 0xC0010, 0xC8010, 0xD0010, 0xD8010, 0xE0010, 0xE8010, 0xF0010, 0xF8010, 0x100010, 0x180010,
+         top - 0x10]
+    if top + 0x10 < (1 << 24):
+        p.append(top + 0x10)
+    p += [0xFE0010, 0xFF0010] if c["bus24"] else [0xFFFE0010, 0xFFFF0010]
+    return p + c["extra_probes"]
+
+
+def walk(m, c):
+    """Everything read while the registers are walked, in order: (what, value)."""
+    out = []
+    pr = probes(c)
+
+    def snapshot(tag):
+        for p in c["sense"]:
+            out.append((f"{tag}: port {p:X}h", m.inp(p)))
+        for a in pr:
+            out.append((f"{tag}: memory {a:X}h (read, after a write)", m.probe(a)))
+
+    for port, val in c["prologue"]:
+        m.out(port, val)
+    for r in c["walk"]:
+        out.append((f"start: {reg_name(r)}", m.reg_read(r)))
+    snapshot("start")
+    for r in c["walk"]:
+        old = m.reg_read(r)
+        for v in WALK_VALUES:
+            m.reg_write(r, v)
+            tag = f"{reg_name(r)} = {v:02X}h"
+            out.append((f"{tag}: reads back", m.reg_read(r)))
+            snapshot(tag)
+        m.reg_write(r, old)
+    for step in c["steps"]:
+        olds = [(r, m.reg_read(r)) for r, _ in step]
+        for r, v in step:
+            m.reg_write(r, v)
+        tag = ", ".join(f"{reg_name(r)} = {v:02X}h" for r, v in step)
+        for r, _ in step:
+            out.append((f"{tag}: {reg_name(r)} reads back", m.reg_read(r)))
+        snapshot(tag)
+        for r, v in reversed(olds):
+            m.reg_write(r, v)
+    for r in c["walk"]:
+        out.append((f"end: {reg_name(r)}", m.reg_read(r)))
+    snapshot("end")
+    return out
+
+
+def turn_off(data, plugin):
+    folder = os.path.join(data, "plugins", "c", plugin)
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "plugin.ini"), "w") as f:
+        f.write(f"# Written by the test: the built-in code runs instead.\nname = {plugin}\nkind = chipset\napi = 3\n"
+                "enabled = 0\n")
+
+
+def write_config(path, c, bios, gfx=None):
+    table, cpu = c["cpu"]
+    keys = {"model": c["board"], "cpu_manufacturer": table, "cpu": cpu, "fpu": "none", "cpu_use_dynarec": 0,
+            "gfxcard": gfx or c["gfx"], "sndcard": "none", "mem_size": c["mem"], "hdd_controller": "none",
+            "drive_sounds": 0, "disc_a": "", "disc_b": "", "custom_bios": bios, "custom_bios_model": c["board"]}
+    with open(path, "w") as f:
+        for k, v in keys.items():
+            f.write(f"{k} = {v}\n")
+
+
+def chipset_log(data, name):
+    path = os.path.join(data, "logs", f"{name}.log")
+    text = open(path, errors="replace").read() if os.path.exists(path) else ""
+    return [l for l in text.splitlines() if "set up by C plugin" in l
+            or (l.startswith("C chipset plugin") and ("could not be loaded" in l or "failed" in l))], path
+
+
+def check_log(problems, data, run, c, on_plugin):
+    lines, path = chipset_log(data, run)
+    want = [f"Chipset {ch} set up by C plugin {c['plugin']}" for ch in c["chipsets"]] if on_plugin else []
+    got = [l for l in lines if "set up by C plugin" in l]
+    if sorted(set(got)) != sorted(want):
+        problems.append(f"the log says {got or 'no chipset plugin ran'}, want {want or 'none'} (see {path})")
+    for l in lines:
+        if l.startswith("C chipset plugin"):
+            problems.append(f"the log says: {l}")
+
+
+def run_one(exe, bios, work, c, on_plugin, timeout_ms, plugin_dir=None):
+    """One boot of the case on the plugin or the built-in code: (results, walk, problems, screen)."""
+    run = c["name"] + ("" if on_plugin else "-builtin")
+    data = os.path.join(work, run)
+    shutil.rmtree(data, ignore_errors=True)
+    os.makedirs(data)
+    if not on_plugin:
+        turn_off(data, c["plugin"])
+    elif plugin_dir and os.path.basename(os.path.normpath(plugin_dir)) == c["plugin"]:
+        # a copy in the machine's own plugin folder comes before the installed plugin
+        shutil.copytree(plugin_dir, os.path.join(data, "plugins", "c", c["plugin"]))
+    cfg = os.path.join(data, f"{run}.cfg")
+    write_config(cfg, c, bios)
+    log = open(os.path.join(data, "stderr.txt"), "w")
+    client = McpClient([exe, "--config", cfg, "--data-dir", data, "--mcp", "--mcp-paused"], log)
+    m = Machine(client)
+    problems, res, seen, screen = [], None, None, ""
+    try:
+        client.start()
+        client.tool("speed", multiplier="unlimited")
+        for port, val in c["preboot"]:
+            m.out(port, val)
+        ran = 0
+        while ran < timeout_ms:
+            client.tool("run_for", ms=500)
+            ran += 500
+            res = parse_results(client.tool("read_memory", address=RESULTS, length=72, format="hex"))
+            if res["signature"] == b"MPCT" and res["status"]:
+                break
+        screen = client.tool("read_text_screen", force=True)
+        if res and res["signature"] == b"MPCT" and res["status"]:
+            seen = walk(m, c)
+            with open(os.path.join(data, "walk.txt"), "w") as f:
+                f.writelines(f"{w}: {fmt(v)}\n" for w, v in seen)
+            if c["check"] and on_plugin:
+                c["check"](m, problems)
+    except (RuntimeError, OSError) as e:
+        problems.append(str(e))
+    finally:
+        code = client.close()
+        log.close()
+    if code != 0:
+        problems.append(f"MetaPC did not exit cleanly (exit code {code})")
+    check_log(problems, data, run, c, on_plugin)
+    if res is None or res["signature"] != b"MPCT":
+        problems.append("the test BIOS left no results")
+    elif res["status"] == 0:
+        problems.append(f"the test BIOS did not finish in {timeout_ms} ms (last POST code {res['post']:02X}h)")
+    elif res["status"] != 1:
+        problems.append(f"the test BIOS found {res['failures']} failure(s)")
+    if problems:
+        err = open(os.path.join(data, "stderr.txt"), errors="replace").read().strip()
+        if err:
+            problems.append("MetaPC's stderr:\n" + err[-3000:])
+    return res, seen, problems, screen
+
+
+def run_case(exe, bios, work, c, timeout_ms, plugin_dir=None):
+    problems = []
+    # the two machines at once, each in its own MetaPC and folder
+    runs = {}
+    threads = [threading.Thread(target=lambda on: runs.__setitem__(on, run_one(exe, bios, work, c, on, timeout_ms,
+                                                                                 plugin_dir)), args=(on,))
+               for on in ([True, False] if c["builtin"] else [True])]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    res, seen, p, screen = runs[True]
+    problems += [f"plugin: {x}" for x in p]
+    if res and res["signature"] == b"MPCT":
+        print("   plugin: " + ", ".join(f"{h} {v:08X}" for h, v in res["hashes"].items() if v)
+              + f"; {len(seen or [])} values read in the walk", flush=True)
+    if c["builtin"]:
+        ref, ref_seen, p, ref_screen = runs[False]
+        problems += [f"built-in: {x}" for x in p]
+        if res and ref and res["hashes"] != ref["hashes"]:
+            problems.append(f"the test BIOS's hashes differ: plugin {res['hashes']}, built-in {ref['hashes']}")
+        if seen is not None and ref_seen is not None:
+            diffs = [(w, a, b) for (w, a), (_, b) in zip(seen, ref_seen) if a != b]
+            if len(seen) != len(ref_seen):
+                problems.append(f"the walks differ in length: {len(seen)} against {len(ref_seen)}")
+            for w, a, b in diffs[:20]:
+                problems.append(f"{w}: plugin {fmt(a)}, built-in {fmt(b)}")
+            if len(diffs) > 20:
+                problems.append(f"... and {len(diffs) - 20} more differences")
+        screen = screen or ref_screen
+    return problems, screen
+
+
+def fmt(v):
+    if isinstance(v, tuple):
+        return " ".join(f"{x:02X}h" for x in v)
+    return f"{v:02X}h"
+
+
+def run_bochs(exe, work, on_plugin, timeout_ms):
+    """The Bochs BIOS on the AMI 386DX (OPTi 495) to "No bootable device"."""
+    c = next(x for x in CASES if x["name"] == "opti495")
+    run = "ami386dx-bochs" + ("" if on_plugin else "-builtin")
+    data = os.path.join(work, run)
+    shutil.rmtree(data, ignore_errors=True)
+    os.makedirs(data)
+    if not on_plugin:
+        turn_off(data, c["plugin"])
+    cfg = os.path.join(data, f"{run}.cfg")
+    write_config(cfg, c, os.path.abspath(BOCHS_BIOS).replace("\\", "/"), gfx="vga_free")
+    log = open(os.path.join(data, "stderr.txt"), "w")
+    client = McpClient([exe, "--config", cfg, "--data-dir", data, "--mcp", "--mcp-paused"], log)
+    problems, screen = [], ""
+    try:
+        client.start()
+        client.tool("speed", multiplier="unlimited")
+        ran = 0
+        while ran < timeout_ms and "No bootable device" not in screen:
+            client.tool("run_for", ms=500)
+            ran += 500
+            screen = client.tool("read_text_screen", force=True)
+        if "No bootable device" not in screen:
+            problems.append(f"no \"No bootable device\" in {timeout_ms} ms")
+    except (RuntimeError, OSError) as e:
+        problems.append(str(e))
+    finally:
+        code = client.close()
+        log.close()
+    if code != 0:
+        problems.append(f"MetaPC did not exit cleanly (exit code {code})")
+    check_log(problems, data, run, c, on_plugin)
+    return [("plugin: " if on_plugin else "built-in: ") + p for p in problems], screen
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("pcem")
+    ap.add_argument("--bios", default=DEFAULT_BIOS)
+    ap.add_argument("--work", help="folder for the machines' data (default: a temporary one)")
+    ap.add_argument("--only", nargs="*", help="cases to run")
+    ap.add_argument("--keep", action="store_true", help="keep the work folder")
+    ap.add_argument("--plugin", help="a copy of a chipset plugin (a folder named as in plugins/c) to run in place"
+                    " of the installed one, such as one changed on purpose to see the test fail")
+    ap.add_argument("--timeout-ms", type=int, default=60000, help="emulated time each boot gets")
+    a = ap.parse_args()
+
+    exe = os.path.abspath(a.pcem)
+    bios = os.path.abspath(a.bios).replace("\\", "/")
+    work = os.path.abspath(a.work) if a.work else tempfile.mkdtemp(prefix="metapc-chipsets-")
+    os.makedirs(work, exist_ok=True)
+    names = [c["name"] for c in CASES] + BOCHS_CASES
+    wanted = set(a.only) if a.only else set(names)
+    unknown = wanted - set(names)
+    if unknown:
+        ap.error(f"unknown cases {sorted(unknown)}; there are {names}")
+
+    ok = True
+    for name in names:
+        if name not in wanted:
+            continue
+        if name in BOCHS_CASES:
+            print(f"== {name}: the Bochs BIOS on the AMI 386DX (OPTi 495)", flush=True)
+            runs = {}
+            threads = [threading.Thread(target=lambda on: runs.__setitem__(on, run_bochs(exe, work, on, a.timeout_ms)),
+                                        args=(on,)) for on in (True, False)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            problems, screen = runs[True]
+            problems += runs[False][0]
+        else:
+            c = next(x for x in CASES if x["name"] == name)
+            print(f"== {name}: {c['board']}, chipset {', '.join(c['chipsets'])} (plugin {c['plugin']})"
+                  + ("" if c["builtin"] else ", no built-in code"), flush=True)
+            problems, screen = run_case(exe, bios, work, c, a.timeout_ms, a.plugin)
+        for p in problems:
+            print("   FAIL: " + p)
+        if problems:
+            ok = False
+            print("   screen:\n" + "\n".join("     " + l for l in screen.splitlines()))
+        else:
+            print("   PASS", flush=True)
+
+    if not a.keep and not a.work and ok:
+        shutil.rmtree(work, ignore_errors=True)
+    else:
+        print(f"machines' data in {work}")
+    print("ALL PASSED" if ok else "FAILED")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
