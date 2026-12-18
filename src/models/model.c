@@ -1654,6 +1654,27 @@ MODEL m_430vx = {"[Socket 7] Shuttle HOT-557",
                  NULL};
 
 /* Super 7 PC's */
+/* FIC VA-503+, Award BIOS (2A5LEF09): with "Detect Boot Virus By Trend"
+   (Trend ChipAwayVirus, BIOS Features Setup) enabled, ISOLINUX CDs print
+   "aborted." and cannot load anything: the BIOS keyboard buffer fills with
+   Esc (scan code 01h, ASCII 1Bh) at every timer tick. This is the BIOS, not
+   the emulated keyboard: no key goes through ports 60h/64h.
+
+   ChipAway hooks INT 1Ch, INT 13h and INT 16h from F150:xxxx and keeps its
+   variables in the BIOS shadow at F371:xxxx. At every tick its INT 1Ch handler
+   (F150:01C8) checks the INT 13h, INT 1Ch, INT 08h and INT 1Ah vectors; one in
+   a segment below 50h or in 8000h-BFFFh whose code it does not recognise is
+   taken as a boot virus: it sets its flag 40h and puts one Esc in the keyboard
+   buffer (F150:21D0). ISOLINUX hooks INT 1Ch at 0000:A5BF, so that check
+   fires. By then the BIOS has set the F0000 shadow read-only (register 63h =
+   23h, bits 5-4 = 10b, "read enable"), so the write of flag 40h is lost and
+   the Esc comes again at the next tick, forever.
+
+   The MVP3 shadow decoding (mvp3.c, register 63h) matches the VIA datasheet,
+   so this is not fixed in the emulator. Whether a real board escapes it (for
+   example by the CPU cache keeping the lost write) is not known. Workaround:
+   set "Detect Boot Virus By Trend" to Disabled. Seen with SliTaz 4.0
+   (ISOLINUX 4.05); a DOS or Windows boot does not hook INT 1Ch that way. */
 MODEL m_fic_va503p = {"[Super 7] FIC VA-503+",
                       ROM_FIC_VA503P,
                       "fic_va503p",

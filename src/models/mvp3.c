@@ -115,6 +115,12 @@ static void mvp3_host_bridge_write(int addr, uint8_t val) {
                 mvp3.host_bridge_regs[0x62] = val;
                 return;
         case 0x63: /*Shadow RAM Control 3*/
+                /* Bits 7-6 E0000h-EFFFFh, bits 5-4 F0000h-FFFFFh: 00 read/write
+                   disable, 01 write enable, 10 read enable, 11 read/write enable
+                   (VT82C597 datasheet rev 1.0, page 25; taken to hold for the
+                   VT82C598 too). With 10 a write to F0000h is lost: the FIC VA-503+
+                   ChipAwayVirus loses a flag that way and floods the keyboard
+                   buffer with Esc, see m_fic_va503p in model.c. */
                 if ((mvp3.host_bridge_regs[0x63] ^ val) & 0x30)
                         mvp3_map(0xf0000, 0x10000, (val & 0x30) >> 4);
                 if ((mvp3.host_bridge_regs[0x63] ^ val) & 0xc0)
