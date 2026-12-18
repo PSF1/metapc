@@ -945,6 +945,7 @@ void loadconfig(char *fn) {
         bpb_disable = config_get_int(CFG_MACHINE, NULL, "bpb_disable", 0);
 
         cd_speed = config_get_int(CFG_MACHINE, NULL, "cd_speed", 24);
+        cd_write_pacing = config_get_int(CFG_MACHINE, NULL, "cd_write_pacing", 0);
         cd_model = cd_model_from_config((char *)config_get_string(CFG_MACHINE, NULL, "cd_model", cd_get_config_model(0)));
 
         p = (char *)config_get_string(CFG_MACHINE, NULL, "joystick", NULL);
@@ -1144,6 +1145,7 @@ void saveconfig(char *fn) {
         config_set_int(CFG_MACHINE, NULL, "bpb_disable", bpb_disable);
 
         config_set_int(CFG_MACHINE, NULL, "cd_speed", cd_speed);
+        config_set_int(CFG_MACHINE, NULL, "cd_write_pacing", cd_write_pacing);
         config_set_string(CFG_MACHINE, NULL, "cd_model", cd_model_to_config(cd_model));
 
         if (joystick_get_name(joystick_type))

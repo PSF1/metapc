@@ -369,6 +369,18 @@ if(NOT APPLE)
 endif()
 add_test(NAME tape-deck COMMAND test-tape)
 
+# The CD-R/RW recorder (src/scsi/scsi_cd.c on src/cdrom/cdrom-recorder.c):
+# a blank disc burnt command by command as a host adapter sends them, closed,
+# reread and reloaded; CD-RW blanking, test writes, reserved tracks, a disc
+# ejected half burnt, write pacing, drives that cannot write.
+add_executable(test-cd-recorder
+        ${CMAKE_SOURCE_DIR}/src/scsi/scsi_cd.c
+        ${CMAKE_SOURCE_DIR}/src/cdrom/cdrom-recorder.c
+        cdrom/test_cd_recorder.c
+        )
+target_compile_options(test-cd-recorder PRIVATE -fno-common)
+add_test(NAME cd-recorder COMMAND test-cd-recorder)
+
 # Audio sources and the inputs they plug into (src/sound/audio_route.c): the
 # configured connection, one plug per jack, silence from an empty jack, one
 # render per sound frame whoever reads it.

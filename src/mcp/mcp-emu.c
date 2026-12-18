@@ -30,6 +30,7 @@
 #include "ide_atapi.h"
 #include "sound.h"
 #include "cdrom-image.h"
+#include "cdrom-recorder.h"
 #include "cdrom-ioctl.h"
 #include "cdrom-host.h"
 #include "sdl2-emu.h"
@@ -510,6 +511,10 @@ void mcp_emu_media_op(void *p) {
                         op->result = 1;
                 } else {
                         old_cdrom_drive = cdrom_drive;
+                        if (op->cd_blank && recorder_create_blank(op->path, op->cd_blank, op->cd_minutes))
+                                return;
+                        if (op->cd_rewritable && !recorder_is_image(op->path) && recorder_make_rewritable(op->path))
+                                return;
                         op->result = image_open((char *)op->path) == 0;
                         cdrom_drive = CDROM_IMAGE;
                         cdrom_host_remember(0);

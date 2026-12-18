@@ -34,6 +34,8 @@ extern "C" {
 #include "cassette.h"
 #include "cdrom-ioctl.h"
 #include "cdrom-image.h"
+#include "cdrom-recorder.h"
+#include "scsi_cd.h"
 #include "cdrom-host.h"
 #include "config.h"
 #include "video.h"
@@ -516,11 +518,11 @@ static void eject_cdrom() {
         drivesnd_ui_cd_change();
 }
 
-void wx_load_cdrom_image(const wxString &file) {
+static void load_cdrom_image(const wxString &file, bool reload) {
         char temp_image_path[1024];
         wx_strlcpy(temp_image_path, file, sizeof(temp_image_path));
         old_cdrom_drive = cdrom_drive;
-        if (strcmp(image_path, temp_image_path) || cdrom_drive != CDROM_IMAGE) {
+        if (reload || strcmp(image_path, temp_image_path) || cdrom_drive != CDROM_IMAGE) {
                 eject_cdrom();
                 image_open(temp_image_path);
                 cdrom_drive = CDROM_IMAGE;
@@ -529,6 +531,49 @@ void wx_load_cdrom_image(const wxString &file) {
                 saveconfig(NULL);
         }
         update_cdrom_menu();
+}
+
+void wx_load_cdrom_image(const wxString &file) { load_cdrom_image(file, false); }
+
+/* A blank CD-R or CD-RW for a recorder model: a new empty image and its state file. */
+static void insert_blank_cdrom(wxWindow *hwnd, int media) {
+        wxArrayString sizes;
+        sizes.Add("650 MB (74 minutes)");
+        sizes.Add("700 MB (80 minutes)");
+        int sel = wxGetSingleChoiceIndex("Disc size:", media == CD_MEDIA_CDRW ? "Blank CD-RW" : "Blank CD-R", sizes, hwnd,
+                                         wxDefaultCoord, wxDefaultCoord, true, wxCHOICE_WIDTH, wxCHOICE_HEIGHT, 1);
+        if (sel < 0)
+                return;
+        wxString file;
+        if (!wx_getsfile(hwnd, "CD image (*.iso)|*.iso|All files (*.*)|*.*", "", "iso", file))
+                return;
+        char path[1024];
+        wx_strlcpy(path, file, sizeof(path));
+        if (cdrom_drive == CDROM_IMAGE && !strcmp(image_path, path))
+                eject_cdrom(); /* the disc in the drive is the file being replaced */
+        if (recorder_create_blank(path, media, sel ? 80 : 74)) {
+                wx_messagebox(hwnd, "Could not create " + file, "MetaPC", wxOK | wxICON_ERROR);
+                return;
+        }
+        load_cdrom_image(file, true);
+        if (!cd_model_is_recorder(cd_model))
+                wx_messagebox(hwnd, "The CD-ROM drive of this machine can't burn: choose a recorder model in Settings to write "
+                                    "to this disc.",
+                              "MetaPC", wxOK | wxICON_INFORMATION);
+}
+
+/* An image made a CD-RW, that a recorder can blank and burn again. */
+static void load_image_as_cdrw(wxWindow *hwnd) {
+        wxString file;
+        if (!wx_getfile(hwnd, "CD image (*.iso)|*.iso|All files (*.*)|*.*", image_path, file))
+                return;
+        char path[1024];
+        wx_strlcpy(path, file, sizeof(path));
+        if (!recorder_is_image(path) && recorder_make_rewritable(path)) {
+                wx_messagebox(hwnd, "Could not use " + file + " as a CD-RW", "MetaPC", wxOK | wxICON_ERROR);
+                return;
+        }
+        load_cdrom_image(file, true);
 }
 
 void wx_load_zip_file(const wxString &file) {
@@ -718,6 +763,15 @@ void wx_handle_command(wxWindow *hwnd, int id, bool checked) {
                         cdrom_host_remember(0);
                         saveconfig(NULL);
                 }
+                update_cdrom_menu();
+        } else if (id == XRCID("IDM_CDROM_BLANK_CDR")) {
+                insert_blank_cdrom(hwnd, CD_MEDIA_CDR);
+                update_cdrom_menu();
+        } else if (id == XRCID("IDM_CDROM_BLANK_CDRW")) {
+                insert_blank_cdrom(hwnd, CD_MEDIA_CDRW);
+                update_cdrom_menu();
+        } else if (id == XRCID("IDM_CDROM_IMAGE_CDRW")) {
+                load_image_as_cdrw(hwnd);
                 update_cdrom_menu();
         } else if (id == XRCID("IDM_CDROM_IMAGE") || id == XRCID("IDM_CDROM_IMAGE_LOAD")) {
                 wxString file;

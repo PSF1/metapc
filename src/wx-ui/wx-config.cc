@@ -252,6 +252,7 @@ void ConfigDialog::LoadFromConfig() {
                 if (::cd_model && !strncmp(cd_get_model(c), ::cd_model, 40))
                         cd_model = c;
         cd_speed = ::cd_speed;
+        cd_write_pacing = ::cd_write_pacing;
         lpt.assign(LPT_PORTS, 0);
         for (int n = 0; n < LPT_PORTS; n++)
                 lpt[n] = lpt_device_get_from_internal_name(lpt_port_device[n]);
@@ -1965,6 +1966,19 @@ void ConfigDialog::ShowDrive(wxSizer *s, int drive) {
                 speed->Bind(wxEVT_CHOICE, [this, speed, speeds](wxCommandEvent &) { cd_speed = speeds[speed->GetSelection()]; });
                 grid->Add(speed, 1, wxEXPAND);
                 s->Add(grid, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+                if (cd_get_model_write_speed(cd_model)) {
+                        wxCheckBox *pacing = new wxCheckBox(
+                                detail, wxID_ANY,
+                                wxString::Format("Burn at the drive's write speed (%iX); else burning takes no time",
+                                                 cd_get_model_write_speed(cd_model)));
+                        pacing->SetValue(cd_write_pacing);
+                        pacing->Bind(wxEVT_CHECKBOX, [this, pacing](wxCommandEvent &) { cd_write_pacing = pacing->GetValue(); });
+                        s->Add(pacing, 0, wxBOTTOM, FromDIP(8));
+                        AddText(s,
+                                "A recorder burns blank CD-R and CD-RW images (CD-ROM menu, Insert blank CD-R/CD-RW): data "
+                                "discs, track at once. A closed disc is a plain ISO image.",
+                                true);
+                }
                 AddText(s, "The disc goes in from the machine's window, while it runs.", true);
                 return;
         }
@@ -3229,6 +3243,7 @@ void ConfigDialog::Save() {
 
         ::cd_speed = cd_speed;
         cd_set_speed(::cd_speed);
+        ::cd_write_pacing = cd_write_pacing;
         ::cd_model = cd_get_model(cd_model);
         cd_set_model(::cd_model);
 

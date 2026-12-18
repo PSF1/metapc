@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include "cdrom-image.h"
+#include "cdrom-recorder.h"
 #include "dosbox/cdrom.h"
 
 extern "C" {
@@ -425,6 +426,7 @@ static int image_status() {
 void image_reset() {}
 
 void image_close(void) {
+        recorder_close();
         image_cd_state = CD_STOPPED;
         if (cdrom) {
                 delete cdrom;
@@ -443,6 +445,15 @@ int image_open(char *fn) {
         /* strcpy fails on OSX if both parameters are pointing to the same address */
         if (image_path != fn)
                 strcpy(image_path, fn);
+
+        /* A recordable disc (an image with a state file): the recorder backend serves it. */
+        if (recorder_is_image(fn)) {
+                image_close();
+                image_changed = 0;
+                cdrom_capacity = 0;
+                return recorder_open(fn) ? 1 : 0;
+        }
+        recorder_close();
 
         cdrom = new CDROM_Interface_Image();
         if (!cdrom->SetDevice(fn, false)) {

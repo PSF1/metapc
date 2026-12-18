@@ -3,6 +3,8 @@
 
 #include "scsi.h"
 
+struct cd_recordable_t;
+
 /*ATAPI stuff*/
 typedef struct ATAPI {
         int (*ready)(void);
@@ -31,11 +33,49 @@ typedef struct ATAPI {
            bytes transferred on return. sense receives 18 bytes of sense data on CHECK CONDITION.
            Returns the SCSI status (0 = GOOD, 2 = CHECK CONDITION) or -1 if the request couldn't be sent. */
         int (*passthrough)(const uint8_t *cdb, int cdb_len, uint8_t *buf, int *len, int data_in, uint8_t *sense);
+
+        /* Optional recorder operations (NULL on read-only backends). The ones that can fail return 0 on
+           success or the sense data to report, packed with CD_WRITE_ERROR(). */
+        /* Fills in *info and returns 1 when the disc loaded can be written (a recordable disc), else 0. */
+        int (*recordable)(struct cd_recordable_t *info);
+        /* Writes count 2048-byte sectors at lba. With b == NULL it only checks that the write may go ahead. */
+        int (*writesectors)(const uint8_t *b, uint32_t lba, int count);
+        /* RESERVE TRACK: gives the open track a fixed size in sectors. */
+        int (*reserve_track)(uint32_t size);
+        int (*close_track)(void);
+        /* Closes the session and, as multisession is not supported yet, the disc. */
+        int (*close_session)(void);
+        /* BLANK (CD-RW only): type is the blanking type of the command. */
+        int (*blank)(int type);
 } ATAPI;
 
 #define CD_DISC_NONE 0
 #define CD_DISC_CD 1
 #define CD_DISC_DVD 2
+
+/* A recordable disc, as a recorder backend describes it. Phase 1 writes one data track (mode 1, track at once)
+   in one session, so track 1 starts at LBA 0 and the image holds that track sector for sector. */
+#define CD_MEDIA_CDR 1
+#define CD_MEDIA_CDRW 2
+
+#define CD_WDISC_BLANK 0
+#define CD_WDISC_APPENDABLE 1 /* track 1 open or closed, session still open */
+#define CD_WDISC_COMPLETE 2
+
+#define CD_WTRACK_NONE 0 /* nothing written or reserved yet: track 1 is the blank invisible track */
+#define CD_WTRACK_OPEN 1
+#define CD_WTRACK_CLOSED 2
+
+typedef struct cd_recordable_t {
+        int media;         /* CD_MEDIA_* */
+        int disc;          /* CD_WDISC_* */
+        int track;         /* CD_WTRACK_*: state of track 1 */
+        uint32_t capacity; /* sectors the disc holds: the start of the last possible lead-out */
+        uint32_t written;  /* sectors written to track 1 */
+        uint32_t reserved; /* size given to track 1 by RESERVE TRACK, 0 if none */
+} cd_recordable_t;
+
+#define CD_WRITE_ERROR(key, asc, ascq) (((key) << 16) | ((asc) << 8) | (ascq))
 
 extern ATAPI *atapi;
 

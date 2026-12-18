@@ -23,6 +23,7 @@
 extern "C" {
 #include "mcp-emu.h"
 #include "tape_deck.h"
+#include "cdrom-recorder.h"
 }
 
 #define CALL_TIMEOUT_MS 10000
@@ -630,9 +631,30 @@ static Json tool_eject_floppy(const Json &args) {
 }
 
 static Json tool_insert_cdrom(const Json &args) {
-        if (args["path"].as_string().empty())
+        std::string path = args["path"].as_string();
+        std::string blank = args["blank"].as_string();
+        int64_t minutes = args["minutes"].as_int(80);
+        if (path.empty())
                 return mcp_error_result("path is required.");
-        return media_op(1, 0, 0, args["path"].as_string());
+        if (!blank.empty() && blank != "cd-r" && blank != "cd-rw")
+                return mcp_error_result("blank must be cd-r or cd-rw.");
+        if (minutes < RECORDER_MIN_MINUTES || minutes > RECORDER_MAX_MINUTES)
+                return mcp_error_result("minutes must be 1-99.");
+        if (blank.empty() && !file_exists(path))
+                return mcp_error_result("Cannot open " + path);
+        mcp_media_op_t op = {1, 0, 0, path.c_str(), 0};
+        op.cd_blank = blank.empty() ? 0 : (blank == "cd-rw" ? CD_MEDIA_CDRW : CD_MEDIA_CDR);
+        op.cd_minutes = (int)minutes;
+        op.cd_rewritable = args["rewritable"].as_bool();
+        std::string err = emu_call(mcp_emu_media_op, &op);
+        if (!err.empty())
+                return mcp_error_result(err);
+        if (!op.result)
+                return mcp_error_result("Could not load " + path + " into the CD-ROM drive.");
+        if (op.cd_blank)
+                return mcp_text_result(strf("Inserted a blank %s of %d minutes (%s) into the CD-ROM drive.",
+                                            blank == "cd-rw" ? "CD-RW" : "CD-R", (int)minutes, path.c_str()));
+        return mcp_text_result("Inserted " + path + (op.cd_rewritable ? " as a CD-RW" : "") + " into the CD-ROM drive.");
 }
 
 static Json tool_eject_cdrom(const Json &args) { return media_op(1, 0, 1, ""); }
@@ -1268,8 +1290,15 @@ const McpTool mcp_machine_tools[] = {
         {"eject_floppy", "Ejects the floppy disk from drive A: or B:.",
          "{\"type\":\"object\",\"properties\":{\"drive\":{\"type\":\"string\",\"enum\":[\"A\",\"B\"]}},\"required\":[\"drive\"]}",
          tool_eject_floppy},
-        {"insert_cdrom", "Loads a CD-ROM image (.iso or .cue) into the CD-ROM drive.",
-         "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}", tool_insert_cdrom},
+        {"insert_cdrom",
+         "Loads a CD-ROM image (.iso or .cue) into the CD-ROM drive. For a recorder model (PCemCDRW): blank puts a new "
+         "blank CD-R or CD-RW at path (overwriting it) for the machine to burn; rewritable loads the image as a CD-RW "
+         "the machine can blank and burn again. A recordable disc keeps its state in path + \".burn\"; once closed, "
+         "path is a plain ISO.",
+         "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"blank\":{\"type\":\"string\","
+         "\"enum\":[\"cd-r\",\"cd-rw\"]},\"minutes\":{\"type\":\"integer\",\"description\":\"Size of a blank disc: "
+         "74 (650 MB) or 80 (700 MB, the default), 1-99.\"},\"rewritable\":{\"type\":\"boolean\"}},\"required\":[\"path\"]}",
+         tool_insert_cdrom},
         {"eject_cdrom", "Empties the CD-ROM drive.", NO_ARGS, tool_eject_cdrom},
         {"insert_tape",
          "Puts a tape image (.tap, .tzx, .pzx or .wav) in the cassette recorder, stopped at the start. The recorder "

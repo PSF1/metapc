@@ -51,9 +51,20 @@ enum { CMD_POS_IDLE = 0, CMD_POS_WAIT, CMD_POS_START_SECTOR, CMD_POS_TRANSFER, C
 #define GPCMD_SET_SPEED 0xbb
 #define GPCMD_MECHANISM_STATUS 0xbd
 #define GPCMD_READ_CD 0xbe
+/* CD-R/RW recorders */
+#define GPCMD_WRITE_10 0x2a
+#define GPCMD_SYNCHRONIZE_CACHE 0x35
+#define GPCMD_READ_TRACK_INFORMATION 0x52
+#define GPCMD_RESERVE_TRACK 0x53
+#define GPCMD_SEND_OPC_INFORMATION 0x54
+#define GPCMD_CLOSE_TRACK_SESSION 0x5b
+#define GPCMD_READ_BUFFER_CAPACITY 0x5c
+#define GPCMD_BLANK 0xa1
+#define GPCMD_WRITE_12 0xaa
 
 /* Mode page codes for mode sense/set */
 #define GPMODE_R_W_ERROR_PAGE 0x01
+#define GPMODE_WRITE_PARAMETERS_PAGE 0x05
 #define GPMODE_CDROM_PAGE 0x0d
 #define GPMODE_CDROM_AUDIO_PAGE 0x0e
 #define GPMODE_CAPABILITIES_PAGE 0x2a
@@ -129,12 +140,22 @@ static uint8_t atapi_cmd_table[0x100] = {
         [GPCMD_SET_SPEED] = 0,
         [GPCMD_MECHANISM_STATUS] = 0,
         [GPCMD_READ_CD] = CHECK_READY,
+        [GPCMD_WRITE_10] = CHECK_READY,              /* Recorder models only */
+        [GPCMD_WRITE_12] = CHECK_READY,              /* Recorder models only */
+        [GPCMD_SYNCHRONIZE_CACHE] = 0,               /* Recorder models only */
+        [GPCMD_READ_TRACK_INFORMATION] = CHECK_READY, /* Recorder models only */
+        [GPCMD_RESERVE_TRACK] = CHECK_READY,          /* Recorder models only */
+        [GPCMD_SEND_OPC_INFORMATION] = CHECK_READY,   /* Recorder models only */
+        [GPCMD_CLOSE_TRACK_SESSION] = CHECK_READY,    /* Recorder models only */
+        [GPCMD_READ_BUFFER_CAPACITY] = 0,             /* Recorder models only */
+        [GPCMD_BLANK] = CHECK_READY,                  /* Recorder models only */
         [0xBF] = CHECK_READY /* Send DVD structure (NOT IMPLEMENTED YET) */
 };
 
 #define IMPLEMENTED 1
 
 static uint8_t mode_sense_pages[0x40] = {[GPMODE_R_W_ERROR_PAGE] = IMPLEMENTED,
+                                         [GPMODE_WRITE_PARAMETERS_PAGE] = IMPLEMENTED, /* Recorder models only */
                                          [GPMODE_CDROM_PAGE] = IMPLEMENTED,
                                          [GPMODE_CDROM_AUDIO_PAGE] = IMPLEMENTED,
                                          [GPMODE_CAPABILITIES_PAGE] = IMPLEMENTED,
@@ -199,9 +220,22 @@ typedef struct scsi_cd_data_t {
         int max_speed, cur_speed;
 
         int cur_model;
+
+        /* Recorder models */
+        uint8_t write_params[2 + 0x32]; /* Mode page 05h */
+        int cur_write_speed;
+        uint32_t wr_lba, wr_left, wr_chunk; /* WRITE in progress */
 } scsi_cd_data_t;
 
+/* Recorders: wait at the write speed while writing (else writes take no time). */
+int cd_write_pacing = 0;
+
+/* Buffer a recorder says it has, in KB. */
+#define CD_BUFFER_KB 2048
+
 static scsi_cd_data_t *cd_data = NULL;
+
+static void write_params_reset(scsi_cd_data_t *data);
 
 /*Note - all transfer speeds currently assume CAV behaviour. Drives above about 8x
   should use CLV instead, but this is not currently supported.*/
@@ -257,6 +291,7 @@ static struct {
         int interfaces;
         int speed; // Not an index, but a "speed" value. -1 == allow override
         int is_dvd; // DVD-ROM drive: GET CONFIGURATION, READ DVD STRUCTURE, REPORT/SEND KEY
+        int write_speed; // CD-R/RW recorder (0 = read only): the most it writes at, in x
 } const cd_models[] = {
         {
                 // Generic PCem CD
@@ -477,6 +512,24 @@ static struct {
                 -1,
                 1,
         },
+        {
+                // Generic PCem CD-RW recorder: burns blank CD-R/CD-RW images (track at once, data mode 1).
+                "PCem",
+                "PCemCDRW v1.0",
+                "53R143",
+                "PCemCDRW",
+                "1.0",
+
+                "",
+                "v1.0",
+                "PCemCDRW",
+                "PCemCDRW (CD-RW recorder)",
+                "pcemcdrw",
+                CD_MODEL_INTERFACE_ALL,
+                -1,
+                0,
+                16,
+        },
 
 };
 
@@ -504,12 +557,25 @@ void cd_set_model(char *model) {
                 }
 
                 cd_data->cur_model = c;
+                cd_data->cur_write_speed = cd_models[c].write_speed;
+                write_params_reset(cd_data);
         }
 }
 
 int cd_get_model_interfaces(int i) { return cd_models[i].interfaces; }
 
 int cd_get_model_speed(int i) { return cd_models[i].speed; }
+
+int cd_get_model_write_speed(int i) { return cd_models[i].write_speed; }
+
+int cd_model_is_recorder(char *model) {
+        int c;
+
+        for (c = 0; model && c < MAX_CD_MODEL; c++)
+                if (!strncmp(cd_models[c].model_string_40, model, 40))
+                        return cd_models[c].write_speed > 0;
+        return 0;
+}
 
 char *cd_model_to_config(char *model) {
         int c = 0;
@@ -674,47 +740,6 @@ static int add_feature(uint8_t *b, int len, int rt, int start, int code, int ver
         return len + payload_len;
 }
 
-/* GET CONFIGURATION: a read-only DVD-ROM drive (profiles DVD-ROM and CD-ROM). */
-static int dvd_get_configuration(scsi_cd_data_t *data, uint8_t *cdb) {
-        int rt = cdb[1] & 3;
-        int start = (cdb[2] << 8) | cdb[3];
-        int alloc_length = (cdb[7] << 8) | cdb[8];
-        int disc = cd_disc_type();
-        int is_cd = disc == CD_DISC_CD, is_dvd = disc == CD_DISC_DVD;
-        int profile = is_dvd ? 0x0010 : (is_cd ? 0x0008 : 0);
-        uint8_t *b = data->data_in;
-        int len = 8;
-
-        memset(b, 0, 512);
-        b[6] = profile >> 8;
-        b[7] = profile & 0xff;
-
-        uint8_t profiles[8] = {0x00, 0x10, is_dvd, 0, 0x00, 0x08, is_cd, 0};
-        len = add_feature(b, len, rt, start, 0x0000, 0, 1, 1, profiles, sizeof(profiles));
-        uint8_t core[4] = {0, 0, 0, data->is_atapi ? 2 : 1}; /* Physical interface: ATAPI / SCSI */
-        len = add_feature(b, len, rt, start, 0x0001, 0, 1, 1, core, sizeof(core));
-        uint8_t morphing[4] = {0x02, 0, 0, 0}; /* OCEvent */
-        len = add_feature(b, len, rt, start, 0x0002, 1, 1, 1, morphing, sizeof(morphing));
-        uint8_t removable[4] = {0x29, 0, 0, 0}; /* Tray, eject, lock */
-        len = add_feature(b, len, rt, start, 0x0003, 0, 1, 1, removable, sizeof(removable));
-        uint8_t random_read[8] = {0, 0, 0x08, 0x00, 0, is_dvd ? 16 : 1, 0, 0}; /* 2048 byte blocks */
-        len = add_feature(b, len, rt, start, 0x0010, 0, 0, is_cd || is_dvd, random_read, sizeof(random_read));
-        uint8_t cd_read[4] = {0, 0, 0, 0};
-        len = add_feature(b, len, rt, start, 0x001e, 0, 0, is_cd, cd_read, sizeof(cd_read));
-        len = add_feature(b, len, rt, start, 0x001f, 0, 0, is_dvd, NULL, 0);
-        uint8_t css[4] = {0, 0, 0, 1}; /* CSS version 1 */
-        len = add_feature(b, len, rt, start, 0x0106, 0, 0, is_dvd, css, sizeof(css));
-
-        b[0] = (len - 4) >> 24;
-        b[1] = (len - 4) >> 16;
-        b[2] = (len - 4) >> 8;
-        b[3] = (len - 4) & 0xff;
-
-        data->bytes_expected = data->data_pos_write = MIN(alloc_length, len);
-        data->cmd_pos = CMD_POS_IDLE;
-        return data->bytes_expected ? SCSI_PHASE_DATA_IN : SCSI_PHASE_STATUS;
-}
-
 /* Hand a DVD command to the physical drive. Only REPORT KEY, SEND KEY and READ DVD STRUCTURE ever get
    here: they read disc structures or do the CSS handshake, nothing that writes to the medium. */
 static int dvd_passthrough(scsi_cd_data_t *data, uint8_t *cdb, uint8_t *buf, int len, int data_in) {
@@ -817,6 +842,448 @@ static int dvd_report_key(scsi_cd_data_t *data, uint8_t *cdb) {
         return data->bytes_expected ? SCSI_PHASE_DATA_IN : SCSI_PHASE_STATUS;
 }
 
+/* ---- CD-R/RW recorder models ---- */
+
+static int is_recorder_model(scsi_cd_data_t *data) { return cd_models[data->cur_model].write_speed > 0; }
+
+static int is_recorder_command(uint8_t cmd) {
+        return cmd == GPCMD_WRITE_10 || cmd == GPCMD_WRITE_12 || cmd == GPCMD_SYNCHRONIZE_CACHE ||
+               cmd == GPCMD_READ_TRACK_INFORMATION || cmd == GPCMD_RESERVE_TRACK || cmd == GPCMD_SEND_OPC_INFORMATION ||
+               cmd == GPCMD_CLOSE_TRACK_SESSION || cmd == GPCMD_READ_BUFFER_CAPACITY || cmd == GPCMD_BLANK;
+}
+
+/* The recordable disc loaded, if any: 1 and *info filled in, else 0 (a pressed disc, an image, nothing). */
+static int cd_recordable(cd_recordable_t *info) { return atapi->recordable && atapi->ready() && atapi->recordable(info); }
+
+static void cd_write_error(scsi_cd_data_t *data, int err) { atapi_cmd_error(data, err >> 16, (err >> 8) & 0xff, err & 0xff); }
+
+#define WRITE_PARAMS_LEN 0x32
+
+/* Mode page 05h (Write Parameters) as a recorder starts: track at once, data track, mode 1 (2048-byte blocks). */
+static void write_params_reset(scsi_cd_data_t *data) {
+        uint8_t *p = data->write_params;
+
+        memset(p, 0, sizeof(data->write_params));
+        p[0] = GPMODE_WRITE_PARAMETERS_PAGE;
+        p[1] = WRITE_PARAMS_LEN;
+        p[2] = 0x01; /* Write type: track at once */
+        p[3] = 0x04; /* No multisession, track mode 4: data, recorded uninterrupted */
+        p[4] = 0x08; /* Data block type 8: mode 1, 2048 bytes */
+        p[8] = 0x00; /* Session format: CD-DA or CD-ROM */
+        p[15] = 150; /* Audio pause length */
+}
+
+static int test_write(scsi_cd_data_t *data) { return data->write_params[2] & 0x10; }
+
+static void put32(uint8_t *b, uint32_t v) {
+        b[0] = v >> 24;
+        b[1] = v >> 16;
+        b[2] = v >> 8;
+        b[3] = v;
+}
+
+static uint32_t get32(const uint8_t *b) { return ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | b[3]; }
+
+static void put_msf(uint8_t *b, uint32_t lba) {
+        uint32_t f = lba + 150;
+
+        b[0] = 0;
+        b[1] = f / (60 * 75);
+        b[2] = (f / 75) % 60;
+        b[3] = f % 75;
+}
+
+/* Where the lead-in of a blank disc starts, as its ATIP gives it (97:26:66 is a common value). */
+#define ATIP_LEADIN_M 97
+#define ATIP_LEADIN_S 26
+#define ATIP_LEADIN_F 66
+
+/* Sectors between the end of a track written at once and the start of the next one: two run-out blocks, a
+   link block, four run-in blocks and the 150-sector pregap. */
+#define TAO_TRACK_GAP (2 + 1 + 4 + 150)
+
+/* READ DISC INFORMATION for a recordable disc. */
+static int recorder_disc_information(scsi_cd_data_t *data, cd_recordable_t *info, int alloc_length) {
+        uint8_t *b = data->data_in;
+        int last_track = 1, status, session;
+
+        memset(b, 0, 34);
+        switch (info->disc) {
+        case CD_WDISC_BLANK:
+                status = 0;
+                session = 0; /* empty */
+                break;
+        case CD_WDISC_APPENDABLE:
+                status = 1;
+                session = 1; /* incomplete */
+                if (info->track == CD_WTRACK_CLOSED)
+                        last_track = 2; /* the invisible track after it */
+                break;
+        default:
+                status = 2;
+                session = 3; /* complete */
+                break;
+        }
+        b[1] = 32;
+        b[2] = ((info->media == CD_MEDIA_CDRW) ? 0x10 : 0) | (session << 2) | status;
+        b[3] = 1;          /* First track on disc */
+        b[4] = 1;          /* Sessions */
+        b[5] = 1;          /* First track in last session */
+        b[6] = last_track; /* Last track in last session */
+        b[7] = 0x20;       /* Unrestricted use */
+        b[8] = 0x00;       /* CD-DA or CD-ROM */
+        if (info->disc == CD_WDISC_COMPLETE) {
+                memset(&b[16], 0xff, 8); /* No lead-in or lead-out left to write */
+        } else {
+                b[17] = ATIP_LEADIN_M;
+                b[18] = ATIP_LEADIN_S;
+                b[19] = ATIP_LEADIN_F;
+                put_msf(&b[20], info->capacity);
+        }
+        data->bytes_expected = data->data_pos_write = MIN(alloc_length, 34);
+        data->cmd_pos = CMD_POS_IDLE;
+        return data->bytes_expected ? SCSI_PHASE_DATA_IN : SCSI_PHASE_STATUS;
+}
+
+/* READ TRACK INFORMATION: track 1, and the invisible track that follows a closed track 1 in an open session. A
+   pressed disc or an image is one complete data track. */
+static int read_track_information(scsi_cd_data_t *data, uint8_t *cdb) {
+        int alloc_length = (cdb[7] << 8) | cdb[8];
+        uint32_t addr = get32(&cdb[2]);
+        cd_recordable_t info;
+        int rec = cd_recordable(&info);
+        int invisible2 = rec && info.disc == CD_WDISC_APPENDABLE && info.track == CD_WTRACK_CLOSED;
+        uint32_t written = rec ? info.written : atapi->size();
+        uint32_t track2_start = written + TAO_TRACK_GAP;
+        uint8_t *b = data->data_in;
+        int track;
+
+        switch (cdb[1] & 3) {
+        case 0: /* LBA */
+                track = (invisible2 && addr >= track2_start) ? 2 : 1;
+                if (!invisible2 && rec && info.track == CD_WTRACK_CLOSED && addr >= written)
+                        track = 0;
+                break;
+        case 1: /* Track number; 0xff is the invisible track */
+                if (addr == 0xff)
+                        track = invisible2 ? 2 : 1;
+                else
+                        track = addr;
+                break;
+        case 2: /* Session number: its first track */
+                track = (addr == 1) ? 1 : 0;
+                break;
+        default:
+                track = 0;
+                break;
+        }
+        if (track < 1 || track > (invisible2 ? 2 : 1)) {
+                atapi_cmd_error(data, SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
+                return SCSI_PHASE_STATUS;
+        }
+
+        memset(b, 0, 36);
+        b[1] = 34;
+        b[2] = track;
+        b[3] = 1; /* Session */
+        b[5] = 0x04; /* Data track, recorded uninterrupted */
+        if (track == 2) {
+                uint32_t free = (info.capacity > track2_start) ? info.capacity - track2_start : 0;
+
+                b[6] = 0x40 | 0x0f; /* Blank, data mode unknown yet */
+                b[7] = 0x01;        /* NWA valid */
+                put32(&b[8], track2_start);
+                put32(&b[12], track2_start);
+                put32(&b[16], free);
+                put32(&b[24], free);
+        } else if (!rec || info.track == CD_WTRACK_CLOSED) {
+                b[6] = 0x01; /* Mode 1 */
+                b[7] = written ? 0x02 : 0; /* LRA valid */
+                put32(&b[24], written);
+                put32(&b[28], written ? written - 1 : 0);
+        } else {
+                /* Blank or open: writable from the next writable address to its end. */
+                uint32_t size = info.reserved ? info.reserved : info.capacity;
+
+                if (info.track == CD_WTRACK_NONE)
+                        b[6] = 0x40 | 0x0f; /* Blank */
+                else
+                        b[6] = (info.reserved ? 0x80 : 0) | (info.written ? 0 : 0x40) | 0x01; /* RT, blank, mode 1 */
+                b[7] = 0x01 | (info.written ? 0x02 : 0);
+                put32(&b[12], info.written);
+                put32(&b[16], size - info.written);
+                put32(&b[24], size);
+                put32(&b[28], info.written ? info.written - 1 : 0);
+        }
+        data->bytes_expected = data->data_pos_write = MIN(alloc_length, 36);
+        data->cmd_pos = CMD_POS_IDLE;
+        return data->bytes_expected ? SCSI_PHASE_DATA_IN : SCSI_PHASE_STATUS;
+}
+
+/* READ TOC format 3 (PMA): the tracks written in the open session, as the drive keeps them before the TOC is. */
+static int read_pma(scsi_cd_data_t *data, int alloc_length) {
+        uint8_t *b = data->data_in;
+        cd_recordable_t info;
+        int len = 4;
+
+        memset(b, 0, 16);
+        if (cd_recordable(&info) && info.track == CD_WTRACK_CLOSED) {
+                uint32_t end = info.written - 1 + 150;
+
+                b[len++] = 0;
+                b[len++] = 0x14; /* ADR 1, data */
+                b[len++] = 0;
+                b[len++] = 0x01; /* Track 1 */
+                b[len++] = ((end / 4500) / 10 << 4) | ((end / 4500) % 10);
+                b[len++] = (((end / 75) % 60) / 10 << 4) | (((end / 75) % 60) % 10);
+                b[len++] = ((end % 75) / 10 << 4) | ((end % 75) % 10);
+                b[len++] = 0;
+                b[len++] = 0x00; /* Starts at 00:02:00 */
+                b[len++] = 0x02;
+                b[len++] = 0x00;
+        }
+        b[0] = (len - 2) >> 8;
+        b[1] = (len - 2) & 0xff;
+        data->bytes_expected = data->data_pos_write = MIN(alloc_length, len);
+        data->cmd_pos = CMD_POS_IDLE;
+        return data->bytes_expected ? SCSI_PHASE_DATA_IN : SCSI_PHASE_STATUS;
+}
+
+/* READ TOC format 4 (ATIP): what the pregroove of a blank disc says. Only recordable discs have one. */
+static int read_atip(scsi_cd_data_t *data, int alloc_length) {
+        uint8_t *b = data->data_in;
+        cd_recordable_t info;
+
+        if (!cd_recordable(&info)) {
+                atapi_cmd_error(data, SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
+                return SCSI_PHASE_STATUS;
+        }
+        memset(b, 0, 28);
+        b[1] = 26;
+        b[4] = 0x80 | (5 << 4) | 1;                              /* Indicative target writing power, reference speed */
+        b[5] = 0x40;                                             /* Unrestricted use */
+        b[6] = 0x80 | ((info.media == CD_MEDIA_CDRW) ? 0x40 : 0); /* Disc type: CD-R or CD-RW */
+        b[8] = ATIP_LEADIN_M;
+        b[9] = ATIP_LEADIN_S;
+        b[10] = ATIP_LEADIN_F;
+        put_msf(&b[11], info.capacity);
+        b[11] = 0;
+        data->bytes_expected = data->data_pos_write = MIN(alloc_length, 28);
+        data->cmd_pos = CMD_POS_IDLE;
+        return data->bytes_expected ? SCSI_PHASE_DATA_IN : SCSI_PHASE_STATUS;
+}
+
+/* Most sectors one data-out phase carries: what the reads use, and below the 64 KB of the ATAPI buffer. */
+#define WRITE_CHUNK MAX_NR_SECTORS
+
+/* WRITE (10) and WRITE (12): the data goes to the open track at its next writable address. The whole command
+   waits first, at the write speed, when writes are paced; then the data comes in chunks. */
+static int cd_write(scsi_cd_data_t *data, uint8_t *cdb) {
+        int err;
+
+        if (data->cmd_pos == CMD_POS_IDLE) {
+                uint32_t lba = get32(&cdb[2]);
+                uint32_t len = (cdb[0] == GPCMD_WRITE_10) ? ((cdb[7] << 8) | cdb[8]) : get32(&cdb[6]);
+
+                if (!atapi->writesectors || !atapi->recordable) {
+                        cd_write_error(data, CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, 0x30, 0x05));
+                        return SCSI_PHASE_STATUS;
+                }
+                if (!len)
+                        return SCSI_PHASE_STATUS;
+                if ((err = atapi->writesectors(NULL, lba, len))) {
+                        cd_write_error(data, err);
+                        return SCSI_PHASE_STATUS;
+                }
+                data->wr_lba = lba;
+                data->wr_left = len;
+                drivesnd_cd_read(lba);
+                if (cd_write_pacing) {
+                        uint64_t time = (((uint64_t)SECTOR_TIME * TIMER_USEC) / data->cur_write_speed) * (uint64_t)len;
+
+                        data->cmd_pos = CMD_POS_WAIT;
+                        data->new_cmd_pos = CMD_POS_START_SECTOR;
+                        if (time > (TIMER_USEC * 1000ull)) {
+                                data->wait_time = (int)(time / (TIMER_USEC * 1000ull));
+                                timer_set_delay_u64(&data->callback_timer, time % (TIMER_USEC * 1000ull));
+                        } else {
+                                timer_set_delay_u64(&data->callback_timer, time);
+                                data->wait_time = 1;
+                        }
+                        return SCSI_PHASE_COMMAND;
+                }
+                data->cmd_pos = CMD_POS_START_SECTOR;
+        }
+        if (data->cmd_pos == CMD_POS_WAIT)
+                return SCSI_PHASE_COMMAND;
+        if (data->cmd_pos == CMD_POS_TRANSFER) {
+                if (data->bytes_received < data->bytes_required)
+                        return SCSI_PHASE_DATA_OUT;
+                readflash_set(READFLASH_HDC, data->id);
+                if (!test_write(data) && (err = atapi->writesectors(data->data_out, data->wr_lba, data->wr_chunk))) {
+                        cd_write_error(data, err);
+                        data->cmd_pos = CMD_POS_IDLE;
+                        return SCSI_PHASE_STATUS;
+                }
+                data->wr_lba += data->wr_chunk;
+                data->wr_left -= data->wr_chunk;
+                if (!data->wr_left) {
+                        data->cmd_pos = CMD_POS_IDLE;
+                        return SCSI_PHASE_STATUS;
+                }
+                data->cmd_pos = CMD_POS_START_SECTOR;
+        }
+        /* CMD_POS_START_SECTOR: ask for the next chunk. */
+        data->wr_chunk = MIN(data->wr_left, WRITE_CHUNK);
+        data->bytes_received = 0;
+        data->data_pos_write = 0;
+        data->bytes_required = data->wr_chunk * 2048;
+        data->cmd_pos = CMD_POS_TRANSFER;
+        if (data->is_atapi)
+                atapi_set_transfer_granularity(data->atapi_dev, 2048);
+        return SCSI_PHASE_DATA_OUT;
+}
+
+/* GET CONFIGURATION: the profiles and features of a DVD-ROM drive or a CD-R/RW recorder. */
+static int get_configuration(scsi_cd_data_t *data, uint8_t *cdb) {
+        int rt = cdb[1] & 3;
+        int start = (cdb[2] << 8) | cdb[3];
+        int alloc_length = (cdb[7] << 8) | cdb[8];
+        int disc = cd_disc_type();
+        int is_cd = disc == CD_DISC_CD, is_dvd = disc == CD_DISC_DVD;
+        int dvd_model = cd_models[data->cur_model].is_dvd;
+        int recorder = is_recorder_model(data);
+        cd_recordable_t info;
+        int rec = recorder && cd_recordable(&info);
+        int writable = rec && (info.media == CD_MEDIA_CDRW || info.disc != CD_WDISC_COMPLETE);
+        int readable = (is_cd || is_dvd) && !(rec && info.disc == CD_WDISC_BLANK);
+        int profile = is_dvd ? 0x0010 : (is_cd ? 0x0008 : 0);
+        uint8_t *b = data->data_in;
+        int len = 8;
+
+        if (rec)
+                profile = (info.media == CD_MEDIA_CDRW) ? 0x000a : 0x0009;
+
+        memset(b, 0, 512);
+        b[6] = profile >> 8;
+        b[7] = profile & 0xff;
+
+        if (recorder) {
+                uint8_t profiles[12] = {0x00, 0x0a, profile == 0x000a, 0, 0x00, 0x09, profile == 0x0009, 0,
+                                        0x00, 0x08, profile == 0x0008, 0};
+                len = add_feature(b, len, rt, start, 0x0000, 0, 1, 1, profiles, sizeof(profiles));
+        } else {
+                uint8_t profiles[8] = {0x00, 0x10, is_dvd, 0, 0x00, 0x08, is_cd, 0};
+                len = add_feature(b, len, rt, start, 0x0000, 0, 1, 1, profiles, sizeof(profiles));
+        }
+        uint8_t core[4] = {0, 0, 0, data->is_atapi ? 2 : 1}; /* Physical interface: ATAPI / SCSI */
+        len = add_feature(b, len, rt, start, 0x0001, 0, 1, 1, core, sizeof(core));
+        uint8_t morphing[4] = {0x02, 0, 0, 0}; /* OCEvent */
+        len = add_feature(b, len, rt, start, 0x0002, 1, 1, 1, morphing, sizeof(morphing));
+        uint8_t removable[4] = {0x29, 0, 0, 0}; /* Tray, eject, lock */
+        len = add_feature(b, len, rt, start, 0x0003, 0, 1, 1, removable, sizeof(removable));
+        uint8_t random_read[8] = {0, 0, 0x08, 0x00, 0, is_dvd ? 16 : 1, 0, 0}; /* 2048 byte blocks */
+        len = add_feature(b, len, rt, start, 0x0010, 0, 0, readable, random_read, sizeof(random_read));
+        if (recorder)
+                len = add_feature(b, len, rt, start, 0x001d, 0, 0, readable, NULL, 0); /* Multi-Read */
+        uint8_t cd_read[4] = {0, 0, 0, 0};
+        len = add_feature(b, len, rt, start, 0x001e, 0, 0, is_cd && readable, cd_read, sizeof(cd_read));
+        if (dvd_model)
+                len = add_feature(b, len, rt, start, 0x001f, 0, 0, is_dvd, NULL, 0);
+        if (recorder) {
+                /* Incremental Streaming Writable: data block type 8 (mode 1), link size 7. */
+                uint8_t incremental[8] = {0x01, 0x00, 0x00, 1, 7, 0, 0, 0};
+                len = add_feature(b, len, rt, start, 0x0021, 1, 0, writable, incremental, sizeof(incremental));
+                /* CD Track at Once: test write, CD-RW, data block type 8. */
+                uint8_t tao[4] = {0x04 | 0x02, 0, 0x01, 0x00};
+                len = add_feature(b, len, rt, start, 0x002d, 2, 0, writable, tao, sizeof(tao));
+        }
+        if (dvd_model) {
+                uint8_t css[4] = {0, 0, 0, 1}; /* CSS version 1 */
+                len = add_feature(b, len, rt, start, 0x0106, 0, 0, is_dvd, css, sizeof(css));
+        }
+
+        b[0] = (len - 4) >> 24;
+        b[1] = (len - 4) >> 16;
+        b[2] = (len - 4) >> 8;
+        b[3] = (len - 4) & 0xff;
+
+        data->bytes_expected = data->data_pos_write = MIN(alloc_length, len);
+        data->cmd_pos = CMD_POS_IDLE;
+        return data->bytes_expected ? SCSI_PHASE_DATA_IN : SCSI_PHASE_STATUS;
+}
+
+/* The commands only a recorder has, but WRITE (cd_write). */
+static int recorder_command(scsi_cd_data_t *data, uint8_t *cdb) {
+        int alloc_length, err = 0;
+
+        switch (cdb[0]) {
+        case GPCMD_READ_TRACK_INFORMATION:
+                return read_track_information(data, cdb);
+
+        case GPCMD_SYNCHRONIZE_CACHE: /* Writes reach the image as they come */
+                data->cmd_pos = CMD_POS_IDLE;
+                return SCSI_PHASE_STATUS;
+
+        case GPCMD_SEND_OPC_INFORMATION: /* Optimum power calibration: nothing to calibrate */
+                if (data->cmd_pos == CMD_POS_IDLE) {
+                        data->bytes_required = (cdb[7] << 8) | cdb[8];
+                        if (data->bytes_required) {
+                                data->cmd_pos = CMD_POS_TRANSFER;
+                                return SCSI_PHASE_DATA_OUT;
+                        }
+                }
+                if (data->bytes_received < data->bytes_required)
+                        return SCSI_PHASE_DATA_OUT;
+                data->cmd_pos = CMD_POS_IDLE;
+                return SCSI_PHASE_STATUS;
+
+        case GPCMD_READ_BUFFER_CAPACITY:
+                alloc_length = (cdb[7] << 8) | cdb[8];
+                memset(data->data_in, 0, 12);
+                data->data_in[1] = 10;
+                if (cdb[1] & 1) { /* Block: available buffer in blocks */
+                        data->data_in[4] = 0;
+                        put32(&data->data_in[8], CD_BUFFER_KB / 2);
+                } else {
+                        put32(&data->data_in[4], CD_BUFFER_KB * 1024);
+                        put32(&data->data_in[8], CD_BUFFER_KB * 1024); /* All of it free: writes go straight through */
+                }
+                data->bytes_expected = data->data_pos_write = MIN(alloc_length, 12);
+                data->cmd_pos = CMD_POS_IDLE;
+                return data->bytes_expected ? SCSI_PHASE_DATA_IN : SCSI_PHASE_STATUS;
+
+        case GPCMD_RESERVE_TRACK:
+                if (!atapi->reserve_track)
+                        err = CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, 0x30, 0x05);
+                else if (!test_write(data))
+                        err = atapi->reserve_track(get32(&cdb[5]));
+                break;
+
+        case GPCMD_CLOSE_TRACK_SESSION:
+                if (!atapi->close_track)
+                        err = CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, 0x30, 0x05);
+                else if ((cdb[2] & 7) == 1) /* Close track */
+                        err = test_write(data) ? 0 : atapi->close_track();
+                else if ((cdb[2] & 7) == 2 || (cdb[2] & 7) == 3) /* Close session (and finalize) */
+                        err = test_write(data) ? 0 : atapi->close_session();
+                else
+                        err = CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
+                break;
+
+        case GPCMD_BLANK:
+                if (!atapi->blank)
+                        err = CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, 0x30, 0x05);
+                else
+                        err = atapi->blank(cdb[1] & 7);
+                break;
+        }
+        if (err)
+                cd_write_error(data, err);
+        data->cmd_pos = CMD_POS_IDLE;
+        return SCSI_PHASE_STATUS;
+}
+
 static void *scsi_cd_init(scsi_bus_t *bus, int id) {
         scsi_cd_data_t *data = malloc(sizeof(scsi_cd_data_t));
         memset(data, 0, sizeof(scsi_cd_data_t));
@@ -870,8 +1337,9 @@ static void scsi_cd_illegal(scsi_cd_data_t *data) { atapi_cmd_error(data, KEY_IL
  *
  * @return Offset within the buffer after the end of the data
  */
-static uint32_t ide_atapi_mode_sense(scsi_cd_data_t *data, uint32_t pos, uint8_t type) {
+static uint32_t ide_atapi_mode_sense(scsi_cd_data_t *data, uint32_t pos, uint8_t type, int changeable) {
         uint8_t *buf = (uint8_t *)data->data_in;
+        int recorder = is_recorder_model(data);
         //        pclog("ide_atapi_mode_sense %02X\n",type);
         if (type == GPMODE_ALL_PAGES || type == GPMODE_R_W_ERROR_PAGE) {
                 /* &01 - Read error recovery */
@@ -883,6 +1351,22 @@ static uint32_t ide_atapi_mode_sense(scsi_cd_data_t *data, uint32_t pos, uint8_t
                 buf[pos++] = 0; /* Reserved */
                 buf[pos++] = 0; /* Reserved */
                 buf[pos++] = 0; /* Reserved */
+        }
+
+        if ((type == GPMODE_ALL_PAGES || type == GPMODE_WRITE_PARAMETERS_PAGE) && recorder) {
+                /* &05 - Write Parameters */
+                if (changeable) {
+                        memset(&buf[pos], 0, sizeof(data->write_params));
+                        buf[pos] = GPMODE_WRITE_PARAMETERS_PAGE;
+                        buf[pos + 1] = WRITE_PARAMS_LEN;
+                        buf[pos + 2] = 0x1f; /* Test write, write type */
+                        buf[pos + 3] = 0xff; /* Multisession, FP, copy, track mode */
+                        buf[pos + 4] = 0x0f; /* Data block type */
+                        buf[pos + 8] = 0xff; /* Session format */
+                        buf[pos + 14] = buf[pos + 15] = 0xff; /* Audio pause length */
+                } else
+                        memcpy(&buf[pos], data->write_params, sizeof(data->write_params));
+                pos += sizeof(data->write_params);
         }
 
         if (type == GPMODE_ALL_PAGES || type == GPMODE_CDROM_PAGE) {
@@ -929,9 +1413,10 @@ static uint32_t ide_atapi_mode_sense(scsi_cd_data_t *data, uint32_t pos, uint8_t
                 //                pclog("Capabilities page\n");
                 /* &2A - CD-ROM capabilities and mechanical status */
                 buf[pos++] = GPMODE_CAPABILITIES_PAGE;
-                buf[pos++] = 0x12;                                   /* Page length */
-                buf[pos++] = cd_models[data->cur_model].is_dvd ? 0x08 : 0; /* DVD-ROM read */
-                buf[pos++] = 0;                                      /* CD-R methods */
+                buf[pos++] = recorder ? 0x14 : 0x12; /* Page length: recorders add the write speeds */
+                /* Reads DVD-ROM; recorders read CD-R and CD-RW */
+                buf[pos++] = (cd_models[data->cur_model].is_dvd ? 0x08 : 0) | (recorder ? 0x03 : 0);
+                buf[pos++] = recorder ? 0x07 : 0; /* Writes CD-R, CD-RW, test write */
                 buf[pos++] = 1;    /* Supports audio play, not multisession */
                 buf[pos++] = 0;    /* Some other stuff not supported */
                 buf[pos++] = 0;    /* Some other stuff not supported (lock state + eject) */
@@ -940,22 +1425,34 @@ static uint32_t ide_atapi_mode_sense(scsi_cd_data_t *data, uint32_t pos, uint8_t
                 buf[pos++] = (uint8_t)(data->max_speed * 176); /* Maximum speed */
                 buf[pos++] = 1;
                 buf[pos++] = 0; /* Number of audio levels - on and off only */
-                buf[pos++] = 0;
-                buf[pos++] = 0; /* Buffer size - none */
+                buf[pos++] = recorder ? (CD_BUFFER_KB >> 8) : 0;
+                buf[pos++] = recorder ? (CD_BUFFER_KB & 0xff) : 0; /* Buffer size in KB */
                 buf[pos++] = (uint8_t)((data->cur_speed * 176) >> 8);
                 buf[pos++] = (uint8_t)(data->cur_speed * 176); /* Current speed */
                 buf[pos++] = 0;                                /* Reserved */
                 buf[pos++] = 0;                                /* Drive digital format */
-                buf[pos++] = 0;                                /* Reserved */
-                buf[pos++] = 0;                                /* Reserved */
+                buf[pos++] = (uint8_t)((cd_models[data->cur_model].write_speed * 176) >> 8);
+                buf[pos++] = (uint8_t)(cd_models[data->cur_model].write_speed * 176); /* Maximum write speed */
+                if (recorder) {
+                        buf[pos++] = (uint8_t)((data->cur_write_speed * 176) >> 8);
+                        buf[pos++] = (uint8_t)(data->cur_write_speed * 176); /* Current write speed */
+                }
         }
 
         return pos;
 }
 
+#define ASC_INV_FIELD_IN_PARAMETER_LIST 0x26
+
 static void cdrom_mode_select(scsi_cd_data_t *data, int data_len) {
-        int len = data->data_out[1] | (data->data_out[0] << 8);
-        int pos = 8 + len; /*Skip over mode parameter header*/
+        int len;
+        int pos;
+
+        /*Skip over the mode parameter header and the block descriptors*/
+        if (data->prefix_len == 6)
+                pos = 4 + data->data_out[3];
+        else
+                pos = 8 + ((data->data_out[6] << 8) | data->data_out[7]);
 
         while (pos < data_len) {
                 int page_code = data->data_out[pos] & 0x3f;
@@ -990,8 +1487,26 @@ static void cdrom_mode_select(scsi_cd_data_t *data, int data_len) {
                         pos += len;
                         break;
 
+                case GPMODE_WRITE_PARAMETERS_PAGE: {
+                        const uint8_t *p = &data->data_out[pos];
+                        int n = MIN(len, WRITE_PARAMS_LEN);
+
+                        if (!is_recorder_model(data) || len < 14 || pos + n > data_len) {
+                                atapi_cmd_error(data, KEY_ILLEGAL_REQ, ASC_INV_FIELD_IN_PARAMETER_LIST, 0);
+                                return;
+                        }
+                        /* Only what the recorder can do: packet/incremental or track at once, mode 1 data. */
+                        if ((p[0] & 0x0f) > 1 || (p[2] & 0x0f) != 8) {
+                                atapi_cmd_error(data, KEY_ILLEGAL_REQ, ASC_INV_FIELD_IN_PARAMETER_LIST, 0);
+                                return;
+                        }
+                        memcpy(&data->write_params[2], p, n);
+                        pos += len;
+                        break;
+                }
+
                 case GPMODE_CAPABILITIES_PAGE:
-                        if (len != 0x12) {
+                        if (len < 0x12) {
                                 atapi_cmd_error(data, KEY_ILLEGAL_REQ, ASC_INV_FIELD_IN_CMD_PACKET, 0);
                                 return;
                         }
@@ -1074,7 +1589,12 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
                 return SCSI_PHASE_STATUS;
         }
 
-        if (is_dvd_command(cdb[0]) && !cd_models[data->cur_model].is_dvd) {
+        if (cdb[0] == GPCMD_GET_CONFIGURATION ? !(cd_models[data->cur_model].is_dvd || is_recorder_model(data))
+                                              : (is_dvd_command(cdb[0]) && !cd_models[data->cur_model].is_dvd)) {
+                atapi_cmd_error(data, SENSE_ILLEGAL_REQUEST, ASC_ILLEGAL_OPCODE, 0);
+                return SCSI_PHASE_STATUS;
+        }
+        if (is_recorder_command(cdb[0]) && !is_recorder_model(data)) {
                 atapi_cmd_error(data, SENSE_ILLEGAL_REQUEST, ASC_ILLEGAL_OPCODE, 0);
                 return SCSI_PHASE_STATUS;
         }
@@ -1191,6 +1711,13 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
                         data->cur_speed = 1;
                 else if (data->cur_speed > data->max_speed)
                         data->cur_speed = data->max_speed;
+                if (is_recorder_model(data)) {
+                        data->cur_write_speed = (cdb[5] | (cdb[4] << 8)) / 176;
+                        if (data->cur_write_speed < 1)
+                                data->cur_write_speed = 1;
+                        else if (data->cur_write_speed > cd_models[data->cur_model].write_speed)
+                                data->cur_write_speed = cd_models[data->cur_model].write_speed;
+                }
                 data->cmd_pos = CMD_POS_IDLE;
                 return SCSI_PHASE_STATUS;
 
@@ -1220,6 +1747,20 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
                 if (toc_format == 0)
                         toc_format = (cdb[9] >> 6) & 3;
                 alloc_length = cdb[8] + (cdb[7] << 8);
+                if (is_recorder_model(data) && toc_format == 3)
+                        return read_pma(data, alloc_length);
+                if (is_recorder_model(data) && toc_format == 4)
+                        return read_atip(data, alloc_length);
+                {
+                        cd_recordable_t info;
+
+                        /* A disc with no closed track has no TOC yet. */
+                        if (toc_format <= 2 && cd_recordable(&info) && info.track != CD_WTRACK_CLOSED) {
+                                atapi_cmd_error(data, SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
+                                data->cmd_pos = CMD_POS_IDLE;
+                                return SCSI_PHASE_STATUS;
+                        }
+                }
                 switch (toc_format) {
                 case 0: /*Normal*/
                         //			pclog("ATAPI: READ TOC type requested: Normal\n");
@@ -1435,17 +1976,17 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
                 memset(data->data_in, 0, len);
                 alloc_length = len;
                 // for (c=0;c<len;c++) idebufferb[c]=0;
-                if (!(mode_sense_pages[c] & IMPLEMENTED)) {
+                if (!(mode_sense_pages[c] & IMPLEMENTED) || (c == GPMODE_WRITE_PARAMETERS_PAGE && !is_recorder_model(data))) {
                         atapi_cmd_error(data, SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
                         return SCSI_PHASE_STATUS;
                 }
 
                 if (temp_command == GPCMD_MODE_SENSE_6) {
-                        len = ide_atapi_mode_sense(data, 4, c);
+                        len = ide_atapi_mode_sense(data, 4, c, (cdb[2] >> 6) == 1);
                         data->data_in[0] = len - 1;
                         data->data_in[1] = 3; /*120mm data CD-ROM*/
                 } else {
-                        len = ide_atapi_mode_sense(data, 8, c);
+                        len = ide_atapi_mode_sense(data, 8, c, (cdb[2] >> 6) == 1);
                         data->data_in[0] = (len - 2) >> 8;
                         data->data_in[1] = (len - 2) & 255;
                         data->data_in[2] = 3; /*120mm data CD-ROM*/
@@ -1552,6 +2093,17 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
 
         case GPCMD_READ_DISC_INFORMATION:
                 alloc_length = cdb[8] | (cdb[7] << 8);
+                {
+                        cd_recordable_t info;
+
+                        if ((cdb[1] & 7) != 0) { /* Only the standard disc information */
+                                atapi_cmd_error(data, SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
+                                return SCSI_PHASE_STATUS;
+                        }
+                        if (cd_recordable(&info))
+                                return recorder_disc_information(data, &info, alloc_length);
+                }
+                memset(data->data_in, 0, 34);
 
                 data->data_in[1] = 32;
                 data->data_in[2] = 0xe;  /* last session complete, disc finalized */
@@ -1775,7 +2327,20 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
                 return SCSI_PHASE_STATUS;
 
         case GPCMD_GET_CONFIGURATION:
-                return dvd_get_configuration(data, cdb);
+                return get_configuration(data, cdb);
+
+        case GPCMD_WRITE_10:
+        case GPCMD_WRITE_12:
+                return cd_write(data, cdb);
+
+        case GPCMD_SYNCHRONIZE_CACHE:
+        case GPCMD_READ_TRACK_INFORMATION:
+        case GPCMD_RESERVE_TRACK:
+        case GPCMD_SEND_OPC_INFORMATION:
+        case GPCMD_CLOSE_TRACK_SESSION:
+        case GPCMD_READ_BUFFER_CAPACITY:
+        case GPCMD_BLANK:
+                return recorder_command(data, cdb);
 
         case GPCMD_READ_DVD_STRUCTURE:
                 return dvd_read_structure(data, cdb);

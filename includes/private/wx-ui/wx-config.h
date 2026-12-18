@@ -123,6 +123,7 @@ class ConfigDialog : public wxDialog {
         Drive drives[NUM_DRIVES];
         bool hd_chosen[NUM_DRIVES]; /* made a hard disk here, its image not chosen yet */
         int cdrom_channel, zip_channel, cd_model, cd_speed;
+        bool cd_write_pacing; /* a recorder model writes at its speed (else at once) */
         std::vector<int> lpt; /* the device on each parallel port (lpt.h), by its index in the device list */
         int mouse, joystick;
         int mouse_port; /* the serial port a serial mouse is plugged into, from 0 */
