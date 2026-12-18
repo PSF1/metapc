@@ -45,18 +45,33 @@ typedef struct ATAPI {
         int (*close_track)(void);
         /* Closes the session and, as multisession is not supported yet, the disc. */
         int (*close_session)(void);
-        /* BLANK (CD-RW only): type is the blanking type of the command. */
+        /* BLANK (CD-RW and DVD-RW): type is the blanking type of the command. */
         int (*blank)(int type);
+        /* FORMAT UNIT (DVD+RW, DVD-RW): format_type is the type of the format descriptor (0x26 DVD+RW; 0x00, 0x10,
+           0x15 a DVD-RW to restricted overwrite, 0x13 quick grow), blocks its number of blocks, restart its restart
+           bit (DVD+RW: carry on with a format already begun, keeping the data). */
+        int (*format)(int format_type, uint32_t blocks, int restart);
+        /* SYNCHRONIZE CACHE: brings the disc's state file up to date. */
+        void (*sync)(void);
 } ATAPI;
 
 #define CD_DISC_NONE 0
 #define CD_DISC_CD 1
 #define CD_DISC_DVD 2
 
-/* A recordable disc, as a recorder backend describes it. Phase 1 writes one data track (mode 1, track at once)
-   in one session, so track 1 starts at LBA 0 and the image holds that track sector for sector. */
+/* A recordable disc, as a recorder backend describes it. Phases 1 and 2 write one data track in one session, so
+   track 1 starts at LBA 0 and the image holds that track sector for sector. Write-once and sequential discs take
+   it at the next writable address; a formatted DVD+RW, or a DVD-RW formatted to restricted overwrite, is one
+   track the size of the disc that takes writes anywhere. */
 #define CD_MEDIA_CDR 1
 #define CD_MEDIA_CDRW 2
+#define CD_MEDIA_DVDR 3   /* DVD-R */
+#define CD_MEDIA_DVDRW 4  /* DVD-RW: sequential, or restricted overwrite once formatted */
+#define CD_MEDIA_DVDPR 5  /* DVD+R */
+#define CD_MEDIA_DVDPRW 6 /* DVD+RW: blank until formatted */
+
+#define CD_MEDIA_IS_DVD(m) ((m) >= CD_MEDIA_DVDR)
+#define CD_MEDIA_IS_ERASABLE(m) ((m) == CD_MEDIA_CDRW || (m) == CD_MEDIA_DVDRW || (m) == CD_MEDIA_DVDPRW)
 
 #define CD_WDISC_BLANK 0
 #define CD_WDISC_APPENDABLE 1 /* track 1 open or closed, session still open */
@@ -73,7 +88,11 @@ typedef struct cd_recordable_t {
         uint32_t capacity; /* sectors the disc holds: the start of the last possible lead-out */
         uint32_t written;  /* sectors written to track 1 */
         uint32_t reserved; /* size given to track 1 by RESERVE TRACK, 0 if none */
+        int formatted;     /* DVD+RW formatted, DVD-RW in restricted overwrite: random access writes */
 } cd_recordable_t;
+
+/* A disc that takes writes anywhere (formatted DVD+RW, restricted overwrite DVD-RW). */
+#define CD_RECORDABLE_RANDOM(info) ((info)->formatted && ((info)->media == CD_MEDIA_DVDPRW || (info)->media == CD_MEDIA_DVDRW))
 
 #define CD_WRITE_ERROR(key, asc, ascq) (((key) << 16) | ((asc) << 8) | (ascq))
 

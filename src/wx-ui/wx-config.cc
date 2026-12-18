@@ -1969,14 +1969,24 @@ void ConfigDialog::ShowDrive(wxSizer *s, int drive) {
                 if (cd_get_model_write_speed(cd_model)) {
                         wxCheckBox *pacing = new wxCheckBox(
                                 detail, wxID_ANY,
-                                wxString::Format("Burn at the drive's write speed (%iX); else burning takes no time",
-                                                 cd_get_model_write_speed(cd_model)));
+                                cd_get_model_dvd_write_speed(cd_model)
+                                        ? wxString::Format("Burn at the drive's write speed (CD %iX, DVD %iX); else burning "
+                                                           "takes no time",
+                                                           cd_get_model_write_speed(cd_model),
+                                                           cd_get_model_dvd_write_speed(cd_model))
+                                        : wxString::Format("Burn at the drive's write speed (%iX); else burning takes no time",
+                                                           cd_get_model_write_speed(cd_model)));
                         pacing->SetValue(cd_write_pacing);
                         pacing->Bind(wxEVT_CHECKBOX, [this, pacing](wxCommandEvent &) { cd_write_pacing = pacing->GetValue(); });
                         s->Add(pacing, 0, wxBOTTOM, FromDIP(8));
                         AddText(s,
-                                "A recorder burns blank CD-R and CD-RW images (CD-ROM menu, Insert blank CD-R/CD-RW): data "
-                                "discs, track at once. A closed disc is a plain ISO image.",
+                                cd_get_model_dvd_write_speed(cd_model)
+                                        ? "A DVD recorder burns blank CD-R, CD-RW, DVD-R, DVD-RW, DVD+R and DVD+RW images "
+                                          "(CD-ROM menu, Insert blank CD-R/CD-RW/DVD): data discs, one session. A closed "
+                                          "disc is a plain ISO image; a DVD+RW is formatted by the machine and written "
+                                          "anywhere."
+                                        : "A recorder burns blank CD-R and CD-RW images (CD-ROM menu, Insert blank "
+                                          "CD-R/CD-RW): data discs, track at once. A closed disc is a plain ISO image.",
                                 true);
                 }
                 AddText(s, "The disc goes in from the machine's window, while it runs.", true);

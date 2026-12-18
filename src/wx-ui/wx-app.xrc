@@ -109,8 +109,11 @@
 			<object class="wxMenuItem" name="IDM_CDROM_BLANK_CDRW">
 				<label>Insert blank CD-R_W...</label>
 			</object>
+			<object class="wxMenuItem" name="IDM_CDROM_BLANK_DVD">
+				<label>Insert blank _DVD...</label>
+			</object>
 			<object class="wxMenuItem" name="IDM_CDROM_IMAGE_CDRW">
-				<label>Load image as _CD-RW...</label>
+				<label>Load image as _CD-RW or DVD+RW...</label>
 			</object>
 			<object class="wxMenuItem" name="IDM_CDROM_REFRESH">
 				<label>_Refresh host drives</label>

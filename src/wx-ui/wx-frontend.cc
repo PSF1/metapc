@@ -562,15 +562,45 @@ static void insert_blank_cdrom(wxWindow *hwnd, int media) {
                               "MetaPC", wxOK | wxICON_INFORMATION);
 }
 
-/* An image made a CD-RW, that a recorder can blank and burn again. */
+/* A blank DVD for a DVD recorder model: DVD-R, DVD-RW, DVD+R or DVD+RW, single layer (4.7 GB). */
+static void insert_blank_dvd(wxWindow *hwnd) {
+        static const int media[] = {CD_MEDIA_DVDR, CD_MEDIA_DVDRW, CD_MEDIA_DVDPR, CD_MEDIA_DVDPRW};
+        wxArrayString kinds;
+        kinds.Add("DVD-R (4.7 GB)");
+        kinds.Add("DVD-RW (4.7 GB)");
+        kinds.Add("DVD+R (4.7 GB)");
+        kinds.Add("DVD+RW (4.7 GB, unformatted)");
+        int sel = wxGetSingleChoiceIndex("Disc:", "Blank DVD", kinds, hwnd, wxDefaultCoord, wxDefaultCoord, true,
+                                         wxCHOICE_WIDTH, wxCHOICE_HEIGHT, 2);
+        if (sel < 0)
+                return;
+        wxString file;
+        if (!wx_getsfile(hwnd, "DVD image (*.iso)|*.iso|All files (*.*)|*.*", "", "iso", file))
+                return;
+        char path[1024];
+        wx_strlcpy(path, file, sizeof(path));
+        if (cdrom_drive == CDROM_IMAGE && !strcmp(image_path, path))
+                eject_cdrom(); /* the disc in the drive is the file being replaced */
+        if (recorder_create_blank(path, media[sel], 0)) {
+                wx_messagebox(hwnd, "Could not create " + file, "MetaPC", wxOK | wxICON_ERROR);
+                return;
+        }
+        load_cdrom_image(file, true);
+        if (!cd_model_writes_dvd(cd_model))
+                wx_messagebox(hwnd, "The CD-ROM drive of this machine can't burn DVDs: choose a DVD recorder model in Settings "
+                                    "to write to this disc.",
+                              "MetaPC", wxOK | wxICON_INFORMATION);
+}
+
+/* An image made a CD-RW (or a DVD+RW when no CD holds it), that a recorder can blank or format and burn again. */
 static void load_image_as_cdrw(wxWindow *hwnd) {
         wxString file;
-        if (!wx_getfile(hwnd, "CD image (*.iso)|*.iso|All files (*.*)|*.*", image_path, file))
+        if (!wx_getfile(hwnd, "CD or DVD image (*.iso)|*.iso|All files (*.*)|*.*", image_path, file))
                 return;
         char path[1024];
         wx_strlcpy(path, file, sizeof(path));
         if (!recorder_is_image(path) && recorder_make_rewritable(path)) {
-                wx_messagebox(hwnd, "Could not use " + file + " as a CD-RW", "MetaPC", wxOK | wxICON_ERROR);
+                wx_messagebox(hwnd, "Could not use " + file + " as a rewritable disc", "MetaPC", wxOK | wxICON_ERROR);
                 return;
         }
         load_cdrom_image(file, true);
@@ -769,6 +799,9 @@ void wx_handle_command(wxWindow *hwnd, int id, bool checked) {
                 update_cdrom_menu();
         } else if (id == XRCID("IDM_CDROM_BLANK_CDRW")) {
                 insert_blank_cdrom(hwnd, CD_MEDIA_CDRW);
+                update_cdrom_menu();
+        } else if (id == XRCID("IDM_CDROM_BLANK_DVD")) {
+                insert_blank_dvd(hwnd);
                 update_cdrom_menu();
         } else if (id == XRCID("IDM_CDROM_IMAGE_CDRW")) {
                 load_image_as_cdrw(hwnd);

@@ -636,14 +636,15 @@ static Json tool_insert_cdrom(const Json &args) {
         int64_t minutes = args["minutes"].as_int(80);
         if (path.empty())
                 return mcp_error_result("path is required.");
-        if (!blank.empty() && blank != "cd-r" && blank != "cd-rw")
-                return mcp_error_result("blank must be cd-r or cd-rw.");
+        int blank_media = recorder_media_from_name(blank.c_str());
+        if (!blank.empty() && !blank_media)
+                return mcp_error_result("blank must be cd-r, cd-rw, dvd-r, dvd-rw, dvd+r or dvd+rw.");
         if (minutes < RECORDER_MIN_MINUTES || minutes > RECORDER_MAX_MINUTES)
                 return mcp_error_result("minutes must be 1-99.");
         if (blank.empty() && !file_exists(path))
                 return mcp_error_result("Cannot open " + path);
         mcp_media_op_t op = {1, 0, 0, path.c_str(), 0};
-        op.cd_blank = blank.empty() ? 0 : (blank == "cd-rw" ? CD_MEDIA_CDRW : CD_MEDIA_CDR);
+        op.cd_blank = blank_media;
         op.cd_minutes = (int)minutes;
         op.cd_rewritable = args["rewritable"].as_bool();
         std::string err = emu_call(mcp_emu_media_op, &op);
@@ -651,10 +652,18 @@ static Json tool_insert_cdrom(const Json &args) {
                 return mcp_error_result(err);
         if (!op.result)
                 return mcp_error_result("Could not load " + path + " into the CD-ROM drive.");
+        if (op.cd_blank && CD_MEDIA_IS_DVD(op.cd_blank))
+                return mcp_text_result(strf("Inserted a blank %s of 4.7 GB (%u sectors, %s) into the CD-ROM drive.",
+                                            blank_media == CD_MEDIA_DVDR      ? "DVD-R"
+                                            : blank_media == CD_MEDIA_DVDRW   ? "DVD-RW"
+                                            : blank_media == CD_MEDIA_DVDPR   ? "DVD+R"
+                                                                              : "unformatted DVD+RW",
+                                            recorder_capacity(blank_media, 0), path.c_str()));
         if (op.cd_blank)
                 return mcp_text_result(strf("Inserted a blank %s of %d minutes (%s) into the CD-ROM drive.",
                                             blank == "cd-rw" ? "CD-RW" : "CD-R", (int)minutes, path.c_str()));
-        return mcp_text_result("Inserted " + path + (op.cd_rewritable ? " as a CD-RW" : "") + " into the CD-ROM drive.");
+        return mcp_text_result("Inserted " + path + (op.cd_rewritable ? " as a rewritable disc" : "") +
+                               " into the CD-ROM drive.");
 }
 
 static Json tool_eject_cdrom(const Json &args) { return media_op(1, 0, 1, ""); }
@@ -1291,13 +1300,15 @@ const McpTool mcp_machine_tools[] = {
          "{\"type\":\"object\",\"properties\":{\"drive\":{\"type\":\"string\",\"enum\":[\"A\",\"B\"]}},\"required\":[\"drive\"]}",
          tool_eject_floppy},
         {"insert_cdrom",
-         "Loads a CD-ROM image (.iso or .cue) into the CD-ROM drive. For a recorder model (PCemCDRW): blank puts a new "
-         "blank CD-R or CD-RW at path (overwriting it) for the machine to burn; rewritable loads the image as a CD-RW "
-         "the machine can blank and burn again. A recordable disc keeps its state in path + \".burn\"; once closed, "
-         "path is a plain ISO.",
+         "Loads a CD-ROM or DVD image (.iso or .cue) into the CD-ROM drive. For a recorder model (PCemCDRW, PCemDVDRW): "
+         "blank puts a new blank disc at path (overwriting it) for the machine to burn: cd-r or cd-rw, and with the DVD "
+         "recorder dvd-r, dvd-rw, dvd+r or dvd+rw (4.7 GB; a DVD+RW comes unformatted, the machine formats it). "
+         "rewritable loads the image as a CD-RW (a DVD+RW if bigger than a CD) the machine can blank or format and burn "
+         "again. A recordable disc keeps its state in path + \".burn\"; once closed, path is a plain ISO.",
          "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"blank\":{\"type\":\"string\","
-         "\"enum\":[\"cd-r\",\"cd-rw\"]},\"minutes\":{\"type\":\"integer\",\"description\":\"Size of a blank disc: "
-         "74 (650 MB) or 80 (700 MB, the default), 1-99.\"},\"rewritable\":{\"type\":\"boolean\"}},\"required\":[\"path\"]}",
+         "\"enum\":[\"cd-r\",\"cd-rw\",\"dvd-r\",\"dvd-rw\",\"dvd+r\",\"dvd+rw\"]},\"minutes\":{\"type\":"
+         "\"integer\",\"description\":\"Size of a blank CD: 74 (650 MB) or 80 (700 MB, the default), 1-99.\"},"
+         "\"rewritable\":{\"type\":\"boolean\"}},\"required\":[\"path\"]}",
          tool_insert_cdrom},
         {"eject_cdrom", "Empties the CD-ROM drive.", NO_ARGS, tool_eject_cdrom},
         {"insert_tape",
