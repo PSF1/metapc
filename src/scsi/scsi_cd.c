@@ -513,7 +513,7 @@ static struct {
                 1,
         },
         {
-                // Generic PCem CD-RW recorder: burns blank CD-R/CD-RW images (track at once, data mode 1).
+                // Generic PCem CD-RW recorder: burns blank CD-R/CD-RW images (track at once, mode 1 or CD-ROM XA mode 2 form 1 data).
                 "PCem",
                 "PCemCDRW v1.0",
                 "53R143",
@@ -875,6 +875,23 @@ static void write_params_reset(scsi_cd_data_t *data) {
 
 static int test_write(scsi_cd_data_t *data) { return data->write_params[2] & 0x10; }
 
+/* Data block types the recorder takes: their 2048 bytes of user data go to the image.
+   8: mode 1 (cdrecord's default); 10: CD-ROM XA mode 2 form 1, 2048 bytes (Windows XP's IMAPI, cdrecord -xa);
+   11: the same with its 8-byte subheader first, 2056 bytes (cdrecord -xa1), which the image leaves out.
+   Raw, mode 2 formless, form 2 and mixed form blocks hold more than an ISO keeps. */
+static int write_block_size(int block_type) {
+        switch (block_type) {
+        case 8:
+        case 10:
+                return 2048;
+        case 11:
+                return 2056;
+        }
+        return 0;
+}
+
+static int write_block_type(scsi_cd_data_t *data) { return data->write_params[4] & 0x0f; }
+
 static void put32(uint8_t *b, uint32_t v) {
         b[0] = v >> 24;
         b[1] = v >> 16;
@@ -1120,6 +1137,12 @@ static int cd_write(scsi_cd_data_t *data, uint8_t *cdb) {
                 if (data->bytes_received < data->bytes_required)
                         return SCSI_PHASE_DATA_OUT;
                 readflash_set(READFLASH_HDC, data->id);
+                if (write_block_size(write_block_type(data)) != 2048) { /* Subheaders: keep the user data only */
+                        int bs = write_block_size(write_block_type(data)), off = bs - 2048, i;
+
+                        for (i = 0; i < data->wr_chunk; i++)
+                                memmove(&data->data_out[i * 2048], &data->data_out[i * bs + off], 2048);
+                }
                 if (!test_write(data) && (err = atapi->writesectors(data->data_out, data->wr_lba, data->wr_chunk))) {
                         cd_write_error(data, err);
                         data->cmd_pos = CMD_POS_IDLE;
@@ -1137,10 +1160,10 @@ static int cd_write(scsi_cd_data_t *data, uint8_t *cdb) {
         data->wr_chunk = MIN(data->wr_left, WRITE_CHUNK);
         data->bytes_received = 0;
         data->data_pos_write = 0;
-        data->bytes_required = data->wr_chunk * 2048;
+        data->bytes_required = data->wr_chunk * write_block_size(write_block_type(data));
         data->cmd_pos = CMD_POS_TRANSFER;
         if (data->is_atapi)
-                atapi_set_transfer_granularity(data->atapi_dev, 2048);
+                atapi_set_transfer_granularity(data->atapi_dev, write_block_size(write_block_type(data)));
         return SCSI_PHASE_DATA_OUT;
 }
 
@@ -1495,8 +1518,8 @@ static void cdrom_mode_select(scsi_cd_data_t *data, int data_len) {
                                 atapi_cmd_error(data, KEY_ILLEGAL_REQ, ASC_INV_FIELD_IN_PARAMETER_LIST, 0);
                                 return;
                         }
-                        /* Only what the recorder can do: packet/incremental or track at once, mode 1 data. */
-                        if ((p[0] & 0x0f) > 1 || (p[2] & 0x0f) != 8) {
+                        /* Only what the recorder can do: packet/incremental or track at once, data blocks an ISO keeps. */
+                        if ((p[0] & 0x0f) > 1 || !write_block_size(p[2] & 0x0f)) {
                                 atapi_cmd_error(data, KEY_ILLEGAL_REQ, ASC_INV_FIELD_IN_PARAMETER_LIST, 0);
                                 return;
                         }

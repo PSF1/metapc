@@ -3,8 +3,9 @@
    as a host adapter would. A blank disc is written at its next writable
    address, its track and session are closed, and what comes back (the image,
    the TOC, the disc and track information, a reread) is a plain ISO; and the
-   rest: CD-RW blanking, test writes, reserved tracks, a disc ejected half
-   burnt, write pacing, and drives that cannot write. */
+   rest: CD-ROM XA mode 2 form 1 data (Windows XP's IMAPI), CD-RW blanking,
+   test writes, reserved tracks, a disc ejected half burnt, write pacing, and
+   drives that cannot write. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -414,6 +415,62 @@ static void test_test_write(void) {
         recorder_close();
 }
 
+/* CD-ROM XA, as Windows XP's IMAPI burns it: mode 2 form 1 data, 2048-byte blocks
+   (data block type 10), or with their 8-byte subheader (type 11, cdrecord -xa1).
+   The image keeps the 2048 bytes of user data of each sector. */
+static void test_xa_mode2(void) {
+        /* IMAPI's MODE SELECT (10), as captured from Windows XP SP3: track at once,
+           next session allowed, track mode 4, data block type 10, session format 20h. */
+        static const uint8_t imapi_page5[16] = {0x05, 0x32, 0x01, 0xc4, 0x0a, 0x00, 0x00, 0x00,
+                                                0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x96};
+        uint8_t sel[8 + 2 + 0x32];
+        uint8_t sel_cdb[12] = {0x55, 0x10, 0, 0, 0, 0, 0, 0, sizeof(sel)};
+        uint8_t close_session_immed[12] = {0x5b, 0x01, 0x02, 0, 0, 0x01};
+        static uint8_t buf[2056 * 10];
+        int p, s;
+
+        use_model(RECORDER);
+        recorder_create_blank(CDR, CD_MEDIA_CDR, 80);
+        load(CDR);
+        memset(sel, 0, sizeof(sel));
+        memcpy(&sel[8], imapi_page5, sizeof(imapi_page5));
+        CHECK(cmd(sel_cdb, sel, sizeof(sel)) == 0, "IMAPI's write parameters refused: %d/%02x/%02x", sense_key, sense_asc,
+              sense_ascq);
+        CHECK(mode_sense10(5, 0) == 0 && (p = find_page(5)) >= 0, "no write parameters page");
+        if (p >= 0)
+                CHECK((din[p + 4] & 0x0f) == 10 && din[p + 8] == 0x20, "write parameters after IMAPI's: %02x %02x", din[p + 4],
+                      din[p + 8]);
+        CHECK(write10(0, 20) == 0, "mode 2 form 1 write failed");
+        CHECK(close_track() == 0 && cmd(close_session_immed, NULL, 0) == 0, "closing the XA disc failed");
+        CHECK(file_size(CDR) == 20 * 2048 && file_matches(CDR, 20), "XA image: %ld bytes", file_size(CDR));
+        recorder_close();
+
+        /* With the subheader: 2056-byte blocks, the subheader left out of the image. */
+        recorder_create_blank(CDR, CD_MEDIA_CDR, 80);
+        load(CDR);
+        CHECK(set_write_params(1, 0, 11) == 0, "data block type 11 refused");
+        for (s = 0; s < 10; s++) {
+                static const uint8_t subheader[8] = {0, 0, 0x08, 0, 0, 0, 0x08, 0};
+                memcpy(&buf[s * 2056], subheader, 8);
+                fill(&buf[s * 2056 + 8], s, 1);
+        }
+        {
+                uint8_t cdb[12] = {0x2a, 0, 0, 0, 0, 0, 0, 0, 10};
+                CHECK(cmd(cdb, buf, 10 * 2056) == 0, "WRITE of 2056-byte blocks failed");
+        }
+        CHECK(close_track() == 0 && close_session() == 0, "closing the XA disc failed");
+        CHECK(file_size(CDR) == 10 * 2048 && file_matches(CDR, 10), "XA image with subheaders: %ld bytes", file_size(CDR));
+        recorder_close();
+
+        /* Mode 2 formless, form 2 and mixed form can't go to an ISO. */
+        recorder_create_blank(CDR, CD_MEDIA_CDR, 80);
+        load(CDR);
+        CHECK(set_write_params(1, 0, 9) == 2 && sense_asc == 0x26, "mode 2 formless accepted");
+        CHECK(set_write_params(1, 0, 12) == 2 && sense_asc == 0x26, "mode 2 form 2 accepted");
+        CHECK(set_write_params(1, 0, 13) == 2 && sense_asc == 0x26, "mode 2 mixed form accepted");
+        recorder_close();
+}
+
 /* A CD-RW made from an image, blanked and burnt again. */
 static void test_cdrw(void) {
         FILE *f = fopen(CDRW, "wb");
@@ -511,6 +568,7 @@ int main(void) {
 
         test_burn_cdr();
         test_test_write();
+        test_xa_mode2();
         test_cdrw();
         test_eject_and_continue();
         test_reserve();
