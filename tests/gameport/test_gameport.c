@@ -34,7 +34,8 @@ static int failures;
 
 int amstrad_latch;
 cpu_ctx_t cpu_ctxs[CPU_CTX_MAX]; /* the CPU's variables (cpu_ctx.h): cycles is cpu_state._cycles, tsc */
-CPU_THREAD_LOCAL cpu_ctx_t *cpu_cur = &cpu_ctxs[0];
+#define CPU_CUR_FIRST (&cpu_ctxs[0])
+#include "cpu_cur_impl.h"
 int isa_cycles;
 uint64_t TIMER_USEC;
 

@@ -1300,4 +1300,5 @@ int main(int argc, char **argv) {
   through the macro of the same name.*/
 #undef pages
 cpu_ctx_t cpu_ctxs[CPU_CTX_MAX] = {[0] = {.pages = page_standin}};
-CPU_THREAD_LOCAL cpu_ctx_t *cpu_cur = &cpu_ctxs[0];
+#define CPU_CUR_FIRST (&cpu_ctxs[0])
+#include "cpu_cur_impl.h"

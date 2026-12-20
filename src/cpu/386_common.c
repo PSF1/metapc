@@ -225,4 +225,5 @@ void cpu_386_flags_rebuild() { flags_rebuild(); }
 #undef mmu_perm
 cpu_ctx_t cpu_ctxs[CPU_CTX_MAX] = {[0] = {.index = 0, .nmi_enable = 1, .mmu_perm = 4},
                                    [1] = {.index = 1, .nmi_enable = 1, .mmu_perm = 4}};
-CPU_THREAD_LOCAL cpu_ctx_t *cpu_cur = &cpu_ctxs[0];
+#define CPU_CUR_FIRST (&cpu_ctxs[0])
+#include "cpu_cur_impl.h"

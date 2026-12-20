@@ -87,9 +87,14 @@ TEST_EXPORTS
 /*A variable's address, as in c-exports.c: one of the CPU's (cpu_ctx.h) is that CPU's.*/
 #define F(n)
 #define D(n)                                                                                                                     \
-        static void *test_addr_##n(cpu_ctx_t *cpu_cur) {                                                                         \
-                (void)cpu_cur;                                                                                                   \
-                return (void *)&n;                                                                                               \
+        static void *test_addr_##n(cpu_ctx_t *ctx) {                                                                             \
+                cpu_ctx_t *cur = cpu_cur;                                                                                        \
+                void *addr;                                                                                                      \
+                                                                                                                                 \
+                cpu_cur_set(ctx);                                                                                                \
+                addr = (void *)&n;                                                                                      \
+                cpu_cur_set(cur);                                                                                                \
+                return addr;                                                                                                     \
         }
 #define FA(n, host)
 TEST_EXPORTS

@@ -30,7 +30,8 @@
 /* The CPU's own variables (cpu_state, cr0, the TLB, ...) are fields of its
    context (cpu_ctx.h). */
 cpu_ctx_t cpu_ctxs[CPU_CTX_MAX];
-CPU_THREAD_LOCAL cpu_ctx_t *cpu_cur = &cpu_ctxs[0];
+#define CPU_CUR_FIRST (&cpu_ctxs[0])
+#include "cpu_cur_impl.h"
 int AT = 0, is386 = 0, is486 = 0;
 int cpu_16bitbus;
 int cpu_block_end;

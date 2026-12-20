@@ -39,7 +39,8 @@ void warning(const char *format, ...) {}
 char *current_device_name;
 int PCI;
 cpu_ctx_t cpu_ctxs[CPU_CTX_MAX]; /*the CPU's variables, cpu_cur_status among them (cpu_ctx.h)*/
-CPU_THREAD_LOCAL cpu_ctx_t *cpu_cur = &cpu_ctxs[0];
+#define CPU_CUR_FIRST (&cpu_ctxs[0])
+#include "cpu_cur_impl.h"
 void (*smram_enable)(void);
 void (*smram_disable)(void);
 

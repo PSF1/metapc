@@ -51,16 +51,17 @@ static void switch_to(int cpu) {
 
         if (cpu == smp_cpu)
                 return;
-        cpu_cur = &cpu_ctxs[cpu];
+        cpu_cur_set(&cpu_ctxs[cpu]);
         /*The memory timings follow the running CPU's cache (CR0.CD)*/
         if (cache != cpu_cache_int_enabled)
                 cpu_update_waitstates();
 }
 
-/*Clears an AP's state, as at power on: what it keeps is what MetaPC set up for it once, its TLB,
-  pages and code cache (mem_set_cpus(), codegen_init()), and the host's floating point control
-  (a context never run would unmask every host floating point exception).*/
-static void ctx_clear(cpu_ctx_t *cpu_cur) {
+/*Clears the state of the AP cpu_cur points at, as at power on: what it keeps is what MetaPC set
+  up for it once, its TLB, pages and code cache (mem_set_cpus(), codegen_init()), and the host's
+  floating point control (a context never run would unmask every host floating point
+  exception).*/
+static void ctx_clear(void) {
         cpu_ctx_t *ctx = cpu_cur;
         cpu_ctx_t keep = *ctx;
 
@@ -256,7 +257,7 @@ void smp_init(int n) {
         if (n > SMP_MAX_CPUS)
                 n = SMP_MAX_CPUS;
         smp_cpus = n;
-        cpu_cur = &cpu_ctxs[0];
+        cpu_cur_set(&cpu_ctxs[0]);
         memset(cpus, 0, sizeof(cpus));
         /*Each AP: its TLB and pages, its code cache, the BSP's opcode tables (cpu_set() set them up
           for the BSP)*/
@@ -264,7 +265,7 @@ void smp_init(int n) {
         for (c = 1; c < n; c++) {
                 cpu_ctx_t *ctx = &cpu_ctxs[c];
 
-                cpu_cur = ctx;
+                cpu_cur_set(ctx);
                 if (!ctx->codegen_ready) {
 #if defined(__APPLE__) && defined(__aarch64__)
                         pthread_jit_write_protect_np(0);
@@ -275,11 +276,11 @@ void smp_init(int n) {
 #endif
                         ctx->codegen_ready = 1;
                 }
-                ctx_clear(ctx);
+                ctx_clear();
                 makemod1table();
                 codegen_reset();
                 ctx->ops = cpu_ctxs[0].ops;
-                cpu_cur = &cpu_ctxs[0];
+                cpu_cur_set(&cpu_ctxs[0]);
         }
 #ifdef PCEM_TINYCC
         c_cpu_cpus_reset();

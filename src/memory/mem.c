@@ -77,10 +77,10 @@ static void mem_on_each_cpu(void (*fn)(void)) {
         int c;
 
         for (c = 0; c < mem_cpus; c++) {
-                cpu_cur = &cpu_ctxs[c];
+                cpu_cur_set(&cpu_ctxs[c]);
                 fn();
         }
-        cpu_cur = cur;
+        cpu_cur_set(cur);
 }
 
 static void resetreadlookup_cpu() {
@@ -222,7 +222,7 @@ void mem_flush_write_page(uint32_t addr, uint32_t virt) {
                 page_t *page_target;
                 int c;
 
-                cpu_cur = &cpu_ctxs[n];
+                cpu_cur_set(&cpu_ctxs[n]);
                 page_target = &pages[addr >> 12];
                 for (c = 0; c < 256; c++) {
                         if (writelookup[c] != 0xffffffff) {
@@ -237,7 +237,7 @@ void mem_flush_write_page(uint32_t addr, uint32_t virt) {
                         }
                 }
         }
-        cpu_cur = cur;
+        cpu_cur_set(cur);
 }
 
 #define mmutranslate_read(addr) mmutranslatereal(addr, 0)
@@ -414,8 +414,7 @@ static int mem_page_has_code(uint32_t page) {
         int c;
 
         for (c = 0; c < mem_cpus; c++) {
-                cpu_ctx_t *cpu_cur = &cpu_ctxs[c];
-                page_t *p = &pages[page];
+                page_t *p = &cpu_ctx_pages(&cpu_ctxs[c])[page];
 
                 if (p->block || p->ext_code)
                         return 1;
@@ -995,10 +994,10 @@ static void mark_all(uint32_t addr, page_t *p, void (*mark)(uint32_t addr, page_
                 int c;
 
                 for (c = 0; c < mem_cpus; c++) {
-                        cpu_cur = &cpu_ctxs[c];
+                        cpu_cur_set(&cpu_ctxs[c]);
                         mark(addr, &pages[index]);
                 }
-                cpu_cur = cur;
+                cpu_cur_set(cur);
         }
 }
 
@@ -1123,10 +1122,10 @@ void mem_invalidate_range(uint32_t start_addr, uint32_t end_addr) {
         int c;
 
         for (c = 0; c < mem_cpus; c++) {
-                cpu_cur = &cpu_ctxs[c];
+                cpu_cur_set(&cpu_ctxs[c]);
                 mem_invalidate_range_cpu(start_addr, end_addr);
         }
-        cpu_cur = cur;
+        cpu_cur_set(cur);
 }
 
 static inline int mem_mapping_read_allowed(uint32_t flags, int state) {
@@ -1390,7 +1389,7 @@ static void mem_remap_top(int max_size) {
                 remap_start_addr = start * 1024;
 
                 for (n = 0; n < mem_cpus; n++) {
-                        cpu_cur = &cpu_ctxs[n];
+                        cpu_cur_set(&cpu_ctxs[n]);
                         for (c = ((start * 1024) >> 12); c < (((start + size) * 1024) >> 12); c++) {
                                 int offset = c - ((start * 1024) >> 12);
                                 pages[c].mem = &ram[0xA0000 + (offset << 12)];
@@ -1402,7 +1401,7 @@ static void mem_remap_top(int max_size) {
                                 pages[c].byte_code_present_mask = &cpu_cur->byte_code_present_mask[offset * 64];
                         }
                 }
-                cpu_cur = cur;
+                cpu_cur_set(cur);
 
                 mem_set_mem_state(start * 1024, size * 1024, MEM_READ_INTERNAL | MEM_WRITE_INTERNAL);
                 mem_mapping_add(&ram_remapped_mapping, start * 1024, size * 1024, mem_read_remapped, mem_read_remappedw,
@@ -1450,7 +1449,7 @@ static void mem_alloc_pages(cpu_ctx_t *ctx) {
         cpu_ctx_t *cur = cpu_cur;
         int c;
 
-        cpu_cur = ctx;
+        cpu_cur_set(ctx);
         free(cpu_cur->byte_dirty_mask);
         cpu_cur->byte_dirty_mask = malloc((mem_size * 1024) / 8);
         memset(cpu_cur->byte_dirty_mask, 0, (mem_size * 1024) / 8);
@@ -1474,7 +1473,7 @@ static void mem_alloc_pages(cpu_ctx_t *ctx) {
         memset(page_lookup, 0, (1 << 20) * sizeof(page_t *));
         purgable_page_list_head = 0;
         purgeable_page_count = 0;
-        cpu_cur = cur;
+        cpu_cur_set(cur);
 }
 
 /*The machine has n CPUs (cpu/smp.c, at machine start, after mem_alloc()): each one gets its TLB
@@ -1489,13 +1488,13 @@ void mem_set_cpus(int n) {
                 n = 1;
         if (n > CPU_CTX_MAX)
                 n = CPU_CTX_MAX;
-        cpu_cur = &cpu_ctxs[0];
+        cpu_cur_set(&cpu_ctxs[0]);
         first_pages = pages;
         for (c = 1; c < n; c++) {
                 cpu_ctx_t *ctx = &cpu_ctxs[c];
                 int p;
 
-                cpu_cur = ctx;
+                cpu_cur_set(ctx);
                 mem_alloc_tlb();
                 resetreadlookup_cpu();
                 mem_alloc_pages(ctx);
@@ -1508,7 +1507,7 @@ void mem_set_cpus(int n) {
                                 cpu_cur->byte_code_present_mask + (first->byte_code_present_mask - cpu_ctxs[0].byte_code_present_mask);
                 }
         }
-        cpu_cur = cur;
+        cpu_cur_set(cur);
         mem_cpus = n;
 }
 

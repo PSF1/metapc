@@ -44,26 +44,41 @@
 static void c_export_clear_cache(void *start, void *end) { __builtin___clear_cache((char *)start, (char *)end); }
 #endif
 
-/*The address of each variable for a CPU: the parameter is named cpu_cur, so that a variable of
-  each CPU (cpu_ctx.h, a macro for a field of *cpu_cur) is that CPU's; any other is the one
-  variable there is.*/
+/*The address of each variable for a CPU, taken with cpu_cur pointing at it: a variable of each
+  CPU (cpu_ctx.h, a macro for a field of *cpu_cur) is that CPU's; any other is the one variable
+  there is.*/
 #define C_PLUGIN_FUNC(n)
 #define C_PLUGIN_FUNC_AS(n, host)
 #define C_PLUGIN_DATA(n)                                                                                                         \
-        static void *cpu_addr_##n(cpu_ctx_t *cpu_cur) {                                                                          \
-                (void)cpu_cur;                                                                                                   \
-                return (void *)&n;                                                                                               \
+        static void *cpu_addr_##n(cpu_ctx_t *ctx) {                                                                              \
+                cpu_ctx_t *cur = cpu_cur;                                                                                        \
+                void *addr;                                                                                                      \
+                                                                                                                                 \
+                cpu_cur_set(ctx);                                                                                                \
+                addr = (void *)&n;                                                                                               \
+                cpu_cur_set(cur);                                                                                                \
+                return addr;                                                                                                     \
         }
 #define C_PLUGIN_DATA_AS(n, host)                                                                                                \
-        static void *cpu_addr_##n(cpu_ctx_t *cpu_cur) {                                                                          \
-                (void)cpu_cur;                                                                                                   \
-                return (void *)&host;                                                                                            \
+        static void *cpu_addr_##n(cpu_ctx_t *ctx) {                                                                              \
+                cpu_ctx_t *cur = cpu_cur;                                                                                        \
+                void *addr;                                                                                                      \
+                                                                                                                                 \
+                cpu_cur_set(ctx);                                                                                                \
+                addr = (void *)&host;                                                                                            \
+                cpu_cur_set(cur);                                                                                                \
+                return addr;                                                                                                     \
         }
 #define C_PLUGIN_TABLE(n)
 #define C_PLUGIN_TABLE_PTR(n)                                                                                                    \
-        static void *cpu_addr_##n(cpu_ctx_t *cpu_cur) {                                                                          \
-                (void)cpu_cur;                                                                                                   \
-                return (void *)&n;                                                                                               \
+        static void *cpu_addr_##n(cpu_ctx_t *ctx) {                                                                              \
+                cpu_ctx_t *cur = cpu_cur;                                                                                        \
+                void *addr;                                                                                                      \
+                                                                                                                                 \
+                cpu_cur_set(ctx);                                                                                                \
+                addr = (void *)&n;                                                                                               \
+                cpu_cur_set(cur);                                                                                                \
+                return addr;                                                                                                     \
         }
 #include "c-exports.h"
 #undef C_PLUGIN_FUNC

@@ -40,7 +40,8 @@ int cdrom_drive = CDROM_IMAGE, old_cdrom_drive = CDROM_IMAGE;
 int ins;
 int readflash;
 static cpu_ctx_time_t cpu_time; /* tsc: the CPU's (cpu_ctx_time.h) */
-CPU_THREAD_LOCAL struct cpu_ctx_t *cpu_cur = (struct cpu_ctx_t *)&cpu_time;
+#define CPU_CUR_FIRST ((struct cpu_ctx_t *)&cpu_time)
+#include "cpu_cur_impl.h"
 uint64_t TIMER_USEC = 1ull << 32;
 
 void pclog(const char *format, ...) {}

@@ -6,12 +6,12 @@
   A board with more than one CPU (cpu/smp.c) has one cpu_ctx_t for each, at a fixed address in
   cpu_ctxs[]: its registers and the rest of its state, its TLB (the lookup tables), and its
   translated code (the dynarec's code cache, and its own record of which pages hold code). The
-  C code of the CPU core reaches the CPU it runs through cpu_cur (cpu_ctx_time.h):
-  the names it has always used (cpu_state, cr3, readlookup2, codeblock, ...) are macros for the
-  fields of *cpu_cur. To run another CPU, a thread points cpu_cur at that CPU; nothing is copied.
-  A function that has to work on a given CPU (all of them, for a flush) points cpu_cur at it, or
-  declares a local cpu_cur, which the macros then use. A field that has a macro is never named
-  through another pointer (cpu_ctxs[1].pages): the macro would take its place.
+  C code of the CPU core reaches the CPU it runs through cpu_cur, one for each host thread
+  (cpu_ctx_time.h): the names it has always used (cpu_state, cr3, readlookup2, codeblock, ...)
+  are macros for the fields of *cpu_cur. To run another CPU, a thread points cpu_cur at that CPU
+  (cpu_cur_set()); nothing is copied. A function that has to work on a given CPU (all of them,
+  for a flush) points cpu_cur at it for a while. A field that has a macro is never named through
+  another pointer (cpu_ctxs[1].pages): the macro would take its place.
 
   Code the dynarec generates holds the addresses of the CPU it was translated for, which is
   why each CPU has its own code cache. A C plugin that runs the CPU (src/cplugin) is compiled
@@ -153,7 +153,9 @@ typedef struct cpu_ctx_t {
 } cpu_ctx_t;
 
 extern cpu_ctx_t cpu_ctxs[CPU_CTX_MAX];
-extern CPU_THREAD_LOCAL struct cpu_ctx_t *cpu_cur;
+
+/*A CPU's pages, for code that looks at every CPU's (the macro below hides the field)*/
+static inline struct page_t *cpu_ctx_pages(cpu_ctx_t *ctx) { return ctx->pages; }
 
 #define cpu_state (cpu_cur->state)
 #define cr2 (cpu_cur->cr2)

@@ -1024,9 +1024,9 @@ static int compile(c_plugin_t *p) {
                         cpu_ctx_t *cur = cpu_cur;
                         int refused;
 
-                        cpu_cur = &cpu_ctxs[p->cpu];
+                        cpu_cur_set(&cpu_ctxs[p->cpu]);
                         refused = init();
-                        cpu_cur = cur;
+                        cpu_cur_set(cur);
                         if (refused) {
                                 pclog("C plugin %s: metapc_cpu_init() refused to start\n", p->name);
                                 goto out;
@@ -1237,10 +1237,10 @@ void c_cpu_cpus_reset(void) {
                                 cpu_ctx_t *cur = cpu_cur;
 
                                 copy->tables_in = 0;
-                                cpu_cur = &cpu_ctxs[cpu];
+                                cpu_cur_set(&cpu_ctxs[cpu]);
                                 if (copy->reset)
                                         copy->reset();
-                                cpu_cur = cur;
+                                cpu_cur_set(cur);
                         }
                 }
         }
