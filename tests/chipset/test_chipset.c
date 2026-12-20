@@ -348,7 +348,6 @@ void cpu_set_nonturbo_divider(int divider) { event(EV_NONTURBO, divider, 0, 0); 
   mem_write_ram*_page().*/
 static mem_mapping_t *added_mapping;
 static page_t page_standin[RAM_STANDIN >> 12];
-uint32_t mem_logical_addr;
 void mem_mapping_add(mem_mapping_t *mapping, uint32_t base, uint32_t size, uint8_t (*read_b)(uint32_t addr, void *p),
                      uint16_t (*read_w)(uint32_t addr, void *p), uint32_t (*read_l)(uint32_t addr, void *p),
                      void (*write_b)(uint32_t addr, uint8_t val, void *p), void (*write_w)(uint32_t addr, uint16_t val, void *p),

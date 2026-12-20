@@ -137,8 +137,10 @@ extern uint64_t cpu_CR4_mask;
 #define CPU_SUPPORTS_DYNAREC 1
 #define CPU_REQUIRES_DYNAREC 2
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int cpu_cycles_read, cpu_cycles_read_l, cpu_cycles_write, cpu_cycles_write_l;
 extern int cpu_prefetch_cycles, cpu_prefetch_width, cpu_mem_prefetch_cycles, cpu_rom_prefetch_cycles;
+#endif
 extern int cpu_waitstates;
 extern int cpu_cache_ext_enabled;
 #ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/

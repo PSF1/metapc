@@ -33,7 +33,7 @@ x86seg *op_ea_seg;
 int op_ssegs;
 uint32_t op_old_pc;
 
-uint32_t recomp_page = -1;
+/*recomp_page: per CPU (cpu_ctx.h)*/
 
 int block_current = 0;
 static int block_num;
@@ -46,7 +46,7 @@ int cpu_recomp_removed, cpu_recomp_removed_latched;
 
 uint32_t codegen_endpc;
 
-int codegen_block_cycles;
+/*codegen_block_cycles: per CPU (cpu_ctx.h)*/
 static int codegen_block_ins;
 static int codegen_block_full_ins;
 

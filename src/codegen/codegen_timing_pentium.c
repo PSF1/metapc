@@ -84,21 +84,21 @@ static int pair_timings[4][4] = {
 
 #define INVALID 0
 
-static int u_pipe_full;
-static uint32_t u_pipe_opcode;
-static uint64_t *u_pipe_timings;
-static uint32_t u_pipe_op_32;
-static uint32_t u_pipe_regmask;
-static uint32_t u_pipe_fetchdat;
-static int u_pipe_decode_delay_offset;
-static uint64_t *u_pipe_deps;
+static __thread int u_pipe_full;
+static __thread uint32_t u_pipe_opcode;
+static __thread uint64_t *u_pipe_timings;
+static __thread uint32_t u_pipe_op_32;
+static __thread uint32_t u_pipe_regmask;
+static __thread uint32_t u_pipe_fetchdat;
+static __thread int u_pipe_decode_delay_offset;
+static __thread uint64_t *u_pipe_deps;
 
-static uint32_t regmask_modified;
+static __thread uint32_t regmask_modified;
 
-static uint32_t addr_regmask;
+static __thread uint32_t addr_regmask;
 
-static int fpu_latency;
-static int fpu_st_latency[8];
+static __thread int fpu_latency;
+static __thread int fpu_st_latency[8];
 
 static uint64_t opcode_timings[256] = {
         /*      ADD                    ADD                    ADD                   ADD*/
@@ -1167,9 +1167,9 @@ static uint64_t opcode_timings_8x_mod3[8] = {PAIR_UV | CYCLES_REG, PAIR_UV | CYC
                                              PAIR_UV | CYCLES_REG, PAIR_UV | CYCLES_REG, PAIR_UV | CYCLES_REG,
                                              PAIR_UV | CYCLES_REG, PAIR_UV | CYCLES_REG};
 
-static int decode_delay, decode_delay_offset;
-static uint8_t last_prefix;
-static int prefixes;
+static __thread int decode_delay, decode_delay_offset;
+static __thread uint8_t last_prefix;
+static __thread int prefixes;
 
 static inline int COUNT(uint64_t timings, uint64_t deps, int op_32) {
         if ((timings & PAIR_FPU) && !(deps & FPU_FXCH))

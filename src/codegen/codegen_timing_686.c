@@ -48,16 +48,16 @@
 
 #define INVALID 0
 
-static int prev_full;
-static uint32_t prev_opcode;
-static uint32_t *prev_timings;
-static uint32_t prev_op_32;
-static uint32_t prev_regmask;
-static uint64_t *prev_deps;
-static uint32_t prev_fetchdat;
+static __thread int prev_full;
+static __thread uint32_t prev_opcode;
+static __thread uint32_t *prev_timings;
+static __thread uint32_t prev_op_32;
+static __thread uint32_t prev_regmask;
+static __thread uint64_t *prev_deps;
+static __thread uint32_t prev_fetchdat;
 
-static uint32_t last_regmask_modified;
-static uint32_t regmask_modified;
+static __thread uint32_t last_regmask_modified;
+static __thread uint32_t regmask_modified;
 
 static uint32_t opcode_timings[256] = {
         /*      ADD                                ADD                                ADD                               ADD*/
@@ -1127,8 +1127,8 @@ static uint32_t opcode_timings_81_mod3[8] = {PAIR_XY | CYCLES_REG, PAIR_XY | CYC
                                              PAIR_XY | CYCLES_REG, PAIR_XY | CYCLES_REG, PAIR_XY | CYCLES_REG,
                                              PAIR_XY | CYCLES_REG, PAIR_XY | CYCLES_REG};
 
-static int decode_delay;
-static uint8_t last_prefix;
+static __thread int decode_delay;
+static __thread uint8_t last_prefix;
 
 static inline int COUNT(uint32_t c, int op_32) {
         if (c & CYCLES_HAS_MULTI) {

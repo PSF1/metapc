@@ -1927,22 +1927,22 @@ static const risc86_instruction_t *opcode_timings_df_mod3[8] = {INVALID, INVALID
                                                                 /*      FSTSW AX*/
                                                                 &float_op, INVALID, INVALID, INVALID};
 
-static uint8_t last_prefix;
-static int prefixes;
+static __thread uint8_t last_prefix;
+static __thread int prefixes;
 
-static int decode_timestamp;
-static int last_complete_timestamp;
+static __thread int decode_timestamp;
+static __thread int last_complete_timestamp;
 
 typedef struct k6_unit_t {
         uint32_t uop_mask;
         int first_available_cycle;
 } k6_unit_t;
 
-static int nr_units;
-static k6_unit_t *units;
+static __thread int nr_units;
+static __thread k6_unit_t *units;
 
 /*K6 has dedicated MMX unit*/
-static k6_unit_t k6_units[] = {
+static __thread k6_unit_t k6_units[] = {
         {.uop_mask = (1 << UOP_ALU) | (1 << UOP_ALUX)},                           /*Integer X*/
         {.uop_mask = (1 << UOP_ALU)},                                             /*Integer Y*/
         {.uop_mask = (1 << UOP_MEU) | (1 << UOP_MEU_SHIFT) | (1 << UOP_MEU_MUL)}, /*Multimedia*/
@@ -1955,7 +1955,7 @@ static k6_unit_t k6_units[] = {
 
 /*K6-2 and later integrate MMX into ALU X & Y, sharing multiplier, shifter and
   3DNow ALU between two execution units*/
-static k6_unit_t k6_2_units[] = {
+static __thread k6_unit_t k6_2_units[] = {
         {.uop_mask = (1 << UOP_ALU) | (1 << UOP_ALUX) | (1 << UOP_MEU) | /*Integer X*/
                      (1 << UOP_MEU_SHIFT) | (1 << UOP_MEU_MUL) | (1 << UOP_MEU_3DN)},
         {.uop_mask = (1 << UOP_ALU) | (1 << UOP_MEU) | /*Integer Y*/
@@ -1969,9 +1969,9 @@ static k6_unit_t k6_2_units[] = {
 
 /*First available cycles of shared execution units. Each of these can be submitted
   to by ALU X and Y*/
-static int mul_first_available_cycle;
-static int shift_first_available_cycle;
-static int m3dnow_first_available_cycle;
+static __thread int mul_first_available_cycle;
+static __thread int shift_first_available_cycle;
+static __thread int m3dnow_first_available_cycle;
 
 static int uop_run(const risc86_uop_t *uop, int decode_time) {
         int c;
@@ -2025,7 +2025,7 @@ static int uop_run(const risc86_uop_t *uop, int decode_time) {
   - 1 'long' instruction, up to 4 uOPs
   - 1 'vector' instruction, up to 4 uOPs per cycle, plus (I think) 1 cycle startup delay)
 */
-static struct {
+static __thread struct {
         int nr_uops;
         const risc86_uop_t *uops[4];
         /*Earliest time a uop can start. If the timestamp is -1, then the uop is
@@ -2037,17 +2037,17 @@ static struct {
 #define NR_OPQUADS 6
 /*Timestamps of when the last six opquads completed. The K6 scheduler retires
   opquads in order, so this is needed to determine when the next can be scheduled*/
-static int opquad_completion_timestamp[NR_OPQUADS];
-static int next_opquad = 0;
+static __thread int opquad_completion_timestamp[NR_OPQUADS];
+static __thread int next_opquad = 0;
 
 #define NR_REGS 8
 /*Timestamp of when last operation on an integer register completed*/
-static int reg_available_timestamp[NR_REGS];
+static __thread int reg_available_timestamp[NR_REGS];
 /*Timestamp of when last operation on an FPU register completed*/
-static int fpu_st_timestamp[8];
+static __thread int fpu_st_timestamp[8];
 /*Completion time of the last uop to be processed. Used to calculate timing of
   dependent uop chains*/
-static int last_uop_timestamp = 0;
+static __thread int last_uop_timestamp = 0;
 
 void decode_flush() {
         int c;

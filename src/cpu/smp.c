@@ -29,7 +29,7 @@
 extern void (*cpu_reset_hook)(int hard);
 extern void makemod1table();
 
-int smp_cpus = 1;
+/*smp_cpus: in 386_common.c, with the CPUs' contexts*/
 
 enum { SMP_RUNNING = 0, SMP_WAIT_STARTUP };
 
@@ -47,14 +47,9 @@ static int in_cpu_reset;
 
 /*Makes cpu the running one: cpu_cur points at its context.*/
 static void switch_to(int cpu) {
-        int cache = cpu_cache_int_enabled;
-
         if (cpu == smp_cpu)
                 return;
         cpu_cur_set(&cpu_ctxs[cpu]);
-        /*The memory timings follow the running CPU's cache (CR0.CD)*/
-        if (cache != cpu_cache_int_enabled)
-                cpu_update_waitstates();
 }
 
 /*Clears the state of the AP cpu_cur points at, as at power on: what it keeps is what MetaPC set
@@ -69,6 +64,7 @@ static void ctx_clear(void) {
         memset(ctx, 0, (uint8_t *)&readlookup - (uint8_t *)ctx);
         ctx->index = keep.index;
         nmi_enable = 1;
+        recomp_page = -1;
         get_phys_virt = 0xffffffff;
         ctx->state.old_fp_control = keep.state.old_fp_control;
         ctx->state.new_fp_control = keep.state.new_fp_control;
@@ -294,6 +290,7 @@ void smp_init(int n) {
                 cpus[c].fresh = 1;
         }
         apic_init(n);
+        cpu_update_waitstates(); /*the APs' memory timings*/
         cpu_reset_hook = smp_cpu_reset;
         cpu_smp_period_hook = (n > 1) ? smp_period : NULL;
 #ifdef PCEM_TINYCC

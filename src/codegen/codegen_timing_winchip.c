@@ -1214,9 +1214,9 @@ static int *opcode_timings_81[8] = {&timing_mr, &timing_mr, &timing_mr, &timing_
 static int *opcode_timings_81_mod3[8] = {&timing_mr, &timing_mr, &timing_mr, &timing_mr,
                                          &timing_mr, &timing_mr, &timing_mr, &timing_rm};
 
-static int timing_count;
-static uint8_t last_prefix;
-static uint32_t regmask_modified;
+static __thread int timing_count;
+static __thread uint8_t last_prefix;
+static __thread uint32_t regmask_modified;
 
 static inline int COUNT(int *c, int op_32) {
         if ((uintptr_t)c <= 10000)

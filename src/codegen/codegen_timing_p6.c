@@ -1662,11 +1662,11 @@ static const p6_instruction_t *opcode_timings_df_mod3[8] = {INVALID, INVALID, IN
                                                             /*      FSTSW AX*/
                                                             &fstsw_ax_op, INVALID, INVALID, INVALID};
 
-static uint8_t last_prefix;
-static int prefixes;
+static __thread uint8_t last_prefix;
+static __thread int prefixes;
 
-static int decode_timestamp;
-static int last_complete_timestamp;
+static __thread int decode_timestamp;
+static __thread int last_complete_timestamp;
 
 typedef struct p6_unit_t {
         const uint32_t uop_mask;
@@ -1681,7 +1681,7 @@ typedef struct p6_port_t {
         uint32_t unit_mask;
 } p6_port_t;
 
-static int port_last_timestamps[5];
+static __thread int port_last_timestamps[5];
 
 static const p6_port_t ports[] = {{UNIT_INT0 | UNIT_FPU | UNIT_MMX_MUL},
                                   {UNIT_INT1 | UNIT_MMX_ADD | UNIT_JUMP},
@@ -1690,7 +1690,7 @@ static const p6_port_t ports[] = {{UNIT_INT0 | UNIT_FPU | UNIT_MMX_MUL},
                                   {UNIT_STORE_DATA}};
 const int nr_ports = (sizeof(ports) / sizeof(p6_port_t));
 
-static p6_unit_t units[] = {
+static __thread p6_unit_t units[] = {
         [UNIT_INT0] = {.uop_mask = (1 << UOP_ALU0) | (1 << UOP_ALU0_SEG) | (1 << UOP_ALU01), .port = 0}, /*Integer 0*/
         [UNIT_INT1] = {.uop_mask = (1 << UOP_ALU1) | (1 << UOP_ALU01), .port = 1},                       /*Integer 1*/
         [UNIT_FPU] = {.uop_mask = 1 << UOP_FLOAT, .port = 0},
@@ -1702,8 +1702,8 @@ static p6_unit_t units[] = {
         [UNIT_STORE_DATA] = {.uop_mask = 1 << UOP_STOREDATA, .port = 4}};
 const int nr_units = (sizeof(units) / sizeof(p6_unit_t));
 
-static int rat_timestamp = 0;
-static int rat_uops = 0;
+static __thread int rat_timestamp = 0;
+static __thread int rat_uops = 0;
 
 static int uop_run(const p6_uop_t *uop, int decode_time) {
         int c;
@@ -1772,7 +1772,7 @@ static int uop_run(const p6_uop_t *uop, int decode_time) {
   0x66 causes delays if instruction has immediate
   0x67 causes delays if modr/m present (and mod != 3)
 */
-static struct {
+static __thread struct {
         int nr_ins;
         int nr_uops;
         const p6_uop_t *uops[6];
@@ -1784,15 +1784,15 @@ static struct {
 
 #define NR_REGS 8
 /*Timestamp of when last operation on an integer register completed*/
-static int reg_available_timestamp[NR_REGS];
+static __thread int reg_available_timestamp[NR_REGS];
 /*Timestamp of when last operation on an FPU register completed*/
-static int fpu_st_timestamp[8];
+static __thread int fpu_st_timestamp[8];
 /*Completion time of the last uop to be processed. Used to calculate timing of
   dependent uop chains*/
-static int last_uop_timestamp = 0;
+static __thread int last_uop_timestamp = 0;
 
-static int ifetch_length = 0;
-static int has_66_prefix, has_67_prefix;
+static __thread int ifetch_length = 0;
+static __thread int has_66_prefix, has_67_prefix;
 
 static void decode_flush() {
         int c;

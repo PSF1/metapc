@@ -7,6 +7,7 @@
 #include "pci.h"
 #include "codegen.h"
 #include "x87_timings.h"
+#include "smp.h"
 
 int fpu_type;
 uint32_t cpu_features;
@@ -54,8 +55,7 @@ int cpu_cyrix_alignment;
 
 uint64_t cpu_CR4_mask;
 
-int cpu_cycles_read, cpu_cycles_read_l, cpu_cycles_write, cpu_cycles_write_l;
-int cpu_prefetch_cycles, cpu_prefetch_width, cpu_mem_prefetch_cycles, cpu_rom_prefetch_cycles;
+/*cpu_cycles_read/write(_l), cpu_*prefetch*: per CPU (cpu_ctx.h)*/
 int cpu_waitstates;
 int cpu_cache_ext_enabled; /*cpu_cache_int_enabled: per CPU (cpu_ctx.h)*/
 
@@ -1989,8 +1989,8 @@ void x86_setopcodes(OpFn *opcodes, OpFn *opcodes_0f, OpFn *dynarec_opcodes, OpFn
         x86_dynarec_opcodes_0f = dynarec_opcodes_0f;
 }
 
-void cpu_update_waitstates() {
-        cpu_s = &models[model]->cpu[cpu_manufacturer].cpus[cpu];
+/*The memory timings of the CPU cpu_cur points at*/
+static void cpu_update_waitstates_cpu(void) {
 
         if (is486)
                 cpu_prefetch_width = 16;
@@ -2027,6 +2027,19 @@ void cpu_update_waitstates() {
         cpu_mem_prefetch_cycles = cpu_prefetch_cycles;
         if (cpu_s->rspeed <= 8000000)
                 cpu_rom_prefetch_cycles = cpu_mem_prefetch_cycles;
+}
+
+/*Every CPU's memory timings: each follows its own cache (CR0.CD).*/
+void cpu_update_waitstates() {
+        cpu_ctx_t *cur = cpu_cur;
+        int c;
+
+        cpu_s = &models[model]->cpu[cpu_manufacturer].cpus[cpu];
+        for (c = 0; c < smp_cpus; c++) {
+                cpu_cur_set(&cpu_ctxs[c]);
+                cpu_update_waitstates_cpu();
+        }
+        cpu_cur_set(cur);
 }
 
 void cpu_set_turbo(int turbo) {

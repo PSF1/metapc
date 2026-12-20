@@ -858,12 +858,12 @@ static uint32_t opcode_timings_81[8] = {CYCLES(2), CYCLES(2), CYCLES(2), CYCLES(
 static uint32_t opcode_timings_81_mod3[8] = {CYCLES(2), CYCLES(2), CYCLES(2), CYCLES(2),
                                              CYCLES(2), CYCLES(2), CYCLES(2), CYCLES(2)};
 
-static int timing_count;
-static uint8_t last_prefix;
-static uint32_t regmask_modified;
-static int decode_delay, decode_delay_offset;
-static int fpu_latency;
-static int fpu_st_latency[8];
+static __thread int timing_count;
+static __thread uint8_t last_prefix;
+static __thread uint32_t regmask_modified;
+static __thread int decode_delay, decode_delay_offset;
+static __thread int fpu_latency;
+static __thread int fpu_st_latency[8];
 
 static inline int COUNT(uint32_t c, int op_32) {
         if (c & CYCLES_FPU)

@@ -356,7 +356,7 @@ reg = If mod=11,  (depending on data size, 16 bits/8 bits, 32 bits=extend 16 bit
       If BP or SP are in address calc, seg is SS, else DS
 */
 
-uint32_t easeg;
+/*easeg: per CPU (cpu_ctx.h)*/
 uint32_t rmdat;
 
 static uint16_t zero = 0;

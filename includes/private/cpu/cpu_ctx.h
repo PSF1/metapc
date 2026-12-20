@@ -104,6 +104,22 @@ typedef struct cpu_ctx_t {
         int cpu_halted; /*set by HLT while it waits; cpu_halted_pc is where the HLT is*/
         uint32_t cpu_halted_pc;
 
+        /*The instruction being run: its memory operand, how it is taken, and its block (x86.h,
+          codegen.h)*/
+        uint32_t easeg;
+        uint32_t *eal_r, *eal_w;
+        int optype;
+        int cpl_override;
+        int fpucount;
+        uint32_t mem_logical_addr;
+        int cpu_block_end, cpu_end_block_after_ins;
+        int codegen_in_recompile, codegen_block_cycles;
+        uint32_t recomp_page;
+
+        /*Memory timings, which follow the CPU's cache (CR0.CD, cpu_update_waitstates())*/
+        int cpu_cycles_read, cpu_cycles_read_l, cpu_cycles_write, cpu_cycles_write_l;
+        int cpu_prefetch_cycles, cpu_prefetch_width, cpu_mem_prefetch_cycles, cpu_rom_prefetch_cycles;
+
         /*The 16-bit addressing modes, pointing at this CPU's registers (makemod1table())*/
         uint16_t *mod1add[2][8];
         uint32_t *mod1seg[8];
@@ -188,6 +204,26 @@ static inline struct page_t *cpu_ctx_pages(cpu_ctx_t *ctx) { return ctx->pages; 
 #define cpu_cache_int_enabled (cpu_cur->cpu_cache_int_enabled)
 #define cpu_halted (cpu_cur->cpu_halted)
 #define cpu_halted_pc (cpu_cur->cpu_halted_pc)
+#define easeg (cpu_cur->easeg)
+#define eal_r (cpu_cur->eal_r)
+#define eal_w (cpu_cur->eal_w)
+#define optype (cpu_cur->optype)
+#define cpl_override (cpu_cur->cpl_override)
+#define fpucount (cpu_cur->fpucount)
+#define mem_logical_addr (cpu_cur->mem_logical_addr)
+#define cpu_block_end (cpu_cur->cpu_block_end)
+#define cpu_end_block_after_ins (cpu_cur->cpu_end_block_after_ins)
+#define codegen_in_recompile (cpu_cur->codegen_in_recompile)
+#define codegen_block_cycles (cpu_cur->codegen_block_cycles)
+#define recomp_page (cpu_cur->recomp_page)
+#define cpu_cycles_read (cpu_cur->cpu_cycles_read)
+#define cpu_cycles_read_l (cpu_cur->cpu_cycles_read_l)
+#define cpu_cycles_write (cpu_cur->cpu_cycles_write)
+#define cpu_cycles_write_l (cpu_cur->cpu_cycles_write_l)
+#define cpu_prefetch_cycles (cpu_cur->cpu_prefetch_cycles)
+#define cpu_prefetch_width (cpu_cur->cpu_prefetch_width)
+#define cpu_mem_prefetch_cycles (cpu_cur->cpu_mem_prefetch_cycles)
+#define cpu_rom_prefetch_cycles (cpu_cur->cpu_rom_prefetch_cycles)
 #define mod1add (cpu_cur->mod1add)
 #define mod1seg (cpu_cur->mod1seg)
 #define readlookup (cpu_cur->readlookup)

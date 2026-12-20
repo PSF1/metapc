@@ -55,7 +55,7 @@ extern int nmi;
 extern int ins;
 extern uint64_t xt_cpu_multi;
 extern int tempc;
-extern uint32_t easeg, rmdat; /*oldss and the x87 pointers: the CPU's (cpu_ctx.h)*/
+extern uint32_t rmdat; /*easeg, oldss and the x87 pointers: the CPU's (cpu_ctx.h)*/
 void makeznptable();
 void makemod1table();
 

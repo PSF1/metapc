@@ -26,7 +26,7 @@ int inrecomp = 0;
 int cpu_recomp_blocks, cpu_recomp_full_ins, cpu_new_blocks;
 int cpu_recomp_blocks_latched, cpu_recomp_ins_latched, cpu_recomp_full_ins_latched, cpu_new_blocks_latched;
 
-int cpu_block_end = 0;
+/*cpu_block_end: per CPU (cpu_ctx.h)*/
 
 static inline void fetch_ea_32_long(uint32_t rmdat) {
         eal_r = eal_w = NULL;
@@ -230,7 +230,7 @@ static void prefetch_flush() { prefetch_bytes = 0; }
 #define CACHE_ON() (!(cr0 & (1 << 30)) && !(cpu_state.flags & T_FLAG))
 //#define CACHE_ON() 0
 
-int cpu_end_block_after_ins = 0;
+/*cpu_end_block_after_ins: per CPU (cpu_ctx.h)*/
 
 static inline void exec_interpreter(void) {
         cpu_block_end = 0;

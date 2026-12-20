@@ -304,7 +304,9 @@ int codegen_purge_purgable_list();
   will only be called when the allocator is out of memory*/
 void codegen_delete_random_block(int required_mem_block);
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int cpu_block_end;
+#endif
 extern uint32_t codegen_endpc;
 
 extern int cpu_recomp_blocks, cpu_recomp_full_ins, cpu_new_blocks;
@@ -317,7 +319,9 @@ extern int cpu_recomp_removed, cpu_recomp_removed_latched;
 extern int cpu_reps, cpu_reps_latched;
 extern int cpu_notreps, cpu_notreps_latched;
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int codegen_block_cycles;
+#endif
 
 extern void (*codegen_timing_start)();
 extern void (*codegen_timing_prefix)(uint8_t prefix, uint32_t fetchdat);
@@ -352,7 +356,9 @@ extern int block_pos;
 #define CPU_BLOCK_END() cpu_block_end = 1
 
 /*Current physical page of block being recompiled. -1 if no recompilation taking place */
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t recomp_page;
+#endif
 
 extern x86seg *op_ea_seg;
 extern int op_ssegs;
@@ -368,7 +374,9 @@ extern int codegen_mmx_entered;
 extern int codegen_fpu_loaded_iq[8];
 extern int codegen_reg_loaded[8];
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int codegen_in_recompile;
+#endif
 
 void codegen_generate_reset();
 

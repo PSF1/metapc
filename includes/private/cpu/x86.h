@@ -210,8 +210,10 @@ extern uint16_t cpu_cur_status;
 extern uint32_t rmdat;
 #define fetchdat rmdat
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t easeg;
 extern uint32_t *eal_r, *eal_w;
+#endif
 
 #ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int oldcpl;
@@ -246,14 +248,18 @@ extern uint32_t *mod1seg[8];
 #ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int cgate16, cgate32;
 #endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int cpl_override;
+#endif
 
 #ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int x86_was_reset;
 #endif
 
 extern int insc;
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int fpucount;
+#endif
 extern float mips, flops;
 
 #define setznp168 setznp16
@@ -281,7 +287,9 @@ extern float mips, flops;
                         fetcheal();                                                                                              \
         }
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int optype;
+#endif
 #define JMP 1
 #define CALL 2
 #define IRET 3
@@ -352,7 +360,9 @@ void sysexit(void);
 int divl(uint32_t val);
 int idivl(int32_t val);
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int cpu_end_block_after_ins;
+#endif
 
 void x86_smi_trigger(void);
 void x86_smi_enter(void);

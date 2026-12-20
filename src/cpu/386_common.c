@@ -6,12 +6,8 @@
 
 cyrix_t cyrix;
 
-
-int optype;
-
+/*optype, eal_r, eal_w, cpl_override, fpucount: per CPU (cpu_ctx.h)*/
 extern uint32_t rmdat;
-
-uint32_t *eal_r, *eal_w;
 
 /*Interrupts through the local APIC (cpu_irq.h): set by boards with local APICs.*/
 int cpu_apic_active = 0;
@@ -21,10 +17,6 @@ int (*cpu_apic_nmi_pending)(void);
 void (*cpu_apic_nmi_ack)(void);
 /*Runs the other CPUs of a multiprocessor board for as long as the first one ran (cpu/smp.c).*/
 void (*cpu_smp_period_hook)(int ran);
-
-int cpl_override = 0;
-
-int fpucount = 0;
 
 
 void x86_int(int num) {
@@ -221,9 +213,11 @@ void cpu_386_flags_rebuild() { flags_rebuild(); }
 
 /*The CPUs (cpu_ctx.h). Every thread starts on the first one. Last in this file: the initializer
   names fields that the rest of the file reaches through the macros of the same name.*/
+int smp_cpus = 1; /*smp.h*/
 #undef nmi_enable
 #undef mmu_perm
-cpu_ctx_t cpu_ctxs[CPU_CTX_MAX] = {[0] = {.index = 0, .nmi_enable = 1, .mmu_perm = 4},
-                                   [1] = {.index = 1, .nmi_enable = 1, .mmu_perm = 4}};
+#undef recomp_page
+cpu_ctx_t cpu_ctxs[CPU_CTX_MAX] = {[0] = {.index = 0, .nmi_enable = 1, .mmu_perm = 4, .recomp_page = -1},
+                                   [1] = {.index = 1, .nmi_enable = 1, .mmu_perm = 4, .recomp_page = -1}};
 #define CPU_CUR_FIRST (&cpu_ctxs[0])
 #include "cpu_cur_impl.h"

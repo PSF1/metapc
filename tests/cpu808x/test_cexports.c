@@ -52,8 +52,7 @@ enum {
 
 extern int ins;
 extern int nmi;
-extern int cpu_block_end;
-extern uint32_t easeg; /*oldss, mod1add, mod1seg: the CPU's (cpu_ctx.h)*/
+/*cpu_block_end, easeg, oldss, mod1add, mod1seg: the CPU's (cpu_ctx.h)*/
 extern uint8_t znptable8[256];
 
 #if defined(_WIN32)

@@ -55,7 +55,7 @@ uint8_t *ram, *rom = NULL;
 uint8_t romext[32768];
 
 
-uint32_t mem_logical_addr;
+/*mem_logical_addr: per CPU (cpu_ctx.h)*/
 
 void (*smram_enable)(void);
 void (*smram_disable)(void);

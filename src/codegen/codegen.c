@@ -65,7 +65,7 @@ void codegen_timing_set(codegen_timing_t *timing) {
         codegen_timing_jump_cycles = timing->jump_cycles;
 }
 
-int codegen_in_recompile;
+/*codegen_in_recompile: per CPU (cpu_ctx.h)*/
 
 static int last_op_ssegs;
 static x86seg *last_op_ea_seg;

@@ -34,9 +34,7 @@ cpu_ctx_t cpu_ctxs[CPU_CTX_MAX];
 #include "cpu_cur_impl.h"
 int AT = 0, is386 = 0, is486 = 0;
 int cpu_16bitbus;
-int cpu_block_end;
 int fpu_type;
-int fpucount;
 int mem_size = 1024;
 int readlnum, writelnum;
 int timing_rr;

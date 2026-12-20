@@ -854,21 +854,21 @@ static uint32_t opcode_timings_81[8] = {CYCLES(2), CYCLES(2), CYCLES(2), CYCLES(
 static uint32_t opcode_timings_81_mod3[8] = {CYCLES(2), CYCLES(2), CYCLES(2), CYCLES(2),
                                              CYCLES(2), CYCLES(2), CYCLES(2), CYCLES(2)};
 
-static int timing_count;
-static uint8_t last_prefix;
-static uint32_t regmask_modified;
-static int decode_delay, decode_delay_offset;
-static int fpu_latency;
-static int fpu_st_latency[8];
+static __thread int timing_count;
+static __thread uint8_t last_prefix;
+static __thread uint32_t regmask_modified;
+static __thread int decode_delay, decode_delay_offset;
+static __thread int fpu_latency;
+static __thread int fpu_st_latency[8];
 
-static int u_pipe_full;
-static uint32_t u_pipe_opcode;
-static uint32_t *u_pipe_timings;
-static uint32_t u_pipe_op_32;
-static uint32_t u_pipe_regmask;
-static uint32_t u_pipe_fetchdat;
-static int u_pipe_decode_delay_offset;
-static uint64_t *u_pipe_deps;
+static __thread int u_pipe_full;
+static __thread uint32_t u_pipe_opcode;
+static __thread uint32_t *u_pipe_timings;
+static __thread uint32_t u_pipe_op_32;
+static __thread uint32_t u_pipe_regmask;
+static __thread uint32_t u_pipe_fetchdat;
+static __thread int u_pipe_decode_delay_offset;
+static __thread uint64_t *u_pipe_deps;
 
 int can_pair(uint32_t timing_a, uint32_t timing_b, uint8_t regmask_b) {
         /*Only MMX/3DNow instructions can pair*/
