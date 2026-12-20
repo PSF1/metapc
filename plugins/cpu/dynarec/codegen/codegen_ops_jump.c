@@ -28,7 +28,7 @@ uint32_t ropJMP_r8(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t f
         if (!(op_32 & 0x100))
                 dest_addr &= 0xffff;
 
-        if (offset < 0)
+        if ((int32_t)offset < 0)
                 codegen_can_unroll(block, ir, op_pc + 1, dest_addr);
         codegen_mark_code_present(block, cs + op_pc, 1);
         return dest_addr;
@@ -39,7 +39,7 @@ uint32_t ropJMP_r16(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t 
 
         dest_addr &= 0xffff;
 
-        if (offset < 0)
+        if ((int32_t)offset < 0)
                 codegen_can_unroll(block, ir, op_pc + 1, dest_addr);
         codegen_mark_code_present(block, cs + op_pc, 2);
         return dest_addr;
@@ -48,7 +48,7 @@ uint32_t ropJMP_r32(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t 
         uint32_t offset = fastreadl(cs + op_pc);
         uint32_t dest_addr = op_pc + 4 + offset;
 
-        if (offset < 0)
+        if ((int32_t)offset < 0)
                 codegen_can_unroll(block, ir, op_pc + 1, dest_addr);
         codegen_mark_code_present(block, cs + op_pc, 4);
         return dest_addr;

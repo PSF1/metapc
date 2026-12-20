@@ -670,10 +670,72 @@ static int loaded_code(exec_fn_t exec, int slice) {
         return failed;
 }
 
+/* A loop closed by a backward JMP (rel8, rel32) runs several turns a
+   block, as one closed by a conditional jump does, and one with its exit
+   inside gives the right sum. Only for the dynarec. */
+static int jmp_loop(exec_fn_t exec, int slice) {
+        static const uint8_t rel8[] = {
+                0xff, 0x05, 0x10, 0x00, 0x10, 0x00, /* 1: incl res */
+                0xeb, 0xf8,                         /* jmp 1b */
+        };
+        static const uint8_t rel32[] = {
+                0xff, 0x05, 0x10, 0x00, 0x10, 0x00, /* 1: incl res */
+                0xe9, 0xf5, 0xff, 0xff, 0xff,       /* jmp 1b */
+        };
+        static const struct {
+                const char *name;
+                const uint8_t *code;
+                size_t len;
+        } cases[] = {{"JMP rel8", rel8, sizeof(rel8)}, {"JMP rel32", rel32, sizeof(rel32)}};
+        /* a loop with its exit inside: the sum of 1000 down to 1 */
+        static const uint8_t sum[] = {
+                0xb9, 0xe8, 0x03, 0x00, 0x00,       /* movl $1000, %ecx */
+                0x01, 0x0d, 0x10, 0x00, 0x10, 0x00, /* 1: addl %ecx, res */
+                0x49,                               /* decl %ecx */
+                0x74, 0x02,                         /* jz 2f */
+                0xeb, 0xf5,                         /* jmp 1b */
+                0xeb, 0xfe,                         /* 2: jmp . */
+        };
+        const uint32_t res_addr = DATA_START + 0x10;
+        uint32_t res, zero = 0;
+        size_t c;
+        int s, failed = 0;
+
+        for (c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+                test_boot(TEST_PROGRAM_ENTRY);
+                memcpy(&ram[TEST_PROGRAM_ENTRY], cases[c].code, cases[c].len);
+                memcpy(&ram[res_addr], &zero, 4);
+                cpu_recomp_blocks = 0;
+                for (s = 0; s < 2; s++)
+                        exec(slice);
+                memcpy(&res, &ram[res_addr], 4);
+                if (test_verbose)
+                        printf("%s: %u turns in %d blocks\n", cases[c].name, res, cpu_recomp_blocks);
+                if (cpu_recomp_blocks <= 0 || res < 4u * (uint32_t)cpu_recomp_blocks) {
+                        printf("%s: %u turns in %d recompiled blocks, should be 4 or more turns a block\n", cases[c].name,
+                               res, cpu_recomp_blocks);
+                        failed = 1;
+                }
+        }
+        test_boot(TEST_PROGRAM_ENTRY);
+        memcpy(&ram[TEST_PROGRAM_ENTRY], sum, sizeof(sum));
+        memcpy(&ram[res_addr], &zero, 4);
+        for (s = 0; s < 2; s++)
+                exec(slice);
+        memcpy(&res, &ram[res_addr], 4);
+        if (res != 500500) {
+                printf("JMP loop with its exit inside: sum %u, should be 500500\n", res);
+                failed = 1;
+        }
+        if (!failed)
+                printf("ok\n");
+        return failed;
+}
+
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core CORE] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code [--core CORE]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop [--core CORE]\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "CORE is dynarec (the default), interp, c or c-interp: c runs the C plugin in\n"
@@ -733,6 +795,8 @@ int main(int argc, char **argv) {
                 return io_time(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "loaded-code"))
                 return loaded_code(exec, slice);
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "jmp-loop"))
+                return jmp_loop(exec, slice);
         test_boot(entry_of(argv[2]));
 
         if (!strcmp(argv[1], "bench")) {
