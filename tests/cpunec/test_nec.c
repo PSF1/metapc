@@ -459,8 +459,8 @@ static int run_cpm(const char *path) {
         /* NEC_TRACE=N: print the 8080 state before each of the first N 8080
            instructions (the BDOS glue left out), one instruction at a time,
            to compare with another 8080 emulator */
-        const char *tr = getenv("NEC_TRACE");
-        long long trace = tr ? atoll(tr) : 0;
+        const char *trace_env = getenv("NEC_TRACE");
+        long long trace = trace_env ? atoll(trace_env) : 0;
         for (;;) {
                 int start = ins;
                 if (trace) {

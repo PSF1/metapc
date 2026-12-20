@@ -7,7 +7,9 @@
 #include <windows.h>
 #endif
 
+#include <stdlib.h>
 #include "ibm.h"
+#include "x86.h"
 #include "codegen.h"
 #include "codegen_allocator.h"
 
@@ -17,14 +19,19 @@ typedef struct mem_block_t {
         uint16_t code_block;
 } mem_block_t;
 
-static mem_block_t mem_blocks[MEM_BLOCK_NR];
-static uint32_t mem_block_free_list;
-static uint8_t *mem_block_alloc = NULL;
+/*mem_blocks, mem_block_free_list, mem_block_alloc: per CPU, each CPU has its own code cache
+  (cpu_ctx.h)*/
+#define mem_blocks (cpu_cur->mem_blocks)
+#define mem_block_free_list (cpu_cur->mem_block_free_list)
+#define mem_block_alloc (cpu_cur->mem_block_alloc)
 
 int codegen_allocator_usage = 0;
 
 void codegen_allocator_init() {
         int c;
+
+        if (!mem_blocks)
+                mem_blocks = malloc(MEM_BLOCK_NR * sizeof(mem_block_t));
 
 #if defined WIN32 || defined _WIN32 || defined _WIN32
         mem_block_alloc = VirtualAlloc(NULL, MEM_BLOCK_NR * MEM_BLOCK_SIZE, MEM_COMMIT, PAGE_EXECUTE_READWRITE);

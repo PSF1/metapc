@@ -6,8 +6,12 @@
 #define C2 (1 << 10)
 #define C3 (1 << 14)
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t x87_pc_off, x87_op_off;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint16_t x87_pc_seg, x87_op_seg;
+#endif
 
 static inline void x87_set_mmx() {
         cpu_state.TOP = 0;

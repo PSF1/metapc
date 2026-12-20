@@ -44,13 +44,43 @@
 static void c_export_clear_cache(void *start, void *end) { __builtin___clear_cache((char *)start, (char *)end); }
 #endif
 
+/*The address of each variable for a CPU: the parameter is named cpu_cur, so that a variable of
+  each CPU (cpu_ctx.h, a macro for a field of *cpu_cur) is that CPU's; any other is the one
+  variable there is.*/
+#define C_PLUGIN_FUNC(n)
+#define C_PLUGIN_FUNC_AS(n, host)
+#define C_PLUGIN_DATA(n)                                                                                                         \
+        static void *cpu_addr_##n(cpu_ctx_t *cpu_cur) {                                                                          \
+                (void)cpu_cur;                                                                                                   \
+                return (void *)&n;                                                                                               \
+        }
+#define C_PLUGIN_DATA_AS(n, host)                                                                                                \
+        static void *cpu_addr_##n(cpu_ctx_t *cpu_cur) {                                                                          \
+                (void)cpu_cur;                                                                                                   \
+                return (void *)&host;                                                                                            \
+        }
+#define C_PLUGIN_TABLE(n)
+#define C_PLUGIN_TABLE_PTR(n)                                                                                                    \
+        static void *cpu_addr_##n(cpu_ctx_t *cpu_cur) {                                                                          \
+                (void)cpu_cur;                                                                                                   \
+                return (void *)&n;                                                                                               \
+        }
+#include "c-exports.h"
+#undef C_PLUGIN_FUNC
+#undef C_PLUGIN_FUNC_AS
+#undef C_PLUGIN_DATA
+#undef C_PLUGIN_DATA_AS
+#undef C_PLUGIN_TABLE
+#undef C_PLUGIN_TABLE_PTR
+
+/*A variable's address comes from cpu_addr (addr is NULL): see c_export_addr() in c-plugins.c.*/
 const c_export_t c_exports[] = {
-#define C_PLUGIN_FUNC(n) {#n, (void *)&n, C_EXPORT_FUNC},
-#define C_PLUGIN_FUNC_AS(n, host) {#n, (void *)&host, C_EXPORT_FUNC},
-#define C_PLUGIN_DATA(n) {#n, (void *)&n, C_EXPORT_DATA},
-#define C_PLUGIN_DATA_AS(n, host) {#n, (void *)&host, C_EXPORT_DATA},
-#define C_PLUGIN_TABLE(n) {#n, (void *)n, C_EXPORT_TABLE},
-#define C_PLUGIN_TABLE_PTR(n) {#n, (void *)&n, C_EXPORT_TABLE_PTR},
+#define C_PLUGIN_FUNC(n) {#n, (void *)&n, C_EXPORT_FUNC, NULL},
+#define C_PLUGIN_FUNC_AS(n, host) {#n, (void *)&host, C_EXPORT_FUNC, NULL},
+#define C_PLUGIN_DATA(n) {#n, NULL, C_EXPORT_DATA, cpu_addr_##n},
+#define C_PLUGIN_DATA_AS(n, host) {#n, NULL, C_EXPORT_DATA, cpu_addr_##n},
+#define C_PLUGIN_TABLE(n) {#n, (void *)n, C_EXPORT_TABLE, NULL},
+#define C_PLUGIN_TABLE_PTR(n) {#n, NULL, C_EXPORT_TABLE_PTR, cpu_addr_##n},
 #include "c-exports.h"
 #undef C_PLUGIN_FUNC
 #undef C_PLUGIN_FUNC_AS

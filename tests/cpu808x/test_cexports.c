@@ -53,9 +53,7 @@ enum {
 extern int ins;
 extern int nmi;
 extern int cpu_block_end;
-extern uint32_t easeg, oldss;
-extern uint16_t *mod1add[2][8];
-extern uint32_t *mod1seg[8];
+extern uint32_t easeg; /*oldss, mod1add, mod1seg: the CPU's (cpu_ctx.h)*/
 extern uint8_t znptable8[256];
 
 #if defined(_WIN32)
@@ -93,11 +91,30 @@ TEST_EXPORTS
 #undef A
 #undef FA
 
+/*A variable's address, as in c-exports.c: one of the CPU's (cpu_ctx.h) is that CPU's.*/
+#define F(n)
+#define D(n)                                                                                                                     \
+        static void *test_addr_##n(cpu_ctx_t *cpu_cur) {                                                                         \
+                (void)cpu_cur;                                                                                                   \
+                return (void *)&n;                                                                                               \
+        }
+#define A(n, host)                                                                                                               \
+        static void *test_addr_##n(cpu_ctx_t *cpu_cur) {                                                                         \
+                (void)cpu_cur;                                                                                                   \
+                return (void *)&host;                                                                                            \
+        }
+#define FA(n, host)
+TEST_EXPORTS
+#undef F
+#undef D
+#undef A
+#undef FA
+
 const c_export_t c_exports[] = {
-#define F(n) {#n, (void *)&n, C_EXPORT_FUNC},
-#define D(n) {#n, (void *)&n, C_EXPORT_DATA},
-#define A(n, host) {#n, (void *)&host, C_EXPORT_DATA},
-#define FA(n, host) {#n, (void *)&host, C_EXPORT_FUNC},
+#define F(n) {#n, (void *)&n, C_EXPORT_FUNC, NULL},
+#define D(n) {#n, NULL, C_EXPORT_DATA, test_addr_##n},
+#define A(n, host) {#n, NULL, C_EXPORT_DATA, test_addr_##n},
+#define FA(n, host) {#n, (void *)&host, C_EXPORT_FUNC, NULL},
         TEST_EXPORTS
 #undef F
 #undef D

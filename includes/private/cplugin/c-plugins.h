@@ -49,8 +49,18 @@ extern int c_cpu_contexts;
 
 /*Run the running C core's blocks until the CPU has used up its cycles, as
   exec386_dynarec_run() does (for the multiprocessor scheduler, while the
-  core runs).*/
+  core runs): on the copy of the core compiled for the running CPU (cpu_cur),
+  which c_cpu_can_run() made.*/
 void c_cpu_run(void);
+
+/*Non-zero if a C core runs the CPUs and CPU cpu can run on it: its copy
+  for that CPU compiles (the first call compiles it, with cpu_cur that CPU).*/
+int c_cpu_can_run(int cpu);
+
+/*A multiprocessor machine starts: the copies of the cores for the CPUs other
+  than the first forget their code, and put their opcode tables in again the
+  next time they run.*/
+void c_cpu_cpus_reset(void);
 
 /*Non-zero while a C core runs the CPU (between c_cpu_exec() and its end).*/
 int c_cpu_running(void);

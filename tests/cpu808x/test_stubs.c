@@ -27,40 +27,31 @@
 
 /* ---- Globals the core expects to find elsewhere in the emulator ---- */
 
-cpu_state_t cpu_state;
+/* The CPU's own variables (cpu_state, cr0, the TLB, ...) are fields of its
+   context (cpu_ctx.h). */
+cpu_ctx_t cpu_ctxs[CPU_CTX_MAX];
+CPU_THREAD_LOCAL cpu_ctx_t *cpu_cur = &cpu_ctxs[0];
 int AT = 0, is386 = 0, is486 = 0;
-int cgate16, cgate32;
 int cpu_16bitbus;
 int cpu_block_end;
-int cpu_cache_int_enabled;
-uint16_t cpu_cur_status;
-uint32_t cr2, cr3, cr4;
 int fpu_type;
 int fpucount;
 int mem_size = 1024;
-int mmu_perm;
 int readlnum, writelnum;
-int stack32;
-uint32_t use32;
 int timing_rr;
 char logs_path[512] = ".";
 int hasfpu;
 uint32_t rammask = 0xfffff;
 uint8_t *ram;
-uint64_t tsc;
 uint32_t timer_target;
-int nmi_enable;
 int nmi_mask;
 int insc;
-x86seg gdt, ldt, idt, tr;
 PIC pic, pic2;
 int pic_intpending;
 /* The CPU the "machine" runs: the C plugin is picked by its type. */
 static CPU test_cpu = {"8088/4.77", CPU_8088, NULL, 0, 4772728, 1};
 CPU *cpu_s = &test_cpu;
 MODEL *models[ROM_MAX];
-uintptr_t *readlookup2;
-uintptr_t *writelookup2;
 
 /* ---- Test environment ---- */
 

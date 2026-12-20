@@ -21,8 +21,12 @@ extern void (*cpu_smp_period_hook)(int ran);
 void exec386_dynarec_run(void);
 
 /*Set by HLT while it waits; cpu_halted_pc is where the HLT is.*/
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int cpu_halted;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t cpu_halted_pc;
+#endif
 
 extern int nmi, nmi_mask, nmi_auto_clear;
 extern int pic_intpending;

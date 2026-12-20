@@ -24,7 +24,7 @@ struct uop_t;
 
 struct ir_data_t *codegen_get_ir_data();
 
-typedef int (*uOpFn)(codeblock_t *codeblock, struct uop_t *uop);
+typedef int (*uOpFn)(codeblock_t *block, struct uop_t *uop);
 
 extern const uOpFn uop_handlers[];
 

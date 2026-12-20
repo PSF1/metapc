@@ -20,8 +20,15 @@
 #include "codegen.h"
 #include "xi8088.h"
 
-page_t *pages;
-page_t **page_lookup;
+/*pages, page_lookup, the byte masks, the lookup tables (the TLB),
+  mmu_perm, purgable_page_list_head, purgeable_page_count, get_phys_virt and get_phys_phys:
+  per CPU (cpu_ctx.h). Each CPU has its own TLB, and its own record of the pages its code
+  cache translated code from; writes to RAM mark the page dirty for every CPU.*/
+
+/*The CPUs whose TLB and pages exist: CPU 0 always, the others on a multiprocessor board
+  (mem_set_cpus()).*/
+static int mem_cpus = 1;
+static int mem_pages_nr;  /*pages in each CPU's pages[]*/
 
 static mem_mapping_t *read_mapping[0x40000];
 static mem_mapping_t *write_mapping[0x40000];
@@ -47,8 +54,6 @@ int cachesize = 256;
 uint8_t *ram, *rom = NULL;
 uint8_t romext[32768];
 
-uint64_t *byte_dirty_mask;
-uint64_t *byte_code_present_mask;
 
 uint32_t mem_logical_addr;
 
@@ -56,14 +61,6 @@ void (*smram_enable)(void);
 void (*smram_disable)(void);
 
 int mmuflush = 0;
-int mmu_perm = 4;
-
-int readlookup[256], readlookupp[256];
-uintptr_t *readlookup2;
-int readlnext;
-int writelookup[256], writelookupp[256];
-uintptr_t *writelookup2;
-int writelnext;
 
 uint32_t rammask;
 
@@ -74,7 +71,19 @@ int mem_addr_is_ram(uint32_t addr) {
                (mapping == &ram_remapped_mapping);
 }
 
-void resetreadlookup() {
+/*Runs fn on every CPU whose TLB and pages exist, cpu_cur pointing at each in turn.*/
+static void mem_on_each_cpu(void (*fn)(void)) {
+        cpu_ctx_t *cur = cpu_cur;
+        int c;
+
+        for (c = 0; c < mem_cpus; c++) {
+                cpu_cur = &cpu_ctxs[c];
+                fn();
+        }
+        cpu_cur = cur;
+}
+
+static void resetreadlookup_cpu() {
         int c;
         //        /*if (output) */pclog("resetreadlookup\n");
         memset(readlookup2, 0xFF, 1024 * 1024 * sizeof(uintptr_t));
@@ -90,7 +99,10 @@ void resetreadlookup() {
         //        readlnum=writelnum=0;
 }
 
-void flushmmucache() {
+/*Every CPU's TLB*/
+void resetreadlookup() { mem_on_each_cpu(resetreadlookup_cpu); }
+
+static void flushmmucache_cpu() {
         int c;
         //        /*if (output) */pclog("flushmmucache\n");
         /*        for (c=0;c<16;c++)
@@ -135,10 +147,16 @@ void flushmmucache() {
                                 exit(-1);
                         }
                 }*/
+}
+
+/*Every CPU's TLB: the memory map changed, or the CPU's paging (CR0, CR4, ...). The CPU's own
+  changes reach the other CPUs too, as no CPU caches more than it may.*/
+void flushmmucache() {
+        mem_on_each_cpu(flushmmucache_cpu);
         codegen_flush();
 }
 
-void flushmmucache_nopc() {
+static void flushmmucache_nopc_cpu() {
         int c;
         for (c = 0; c < 256; c++) {
                 if (readlookup[c] != 0xFFFFFFFF) {
@@ -153,6 +171,10 @@ void flushmmucache_nopc() {
         }
 }
 
+/*Every CPU's TLB, the prefetch cache left as it is (the chipsets' shadow RAM settings)*/
+void flushmmucache_nopc() { mem_on_each_cpu(flushmmucache_nopc_cpu); }
+
+/*The running CPU's TLB (a CR3 load, INVLPG)*/
 void flushmmucache_cr3() {
         int c;
         //        /*if (output) */pclog("flushmmucache_cr3\n");
@@ -186,28 +208,36 @@ void flushmmucache_cr3() {
                 }*/
 }
 
+/*Code was translated from the page at physical address addr: writes to it must go through the
+  page's write functions, which mark what they change dirty. Takes the page out of the direct
+  write path of every CPU's TLB, at whatever virtual address it is mapped (virt, where the CPU
+  translating the code reaches it, is not needed).*/
 void mem_flush_write_page(uint32_t addr, uint32_t virt) {
-        int c;
-        page_t *page_target = &pages[addr >> 12];
-        //        pclog("mem_flush_write_page %08x %08x\n", virt, addr);
+        cpu_ctx_t *cur = cpu_cur;
+        uintptr_t target = (uintptr_t)&ram[addr & ~0xfff];
+        int n;
 
-        for (c = 0; c < 256; c++) {
-                if (writelookup[c] != 0xffffffff) {
-                        uintptr_t target = (uintptr_t)&ram[(uintptr_t)(addr & ~0xfff) - (virt & ~0xfff)];
+        (void)virt;
+        for (n = 0; n < mem_cpus; n++) {
+                page_t *page_target;
+                int c;
 
-                        //                        if ((virt & ~0xfff) == 0xc022e000)
-                        //                                pclog(" Checking %02x %p %p\n", (void *)writelookup2[writelookup[c]],
-                        //                                (void *)target);
-                        if (writelookup2[writelookup[c]] == target || page_lookup[writelookup[c]] == page_target) {
-                                //                                pclog("  throw out %02x %p %p\n", writelookup[c], (void
-                                //                                *)page_lookup[writelookup[c]], (void
-                                //                                *)writelookup2[writelookup[c]]);
-                                writelookup2[writelookup[c]] = -1;
-                                page_lookup[writelookup[c]] = NULL;
-                                writelookup[c] = 0xffffffff;
+                cpu_cur = &cpu_ctxs[n];
+                page_target = &pages[addr >> 12];
+                for (c = 0; c < 256; c++) {
+                        if (writelookup[c] != 0xffffffff) {
+                                uintptr_t entry = writelookup2[writelookup[c]];
+
+                                if ((entry != (uintptr_t)-1 && entry + ((uintptr_t)writelookup[c] << 12) == target) ||
+                                    page_lookup[writelookup[c]] == page_target) {
+                                        writelookup2[writelookup[c]] = -1;
+                                        page_lookup[writelookup[c]] = NULL;
+                                        writelookup[c] = 0xffffffff;
+                                }
                         }
                 }
         }
+        cpu_cur = cur;
 }
 
 #define mmutranslate_read(addr) mmutranslatereal(addr, 0)
@@ -379,6 +409,20 @@ void addreadlookup(uint32_t virt, uint32_t phys) {
         cycles -= 9;
 }
 
+/*Some CPU has translated code from the page: writes to it must mark it dirty.*/
+static int mem_page_has_code(uint32_t page) {
+        int c;
+
+        for (c = 0; c < mem_cpus; c++) {
+                cpu_ctx_t *cpu_cur = &cpu_ctxs[c];
+                page_t *p = &pages[page];
+
+                if (p->block || p->ext_code)
+                        return 1;
+        }
+        return 0;
+}
+
 void addwritelookup(uint32_t virt, uint32_t phys) {
         //        return;
         //        printf("Addwritelookup %08X %08X\n",virt,phys);
@@ -403,7 +447,7 @@ void addwritelookup(uint32_t virt, uint32_t phys) {
         //        if (page_lookup[virt >> 12] && (writelookup2[virt>>12] != 0xffffffff))
         //                fatal("Bad write mapping\n");
 
-        if (pages[phys >> 12].block || pages[phys >> 12].ext_code || (phys & ~0xfff) == recomp_page)
+        if (mem_page_has_code(phys >> 12) || (phys & ~0xfff) == recomp_page)
                 page_lookup[virt >> 12] =
                         &pages[phys >> 12]; //(uintptr_t)&ram[(uintptr_t)(phys & ~0xFFF) - (uintptr_t)(virt & ~0xfff)];
         else
@@ -840,9 +884,6 @@ uint32_t mem_read_raml(uint32_t addr, void *priv) {
         return *(uint32_t *)&ram[addr];
 }
 
-uint32_t purgable_page_list_head = 0;
-int purgeable_page_count = 0;
-
 static inline int page_index(page_t *p) { return ((uintptr_t)p - (uintptr_t)pages) / sizeof(page_t); }
 void page_add_to_evict_list(page_t *p) {
         //        pclog("page_add_to_evict_list: %08x %i\n", page_index(p), purgeable_page_count);
@@ -866,95 +907,124 @@ void page_remove_from_evict_list(page_t *p) {
         purgeable_page_count--;
 }
 
+/*What a write to the page marks: the code it changes, for the code cache of the CPU whose
+  page_t p is (cpu_cur's)*/
+static void mark_ramb(uint32_t addr, page_t *p) {
+        uint64_t mask = (uint64_t)1 << ((addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
+        int byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
+        uint64_t byte_mask = (uint64_t)1 << (addr & PAGE_BYTE_MASK_MASK);
+
+        p->dirty_mask |= mask;
+        if ((p->code_present_mask & mask) && !page_in_evict_list(p)) {
+                //                        pclog("ramb add %08x %016llx %016llx\n", addr, p->code_present_mask[index],
+                //                        mask);
+                page_add_to_evict_list(p);
+        }
+        p->byte_dirty_mask[byte_offset] |= byte_mask;
+        if ((p->byte_code_present_mask[byte_offset] & byte_mask) && !page_in_evict_list(p)) {
+                //                        pclog("   ramb add %08x %016llx %016llx\n", addr,
+                //                        p->byte_code_present_mask[byte_offset], byte_mask);
+                page_add_to_evict_list(p);
+        }
+}
+static void mark_ramw(uint32_t addr, page_t *p) {
+        uint64_t mask = (uint64_t)1 << ((addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
+        int byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
+        uint64_t byte_mask = (uint64_t)1 << (addr & PAGE_BYTE_MASK_MASK);
+
+        if ((addr & 0xf) == 0xf)
+                mask |= (mask << 1);
+        p->dirty_mask |= mask;
+        if ((p->code_present_mask & mask) && !page_in_evict_list(p)) {
+                //                        pclog("ramw add %08x %016llx %016llx\n", addr, p->code_present_mask[index],
+                //                        mask);
+                page_add_to_evict_list(p);
+        }
+        if ((addr & PAGE_BYTE_MASK_MASK) == PAGE_BYTE_MASK_MASK) {
+                p->byte_dirty_mask[byte_offset + 1] |= 1;
+                if ((p->byte_code_present_mask[byte_offset + 1] & 1) && !page_in_evict_list(p)) {
+                        //                                pclog("ramw add %08x %016llx %016llx\n", addr,
+                        //                                p->code_present_mask[index], mask);
+                        page_add_to_evict_list(p);
+                }
+        } else
+                byte_mask |= (byte_mask << 1);
+
+        p->byte_dirty_mask[byte_offset] |= byte_mask;
+
+        if ((p->byte_code_present_mask[byte_offset] & byte_mask) && !page_in_evict_list(p)) {
+                //                        pclog("ramw add %08x %016llx %016llx\n", addr, p->code_present_mask[index],
+                //                        mask);
+                page_add_to_evict_list(p);
+        }
+}
+static void mark_raml(uint32_t addr, page_t *p) {
+        uint64_t mask = (uint64_t)1 << ((addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
+        int byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
+        uint64_t byte_mask = (uint64_t)0xf << (addr & PAGE_BYTE_MASK_MASK);
+
+        if ((addr & 0xf) >= 0xd)
+                mask |= (mask << 1);
+        p->dirty_mask |= mask;
+        p->byte_dirty_mask[byte_offset] |= byte_mask;
+        if (!page_in_evict_list(p) &&
+            ((p->code_present_mask & mask) || (p->byte_code_present_mask[byte_offset] & byte_mask))) {
+                //                        pclog("raml add %08x %016llx %016llx\n", addr, p->code_present_mask[index],
+                //                        mask);
+                page_add_to_evict_list(p);
+        }
+        if ((addr & PAGE_BYTE_MASK_MASK) > (PAGE_BYTE_MASK_MASK - 3)) {
+                uint32_t byte_mask_2 = 0xf >> (4 - (addr & 3));
+
+                p->byte_dirty_mask[byte_offset + 1] |= byte_mask_2;
+                if ((p->byte_code_present_mask[byte_offset + 1] & byte_mask_2) && !page_in_evict_list(p)) {
+                        //                                pclog("raml add %08x %016llx %016llx\n", addr,
+                        //                                p->code_present_mask[index], mask);
+                        page_add_to_evict_list(p);
+                }
+        }
+}
+
+/*Marks the write for every CPU: p is the page as the running CPU (cpu_cur) sees it.*/
+static void mark_all(uint32_t addr, page_t *p, void (*mark)(uint32_t addr, page_t *p)) {
+        if (mem_cpus == 1)
+                mark(addr, p);
+        else {
+                cpu_ctx_t *cur = cpu_cur;
+                int index = page_index(p);
+                int c;
+
+                for (c = 0; c < mem_cpus; c++) {
+                        cpu_cur = &cpu_ctxs[c];
+                        mark(addr, &pages[index]);
+                }
+                cpu_cur = cur;
+        }
+}
+
 void mem_write_ramb_page(uint32_t addr, uint8_t val, page_t *p) {
         if (val != p->mem[addr & 0xfff] || codegen_in_recompile) {
-                uint64_t mask = (uint64_t)1 << ((addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
-                int byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
-                uint64_t byte_mask = (uint64_t)1 << (addr & PAGE_BYTE_MASK_MASK);
-
                 //        pclog("mem_write_ramb_page: %08x %02x %08x %llx %llx\n", addr, val, cs+cpu_state.pc, p->dirty_mask,
                 //        mask);
                 p->mem[addr & 0xfff] = val;
-                p->dirty_mask |= mask;
-                if ((p->code_present_mask & mask) && !page_in_evict_list(p)) {
-                        //                        pclog("ramb add %08x %016llx %016llx\n", addr, p->code_present_mask[index],
-                        //                        mask);
-                        page_add_to_evict_list(p);
-                }
-                p->byte_dirty_mask[byte_offset] |= byte_mask;
-                if ((p->byte_code_present_mask[byte_offset] & byte_mask) && !page_in_evict_list(p)) {
-                        //                        pclog("   ramb add %08x %016llx %016llx\n", addr,
-                        //                        p->byte_code_present_mask[byte_offset], byte_mask);
-                        page_add_to_evict_list(p);
-                }
+                mark_all(addr, p, mark_ramb);
         }
 }
 void mem_write_ramw_page(uint32_t addr, uint16_t val, page_t *p) {
         if (val != *(uint16_t *)&p->mem[addr & 0xfff] || codegen_in_recompile) {
-                uint64_t mask = (uint64_t)1 << ((addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
-                int byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
-                uint64_t byte_mask = (uint64_t)1 << (addr & PAGE_BYTE_MASK_MASK);
-
-                if ((addr & 0xf) == 0xf)
-                        mask |= (mask << 1);
                 //        pclog("mem_write_ramw_page: %08x %04x %08x  %016llx %016llx %016llx  %08x %08x  %p\n", addr, val,
                 //        cs+cpu_state.pc, p->dirty_mask[index], p->code_present_mask[index], mask, p->evict_prev, p->evict_next,
                 //        p);
                 *(uint16_t *)&p->mem[addr & 0xfff] = val;
-                p->dirty_mask |= mask;
-                if ((p->code_present_mask & mask) && !page_in_evict_list(p)) {
-                        //                        pclog("ramw add %08x %016llx %016llx\n", addr, p->code_present_mask[index],
-                        //                        mask);
-                        page_add_to_evict_list(p);
-                }
-                if ((addr & PAGE_BYTE_MASK_MASK) == PAGE_BYTE_MASK_MASK) {
-                        p->byte_dirty_mask[byte_offset + 1] |= 1;
-                        if ((p->byte_code_present_mask[byte_offset + 1] & 1) && !page_in_evict_list(p)) {
-                                //                                pclog("ramw add %08x %016llx %016llx\n", addr,
-                                //                                p->code_present_mask[index], mask);
-                                page_add_to_evict_list(p);
-                        }
-                } else
-                        byte_mask |= (byte_mask << 1);
-
-                p->byte_dirty_mask[byte_offset] |= byte_mask;
-
-                if ((p->byte_code_present_mask[byte_offset] & byte_mask) && !page_in_evict_list(p)) {
-                        //                        pclog("ramw add %08x %016llx %016llx\n", addr, p->code_present_mask[index],
-                        //                        mask);
-                        page_add_to_evict_list(p);
-                }
+                mark_all(addr, p, mark_ramw);
         }
 }
 void mem_write_raml_page(uint32_t addr, uint32_t val, page_t *p) {
         if (val != *(uint32_t *)&p->mem[addr & 0xfff] || codegen_in_recompile) {
-                uint64_t mask = (uint64_t)1 << ((addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
-                int byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
-                uint64_t byte_mask = (uint64_t)0xf << (addr & PAGE_BYTE_MASK_MASK);
-
-                if ((addr & 0xf) >= 0xd)
-                        mask |= (mask << 1);
                 //        pclog("mem_write_raml_page: %08x %08x %08x   %016llx %016llx %016llx\n", addr, val, cs+cpu_state.pc,
                 //        p->dirty_mask[index], p->code_present_mask[index], mask);
                 *(uint32_t *)&p->mem[addr & 0xfff] = val;
-                p->dirty_mask |= mask;
-                p->byte_dirty_mask[byte_offset] |= byte_mask;
-                if (!page_in_evict_list(p) &&
-                    ((p->code_present_mask & mask) || (p->byte_code_present_mask[byte_offset] & byte_mask))) {
-                        //                        pclog("raml add %08x %016llx %016llx\n", addr, p->code_present_mask[index],
-                        //                        mask);
-                        page_add_to_evict_list(p);
-                }
-                if ((addr & PAGE_BYTE_MASK_MASK) > (PAGE_BYTE_MASK_MASK - 3)) {
-                        uint32_t byte_mask_2 = 0xf >> (4 - (addr & 3));
-
-                        p->byte_dirty_mask[byte_offset + 1] |= byte_mask_2;
-                        if ((p->byte_code_present_mask[byte_offset + 1] & byte_mask_2) && !page_in_evict_list(p)) {
-                                //                                pclog("raml add %08x %016llx %016llx\n", addr,
-                                //                                p->code_present_mask[index], mask);
-                                page_add_to_evict_list(p);
-                        }
-                }
+                mark_all(addr, p, mark_raml);
         }
 }
 
@@ -1029,7 +1099,7 @@ void mem_write_null(uint32_t addr, uint8_t val, void *p) {}
 void mem_write_nullw(uint32_t addr, uint16_t val, void *p) {}
 void mem_write_nulll(uint32_t addr, uint32_t val, void *p) {}
 
-void mem_invalidate_range(uint32_t start_addr, uint32_t end_addr) {
+static void mem_invalidate_range_cpu(uint32_t start_addr, uint32_t end_addr) {
         start_addr &= ~PAGE_MASK_MASK;
         end_addr = (end_addr + PAGE_MASK_MASK) & ~PAGE_MASK_MASK;
 
@@ -1045,6 +1115,18 @@ void mem_invalidate_range(uint32_t start_addr, uint32_t end_addr) {
                         page_add_to_evict_list(p);
                 }
         }
+}
+
+/*Code in the range may have changed (a bus master wrote it): for every CPU*/
+void mem_invalidate_range(uint32_t start_addr, uint32_t end_addr) {
+        cpu_ctx_t *cur = cpu_cur;
+        int c;
+
+        for (c = 0; c < mem_cpus; c++) {
+                cpu_cur = &cpu_ctxs[c];
+                mem_invalidate_range_cpu(start_addr, end_addr);
+        }
+        cpu_cur = cur;
 }
 
 static inline int mem_mapping_read_allowed(uint32_t flags, int state) {
@@ -1120,7 +1202,7 @@ static void mem_mapping_recalc(uint64_t base, uint64_t size) {
                 }
                 mapping = mapping->next;
         }
-        flushmmucache_cr3();
+        mem_on_each_cpu(flushmmucache_cr3);
 }
 
 void mem_mapping_add(mem_mapping_t *mapping, uint32_t base, uint32_t size, uint8_t (*read_b)(uint32_t addr, void *p),
@@ -1302,18 +1384,25 @@ static void mem_remap_top(int max_size) {
                 if (size > max_size)
                         size = max_size;
 
+                cpu_ctx_t *cur = cpu_cur;
+                int n;
+
                 remap_start_addr = start * 1024;
 
-                for (c = ((start * 1024) >> 12); c < (((start + size) * 1024) >> 12); c++) {
-                        int offset = c - ((start * 1024) >> 12);
-                        pages[c].mem = &ram[0xA0000 + (offset << 12)];
-                        pages[c].write_b = mem_write_ramb_page;
-                        pages[c].write_w = mem_write_ramw_page;
-                        pages[c].write_l = mem_write_raml_page;
-                        pages[c].evict_prev = EVICT_NOT_IN_LIST;
-                        pages[c].byte_dirty_mask = &byte_dirty_mask[offset * 64];
-                        pages[c].byte_code_present_mask = &byte_code_present_mask[offset * 64];
+                for (n = 0; n < mem_cpus; n++) {
+                        cpu_cur = &cpu_ctxs[n];
+                        for (c = ((start * 1024) >> 12); c < (((start + size) * 1024) >> 12); c++) {
+                                int offset = c - ((start * 1024) >> 12);
+                                pages[c].mem = &ram[0xA0000 + (offset << 12)];
+                                pages[c].write_b = mem_write_ramb_page;
+                                pages[c].write_w = mem_write_ramw_page;
+                                pages[c].write_l = mem_write_raml_page;
+                                pages[c].evict_prev = EVICT_NOT_IN_LIST;
+                                pages[c].byte_dirty_mask = &cpu_cur->byte_dirty_mask[offset * 64];
+                                pages[c].byte_code_present_mask = &cpu_cur->byte_code_present_mask[offset * 64];
+                        }
                 }
+                cpu_cur = cur;
 
                 mem_set_mem_state(start * 1024, size * 1024, MEM_READ_INTERNAL | MEM_WRITE_INTERNAL);
                 mem_mapping_add(&ram_remapped_mapping, start * 1024, size * 1024, mem_read_remapped, mem_read_remappedw,
@@ -1330,10 +1419,17 @@ void mem_set_704kb() {
         mem_mapping_set_addr(&ram_low_mapping, 0x00000, (mem_size > 704) ? 0xb0000 : mem_size * 1024);
 }
 
+/*The running CPU's TLB*/
+static void mem_alloc_tlb(void) {
+        if (!readlookup2) {
+                readlookup2 = malloc(1024 * 1024 * sizeof(uintptr_t));
+                writelookup2 = malloc(1024 * 1024 * sizeof(uintptr_t));
+                page_lookup = malloc((1 << 20) * sizeof(page_t *));
+        }
+}
+
 void mem_init() {
-        readlookup2 = malloc(1024 * 1024 * sizeof(uintptr_t));
-        writelookup2 = malloc(1024 * 1024 * sizeof(uintptr_t));
-        page_lookup = malloc((1 << 20) * sizeof(page_t *));
+        mem_alloc_tlb();
 
         memset(ff_array, 0xff, sizeof(ff_array));
 
@@ -1349,6 +1445,73 @@ void mem_mapping_clear() {
         flushmmucache();
 }
 
+/*Sets up a CPU's pages: all of RAM, as mem_alloc() maps it, no code translated yet.*/
+static void mem_alloc_pages(cpu_ctx_t *ctx) {
+        cpu_ctx_t *cur = cpu_cur;
+        int c;
+
+        cpu_cur = ctx;
+        free(cpu_cur->byte_dirty_mask);
+        cpu_cur->byte_dirty_mask = malloc((mem_size * 1024) / 8);
+        memset(cpu_cur->byte_dirty_mask, 0, (mem_size * 1024) / 8);
+        free(cpu_cur->byte_code_present_mask);
+        cpu_cur->byte_code_present_mask = malloc((mem_size * 1024) / 8);
+        memset(cpu_cur->byte_code_present_mask, 0, (mem_size * 1024) / 8);
+
+        free(pages);
+        pages = malloc(mem_pages_nr * sizeof(page_t));
+        memset(pages, 0, mem_pages_nr * sizeof(page_t));
+        for (c = 0; c < mem_pages_nr; c++) {
+                pages[c].mem = &ram[c << 12];
+                pages[c].write_b = mem_write_ramb_page;
+                pages[c].write_w = mem_write_ramw_page;
+                pages[c].write_l = mem_write_raml_page;
+                pages[c].evict_prev = EVICT_NOT_IN_LIST;
+                pages[c].byte_dirty_mask = &cpu_cur->byte_dirty_mask[c * 64];
+                pages[c].byte_code_present_mask = &cpu_cur->byte_code_present_mask[c * 64];
+        }
+
+        memset(page_lookup, 0, (1 << 20) * sizeof(page_t *));
+        purgable_page_list_head = 0;
+        purgeable_page_count = 0;
+        cpu_cur = cur;
+}
+
+/*The machine has n CPUs (cpu/smp.c, at machine start, after mem_alloc()): each one gets its TLB
+  and its pages, which start as the first CPU's are mapped (mem_remap_top_*() included), with no
+  code translated.*/
+void mem_set_cpus(int n) {
+        cpu_ctx_t *cur = cpu_cur;
+        page_t *first_pages;
+        int c;
+
+        if (n < 1)
+                n = 1;
+        if (n > CPU_CTX_MAX)
+                n = CPU_CTX_MAX;
+        cpu_cur = &cpu_ctxs[0];
+        first_pages = pages;
+        for (c = 1; c < n; c++) {
+                cpu_ctx_t *ctx = &cpu_ctxs[c];
+                int p;
+
+                cpu_cur = ctx;
+                mem_alloc_tlb();
+                resetreadlookup_cpu();
+                mem_alloc_pages(ctx);
+                for (p = 0; p < mem_pages_nr; p++) {
+                        page_t *first = &first_pages[p];
+
+                        pages[p].mem = first->mem;
+                        pages[p].byte_dirty_mask = cpu_cur->byte_dirty_mask + (first->byte_dirty_mask - cpu_ctxs[0].byte_dirty_mask);
+                        pages[p].byte_code_present_mask =
+                                cpu_cur->byte_code_present_mask + (first->byte_code_present_mask - cpu_ctxs[0].byte_code_present_mask);
+                }
+        }
+        cpu_cur = cur;
+        mem_cpus = n;
+}
+
 void mem_alloc() {
         int c;
 
@@ -1356,27 +1519,9 @@ void mem_alloc() {
         ram = malloc(mem_size * 1024);
         memset(ram, 0, mem_size * 1024);
 
-        free(byte_dirty_mask);
-        byte_dirty_mask = malloc((mem_size * 1024) / 8);
-        memset(byte_dirty_mask, 0, (mem_size * 1024) / 8);
-        free(byte_code_present_mask);
-        byte_code_present_mask = malloc((mem_size * 1024) / 8);
-        memset(byte_code_present_mask, 0, (mem_size * 1024) / 8);
-
-        free(pages);
-        pages = malloc((((mem_size + 384) * 1024) >> 12) * sizeof(page_t));
-        memset(pages, 0, (((mem_size + 384) * 1024) >> 12) * sizeof(page_t));
-        for (c = 0; c < (((mem_size + 384) * 1024) >> 12); c++) {
-                pages[c].mem = &ram[c << 12];
-                pages[c].write_b = mem_write_ramb_page;
-                pages[c].write_w = mem_write_ramw_page;
-                pages[c].write_l = mem_write_raml_page;
-                pages[c].evict_prev = EVICT_NOT_IN_LIST;
-                pages[c].byte_dirty_mask = &byte_dirty_mask[c * 64];
-                pages[c].byte_code_present_mask = &byte_code_present_mask[c * 64];
-        }
-
-        memset(page_lookup, 0, (1 << 20) * sizeof(page_t *));
+        mem_pages_nr = ((mem_size + 384) * 1024) >> 12;
+        for (c = 0; c < mem_cpus; c++)
+                mem_alloc_pages(&cpu_ctxs[c]);
 
         memset(read_mapping, 0, sizeof(read_mapping));
         memset(write_mapping, 0, sizeof(write_mapping));
@@ -1440,9 +1585,6 @@ void mem_alloc() {
         mem_a20_key = 2;
         mem_a20_alt = 0;
         mem_a20_recalc();
-
-        purgable_page_list_head = 0;
-        purgeable_page_count = 0;
 }
 
 void mem_reset_page_blocks() {
@@ -1471,4 +1613,3 @@ void mem_a20_recalc() {
         mem_a20_state = state;
 }
 
-uint32_t get_phys_virt, get_phys_phys;

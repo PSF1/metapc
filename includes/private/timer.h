@@ -2,6 +2,7 @@
 #define _TIMER_H_
 
 #include "cpu.h"
+#include "cpu_ctx_time.h"
 
 /*Timers are based on the CPU Time Stamp Counter. Timer timestamps are in a
   32:32 fixed point format, with the integer part compared against the TSC. The
@@ -48,8 +49,12 @@ void timer_process();
   it is called before every I/O port access and, in blocks the dynarec
   interprets, after every instruction. It does nothing while tsc_sync_on is
   0 (the interpreter adds the cycles to tsc after every instruction).*/
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int tsc_sync_on;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int tsc_sync_cycles;
+#endif
 void timer_sync_tsc(void);
 
 /*Reset timer system*/

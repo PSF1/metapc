@@ -6,8 +6,7 @@
 uint64_t TIMER_USEC;
 uint32_t timer_target;
 
-int tsc_sync_on;
-int tsc_sync_cycles;
+/*tsc_sync_on, tsc_sync_cycles: per CPU (cpu_ctx.h)*/
 
 void timer_sync_tsc(void) {
         if (tsc_sync_on) {

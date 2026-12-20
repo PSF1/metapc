@@ -18,7 +18,12 @@
 
 uint8_t *block_write_data = NULL;
 
-int codegen_flat_ds, codegen_flat_ss;
+/*codegen_flat_ds, codegen_flat_ss, codeblock, codeblock_hash, block_free_list and the dirty list:
+  per CPU, with the code cache (cpu_ctx.h)*/
+#define block_free_list (cpu_cur->block_free_list)
+#define block_dirty_list_head (cpu_cur->block_dirty_list_head)
+#define block_dirty_list_tail (cpu_cur->block_dirty_list_tail)
+#define dirty_list_size (cpu_cur->dirty_list_size)
 int mmx_ebx_ecx_loaded;
 int codegen_flags_changed = 0;
 int codegen_fpu_entered = 0;
@@ -53,7 +58,6 @@ static int last_ssegs;
 uint32_t instr_counts[256 * 256];
 #endif
 
-static uint16_t block_free_list;
 static void delete_block(codeblock_t *block);
 static void delete_dirty_block(codeblock_t *block);
 
@@ -63,8 +67,6 @@ static void delete_dirty_block(codeblock_t *block);
 
   The size of this list is limited to DIRTY_LIST_MAX_SIZE blocks. When this is
   exceeded the oldest entry will be moved to the free list.*/
-static uint16_t block_dirty_list_head, block_dirty_list_tail;
-static int dirty_list_size = 0;
 #define DIRTY_LIST_MAX_SIZE 64
 
 static void block_free_list_add(codeblock_t *block) {
@@ -215,6 +217,7 @@ static codeblock_t *block_free_list_get() {
 void codegen_init() {
         int c;
 
+        codegen_reg_init_data();
         codegen_allocator_init();
 
         codegen_backend_init();

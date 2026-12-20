@@ -115,7 +115,9 @@ typedef struct cpu_state_t {
         uint32_t smbase;
 } cpu_state_t;
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern cpu_state_t cpu_state;
+#endif
 
 #define cpu_state_offset(MEMBER) ((uintptr_t)&cpu_state.MEMBER - (uintptr_t)&cpu_state - 128)
 
@@ -168,15 +170,27 @@ extern int cycles_main;
 
 #define IOPLp ((!(msw & 1)) || (CPL <= IOPL))
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern x86seg gdt, ldt, idt, tr;
+#endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t cr2, cr3, cr4;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t dr[8];
+#endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint16_t sysenter_cs;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t sysenter_eip, sysenter_esp;
+#endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint16_t cpu_cur_status;
+#endif
 
 /*The flags below must match in both cpu_cur_status and block->status for a block
   to be valid*/
@@ -199,24 +213,44 @@ extern uint32_t rmdat;
 extern uint32_t easeg;
 extern uint32_t *eal_r, *eal_w;
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int oldcpl;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t oldss;
+#endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int nmi_enable;
+#endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int trap;
+#endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t use32;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int stack32;
+#endif
 
 extern uint8_t znptable8[256];
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint16_t *mod1add[2][8];
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t *mod1seg[8];
+#endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int cgate16, cgate32;
+#endif
 extern int cpl_override;
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int x86_was_reset;
+#endif
 
 extern int insc;
 extern int fpucount;
@@ -265,15 +299,25 @@ enum { ABRT_NONE = 0, ABRT_GEN, ABRT_TS = 0xA, ABRT_NP = 0xB, ABRT_SS = 0xC, ABR
   would be compiled, a block that hits an 'unexpected' exception would be rejected so
   that we don't end up with an unnecessarily short block*/
 #define ABRT_EXPECTED ((int8_t)0x80)
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t abrt_error;
+#endif
 
 void x86_doabrt(int x86_abrt);
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int codegen_flat_ds;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int codegen_flat_ss;
+#endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t pccache;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint8_t *pccache2;
+#endif
 
 void x86illegal();
 
@@ -329,5 +373,8 @@ typedef struct cyrix_t {
 } cyrix_t;
 
 extern cyrix_t cyrix;
+
+/*What belongs to one CPU (not for plugins, which see the variables above)*/
+#include "cpu_ctx.h"
 
 #endif /* _X86_H_ */

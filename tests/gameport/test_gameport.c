@@ -33,9 +33,9 @@ static int failures;
 /* ---------------------------------------------------------------- what gameport.c and io.c take from the emulator */
 
 int amstrad_latch;
-cpu_state_t cpu_state; /* cycles is cpu_state._cycles */
+cpu_ctx_t cpu_ctxs[CPU_CTX_MAX]; /* the CPU's variables (cpu_ctx.h): cycles is cpu_state._cycles, tsc */
+CPU_THREAD_LOCAL cpu_ctx_t *cpu_cur = &cpu_ctxs[0];
 int isa_cycles;
-uint64_t tsc;
 uint64_t TIMER_USEC;
 
 void pclog(const char *format, ...) {}

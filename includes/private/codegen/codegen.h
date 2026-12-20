@@ -58,9 +58,13 @@ typedef struct codeblock_t {
         struct mem_block_t *head_mem_block;
 } codeblock_t;
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern codeblock_t *codeblock;
+#endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint16_t *codeblock_hash;
+#endif
 
 extern uint8_t *block_write_data;
 

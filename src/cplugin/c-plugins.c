@@ -196,6 +196,13 @@ typedef struct c_plugin_t {
                 void *host, *own;
         } tables[MAX_TABLES];
         int table_count;
+
+        /*A CPU core is compiled once for each CPU of the machine (cpu_ctx.h): this copy's
+          variables are those of CPU cpu. The first CPU's is the plugin itself, the others'
+          are in cpu_copy[], made when the CPU first runs.*/
+        int cpu;
+        struct c_plugin_t *cpu_copy[CPU_CTX_MAX];
+        int tables_in; /*a copy for another CPU: its tables are in that CPU's table pointers*/
 } c_plugin_t;
 
 static c_plugin_t plugins[MAX_PLUGINS];
@@ -858,6 +865,9 @@ static int plugin_files(c_plugin_t *p, name_list_t *dirs, name_list_t *files) {
         return 0;
 }
 
+/*The address of a variable of MetaPC's (or a table's) for the plugin compiled for CPU cpu.*/
+static void *export_addr(const c_export_t *e, int cpu) { return e->cpu_addr ? e->cpu_addr(&cpu_ctxs[cpu]) : e->addr; }
+
 static int compile(c_plugin_t *p) {
         name_list_t dirs = {{0}, 0}, files = {{0}, 0};
         const c_export_t *e;
@@ -976,7 +986,7 @@ static int compile(c_plugin_t *p) {
 
                         snprintf(name, sizeof(name), "metapc_host_%s", e->name);
                         ptr = tcc_get_symbol(p->tcc, name);
-                        *ptr = e->addr;
+                        *ptr = export_addr(e, p->cpu);
                 } else if (e->kind == C_EXPORT_TABLE) {
                         void *own = tcc_get_symbol(p->tcc, e->name);
 
@@ -1008,9 +1018,19 @@ static int compile(c_plugin_t *p) {
                         pclog("C plugin %s: no metapc_cpu_exec()\n", p->name);
                         goto out;
                 }
-                if (init && init()) {
-                        pclog("C plugin %s: metapc_cpu_init() refused to start\n", p->name);
-                        goto out;
+                if (init) {
+                        /*It sets its CPU's code cache up, which MetaPC's functions it calls see as the
+                          running CPU's.*/
+                        cpu_ctx_t *cur = cpu_cur;
+                        int refused;
+
+                        cpu_cur = &cpu_ctxs[p->cpu];
+                        refused = init();
+                        cpu_cur = cur;
+                        if (refused) {
+                                pclog("C plugin %s: metapc_cpu_init() refused to start\n", p->name);
+                                goto out;
+                        }
                 }
         }
         ok = 1;
@@ -1080,7 +1100,7 @@ static void swap_tables(c_plugin_t *p, int in) {
 
                 if (e->kind != C_EXPORT_TABLE_PTR)
                         continue;
-                ptr = e->addr;
+                ptr = export_addr(e, p->cpu);
                 for (c = 0; c < p->table_count; c++) {
                         if (*ptr == (in ? p->tables[c].host : p->tables[c].own)) {
                                 *ptr = in ? p->tables[c].own : p->tables[c].host;
@@ -1090,10 +1110,20 @@ static void swap_tables(c_plugin_t *p, int in) {
         }
 }
 
-/*MetaPC reset the CPU (codegen_reset()): the core forgets its translations too.*/
+/*The core that runs CPU cpu: the running core, or its copy for that CPU (NULL if not made yet).*/
+static c_plugin_t *core_for_cpu(int cpu) {
+        if (!running)
+                return NULL;
+        return cpu ? running->cpu_copy[cpu] : running;
+}
+
+/*MetaPC reset the CPU (codegen_reset(), for the running CPU): its core forgets its translations
+  too.*/
 static void reset_hook(void) {
-        if (running && running->reset)
-                running->reset();
+        c_plugin_t *core = core_for_cpu(cpu_cur->index);
+
+        if (core && core->reset)
+                core->reset();
 }
 
 static void stop_running(void) {
@@ -1152,7 +1182,69 @@ void c_cpu_exec(int cycs) {
         in_exec = 0;
 }
 
-void c_cpu_run(void) { running->run(); }
+/*The running core's copy for CPU cpu (> 0), compiled the first time: NULL if it cannot be.*/
+static c_plugin_t *cpu_copy(int cpu) {
+        c_plugin_t *copy = running->cpu_copy[cpu];
+
+        if (!copy) {
+                copy = malloc(sizeof(c_plugin_t));
+                *copy = *running;
+                copy->state = 0;
+                copy->tcc = NULL;
+                copy->messages = 0;
+                copy->exec = NULL;
+                copy->reset = NULL;
+                copy->run = NULL;
+                copy->table_count = 0;
+                copy->cpu = cpu;
+                copy->tables_in = 0;
+                memset(copy->cpu_copy, 0, sizeof(copy->cpu_copy));
+                running->cpu_copy[cpu] = copy;
+        }
+        if (!copy->state) {
+                copy->state = compile(copy) ? -1 : 1;
+                if (copy->state > 0)
+                        pclog("C plugin %s compiled again for CPU %d\n", copy->name, cpu);
+        }
+        if (copy->state < 0 || !copy->run)
+                return NULL;
+        if (!copy->tables_in) {
+                swap_tables(copy, 1);
+                copy->tables_in = 1;
+        }
+        return copy;
+}
+
+void c_cpu_run(void) {
+        int cpu = cpu_cur->index;
+
+        if (!cpu)
+                running->run();
+        else
+                cpu_copy(cpu)->run();
+}
+
+int c_cpu_can_run(int cpu) { return c_cpu_running() && (!cpu || cpu_copy(cpu)); }
+
+void c_cpu_cpus_reset(void) {
+        int c, cpu;
+
+        for (c = 0; c < plugin_count; c++) {
+                for (cpu = 1; cpu < CPU_CTX_MAX; cpu++) {
+                        c_plugin_t *copy = plugins[c].cpu_copy[cpu];
+
+                        if (copy && copy->state > 0) {
+                                cpu_ctx_t *cur = cpu_cur;
+
+                                copy->tables_in = 0;
+                                cpu_cur = &cpu_ctxs[cpu];
+                                if (copy->reset)
+                                        copy->reset();
+                                cpu_cur = cur;
+                        }
+                }
+        }
+}
 
 int c_cpu_running(void) { return in_exec && running && running->run; }
 

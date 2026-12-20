@@ -1,11 +1,15 @@
 /*
   MetaPC multiprocessor boards (Copyright 2026 Pedro A. Pelaez, GPL v2): the
   CPUs taking turns on one core (the built-in dynarec, or the C plugin's
-  core that runs the CPU, src/cplugin), their saved contexts, INIT and
-  STARTUP (see smp.h).
+  core that runs the CPU, src/cplugin), each with its own state, TLB and
+  translated code (cpu_ctx.h), INIT and STARTUP (see smp.h).
 */
 
+#include <stddef.h>
 #include <string.h>
+#if defined(__APPLE__) && defined(__aarch64__)
+#include <pthread.h>
+#endif
 
 #include "ibm.h"
 #include "x86.h"
@@ -22,160 +26,58 @@
 #include "c-plugins.h"
 #endif
 
-extern int cgate16, cgate32, intgatesize;
-extern uint32_t abrt_error;
 extern void (*cpu_reset_hook)(int hard);
-extern int cpu_is_dual_processor;
+extern void makemod1table();
 
 int smp_cpus = 1;
-int smp_cpu = 0;
-
-/*What belongs to one CPU of the core's state. Everything else (the code
-  cache, memory, the timers, the CPU model) is the machine's. Values that
-  last only within one instruction or one block are left out: CPUs change
-  between blocks only.*/
-typedef struct smp_context_t {
-        cpu_state_t state;
-        uint32_t cr2, cr3, cr4;
-        uint32_t dr[8];
-        x86seg gdt, ldt, idt, tr;
-        uint16_t sysenter_cs;
-        uint32_t sysenter_eip, sysenter_esp;
-        uint16_t cpu_cur_status;
-        uint32_t use32;
-        int stack32;
-        int nmi_enable;
-        int trap;
-        int cgate16, cgate32, intgatesize;
-        int oldcpl;
-        uint32_t oldss;
-        uint32_t abrt_error;
-        int x86_was_reset;
-        uint32_t x87_pc_off, x87_op_off;
-        uint16_t x87_pc_seg, x87_op_seg;
-        uint64_t tsc_read_offset;
-        int codegen_flat_ds, codegen_flat_ss;
-        int cpu_cache_int_enabled;
-} smp_context_t;
 
 enum { SMP_RUNNING = 0, SMP_WAIT_STARTUP };
 
+/*What the scheduler knows of each CPU. Its state is its cpu_ctx_t (cpu_ctx.h), where it stays
+  while other CPUs run.*/
 static struct {
-        smp_context_t ctx; /*while the CPU is not running*/
         int run_state;
         int halted; /*stopped on a HLT at the end of its last turn*/
         int init_pending;
         int startup_pending; /*vector + 1, 0 = none*/
-        int fresh;           /*its context must be built before it runs (power on, INIT)*/
+        int fresh;           /*its state must be built before it runs (power on, INIT)*/
 } cpus[SMP_MAX_CPUS];
 
 static int in_cpu_reset;
 
-static void ctx_save(smp_context_t *c) {
-        c->state = cpu_state;
-        c->cr2 = cr2;
-        c->cr3 = cr3;
-        c->cr4 = cr4;
-        memcpy(c->dr, dr, sizeof(c->dr));
-        c->gdt = gdt;
-        c->ldt = ldt;
-        c->idt = idt;
-        c->tr = tr;
-        c->sysenter_cs = sysenter_cs;
-        c->sysenter_eip = sysenter_eip;
-        c->sysenter_esp = sysenter_esp;
-        c->cpu_cur_status = cpu_cur_status;
-        c->use32 = use32;
-        c->stack32 = stack32;
-        c->nmi_enable = nmi_enable;
-        c->trap = trap;
-        c->cgate16 = cgate16;
-        c->cgate32 = cgate32;
-        c->intgatesize = intgatesize;
-        c->oldcpl = oldcpl;
-        c->oldss = oldss;
-        c->abrt_error = abrt_error;
-        c->x86_was_reset = x86_was_reset;
-        c->x87_pc_off = x87_pc_off;
-        c->x87_op_off = x87_op_off;
-        c->x87_pc_seg = x87_pc_seg;
-        c->x87_op_seg = x87_op_seg;
-        c->tsc_read_offset = tsc_read_offset;
-        c->codegen_flat_ds = codegen_flat_ds;
-        c->codegen_flat_ss = codegen_flat_ss;
-        c->cpu_cache_int_enabled = cpu_cache_int_enabled;
-}
-
-static void ctx_load(const smp_context_t *c) {
-        int cache = cpu_cache_int_enabled;
-        /*The host's floating point control (MXCSR, x87 control word, FPSCR/FPCR) that the
-          recompiler puts back after each conversion is the host's, not the CPU's: a context
-          never run (zeroed) would load 0, unmasking every host floating point exception.*/
-        uint32_t old_fp_control = cpu_state.old_fp_control;
-#if defined i386 || defined __i386 || defined __i386__ || defined _X86_
-        uint16_t old_fp_control2 = cpu_state.old_fp_control2;
-#endif
-#if defined i386 || defined __i386 || defined __i386__ || defined _X86_ || defined __amd64__
-        uint32_t trunc_fp_control = cpu_state.trunc_fp_control;
-#endif
-
-        cpu_state = c->state;
-        cpu_state.old_fp_control = old_fp_control;
-#if defined i386 || defined __i386 || defined __i386__ || defined _X86_
-        cpu_state.old_fp_control2 = old_fp_control2;
-#endif
-#if defined i386 || defined __i386 || defined __i386__ || defined _X86_ || defined __amd64__
-        cpu_state.trunc_fp_control = trunc_fp_control;
-#endif
-        /*The rounding control the recompiler loads follows this CPU's x87 control word*/
-        codegen_set_rounding_mode((cpu_state.npxc >> 10) & 3);
-        cr2 = c->cr2;
-        cr3 = c->cr3;
-        cr4 = c->cr4;
-        memcpy(dr, c->dr, sizeof(dr));
-        gdt = c->gdt;
-        ldt = c->ldt;
-        idt = c->idt;
-        tr = c->tr;
-        sysenter_cs = c->sysenter_cs;
-        sysenter_eip = c->sysenter_eip;
-        sysenter_esp = c->sysenter_esp;
-        cpu_cur_status = c->cpu_cur_status;
-        use32 = c->use32;
-        stack32 = c->stack32;
-        nmi_enable = c->nmi_enable;
-        trap = c->trap;
-        cgate16 = c->cgate16;
-        cgate32 = c->cgate32;
-        intgatesize = c->intgatesize;
-        oldcpl = c->oldcpl;
-        oldss = c->oldss;
-        abrt_error = c->abrt_error;
-        x86_was_reset = c->x86_was_reset;
-        x87_pc_off = c->x87_pc_off;
-        x87_op_off = c->x87_op_off;
-        x87_pc_seg = c->x87_pc_seg;
-        x87_op_seg = c->x87_op_seg;
-        tsc_read_offset = c->tsc_read_offset;
-        codegen_flat_ds = c->codegen_flat_ds;
-        codegen_flat_ss = c->codegen_flat_ss;
-        cpu_cache_int_enabled = c->cpu_cache_int_enabled;
-        if (cache != cpu_cache_int_enabled)
-                cpu_update_waitstates();
-
-        /*The TLB (the lookup tables) belongs to the CPU that filled it*/
-        flushmmucache();
-        get_phys_virt = 0xffffffff;
-}
-
-/*Makes cpu the running one.*/
+/*Makes cpu the running one: cpu_cur points at its context.*/
 static void switch_to(int cpu) {
+        int cache = cpu_cache_int_enabled;
+
         if (cpu == smp_cpu)
                 return;
-        ctx_save(&cpus[smp_cpu].ctx);
-        smp_cpu = cpu;
-        cpu_is_dual_processor = (cpu != 0);
-        ctx_load(&cpus[cpu].ctx);
+        cpu_cur = &cpu_ctxs[cpu];
+        /*The memory timings follow the running CPU's cache (CR0.CD)*/
+        if (cache != cpu_cache_int_enabled)
+                cpu_update_waitstates();
+}
+
+/*Clears an AP's state, as at power on: what it keeps is what MetaPC set up for it once, its TLB,
+  pages and code cache (mem_set_cpus(), codegen_init()), and the host's floating point control
+  (a context never run would unmask every host floating point exception).*/
+static void ctx_clear(cpu_ctx_t *cpu_cur) {
+        cpu_ctx_t *ctx = cpu_cur;
+        cpu_ctx_t keep = *ctx;
+
+        /*the fields before the TLB*/
+        memset(ctx, 0, (uint8_t *)&readlookup - (uint8_t *)ctx);
+        ctx->index = keep.index;
+        nmi_enable = 1;
+        get_phys_virt = 0xffffffff;
+        ctx->state.old_fp_control = keep.state.old_fp_control;
+        ctx->state.new_fp_control = keep.state.new_fp_control;
+#if defined i386 || defined __i386 || defined __i386__ || defined _X86_
+        ctx->state.old_fp_control2 = keep.state.old_fp_control2;
+        ctx->state.new_fp_control2 = keep.state.new_fp_control2;
+#endif
+#if defined i386 || defined __i386 || defined __i386__ || defined _X86_ || defined __amd64__
+        ctx->state.trunc_fp_control = keep.state.trunc_fp_control;
+#endif
 }
 
 /*INIT of the running CPU: the state of a reset, the A20 mask and the x87 left as they are.*/
@@ -223,14 +125,14 @@ static int wants_to_run(int c) {
                 return 0;
         if (!cpus[c].halted)
                 return 1;
-        return apic_cpu_wakeup(c, smp_cpu_if(c)) || cpus[c].ctx.state.smi_pending;
+        return apic_cpu_wakeup(c, smp_cpu_if(c)) || cpu_ctxs[c].state.smi_pending;
 }
 
 /*Runs the running CPU's turn on the core that runs the BSP: a C plugin's core, when the BSP's
   period ran there, or the built-in dynarec.*/
 static void run_turn(void) {
 #ifdef PCEM_TINYCC
-        if (c_cpu_running()) {
+        if (c_cpu_can_run(smp_cpu)) {
                 c_cpu_run();
                 return;
         }
@@ -261,7 +163,7 @@ static void account_period(const int *busy, int ran) {
 }
 
 static void smp_period(int ran) {
-        uint64_t tsc_end = tsc;
+        uint64_t tsc_end = tsc; /*the BSP's: the machine's time*/
         int busy[SMP_MAX_CPUS] = {0};
         int c;
 
@@ -337,17 +239,10 @@ void smp_send_startup(int cpu, uint8_t vector) {
 void smp_send_smi(int cpu) {
         if (cpu < 0 || cpu >= smp_cpus)
                 return;
-        if (cpu == smp_cpu)
-                cpu_state.smi_pending = 1;
-        else
-                cpus[cpu].ctx.state.smi_pending = 1;
+        cpu_ctxs[cpu].state.smi_pending = 1;
 }
 
-int smp_cpu_if(int cpu) {
-        if (cpu == smp_cpu)
-                return (cpu_state.flags & I_FLAG) ? 1 : 0;
-        return (cpus[cpu].ctx.state.flags & I_FLAG) ? 1 : 0;
-}
+int smp_cpu_if(int cpu) { return (cpu_ctxs[cpu].state.flags & I_FLAG) ? 1 : 0; }
 
 int smp_cpu_waiting(int cpu) { return cpu > 0 && cpu < smp_cpus && cpus[cpu].run_state == SMP_WAIT_STARTUP; }
 
@@ -361,9 +256,34 @@ void smp_init(int n) {
         if (n > SMP_MAX_CPUS)
                 n = SMP_MAX_CPUS;
         smp_cpus = n;
-        smp_cpu = 0;
-        cpu_is_dual_processor = 0;
+        cpu_cur = &cpu_ctxs[0];
         memset(cpus, 0, sizeof(cpus));
+        /*Each AP: its TLB and pages, its code cache, the BSP's opcode tables (cpu_set() set them up
+          for the BSP)*/
+        mem_set_cpus(n);
+        for (c = 1; c < n; c++) {
+                cpu_ctx_t *ctx = &cpu_ctxs[c];
+
+                cpu_cur = ctx;
+                if (!ctx->codegen_ready) {
+#if defined(__APPLE__) && defined(__aarch64__)
+                        pthread_jit_write_protect_np(0);
+#endif
+                        codegen_init();
+#if defined(__APPLE__) && defined(__aarch64__)
+                        pthread_jit_write_protect_np(1);
+#endif
+                        ctx->codegen_ready = 1;
+                }
+                ctx_clear(ctx);
+                makemod1table();
+                codegen_reset();
+                ctx->ops = cpu_ctxs[0].ops;
+                cpu_cur = &cpu_ctxs[0];
+        }
+#ifdef PCEM_TINYCC
+        c_cpu_cpus_reset();
+#endif
         memset(act_busy, 0, sizeof(act_busy));
         act_total = 0;
         for (c = 0; c < SMP_MAX_CPUS; c++)
@@ -383,11 +303,10 @@ void smp_init(int n) {
 }
 
 void smp_close(void) {
-        if (smp_cpu != 0)
-                switch_to(0);
+        switch_to(0);
         cpu_reset_hook = NULL;
         cpu_smp_period_hook = NULL;
-        cpu_is_dual_processor = 0;
+        mem_set_cpus(1);
 #ifdef PCEM_TINYCC
         c_cpu_contexts = 1;
 #endif

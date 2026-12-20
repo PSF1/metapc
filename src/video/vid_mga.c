@@ -9,6 +9,10 @@
 #include "thread.h"
 #include "video.h"
 #include "vid_mga.h"
+
+/*mem.h brings in the CPU's names (cpu_ctx.h), dr among them: here dr is the drawing engine's
+  registers.*/
+#undef dr
 #include "vid_svga.h"
 #include "vid_svga_render.h"
 #include "vid_tvp3026_ramdac.h"

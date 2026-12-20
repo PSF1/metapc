@@ -1,4 +1,6 @@
+#include <stdlib.h>
 #include "ibm.h"
+#include "x86.h"
 #include "codegen.h"
 #include "codegen_backend.h"
 #include "codegen_ir_defs.h"
@@ -41,123 +43,132 @@ enum {
         REG_VOLATILE = 1
 };
 
-struct {
+typedef struct {
         int native_size;
         void *p;
         int type;
         int is_volatile;
-} ireg_data[IREG_COUNT] = {
-        [IREG_EAX] = {REG_DWORD, &EAX, REG_INTEGER, REG_PERMANENT},
-        [IREG_ECX] = {REG_DWORD, &ECX, REG_INTEGER, REG_PERMANENT},
-        [IREG_EDX] = {REG_DWORD, &EDX, REG_INTEGER, REG_PERMANENT},
-        [IREG_EBX] = {REG_DWORD, &EBX, REG_INTEGER, REG_PERMANENT},
-        [IREG_ESP] = {REG_DWORD, &ESP, REG_INTEGER, REG_PERMANENT},
-        [IREG_EBP] = {REG_DWORD, &EBP, REG_INTEGER, REG_PERMANENT},
-        [IREG_ESI] = {REG_DWORD, &ESI, REG_INTEGER, REG_PERMANENT},
-        [IREG_EDI] = {REG_DWORD, &EDI, REG_INTEGER, REG_PERMANENT},
+} ireg_data_t;
 
-        [IREG_flags_op] = {REG_DWORD, &cpu_state.flags_op, REG_INTEGER, REG_PERMANENT},
-        [IREG_flags_res] = {REG_DWORD, &cpu_state.flags_res, REG_INTEGER, REG_PERMANENT},
-        [IREG_flags_op1] = {REG_DWORD, &cpu_state.flags_op1, REG_INTEGER, REG_PERMANENT},
-        [IREG_flags_op2] = {REG_DWORD, &cpu_state.flags_op2, REG_INTEGER, REG_PERMANENT},
+/*Per CPU (cpu_ctx.h): the addresses are in the CPU's state, and code translated for a CPU
+  reaches its own registers.*/
+#define ireg_data ((ireg_data_t *)cpu_cur->ireg_table)
 
-        [IREG_pc] = {REG_DWORD, &cpu_state.pc, REG_INTEGER, REG_PERMANENT},
-        [IREG_oldpc] = {REG_DWORD, &cpu_state.oldpc, REG_INTEGER, REG_PERMANENT},
+/*Fills the running CPU's ireg_data in, from codegen_init() (as the dynarec plugin does).*/
+void codegen_reg_init_data() {
+        if (!cpu_cur->ireg_table)
+                cpu_cur->ireg_table = malloc(IREG_COUNT * sizeof(ireg_data_t));
+        ireg_data[IREG_EAX] = (ireg_data_t){REG_DWORD, &EAX, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_ECX] = (ireg_data_t){REG_DWORD, &ECX, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_EDX] = (ireg_data_t){REG_DWORD, &EDX, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_EBX] = (ireg_data_t){REG_DWORD, &EBX, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_ESP] = (ireg_data_t){REG_DWORD, &ESP, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_EBP] = (ireg_data_t){REG_DWORD, &EBP, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_ESI] = (ireg_data_t){REG_DWORD, &ESI, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_EDI] = (ireg_data_t){REG_DWORD, &EDI, REG_INTEGER, REG_PERMANENT};
 
-        [IREG_eaaddr] = {REG_DWORD, &cpu_state.eaaddr, REG_INTEGER, REG_PERMANENT},
-        [IREG_ea_seg] = {REG_POINTER, &cpu_state.ea_seg, REG_INTEGER, REG_PERMANENT},
+        ireg_data[IREG_flags_op] = (ireg_data_t){REG_DWORD, &cpu_state.flags_op, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_flags_res] = (ireg_data_t){REG_DWORD, &cpu_state.flags_res, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_flags_op1] = (ireg_data_t){REG_DWORD, &cpu_state.flags_op1, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_flags_op2] = (ireg_data_t){REG_DWORD, &cpu_state.flags_op2, REG_INTEGER, REG_PERMANENT};
 
-        [IREG_op32] = {REG_DWORD, &cpu_state.op32, REG_INTEGER, REG_PERMANENT},
-        [IREG_ssegsx] = {REG_BYTE, &cpu_state.ssegs, REG_INTEGER, REG_PERMANENT},
+        ireg_data[IREG_pc] = (ireg_data_t){REG_DWORD, &cpu_state.pc, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_oldpc] = (ireg_data_t){REG_DWORD, &cpu_state.oldpc, REG_INTEGER, REG_PERMANENT};
 
-        [IREG_rm_mod_reg] = {REG_DWORD, &cpu_state.rm_data.rm_mod_reg_data, REG_INTEGER, REG_PERMANENT},
+        ireg_data[IREG_eaaddr] = (ireg_data_t){REG_DWORD, &cpu_state.eaaddr, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_ea_seg] = (ireg_data_t){REG_POINTER, &cpu_state.ea_seg, REG_INTEGER, REG_PERMANENT};
 
-        [IREG_ins] = {REG_DWORD, &cpu_state.cpu_recomp_ins, REG_INTEGER, REG_PERMANENT},
-        [IREG_cycles] = {REG_DWORD, &cpu_state._cycles, REG_INTEGER, REG_PERMANENT},
+        ireg_data[IREG_op32] = (ireg_data_t){REG_DWORD, &cpu_state.op32, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_ssegsx] = (ireg_data_t){REG_BYTE, &cpu_state.ssegs, REG_INTEGER, REG_PERMANENT};
 
-        [IREG_CS_base] = {REG_DWORD, &cpu_state.seg_cs.base, REG_INTEGER, REG_PERMANENT},
-        [IREG_DS_base] = {REG_DWORD, &cpu_state.seg_ds.base, REG_INTEGER, REG_PERMANENT},
-        [IREG_ES_base] = {REG_DWORD, &cpu_state.seg_es.base, REG_INTEGER, REG_PERMANENT},
-        [IREG_FS_base] = {REG_DWORD, &cpu_state.seg_fs.base, REG_INTEGER, REG_PERMANENT},
-        [IREG_GS_base] = {REG_DWORD, &cpu_state.seg_gs.base, REG_INTEGER, REG_PERMANENT},
-        [IREG_SS_base] = {REG_DWORD, &cpu_state.seg_ss.base, REG_INTEGER, REG_PERMANENT},
+        ireg_data[IREG_rm_mod_reg] = (ireg_data_t){REG_DWORD, &cpu_state.rm_data.rm_mod_reg_data, REG_INTEGER, REG_PERMANENT};
 
-        [IREG_CS_seg] = {REG_WORD, &cpu_state.seg_cs.seg, REG_INTEGER, REG_PERMANENT},
-        [IREG_DS_seg] = {REG_WORD, &cpu_state.seg_ds.seg, REG_INTEGER, REG_PERMANENT},
-        [IREG_ES_seg] = {REG_WORD, &cpu_state.seg_es.seg, REG_INTEGER, REG_PERMANENT},
-        [IREG_FS_seg] = {REG_WORD, &cpu_state.seg_fs.seg, REG_INTEGER, REG_PERMANENT},
-        [IREG_GS_seg] = {REG_WORD, &cpu_state.seg_gs.seg, REG_INTEGER, REG_PERMANENT},
-        [IREG_SS_seg] = {REG_WORD, &cpu_state.seg_ss.seg, REG_INTEGER, REG_PERMANENT},
+        ireg_data[IREG_ins] = (ireg_data_t){REG_DWORD, &cpu_state.cpu_recomp_ins, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_cycles] = (ireg_data_t){REG_DWORD, &cpu_state._cycles, REG_INTEGER, REG_PERMANENT};
 
-        [IREG_FPU_TOP] = {REG_DWORD, &cpu_state.TOP, REG_INTEGER, REG_PERMANENT},
+        ireg_data[IREG_CS_base] = (ireg_data_t){REG_DWORD, &cpu_state.seg_cs.base, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_DS_base] = (ireg_data_t){REG_DWORD, &cpu_state.seg_ds.base, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_ES_base] = (ireg_data_t){REG_DWORD, &cpu_state.seg_es.base, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_FS_base] = (ireg_data_t){REG_DWORD, &cpu_state.seg_fs.base, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_GS_base] = (ireg_data_t){REG_DWORD, &cpu_state.seg_gs.base, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_SS_base] = (ireg_data_t){REG_DWORD, &cpu_state.seg_ss.base, REG_INTEGER, REG_PERMANENT};
 
-        [IREG_ST0] = {REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT},
-        [IREG_ST1] = {REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT},
-        [IREG_ST2] = {REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT},
-        [IREG_ST3] = {REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT},
-        [IREG_ST4] = {REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT},
-        [IREG_ST5] = {REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT},
-        [IREG_ST6] = {REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT},
-        [IREG_ST7] = {REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT},
+        ireg_data[IREG_CS_seg] = (ireg_data_t){REG_WORD, &cpu_state.seg_cs.seg, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_DS_seg] = (ireg_data_t){REG_WORD, &cpu_state.seg_ds.seg, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_ES_seg] = (ireg_data_t){REG_WORD, &cpu_state.seg_es.seg, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_FS_seg] = (ireg_data_t){REG_WORD, &cpu_state.seg_fs.seg, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_GS_seg] = (ireg_data_t){REG_WORD, &cpu_state.seg_gs.seg, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_SS_seg] = (ireg_data_t){REG_WORD, &cpu_state.seg_ss.seg, REG_INTEGER, REG_PERMANENT};
 
-        [IREG_tag0] = {REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT},
-        [IREG_tag1] = {REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT},
-        [IREG_tag2] = {REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT},
-        [IREG_tag3] = {REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT},
-        [IREG_tag4] = {REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT},
-        [IREG_tag5] = {REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT},
-        [IREG_tag6] = {REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT},
-        [IREG_tag7] = {REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT},
+        ireg_data[IREG_FPU_TOP] = (ireg_data_t){REG_DWORD, &cpu_state.TOP, REG_INTEGER, REG_PERMANENT};
 
-        [IREG_ST0_i64] = {REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT},
-        [IREG_ST1_i64] = {REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT},
-        [IREG_ST2_i64] = {REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT},
-        [IREG_ST3_i64] = {REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT},
-        [IREG_ST4_i64] = {REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT},
-        [IREG_ST5_i64] = {REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT},
-        [IREG_ST6_i64] = {REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT},
-        [IREG_ST7_i64] = {REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT},
+        ireg_data[IREG_ST0] = (ireg_data_t){REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST1] = (ireg_data_t){REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST2] = (ireg_data_t){REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST3] = (ireg_data_t){REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST4] = (ireg_data_t){REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST5] = (ireg_data_t){REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST6] = (ireg_data_t){REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST7] = (ireg_data_t){REG_FPU_ST_DOUBLE, &cpu_state.ST[0], REG_FP, REG_PERMANENT};
 
-        [IREG_MM0x] = {REG_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT},
-        [IREG_MM1x] = {REG_QWORD, &cpu_state.MM[1], REG_FP, REG_PERMANENT},
-        [IREG_MM2x] = {REG_QWORD, &cpu_state.MM[2], REG_FP, REG_PERMANENT},
-        [IREG_MM3x] = {REG_QWORD, &cpu_state.MM[3], REG_FP, REG_PERMANENT},
-        [IREG_MM4x] = {REG_QWORD, &cpu_state.MM[4], REG_FP, REG_PERMANENT},
-        [IREG_MM5x] = {REG_QWORD, &cpu_state.MM[5], REG_FP, REG_PERMANENT},
-        [IREG_MM6x] = {REG_QWORD, &cpu_state.MM[6], REG_FP, REG_PERMANENT},
-        [IREG_MM7x] = {REG_QWORD, &cpu_state.MM[7], REG_FP, REG_PERMANENT},
+        ireg_data[IREG_tag0] = (ireg_data_t){REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_tag1] = (ireg_data_t){REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_tag2] = (ireg_data_t){REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_tag3] = (ireg_data_t){REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_tag4] = (ireg_data_t){REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_tag5] = (ireg_data_t){REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_tag6] = (ireg_data_t){REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_tag7] = (ireg_data_t){REG_FPU_ST_BYTE, &cpu_state.tag[0], REG_INTEGER, REG_PERMANENT};
 
-        [IREG_NPXCx] = {REG_WORD, &cpu_state.npxc, REG_INTEGER, REG_PERMANENT},
-        [IREG_NPXSx] = {REG_WORD, &cpu_state.npxs, REG_INTEGER, REG_PERMANENT},
+        ireg_data[IREG_ST0_i64] = (ireg_data_t){REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST1_i64] = (ireg_data_t){REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST2_i64] = (ireg_data_t){REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST3_i64] = (ireg_data_t){REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST4_i64] = (ireg_data_t){REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST5_i64] = (ireg_data_t){REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST6_i64] = (ireg_data_t){REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_ST7_i64] = (ireg_data_t){REG_FPU_ST_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT};
 
-        [IREG_flagsx] = {REG_WORD, &cpu_state.flags, REG_INTEGER, REG_PERMANENT},
-        [IREG_eflagsx] = {REG_WORD, &cpu_state.eflags, REG_INTEGER, REG_PERMANENT},
+        ireg_data[IREG_MM0x] = (ireg_data_t){REG_QWORD, &cpu_state.MM[0], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_MM1x] = (ireg_data_t){REG_QWORD, &cpu_state.MM[1], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_MM2x] = (ireg_data_t){REG_QWORD, &cpu_state.MM[2], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_MM3x] = (ireg_data_t){REG_QWORD, &cpu_state.MM[3], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_MM4x] = (ireg_data_t){REG_QWORD, &cpu_state.MM[4], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_MM5x] = (ireg_data_t){REG_QWORD, &cpu_state.MM[5], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_MM6x] = (ireg_data_t){REG_QWORD, &cpu_state.MM[6], REG_FP, REG_PERMANENT};
+        ireg_data[IREG_MM7x] = (ireg_data_t){REG_QWORD, &cpu_state.MM[7], REG_FP, REG_PERMANENT};
 
-        [IREG_CS_limit_low] = {REG_DWORD, &cpu_state.seg_cs.limit_low, REG_INTEGER, REG_PERMANENT},
-        [IREG_DS_limit_low] = {REG_DWORD, &cpu_state.seg_ds.limit_low, REG_INTEGER, REG_PERMANENT},
-        [IREG_ES_limit_low] = {REG_DWORD, &cpu_state.seg_es.limit_low, REG_INTEGER, REG_PERMANENT},
-        [IREG_FS_limit_low] = {REG_DWORD, &cpu_state.seg_fs.limit_low, REG_INTEGER, REG_PERMANENT},
-        [IREG_GS_limit_low] = {REG_DWORD, &cpu_state.seg_gs.limit_low, REG_INTEGER, REG_PERMANENT},
-        [IREG_SS_limit_low] = {REG_DWORD, &cpu_state.seg_ss.limit_low, REG_INTEGER, REG_PERMANENT},
+        ireg_data[IREG_NPXCx] = (ireg_data_t){REG_WORD, &cpu_state.npxc, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_NPXSx] = (ireg_data_t){REG_WORD, &cpu_state.npxs, REG_INTEGER, REG_PERMANENT};
 
-        [IREG_CS_limit_high] = {REG_DWORD, &cpu_state.seg_cs.limit_high, REG_INTEGER, REG_PERMANENT},
-        [IREG_DS_limit_high] = {REG_DWORD, &cpu_state.seg_ds.limit_high, REG_INTEGER, REG_PERMANENT},
-        [IREG_ES_limit_high] = {REG_DWORD, &cpu_state.seg_es.limit_high, REG_INTEGER, REG_PERMANENT},
-        [IREG_FS_limit_high] = {REG_DWORD, &cpu_state.seg_fs.limit_high, REG_INTEGER, REG_PERMANENT},
-        [IREG_GS_limit_high] = {REG_DWORD, &cpu_state.seg_gs.limit_high, REG_INTEGER, REG_PERMANENT},
-        [IREG_SS_limit_high] = {REG_DWORD, &cpu_state.seg_ss.limit_high, REG_INTEGER, REG_PERMANENT},
+        ireg_data[IREG_flagsx] = (ireg_data_t){REG_WORD, &cpu_state.flags, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_eflagsx] = (ireg_data_t){REG_WORD, &cpu_state.eflags, REG_INTEGER, REG_PERMANENT};
+
+        ireg_data[IREG_CS_limit_low] = (ireg_data_t){REG_DWORD, &cpu_state.seg_cs.limit_low, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_DS_limit_low] = (ireg_data_t){REG_DWORD, &cpu_state.seg_ds.limit_low, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_ES_limit_low] = (ireg_data_t){REG_DWORD, &cpu_state.seg_es.limit_low, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_FS_limit_low] = (ireg_data_t){REG_DWORD, &cpu_state.seg_fs.limit_low, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_GS_limit_low] = (ireg_data_t){REG_DWORD, &cpu_state.seg_gs.limit_low, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_SS_limit_low] = (ireg_data_t){REG_DWORD, &cpu_state.seg_ss.limit_low, REG_INTEGER, REG_PERMANENT};
+
+        ireg_data[IREG_CS_limit_high] = (ireg_data_t){REG_DWORD, &cpu_state.seg_cs.limit_high, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_DS_limit_high] = (ireg_data_t){REG_DWORD, &cpu_state.seg_ds.limit_high, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_ES_limit_high] = (ireg_data_t){REG_DWORD, &cpu_state.seg_es.limit_high, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_FS_limit_high] = (ireg_data_t){REG_DWORD, &cpu_state.seg_fs.limit_high, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_GS_limit_high] = (ireg_data_t){REG_DWORD, &cpu_state.seg_gs.limit_high, REG_INTEGER, REG_PERMANENT};
+        ireg_data[IREG_SS_limit_high] = (ireg_data_t){REG_DWORD, &cpu_state.seg_ss.limit_high, REG_INTEGER, REG_PERMANENT};
 
         /*Temporary registers are stored on the stack, and are not guaranteed to
           be preserved across uOPs. They will not be written back if they will
           not be read again.*/
-        [IREG_temp0] = {REG_DWORD, (void *)16, REG_INTEGER, REG_VOLATILE},
-        [IREG_temp1] = {REG_DWORD, (void *)20, REG_INTEGER, REG_VOLATILE},
-        [IREG_temp2] = {REG_DWORD, (void *)24, REG_INTEGER, REG_VOLATILE},
-        [IREG_temp3] = {REG_DWORD, (void *)28, REG_INTEGER, REG_VOLATILE},
+        ireg_data[IREG_temp0] = (ireg_data_t){REG_DWORD, (void *)16, REG_INTEGER, REG_VOLATILE};
+        ireg_data[IREG_temp1] = (ireg_data_t){REG_DWORD, (void *)20, REG_INTEGER, REG_VOLATILE};
+        ireg_data[IREG_temp2] = (ireg_data_t){REG_DWORD, (void *)24, REG_INTEGER, REG_VOLATILE};
+        ireg_data[IREG_temp3] = (ireg_data_t){REG_DWORD, (void *)28, REG_INTEGER, REG_VOLATILE};
 
-        [IREG_temp0d] = {REG_DOUBLE, (void *)40, REG_FP, REG_VOLATILE},
-        [IREG_temp1d] = {REG_DOUBLE, (void *)48, REG_FP, REG_VOLATILE},
-};
+        ireg_data[IREG_temp0d] = (ireg_data_t){REG_DOUBLE, (void *)40, REG_FP, REG_VOLATILE};
+        ireg_data[IREG_temp1d] = (ireg_data_t){REG_DOUBLE, (void *)48, REG_FP, REG_VOLATILE};
+}
 
 void codegen_reg_mark_as_required() {
         int reg;

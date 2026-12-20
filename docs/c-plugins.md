@@ -191,7 +191,7 @@ A CPU plugin defines:
 | `void metapc_cpu_exec(int cycles)` | Run the CPU for that many cycles, as `exec386_dynarec()` or `exec386()` does. Required. |
 | `int metapc_cpu_init(void)` | Called once the plugin is loaded. Non-zero refuses the plugin. |
 | `void metapc_cpu_reset(void)` | The CPU was reset (`codegen_reset()`), or the core runs again after other cores ran. Forget translated code. |
-| `void metapc_cpu_run(void)` | (API 4) Run blocks until the CPU has used up its cycles (`cycles <= 0`), as `exec386_dynarec_run()` does. A dual-processor board (`src/cpu/smp.c`) runs the other CPU's turns through it, from inside `metapc_cpu_exec()`. A core without it does not run the CPUs of such a board: the built-in core does. |
+| `void metapc_cpu_run(void)` | (API 4) Run blocks until the CPU has used up its cycles (`cycles <= 0`), as `exec386_dynarec_run()` does. A dual-processor board (`src/cpu/smp.c`) runs the other CPU's turns through it, from inside `metapc_cpu_exec()`, on the plugin's copy for that CPU (see below). A core without it does not run the CPUs of such a board: the built-in core does. |
 
 ### Plugins built on another
 
@@ -262,7 +262,12 @@ defines everything else itself.
 - **Functions** are linked to MetaPC's own.
 - **Variables** are reached through a pointer. Each name is a macro,
   `NAME` → `(*metapc_host_NAME)`, so a header's `extern cpu_state_t cpu_state;`
-  declares the pointer, and MetaPC fills the pointer in after loading. So a
+  declares the pointer, and MetaPC fills the pointer in after loading. On a
+  board with more than one CPU, a CPU core is compiled once more for each
+  CPU after the first, the first time that CPU runs: in that copy the
+  pointers of the CPU's own variables (`cpu_state`, `cr0`, the lookup tables,
+  the opcode table pointers...) point at that CPU's, so the code needs no
+  change, and its own static variables are that CPU's too. So a
   plugin must not use a listed variable's name for anything else: a field, a
   local, or a parameter. A few are listed under another name for that
   reason: MetaPC's instruction count `ins` is `metapc_ins`, and the dynarec's

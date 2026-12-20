@@ -93,9 +93,10 @@ extern int cpu_use_dynarec;
 /* What is compared after each slice. */
 typedef struct snap_t {
         cpu_state_t cpu;
-        uint32_t cr2, cr3, cr4, dr[8];
-        uint64_t tsc;
-        x86seg gdt, ldt, idt, tr;
+        /*named apart from the CPU's variables, which are macros (cpu_ctx.h)*/
+        uint32_t s_cr2, s_cr3, s_cr4, s_dr[8];
+        uint64_t s_tsc;
+        x86seg s_gdt, s_ldt, s_idt, s_tr;
         uint32_t cur_status;
         uint64_t io;
         uint8_t stack[0x1000];
@@ -115,15 +116,15 @@ static const struct {
         size_t off, size;
 } snap_parts[] = {
         {"cpu_state", offsetof(snap_t, cpu), sizeof(cpu_state_t)},
-        {"cr2", offsetof(snap_t, cr2), 4},
-        {"cr3", offsetof(snap_t, cr3), 4},
-        {"cr4", offsetof(snap_t, cr4), 4},
-        {"dr", offsetof(snap_t, dr), 32},
-        {"tsc", offsetof(snap_t, tsc), 8},
-        {"gdt", offsetof(snap_t, gdt), sizeof(x86seg)},
-        {"ldt", offsetof(snap_t, ldt), sizeof(x86seg)},
-        {"idt", offsetof(snap_t, idt), sizeof(x86seg)},
-        {"tr", offsetof(snap_t, tr), sizeof(x86seg)},
+        {"cr2", offsetof(snap_t, s_cr2), 4},
+        {"cr3", offsetof(snap_t, s_cr3), 4},
+        {"cr4", offsetof(snap_t, s_cr4), 4},
+        {"dr", offsetof(snap_t, s_dr), 32},
+        {"tsc", offsetof(snap_t, s_tsc), 8},
+        {"gdt", offsetof(snap_t, s_gdt), sizeof(x86seg)},
+        {"ldt", offsetof(snap_t, s_ldt), sizeof(x86seg)},
+        {"idt", offsetof(snap_t, s_idt), sizeof(x86seg)},
+        {"tr", offsetof(snap_t, s_tr), sizeof(x86seg)},
         {"cpu_cur_status", offsetof(snap_t, cur_status), 4},
         {"port accesses", offsetof(snap_t, io), 8},
         {"stack", offsetof(snap_t, stack), 0x1000},
@@ -179,15 +180,15 @@ static void take(snap_t *s) {
 
                 s->cpu.ea_seg = (x86seg *)(at < sizeof(cpu_state) ? at : 1);
         }
-        s->cr2 = cr2;
-        s->cr3 = cr3;
-        s->cr4 = cr4;
-        memcpy(s->dr, dr, sizeof(s->dr));
-        s->tsc = tsc;
-        s->gdt = gdt;
-        s->ldt = ldt;
-        s->idt = idt;
-        s->tr = tr;
+        s->s_cr2 = cr2;
+        s->s_cr3 = cr3;
+        s->s_cr4 = cr4;
+        memcpy(s->s_dr, dr, sizeof(s->s_dr));
+        s->s_tsc = tsc;
+        s->s_gdt = gdt;
+        s->s_ldt = ldt;
+        s->s_idt = idt;
+        s->s_tr = tr;
         s->cur_status = cpu_cur_status;
         s->io = test_io_hash();
         memcpy(s->stack, &ram[0x9e000 - 0x1000], 0x1000);
@@ -578,10 +579,10 @@ int test_cdiff_compare(const char *name_a, const char *name_b) {
                 }
                 printf("  first: CS:EIP=%04x:%08x EAX=%08x ESP=%08x FLAGS=%04x tsc=%llu\n", sa[c].cpu.seg_cs.seg,
                        sa[c].cpu.pc, sa[c].cpu.regs[0].l, sa[c].cpu.regs[4].l, sa[c].cpu.flags,
-                       (unsigned long long)sa[c].tsc);
+                       (unsigned long long)sa[c].s_tsc);
                 printf("  second: CS:EIP=%04x:%08x EAX=%08x ESP=%08x FLAGS=%04x tsc=%llu\n", sb[c].cpu.seg_cs.seg,
                        sb[c].cpu.pc, sb[c].cpu.regs[0].l, sb[c].cpu.regs[4].l, sb[c].cpu.flags,
-                       (unsigned long long)sb[c].tsc);
+                       (unsigned long long)sb[c].s_tsc);
                 printf("  blocks so far (new, run recompiled, flushes, evicted): first %d %d %d %d, second %d %d %d %d\n",
                        sa[c].blocks[0], sa[c].blocks[1], sa[c].blocks[2], sa[c].blocks[3], sb[c].blocks[0],
                        sb[c].blocks[1], sb[c].blocks[2], sb[c].blocks[3]);

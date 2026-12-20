@@ -104,8 +104,12 @@ extern mem_mapping_t bios_high_mapping[9];
 extern mem_mapping_t ram_high_mapping;
 extern mem_mapping_t ram_remapped_mapping;
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint64_t *byte_dirty_mask;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint64_t *byte_code_present_mask;
+#endif
 
 #define PAGE_BYTE_MASK_SHIFT 6
 #define PAGE_BYTE_MASK_OFFSET_MASK 63
@@ -138,11 +142,17 @@ typedef struct page_t {
         uint64_t *byte_code_present_mask;
 } page_t;
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern page_t *pages;
+#endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern page_t **page_lookup;
+#endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t purgable_page_list_head;
+#endif
 static inline int page_in_evict_list(page_t *p) { return (p->evict_prev != EVICT_NOT_IN_LIST); }
 void page_remove_from_evict_list(page_t *p);
 void page_add_to_evict_list(page_t *p);
@@ -150,7 +160,9 @@ void page_add_to_evict_list(page_t *p);
 int mem_addr_is_ram(uint32_t addr);
 
 uint32_t mmutranslate_noabrt(uint32_t addr, int rw);
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t get_phys_virt, get_phys_phys;
+#endif
 static inline uint32_t get_phys(uint32_t addr) {
         if (!((addr ^ get_phys_virt) & ~0xfff))
                 return get_phys_phys | (addr & 0xfff);
@@ -218,6 +230,8 @@ void mem_add_bios();
 
 void mem_init();
 void mem_alloc();
+/*The machine has n CPUs, each with its own TLB and pages (mem.c, cpu_ctx.h)*/
+void mem_set_cpus(int n);
 void mem_mapping_clear();
 
 void mem_set_704kb();
@@ -232,7 +246,9 @@ void mmu_invalidate(uint32_t addr);
 
 int loadbios();
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int purgeable_page_count;
+#endif
 
 extern void (*smram_enable)(void);
 extern void (*smram_disable)(void);

@@ -60,7 +60,7 @@ uint64_t xt_cpu_multi;
 int nmi = 0;
 int nmi_auto_clear = 0;
 
-int oldcpl;
+/*oldcpl, oldss, x86_was_reset, mod1add, mod1seg: per CPU (cpu_ctx.h)*/
 
 int tempc;
 
@@ -70,7 +70,6 @@ int ins = 0;
 
 int is8086 = 0;
 
-uint32_t oldss;
 
 
 static void FETCHCOMPLETE();
@@ -361,8 +360,6 @@ uint32_t easeg;
 uint32_t rmdat;
 
 static uint16_t zero = 0;
-uint16_t *mod1add[2][8];
-uint32_t *mod1seg[8];
 
 int slowrm[8];
 
@@ -677,7 +674,6 @@ void dumpregs() {
         indump = 0;
 }
 
-int x86_was_reset = 0;
 /*Told about every CPU reset (1: power on, 0: soft reset) by a multiprocessor board (cpu/smp.c).*/
 void (*cpu_reset_hook)(int hard);
 
@@ -1247,7 +1243,7 @@ void execx86(int cycs) {
         uint32_t templ;
         int c;
         int tempi;
-        int trap;
+        int single_step;
 
         //        printf("Run x86! %i %i\n",cycles,cycs);
         cycles += cycs;
@@ -1267,7 +1263,7 @@ void execx86(int cycs) {
         opcodestart:
                 opcode = FETCH();
                 tempc = cpu_state.flags & C_FLAG;
-                trap = cpu_state.flags & T_FLAG;
+                single_step = cpu_state.flags & T_FLAG;
                 cpu_state.pc--;
                 //                output=1;
                 //                if (output) printf("%04X:%04X : %04X %04X %04X %04X %04X %04X %04X %04X %04X %04X %04X %04X %02X
@@ -3967,7 +3963,7 @@ void execx86(int cycs) {
                 //                output=(CS==0xEB9);
                 clockhardware();
 
-                if (trap && (cpu_state.flags & T_FLAG) && !noint) {
+                if (single_step && (cpu_state.flags & T_FLAG) && !noint) {
                         //                        printf("TRAP!!! %04X:%04X\n",CS,pc);
                         writememw(ss, (SP - 2) & 0xFFFF, cpu_state.flags | 0xF000);
                         writememw(ss, (SP - 4) & 0xFFFF, CS);

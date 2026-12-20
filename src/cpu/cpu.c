@@ -20,49 +20,7 @@ static uint8_t ccr0, ccr1, ccr2, ccr3, ccr4, ccr5, ccr6;
 int hasfpu;
 int cpuspeed;
 
-OpFn *x86_dynarec_opcodes;
-OpFn *x86_dynarec_opcodes_0f;
-OpFn *x86_dynarec_opcodes_d8_a16;
-OpFn *x86_dynarec_opcodes_d8_a32;
-OpFn *x86_dynarec_opcodes_d9_a16;
-OpFn *x86_dynarec_opcodes_d9_a32;
-OpFn *x86_dynarec_opcodes_da_a16;
-OpFn *x86_dynarec_opcodes_da_a32;
-OpFn *x86_dynarec_opcodes_db_a16;
-OpFn *x86_dynarec_opcodes_db_a32;
-OpFn *x86_dynarec_opcodes_dc_a16;
-OpFn *x86_dynarec_opcodes_dc_a32;
-OpFn *x86_dynarec_opcodes_dd_a16;
-OpFn *x86_dynarec_opcodes_dd_a32;
-OpFn *x86_dynarec_opcodes_de_a16;
-OpFn *x86_dynarec_opcodes_de_a32;
-OpFn *x86_dynarec_opcodes_df_a16;
-OpFn *x86_dynarec_opcodes_df_a32;
-OpFn *x86_dynarec_opcodes_REPE;
-OpFn *x86_dynarec_opcodes_REPNE;
-OpFn *x86_dynarec_opcodes_3DNOW;
-
-OpFn *x86_opcodes;
-OpFn *x86_opcodes_0f;
-OpFn *x86_opcodes_d8_a16;
-OpFn *x86_opcodes_d8_a32;
-OpFn *x86_opcodes_d9_a16;
-OpFn *x86_opcodes_d9_a32;
-OpFn *x86_opcodes_da_a16;
-OpFn *x86_opcodes_da_a32;
-OpFn *x86_opcodes_db_a16;
-OpFn *x86_opcodes_db_a32;
-OpFn *x86_opcodes_dc_a16;
-OpFn *x86_opcodes_dc_a32;
-OpFn *x86_opcodes_dd_a16;
-OpFn *x86_opcodes_dd_a32;
-OpFn *x86_opcodes_de_a16;
-OpFn *x86_opcodes_de_a32;
-OpFn *x86_opcodes_df_a16;
-OpFn *x86_opcodes_df_a32;
-OpFn *x86_opcodes_REPE;
-OpFn *x86_opcodes_REPNE;
-OpFn *x86_opcodes_3DNOW;
+/*x86_opcodes, x86_dynarec_opcodes and the other opcode table pointers: per CPU (cpu_ctx.h)*/
 
 enum {
         CPUID_FPU = (1 << 0),
@@ -84,7 +42,7 @@ int cpu = 3, cpu_manufacturer = 0;
 
 /*A Pentium with its local APIC enabled (a dual-processor board) has CPUID's APIC bit; the second
   processor of the pair (the Dual processor) reports type 2 in bits 12-13 of the signature.*/
-extern int cpu_apic_active, cpu_is_dual_processor;
+extern int cpu_apic_active; /*cpu_is_dual_processor: cpu_ctx.h*/
 static uint32_t cpu_apic_cpuid_type(void) { return (cpu_apic_active && cpu_is_dual_processor) ? 0x2000 : 0; }
 CPU *cpu_s;
 int cpu_multi;
@@ -99,14 +57,13 @@ uint64_t cpu_CR4_mask;
 int cpu_cycles_read, cpu_cycles_read_l, cpu_cycles_write, cpu_cycles_write_l;
 int cpu_prefetch_cycles, cpu_prefetch_width, cpu_mem_prefetch_cycles, cpu_rom_prefetch_cycles;
 int cpu_waitstates;
-int cpu_cache_int_enabled, cpu_cache_ext_enabled;
+int cpu_cache_ext_enabled; /*cpu_cache_int_enabled: per CPU (cpu_ctx.h)*/
 
 int is386;
 int is486;
 int CPUID;
 
-uint64_t tsc = 0;
-uint64_t tsc_read_offset = 0;
+/*tsc, tsc_read_offset: per CPU (cpu_ctx.h)*/
 
 int timing_rr;
 int timing_mr, timing_mrl;

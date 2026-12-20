@@ -27,14 +27,28 @@ extern uint8_t *ram;
 
 extern uint32_t rammask;
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int readlookup[256], readlookupp[256];
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uintptr_t *readlookup2;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int readlnext;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int writelookup[256], writelookupp[256];
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uintptr_t *writelookup2;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int writelnext;
+#endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int mmu_perm;
+#endif
 
 uint8_t readmembl(uint32_t addr);
 void writemembl(uint32_t addr, uint8_t val);

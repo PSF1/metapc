@@ -4,28 +4,14 @@
 #include "x86_flags.h"
 #include "codegen.h"
 
-cpu_state_t cpu_state;
 cyrix_t cyrix;
 
-x86seg gdt, ldt, idt, tr;
 
-uint32_t cr2, cr3, cr4;
-uint32_t dr[8];
-
-uint16_t sysenter_cs;
-uint32_t sysenter_eip, sysenter_esp;
-
-uint32_t use32;
-int stack32;
 int optype;
-
-int trap;
 
 extern uint32_t rmdat;
 
 uint32_t *eal_r, *eal_w;
-
-int nmi_enable = 1;
 
 /*Interrupts through the local APIC (cpu_irq.h): set by boards with local APICs.*/
 int cpu_apic_active = 0;
@@ -35,18 +21,11 @@ int (*cpu_apic_nmi_pending)(void);
 void (*cpu_apic_nmi_ack)(void);
 /*Runs the other CPUs of a multiprocessor board for as long as the first one ran (cpu/smp.c).*/
 void (*cpu_smp_period_hook)(int ran);
-int cpu_halted;
-int cpu_is_dual_processor; /*the CPU running is the second one of a dual-processor pair*/
-uint32_t cpu_halted_pc;
 
 int cpl_override = 0;
 
 int fpucount = 0;
 
-uint16_t cpu_cur_status = 0;
-
-uint32_t pccache;
-uint8_t *pccache2;
 
 void x86_int(int num) {
         uint32_t addr;
@@ -239,3 +218,11 @@ int idivl(int32_t val) {
 
 void cpu_386_flags_extract() { flags_extract(); }
 void cpu_386_flags_rebuild() { flags_rebuild(); }
+
+/*The CPUs (cpu_ctx.h). Every thread starts on the first one. Last in this file: the initializer
+  names fields that the rest of the file reaches through the macros of the same name.*/
+#undef nmi_enable
+#undef mmu_perm
+cpu_ctx_t cpu_ctxs[CPU_CTX_MAX] = {[0] = {.index = 0, .nmi_enable = 1, .mmu_perm = 4},
+                                   [1] = {.index = 1, .nmi_enable = 1, .mmu_perm = 4}};
+CPU_THREAD_LOCAL cpu_ctx_t *cpu_cur = &cpu_ctxs[0];

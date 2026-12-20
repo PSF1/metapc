@@ -115,7 +115,7 @@ static int verbose;
 
 int mem_size = 4096;
 int amstrad_latch;
-int cpu_cache_int_enabled, cpu_cache_ext_enabled;
+int cpu_cache_ext_enabled;
 int mem_a20_alt;
 int cpu_iscyrix; /*the ALi M1429 hides registers 20h and C0h-FFh from a Cyrix CPU*/
 
@@ -339,7 +339,6 @@ int mem_a20_key;
 int cpu_waitstates;
 int is486;
 int nmi_mask;
-cpu_state_t cpu_state; /*CS in the log of a write of a register the SCAT does not have*/
 void flushmmucache_cr3() { event(EV_FLUSH, 1, 0, 0); }
 int cpu_get_turbo() { return 1; }
 void cpu_set_nonturbo_divider(int divider) { event(EV_NONTURBO, divider, 0, 0); }
@@ -349,7 +348,6 @@ void cpu_set_nonturbo_divider(int divider) { event(EV_NONTURBO, divider, 0, 0); 
   mem_write_ram*_page().*/
 static mem_mapping_t *added_mapping;
 static page_t page_standin[RAM_STANDIN >> 12];
-page_t *pages = page_standin;
 uint32_t mem_logical_addr;
 void mem_mapping_add(mem_mapping_t *mapping, uint32_t base, uint32_t size, uint8_t (*read_b)(uint32_t addr, void *p),
                      uint16_t (*read_w)(uint32_t addr, void *p), uint32_t (*read_l)(uint32_t addr, void *p),
@@ -1296,3 +1294,10 @@ int main(int argc, char **argv) {
                         "       test-chipset load DIR --expect refused|c [-v]\n");
         return 1;
 }
+
+/*The CPU's own variables (cpu_state, cpu_cache_int_enabled, pages, ...) are fields of its context
+  (cpu_ctx.h). Last in this file: the initializer names a field that the code above reaches
+  through the macro of the same name.*/
+#undef pages
+cpu_ctx_t cpu_ctxs[CPU_CTX_MAX] = {[0] = {.pages = page_standin}};
+CPU_THREAD_LOCAL cpu_ctx_t *cpu_cur = &cpu_ctxs[0];

@@ -146,9 +146,7 @@ void picint(uint16_t num) {}
 /* Timers run when tsc passes timer_target; the tests have none. */
 void timer_process() { timer_target = (uint32_t)tsc + 0x40000000; }
 
-/* tsc during a block, as in src/timer.c. */
-int tsc_sync_on;
-int tsc_sync_cycles;
+/* tsc during a block, as in src/timer.c (tsc_sync_on, tsc_sync_cycles: the CPU's, cpu_ctx.h). */
 void timer_sync_tsc(void) {
         if (tsc_sync_on) {
                 tsc += tsc_sync_cycles - cycles;

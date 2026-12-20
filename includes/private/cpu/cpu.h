@@ -140,10 +140,17 @@ extern uint64_t cpu_CR4_mask;
 extern int cpu_cycles_read, cpu_cycles_read_l, cpu_cycles_write, cpu_cycles_write_l;
 extern int cpu_prefetch_cycles, cpu_prefetch_width, cpu_mem_prefetch_cycles, cpu_rom_prefetch_cycles;
 extern int cpu_waitstates;
-extern int cpu_cache_int_enabled, cpu_cache_ext_enabled;
+extern int cpu_cache_ext_enabled;
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
+extern int cpu_cache_int_enabled;
+#endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint64_t tsc;
+#endif
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint64_t tsc_read_offset;
+#endif
 
 void cyrix_write(uint16_t addr, uint8_t val, void *priv);
 uint8_t cyrix_read(uint16_t addr, void *priv);

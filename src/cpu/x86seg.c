@@ -23,13 +23,10 @@ int stimes = 0;
 int dtimes = 0;
 int btimes = 0;
 extern int is486;
-
-uint32_t abrt_error;
-int cgate16, cgate32;
+/*abrt_error, cgate16, cgate32, intgatesize: per CPU (cpu_ctx.h)*/
 
 #define breaknullsegs 0
 
-int intgatesize;
 
 void taskswitch286(uint16_t seg, uint16_t *segdat, int is32);
 void taskswitch386(uint16_t seg, uint16_t *segdat);
@@ -867,7 +864,7 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
         uint32_t addr, oldssbase = ss, oaddr;
         uint32_t newpc;
         int count;
-        uint32_t oldss, oldsp, newsp, oldsp2;
+        uint32_t old_ss, oldsp, newsp, oldsp2;
         int type;
         uint16_t tempw;
 
@@ -1057,7 +1054,7 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                 uint16_t oldcs = CS;
                                                 oaddr = addr;
                                                 /*Load new stack*/
-                                                oldss = SS;
+                                                old_ss = SS;
                                                 oldsp = oldsp2 = ESP;
                                                 cpl_override = 1;
                                                 if (tr.access & 8) {
@@ -1168,11 +1165,11 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                 if (output)
                                                         pclog("Type %04X\n", type);
                                                 if (type == 0xC00) {
-                                                        PUSHL(oldss);
+                                                        PUSHL(old_ss);
                                                         PUSHL(oldsp2);
                                                         if (cpu_state.abrt) {
                                                                 pclog("ABRT PUSHL\n");
-                                                                SS = oldss;
+                                                                SS = old_ss;
                                                                 ESP = oldsp2;
                                                                 CS = oldcs;
                                                                 return;
@@ -1186,7 +1183,7 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                                         PUSHL(readmeml(oldssbase, oldsp + (count * 4)));
                                                                         if (cpu_state.abrt) {
                                                                                 pclog("ABRT COPYL\n");
-                                                                                SS = oldss;
+                                                                                SS = old_ss;
                                                                                 ESP = oldsp2;
                                                                                 CS = oldcs;
                                                                                 return;
@@ -1201,13 +1198,13 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                 } else {
                                                         if (output)
                                                                 pclog("Stack %04X\n", SP);
-                                                        PUSHW(oldss);
+                                                        PUSHW(old_ss);
                                                         if (output)
                                                                 pclog("Write SS to %04X:%04X\n", SS, SP);
                                                         PUSHW(oldsp2);
                                                         if (cpu_state.abrt) {
                                                                 pclog("ABRT PUSHW\n");
-                                                                SS = oldss;
+                                                                SS = old_ss;
                                                                 ESP = oldsp2;
                                                                 CS = oldcs;
                                                                 return;
@@ -1221,7 +1218,7 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                         //                                                        if (output)
                                                         //                                                        pclog("PUSH %04X
                                                         //                                                        %04X %i %i now
-                                                        //                                                        %04X:%08X\n",oldss,oldsp,count,stack32,SS,ESP);
+                                                        //                                                        %04X:%08X\n",old_ss,oldsp,count,stack32,SS,ESP);
                                                         if (count) {
                                                                 while (count) {
                                                                         count--;
@@ -1232,7 +1229,7 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                                         PUSHW(tempw);
                                                                         if (cpu_state.abrt) {
                                                                                 pclog("ABRT COPYW\n");
-                                                                                SS = oldss;
+                                                                                SS = old_ss;
                                                                                 ESP = oldsp2;
                                                                                 CS = oldcs;
                                                                                 return;
@@ -1627,7 +1624,7 @@ void pmodeint(int num, int soft) {
         uint16_t segdat[4], segdat2[4], segdat3[4];
         uint32_t addr, oaddr;
         uint16_t newss;
-        uint32_t oldss, oldsp;
+        uint32_t old_ss, oldsp;
         int type;
         uint32_t newsp;
         uint16_t seg = 0;
@@ -1765,7 +1762,7 @@ void pmodeint(int num, int soft) {
                                         return;
                                 }
                                 /*Load new stack*/
-                                oldss = SS;
+                                old_ss = SS;
                                 oldsp = ESP;
                                 cpl_override = 1;
                                 if (tr.access & 8) {
@@ -1854,7 +1851,7 @@ void pmodeint(int num, int soft) {
                                                 loadseg(0, &cpu_state.seg_fs);
                                                 loadseg(0, &cpu_state.seg_gs);
                                         }
-                                        PUSHL(oldss);
+                                        PUSHL(old_ss);
                                         PUSHL(oldsp);
                                         PUSHL(cpu_state.flags | (cpu_state.eflags << 16));
                                         //                                                if (soft) pclog("Pushl CS %08X\n", CS);
@@ -1867,7 +1864,7 @@ void pmodeint(int num, int soft) {
                                         //                                                %04X:%08X\n",SS,ESP);
                                 } else {
                                         //                                                if (output) pclog("Push 16\n");
-                                        PUSHW(oldss);
+                                        PUSHW(old_ss);
                                         PUSHW(oldsp);
                                         PUSHW(cpu_state.flags);
                                         //                                                if (soft) pclog("Pushw CS %04X\n", CS);

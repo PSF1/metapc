@@ -3,6 +3,8 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/apic.h
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/cpu_irq.h
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/smp.h
+        ${CMAKE_SOURCE_DIR}/includes/private/cpu/cpu_ctx.h
+        ${CMAKE_SOURCE_DIR}/includes/private/cpu/cpu_ctx_time.h
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/cpu808x.h
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/cpu_plugins.h
         ${CMAKE_SOURCE_DIR}/includes/private/cpu/386_common.h

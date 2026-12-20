@@ -385,6 +385,8 @@ static inline int ir_reg_is_invalid(ir_reg_t ir_reg) { return (IREG_GET_REG(ir_r
 struct ir_data_t;
 
 void codegen_reg_reset();
+/*Fills the running CPU's register table in (codegen_init())*/
+void codegen_reg_init_data();
 /*Write back all dirty registers*/
 void codegen_reg_flush(struct ir_data_t *ir, codeblock_t *block);
 /*Write back and evict all registers*/

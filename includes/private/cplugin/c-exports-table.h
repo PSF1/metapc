@@ -10,10 +10,16 @@ enum {
         C_EXPORT_TABLE_PTR /*a variable that points at an opcode table*/
 };
 
+struct cpu_ctx_t;
+
 typedef struct c_export_t {
         const char *name;
         void *addr;
         int kind;
+        /*A variable (C_EXPORT_DATA, C_EXPORT_TABLE_PTR) may be one of each CPU (cpu_ctx.h): the
+          address of the given CPU's, which a plugin compiled for that CPU uses. NULL: addr, for
+          every CPU.*/
+        void *(*cpu_addr)(struct cpu_ctx_t *ctx);
 } c_export_t;
 
 /*Ends with an entry whose name is NULL.*/

@@ -19,22 +19,7 @@
 #include <windows.h>
 #endif
 
-void *codegen_mem_load_byte;
-void *codegen_mem_load_word;
-void *codegen_mem_load_long;
-void *codegen_mem_load_quad;
-void *codegen_mem_load_single;
-void *codegen_mem_load_double;
-
-void *codegen_mem_store_byte;
-void *codegen_mem_store_word;
-void *codegen_mem_store_long;
-void *codegen_mem_store_quad;
-void *codegen_mem_store_single;
-void *codegen_mem_store_double;
-
-void *codegen_gpf_rout;
-void *codegen_exit_rout;
+/*codegen_mem_load_*, codegen_mem_store_*, codegen_gpf_rout, codegen_exit_rout: per CPU (cpu_ctx.h)*/
 
 host_reg_def_t codegen_host_reg_list[CODEGEN_HOST_REGS] = {
         /*Note: while EAX and EDX are normally volatile registers under x86

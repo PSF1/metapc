@@ -84,10 +84,23 @@ TEST_EXPORTS
 #undef D
 #undef FA
 
+/*A variable's address, as in c-exports.c: one of the CPU's (cpu_ctx.h) is that CPU's.*/
+#define F(n)
+#define D(n)                                                                                                                     \
+        static void *test_addr_##n(cpu_ctx_t *cpu_cur) {                                                                         \
+                (void)cpu_cur;                                                                                                   \
+                return (void *)&n;                                                                                               \
+        }
+#define FA(n, host)
+TEST_EXPORTS
+#undef F
+#undef D
+#undef FA
+
 const c_export_t c_exports[] = {
-#define F(n) {#n, (void *)&n, C_EXPORT_FUNC},
-#define D(n) {#n, (void *)&n, C_EXPORT_DATA},
-#define FA(n, host) {#n, (void *)&host, C_EXPORT_FUNC},
+#define F(n) {#n, (void *)&n, C_EXPORT_FUNC, NULL},
+#define D(n) {#n, NULL, C_EXPORT_DATA, test_addr_##n},
+#define FA(n, host) {#n, (void *)&host, C_EXPORT_FUNC, NULL},
         TEST_EXPORTS
 #undef F
 #undef D

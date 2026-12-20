@@ -47,8 +47,7 @@ void codegen_set_loop_start(ir_data_t *ir, int first_instruction) {
 
 int has_ea;
 
-codeblock_t *codeblock;
-uint16_t *codeblock_hash;
+/*codeblock, codeblock_hash: per CPU (cpu_ctx.h)*/
 
 void (*codegen_timing_start)();
 void (*codegen_timing_prefix)(uint8_t prefix, uint32_t fetchdat);
