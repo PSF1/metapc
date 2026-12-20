@@ -106,7 +106,7 @@ int cycles_lost = 0;
 
 int config_override = 0;
 
-int insc = 0;
+/*insc: per CPU (cpu_ctx.h)*/
 float mips, flops;
 extern int mmuflush;
 extern int readlnum, writelnum;
@@ -631,33 +631,47 @@ void runpc() {
         if (framecountx >= 100) {
                 pclog("onesec\n");
                 framecountx = 0;
-                mips = (float)insc / 1000000.0f;
-                insc = 0;
-                flops = (float)fpucount / 1000000.0f;
-                fpucount = 0;
                 sreadlnum = readlnum;
                 swritelnum = writelnum;
                 segareads = egareads;
                 segawrites = egawrites;
                 scycles_lost = cycles_lost;
 
-                cpu_recomp_blocks_latched = cpu_recomp_blocks;
-                cpu_recomp_ins_latched = cpu_state.cpu_recomp_ins;
-                cpu_recomp_full_ins_latched = cpu_recomp_full_ins;
-                cpu_new_blocks_latched = cpu_new_blocks;
-                cpu_recomp_flushes_latched = cpu_recomp_flushes;
-                cpu_recomp_evicted_latched = cpu_recomp_evicted;
-                cpu_recomp_reuse_latched = cpu_recomp_reuse;
-                cpu_recomp_removed_latched = cpu_recomp_removed;
+                {
+                        /*the recompiler's statistics, summed over the CPUs (none runs now)*/
+                        cpu_ctx_t *cur = cpu_cur;
+                        int c;
 
-                cpu_recomp_blocks = 0;
-                cpu_state.cpu_recomp_ins = 0;
-                cpu_recomp_full_ins = 0;
-                cpu_new_blocks = 0;
-                cpu_recomp_flushes = 0;
-                cpu_recomp_evicted = 0;
-                cpu_recomp_reuse = 0;
-                cpu_recomp_removed = 0;
+                        cpu_recomp_blocks_latched = cpu_recomp_ins_latched = cpu_recomp_full_ins_latched = 0;
+                        cpu_new_blocks_latched = cpu_recomp_flushes_latched = cpu_recomp_evicted_latched = 0;
+                        cpu_recomp_reuse_latched = cpu_recomp_removed_latched = 0;
+                        mips = flops = 0;
+                        for (c = 0; c < smp_cpus; c++) {
+                                cpu_cur_set(&cpu_ctxs[c]);
+                                mips += (float)insc / 1000000.0f;
+                                insc = 0;
+                                flops += (float)fpucount / 1000000.0f;
+                                fpucount = 0;
+                                cpu_recomp_blocks_latched += cpu_recomp_blocks;
+                                cpu_recomp_ins_latched += cpu_state.cpu_recomp_ins;
+                                cpu_recomp_full_ins_latched += cpu_recomp_full_ins;
+                                cpu_new_blocks_latched += cpu_new_blocks;
+                                cpu_recomp_flushes_latched += cpu_recomp_flushes;
+                                cpu_recomp_evicted_latched += cpu_recomp_evicted;
+                                cpu_recomp_reuse_latched += cpu_recomp_reuse;
+                                cpu_recomp_removed_latched += cpu_recomp_removed;
+
+                                cpu_recomp_blocks = 0;
+                                cpu_state.cpu_recomp_ins = 0;
+                                cpu_recomp_full_ins = 0;
+                                cpu_new_blocks = 0;
+                                cpu_recomp_flushes = 0;
+                                cpu_recomp_evicted = 0;
+                                cpu_recomp_reuse = 0;
+                                cpu_recomp_removed = 0;
+                        }
+                        cpu_cur_set(cur);
+                }
 
                 updatestatus = 1;
                 readlnum = writelnum = 0;

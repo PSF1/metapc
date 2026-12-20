@@ -44,7 +44,7 @@ uint32_t rammask = 0xfffff;
 uint8_t *ram;
 uint32_t timer_target;
 int nmi_mask;
-int insc;
+/*insc: per CPU (cpu_ctx.h)*/
 PIC pic, pic2;
 int pic_intpending;
 /* The CPU the "machine" runs: the C plugin is picked by its type. */

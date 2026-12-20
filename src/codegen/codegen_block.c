@@ -39,10 +39,11 @@ int block_current = 0;
 static int block_num;
 int block_pos;
 
-int cpu_recomp_flushes, cpu_recomp_flushes_latched;
-int cpu_recomp_evicted, cpu_recomp_evicted_latched;
-int cpu_recomp_reuse, cpu_recomp_reuse_latched;
-int cpu_recomp_removed, cpu_recomp_removed_latched;
+/*cpu_recomp_flushes, _evicted, _reuse, _removed: per CPU (cpu_ctx.h)*/
+int cpu_recomp_flushes_latched;
+int cpu_recomp_evicted_latched;
+int cpu_recomp_reuse_latched;
+int cpu_recomp_removed_latched;
 
 uint32_t codegen_endpc;
 

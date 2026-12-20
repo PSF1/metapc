@@ -212,7 +212,7 @@ def run_case(exe, bios, work, case, timeout_ms):
             if res["failures"]:
                 problems.append(f"the test BIOS reports {res['failures']} failures")
             r = run_program(client, timeout_ms)
-            check(r, cpus, problems, threads)
+            check(r, cpus, problems, threads and plugin)  # the built-in core always takes turns
             check_activity(client, cpus, problems)
             after = parse_results(client.tool("read_memory", address=RESULTS, length=72, format="hex"))
             if after["unexpected"] != res["unexpected"]:

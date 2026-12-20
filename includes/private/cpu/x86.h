@@ -256,7 +256,9 @@ extern int cpl_override;
 extern int x86_was_reset;
 #endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int insc;
+#endif
 #ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int fpucount;
 #endif

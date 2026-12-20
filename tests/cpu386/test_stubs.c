@@ -27,7 +27,7 @@
 #include "test_386.h"
 
 int AT = 1;
-int insc;
+/*insc: per CPU (cpu_ctx.h)*/
 int nmi_mask;
 int pci_burst_time, pci_nonburst_time;
 int agp_burst_time, agp_nonburst_time;

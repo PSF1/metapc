@@ -23,7 +23,7 @@
 #define CPU_BLOCK_END() cpu_block_end = 1
 
 int inrecomp = 0;
-int cpu_recomp_blocks, cpu_recomp_full_ins, cpu_new_blocks;
+/*cpu_recomp_blocks, cpu_recomp_full_ins, cpu_new_blocks: per CPU (cpu_ctx.h)*/
 int cpu_recomp_blocks_latched, cpu_recomp_ins_latched, cpu_recomp_full_ins_latched, cpu_new_blocks_latched;
 
 /*cpu_block_end: per CPU (cpu_ctx.h)*/

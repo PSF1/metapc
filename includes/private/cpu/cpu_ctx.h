@@ -115,6 +115,11 @@ typedef struct cpu_ctx_t {
         int cpu_block_end, cpu_end_block_after_ins;
         int codegen_in_recompile, codegen_block_cycles;
         uint32_t recomp_page;
+        /*The recompiler's statistics (the status bar's, summed over the CPUs once a second): per
+          CPU, as a counter two CPUs' threads increment would bounce between their caches*/
+        int cpu_recomp_blocks, cpu_recomp_full_ins, cpu_new_blocks, cpu_recomp_flushes, cpu_recomp_evicted, cpu_recomp_reuse,
+                cpu_recomp_removed;
+        int insc; /*instructions run by the interpreter (the status bar's MIPS)*/
 
         /*Memory timings, which follow the CPU's cache (CR0.CD, cpu_update_waitstates())*/
         int cpu_cycles_read, cpu_cycles_read_l, cpu_cycles_write, cpu_cycles_write_l;
@@ -217,6 +222,14 @@ static inline struct page_t *cpu_ctx_pages(cpu_ctx_t *ctx) { return ctx->pages; 
 #define codegen_in_recompile (cpu_cur->codegen_in_recompile)
 #define codegen_block_cycles (cpu_cur->codegen_block_cycles)
 #define recomp_page (cpu_cur->recomp_page)
+#define cpu_recomp_blocks (cpu_cur->cpu_recomp_blocks)
+#define cpu_recomp_full_ins (cpu_cur->cpu_recomp_full_ins)
+#define cpu_new_blocks (cpu_cur->cpu_new_blocks)
+#define cpu_recomp_flushes (cpu_cur->cpu_recomp_flushes)
+#define cpu_recomp_evicted (cpu_cur->cpu_recomp_evicted)
+#define cpu_recomp_reuse (cpu_cur->cpu_recomp_reuse)
+#define cpu_recomp_removed (cpu_cur->cpu_recomp_removed)
+#define insc (cpu_cur->insc)
 #define cpu_cycles_read (cpu_cur->cpu_cycles_read)
 #define cpu_cycles_read_l (cpu_cur->cpu_cycles_read_l)
 #define cpu_cycles_write (cpu_cur->cpu_cycles_write)
