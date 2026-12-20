@@ -193,6 +193,8 @@ add_test(NAME cpu386-c-interpreter-io-time COMMAND test-386 check io-time --core
 # FIST/FISTP of a NaN or a number that does not fit: the integer indefinite
 add_test(NAME cpu386-c-dynarec-fist COMMAND test-386 check fist --core dynarec)
 add_test(NAME cpu386-c-interpreter-fist COMMAND test-386 check fist --core interp)
+# Code copied into RAM and then run; code that patches its own loop
+add_test(NAME cpu386-c-dynarec-loaded-code COMMAND test-386 check loaded-code --core dynarec)
 # The CPU plugins of the 386 to the P6 (plugins/cpu/386, 486, cyrix, winchip,
 # pentium, k6, p6), all built on the dynarec plugin (plugins/cpu/dynarec, a
 # copy of the C dynarec with its x86-64 and arm64 backends): each runs the
@@ -212,6 +214,8 @@ if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
                 COMMAND test-386 check io-time --core c --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-fist
                 COMMAND test-386 check fist --core c --cplugin ${K6_PLUGIN})
+        add_test(NAME cpu386-c-plugin-k6-loaded-code
+                COMMAND test-386 check loaded-code --core c --cplugin ${K6_PLUGIN})
         # plugin|TABLE:MODEL|FPU, one model of each CPU type (also tools/cdiff-families.sh's list)
         file(STRINGS ${CMAKE_SOURCE_DIR}/tools/cdiff-cpus.txt CPU_PLUGIN_MODELS REGEX "^[^#]")
         foreach(entry ${CPU_PLUGIN_MODELS})

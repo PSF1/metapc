@@ -518,6 +518,13 @@ void codegen_check_flush(page_t *page, uint64_t mask, uint32_t phys_addr) {
 void codegen_block_init(uint32_t phys_addr) {
         codeblock_t *block;
         page_t *page = &pages[phys_addr >> 12];
+        int c;
+
+        /*Dirty marks only matter where code is present: the others are dropped before this
+          block's first run, whose own writes still mark the page. (MetaPC)*/
+        page->dirty_mask &= page->code_present_mask;
+        for (c = 0; c < 64; c++)
+                page->byte_dirty_mask[c] &= page->byte_code_present_mask[c];
 
         if (!page->block)
                 mem_flush_write_page(phys_addr, cs + cpu_state.pc);

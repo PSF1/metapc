@@ -586,10 +586,94 @@ static int fist(exec_fn_t exec, int slice) {
         return failed;
 }
 
+/* Code a program copies into RAM (rep movsb, as a loader does) and then
+   runs. Case 1: a loop; its blocks stay (none evicted) and it runs several
+   turns a block. Case 2: code that patches an immediate of its own loop and
+   runs it again sees the new value. Only for the dynarec: the interpreter
+   keeps no blocks. */
+static int loaded_code(exec_fn_t exec, int slice) {
+#define LC_CODE 0x12000          /* where the loader copies the code: a page with no code */
+#define LC_SRC (DATA_START + 0x100) /* where the code waits to be copied */
+#define LC_RES (DATA_START + 0x10)
+#define LC_FLAG (DATA_START + 0x20)
+#define LC_ADDR(a) (a) & 0xff, ((a) >> 8) & 0xff, ((a) >> 16) & 0xff, ((a) >> 24) & 0xff
+        /* mov $LC_SRC, %esi; mov $LC_CODE, %edi; mov $len, %ecx; rep movsb; mov $LC_CODE, %eax; jmp *%eax */
+#define LC_LOADER(len) {0xbe, LC_ADDR(LC_SRC), 0xbf, LC_ADDR(LC_CODE), 0xb9, LC_ADDR(len), 0xf3, 0xa4, \
+                        0xb8, LC_ADDR(LC_CODE), 0xff, 0xe0}
+        static const uint8_t loop[] = {
+                0xb9, 0xff, 0xff, 0xff, 0x7f, /* movl $0x7fffffff, %ecx */
+                0xff, 0x05, LC_ADDR(LC_RES),  /* 1: incl res */
+                0x49,                         /* decl %ecx */
+                0x75, 0xf7,                   /* jnz 1b */
+                0xeb, 0xfe,                   /* jmp . */
+        };
+        static const uint8_t smc[] = {
+                0xb9, 0xe8, 0x03, 0x00, 0x00,                         /* 00 start: movl $1000, %ecx */
+                0xb8, 0x01, 0x00, 0x00, 0x00,                         /* 05 1: movl $1, %eax (patched to 2) */
+                0x01, 0x05, LC_ADDR(LC_RES),                          /* 0a addl %eax, res */
+                0x49,                                                 /* 10 decl %ecx */
+                0x75, 0xf2,                                           /* 11 jnz 1b */
+                0x80, 0x3d, LC_ADDR(LC_FLAG), 0x00,                   /* 13 cmpb $0, flag */
+                0x75, 0x13,                                           /* 1a jne done */
+                0xc6, 0x05, LC_ADDR(LC_FLAG), 0x01,                   /* 1c movb $1, flag */
+                0xc7, 0x05, LC_ADDR(LC_CODE + 6), 0x02, 0x00, 0x00, 0x00, /* 23 movl $2, the immediate at 1b */
+                0xeb, 0xd1,                                           /* 2d jmp start */
+                0xeb, 0xfe,                                           /* 2f done: jmp . */
+        };
+        static const uint8_t loop_loader[] = LC_LOADER(sizeof(loop));
+        static const uint8_t smc_loader[] = LC_LOADER(sizeof(smc));
+        uint32_t res, zero = 0;
+        int s, failed = 0;
+
+        /* case 1: the loaded loop */
+        test_boot(TEST_PROGRAM_ENTRY);
+        memcpy(&ram[TEST_PROGRAM_ENTRY], loop_loader, sizeof(loop_loader));
+        memcpy(&ram[LC_SRC], loop, sizeof(loop));
+        memcpy(&ram[LC_RES], &zero, 4);
+        cpu_recomp_blocks = cpu_recomp_evicted = 0;
+        for (s = 0; s < 2; s++)
+                exec(slice);
+        memcpy(&res, &ram[LC_RES], 4);
+        if (test_verbose)
+                printf("loaded loop: %u turns in %d blocks, %d evicted\n", res, cpu_recomp_blocks, cpu_recomp_evicted);
+        if (cpu_recomp_evicted) {
+                printf("loaded loop: %d blocks evicted, should be 0\n", cpu_recomp_evicted);
+                failed = 1;
+        }
+        if (cpu_recomp_blocks <= 0 || res < 4u * (uint32_t)cpu_recomp_blocks) {
+                printf("loaded loop: %u turns in %d recompiled blocks, should be 4 or more turns a block\n", res,
+                       cpu_recomp_blocks);
+                failed = 1;
+        }
+
+        /* case 2: loaded code that patches its own loop */
+        test_boot(TEST_PROGRAM_ENTRY);
+        memcpy(&ram[TEST_PROGRAM_ENTRY], smc_loader, sizeof(smc_loader));
+        memcpy(&ram[LC_SRC], smc, sizeof(smc));
+        memcpy(&ram[LC_RES], &zero, 4);
+        ram[LC_FLAG] = 0;
+        for (s = 0; s < 2; s++)
+                exec(slice);
+        memcpy(&res, &ram[LC_RES], 4);
+        if (res != 3000) {
+                printf("patched loop: sum %u, should be 3000 (1000 x 1, then 1000 x 2)\n", res);
+                failed = 1;
+        }
+#undef LC_LOADER
+#undef LC_ADDR
+#undef LC_FLAG
+#undef LC_RES
+#undef LC_SRC
+#undef LC_CODE
+        if (!failed)
+                printf("ok\n");
+        return failed;
+}
+
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core CORE] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx|io-time|fist [--core CORE]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code [--core CORE]\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "CORE is dynarec (the default), interp, c or c-interp: c runs the C plugin in\n"
@@ -647,6 +731,8 @@ int main(int argc, char **argv) {
                 return fist(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "io-time"))
                 return io_time(exec, slice);
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "loaded-code"))
+                return loaded_code(exec, slice);
         test_boot(entry_of(argv[2]));
 
         if (!strcmp(argv[1], "bench")) {
