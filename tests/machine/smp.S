@@ -17,7 +17,11 @@
     - runs its own APIC timer, periodic;
     - has both CPUs add 1 to shared counters at the same time, many times
       over: with LOCK INC, around a spinlock taken with XCHG, with a LOCK
-      CMPXCHG loop (the sums must come out exact).
+      CMPXCHG loop (the sums must come out exact);
+    - has each CPU publish a counter (data, then a flag) while it reads the
+      other's (flag, then data): x86 keeps stores in order and loads in order,
+      so the data read is never behind the flag read. A host that reorders
+      them (Arm) under the emulated CPUs shows up here.
   Each interrupt handler counts its vector and records the APIC ID of the
   CPU that took it. At the end the AP spins with interrupts off (halts once
   mailbox, at +90h, is 4), the BSP's
@@ -39,6 +43,8 @@
         .set WAIT, 4000000              /* spins before a wait gives up */
         .set LOCKS, 0x38000             /* step 11's counters: a page of their own, without code */
         .set LOCK_ROUNDS, 100000        /* each CPU's additions to each counter */
+        .set LITMUS, 0x39000            /* step 12: the BSP's area at +0, the AP's at +80h */
+        .set LITMUS_ROUNDS, 1000000
 
         .text
         .globl _start
@@ -76,6 +82,10 @@ mailbox:        .long 0         /* +90 BSP -> AP: 1 = send vector 41h to the BSP
 r_lock_inc:     .long 0         /* +94 step 11: the LOCK INC counter */
 r_xchg_inc:     .long 0         /* +98 the counter behind the XCHG spinlock */
 r_cas_inc:      .long 0         /* +9C the LOCK CMPXCHG counter */
+r_mp_bsp:       .long 0         /* +A0 step 12: data behind the flag, as the BSP read the AP's */
+r_mp_ap:        .long 0         /* +A4 the same, as the AP read the BSP's */
+r_mp_seen_bsp:  .long 0         /* +A8 changes of the AP's flag the BSP saw */
+r_mp_seen_ap:   .long 0         /* +AC changes of the BSP's flag the AP saw */
 gdt:    .quad 0
         .quad 0x008f92000000ffff        /* data, base 0, 4 GB, 16-bit */
 gdtr:   .word 15
@@ -162,6 +172,34 @@ locked_work:
         pop %ecx
         pop %ebx
         pop %eax
+        ret
+
+/* step 12, on each CPU: ESI = its area's offset in LITMUS (0 or 80h). LITMUS_ROUNDS times, a
+   counter written to its data (+0), then its flag (+40h, another cache line); the other CPU's
+   flag read, then its data. Counts at its area: +20h the reads whose data was behind the flag
+   (x86 never has them), +24h the changes of the other's flag seen; +28h the last flag seen. */
+litmus_work:
+        pushal
+        mov $LITMUS, %ebx
+        mov %esi, %edi
+        xor $0x80, %edi
+        mov $LITMUS_ROUNDS, %ecx
+        xor %eax, %eax
+1:      inc %eax
+        mov %eax, (%ebx,%esi)
+        mov %eax, 0x40(%ebx,%esi)
+        mov 0x40(%ebx,%edi), %edx
+        mov (%ebx,%edi), %ebp
+        cmp %edx, %ebp
+        jae 2f
+        incl 0x20(%ebx,%esi)
+2:      cmp 0x28(%ebx,%esi), %edx
+        je 3f
+        mov %edx, 0x28(%ebx,%esi)
+        incl 0x24(%ebx,%esi)
+3:      dec %ecx
+        jnz 1b
+        popal
         ret
 
 /* sends an IPI: EDX = ICR high, EAX = ICR low */
@@ -279,11 +317,19 @@ ap_loop:
         je 2b
         jmp ap_loop
 3:      cmpl $5, %cs:mailbox            /* step 11, once (LOCKS + 10h: done) */
-        jne 6f
+        jne 7f
         addr32 cmpl $0, LOCKS + 0x10
         jne ap_loop
         call locked_work
         addr32 lock incl LOCKS + 0x10
+        jmp ap_loop
+7:      cmpl $6, %cs:mailbox            /* step 12, once (LITMUS + 100h: done) */
+        jne 6f
+        addr32 cmpl $0, LITMUS + 0x100
+        jne ap_loop
+        mov $0x80, %esi
+        call litmus_work
+        addr32 lock incl LITMUS + 0x100
         jmp ap_loop
 6:      cmpl $3, %cs:mailbox            /* stop: interrupts off, busy until mailbox = 4 (written */
         jne ap_loop                     /* by the test, to see the CPU busy then idle) */
@@ -510,6 +556,38 @@ bsp_main:
         mov 12(%ebx), %eax
         mov %eax, %cs:r_cas_inc
 
+        /* step 12: each CPU publishes a counter while it reads the other's */
+        cli
+        mov $LITMUS, %edi
+        mov $0x41, %ecx
+        xor %eax, %eax
+1:      addr32 mov %eax, (%edi)
+        add $4, %edi
+        loop 1b
+        movl $6, %cs:mailbox
+        mov $0x01000000, %edx
+        mov $0x40, %eax
+        call send_ipi
+        xor %esi, %esi
+        call litmus_work
+        mov $LITMUS + 0x100, %ebx       /* the AP is done */
+        mov $WAIT, %edx
+1:      cmpl $0, (%ebx)
+        jne 2f
+        dec %edx
+        jnz 1b
+        orl $1 << 13, %cs:r_fails
+2:      movl $0, %cs:mailbox
+        mov $LITMUS, %ebx
+        mov 0x20(%ebx), %eax
+        mov %eax, %cs:r_mp_bsp
+        mov 0xa0(%ebx), %eax
+        mov %eax, %cs:r_mp_ap
+        mov 0x24(%ebx), %eax
+        mov %eax, %cs:r_mp_seen_bsp
+        mov 0xa4(%ebx), %eax
+        mov %eax, %cs:r_mp_seen_ap
+
         /* step 10: the BSP's timer, periodic, vector 43h */
         mov $0x3e0, %ebx                /* divide by 1 */
         mov $0xb, %eax
@@ -541,7 +619,7 @@ bsp_main:
         mov $0x01000000, %edx
         mov $0x40, %eax
         call send_ipi
-        mov $5, %eax                    /* taken before its vector is put back */
+        mov $6, %eax                    /* taken before its vector is put back */
         mov $counts + 0 * 8, %si
         mov $11, %cl
         call wait_ge

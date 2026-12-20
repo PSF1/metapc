@@ -496,3 +496,18 @@ target_include_directories(test-paths PRIVATE
 target_compile_definitions(test-paths PRIVATE pcem_plugin_api_EXPORTS)
 target_link_libraries(test-paths PRIVATE ${SDL2_LIBRARIES})
 add_test(NAME paths-portable COMMAND test-paths)
+
+# The locks of a multiprocessor board whose CPUs run on their own threads
+# (src/cpu/smp_lock.c), from two host threads: on Arm hosts too, where a
+# missing barrier would lose additions.
+add_executable(test-smp-lock
+        ${CMAKE_SOURCE_DIR}/src/cpu/smp_lock.c
+        ${CMAKE_SOURCE_DIR}/src/thread.c
+        smp/test_smp_lock.c
+        )
+target_compile_options(test-smp-lock PRIVATE -fno-common)
+if(NOT WIN32)
+        find_package(Threads REQUIRED)
+        target_link_libraries(test-smp-lock PRIVATE Threads::Threads)
+endif()
+add_test(NAME smp-locks COMMAND test-smp-lock)

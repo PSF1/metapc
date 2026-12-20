@@ -137,6 +137,7 @@ uint64_t main_time;
 
 int mainthread(void *param) {
         SDL_SetThreadPriority(SDL_THREAD_PRIORITY_HIGH);
+        thread_prefer_performance(); /*the BSP runs here, the APs wait for it each period*/
 
         int frames = 0;
         uint32_t old_time, new_time;

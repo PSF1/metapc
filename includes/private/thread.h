@@ -19,4 +19,9 @@ void thread_destroy_mutex(mutex_t *mutex);
 
 void thread_sleep(int t);
 
+/*Asks the host to run the calling thread on its fastest cores, on CPUs with cores of two kinds
+  (performance and efficiency): for the threads that emulate the machine's CPUs, which wait for
+  each other. Nothing where every core is alike.*/
+void thread_prefer_performance(void);
+
 #endif /* _THREAD_H_ */

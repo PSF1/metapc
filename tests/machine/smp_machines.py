@@ -76,11 +76,12 @@ def run_program(client, timeout_ms):
             break
     else:
         raise RuntimeError("smp.bin did not return")
-    raw = memory(OUT, 0xa0)
+    raw = memory(OUT, 0xb0)
     out = dict(zip(FIELDS, struct.unpack_from("<16I", raw)))
     out["vectors"] = {v: struct.unpack_from("<2I", raw, 0x40 + 8 * i) for i, v in enumerate(VECTORS)}
     out["esr_init"] = struct.unpack_from("<I", raw, 0x40 + 8 * len(VECTORS))[0]
     out["lock_inc"], out["xchg_inc"], out["cas_inc"] = struct.unpack_from("<3I", raw, 0x94)
+    out["mp_bsp"], out["mp_ap"], out["mp_seen_bsp"], out["mp_seen_ap"] = struct.unpack_from("<4I", raw, 0xa0)
     return out
 
 
@@ -112,7 +113,7 @@ def check_activity(client, cpus, problems):
         problems.append(f"AP halted: busy {busy}, want 5% or less ({status!r})")
 
 
-def check(r, cpus, problems):
+def check(r, cpus, problems, threads=0):
     def expect(what, got, want):
         if got != want:
             problems.append(f"{what}: {got:#x}, want {want:#x}" if isinstance(got, int) else f"{what}: {got}, want {want}")
@@ -141,6 +142,18 @@ def check(r, cpus, problems):
     # the CPUs added to shared counters at the same time: locked instructions must not lose any
     for what in ("lock_inc", "xchg_inc", "cas_inc"):
         expect(f"shared counter {what}", r[what], LOCK_ROUNDS * cpus)
+    # x86 keeps a CPU's stores in order and its loads in order: the other CPU never reads a flag
+    # ahead of the data written before it (a host that reorders memory accesses, Arm, fails here)
+    expect("BSP reads of the AP's data behind its flag", r["mp_bsp"], 0)
+    expect("AP reads of the BSP's data behind its flag", r["mp_ap"], 0)
+    if cpus == 2 and threads and min(r["mp_seen_bsp"], r["mp_seen_ap"]) < 100000:
+        # taking turns a CPU sees the other's flag change once a turn (some 30000 times): on
+        # threads they must have run at the same time for the test to mean anything
+        problems.append(f"message passing: the CPUs hardly ran at the same time ({r['mp_seen_bsp']}, "
+                        f"{r['mp_seen_ap']} changes seen, want 100000 or more)")
+    if cpus == 2:
+        print(f"   message passing: the BSP saw {r['mp_seen_bsp']} changes of the AP's flag, the AP {r['mp_seen_ap']}"
+              " of the BSP's")
     took(0x47, 1, 0)                       # self IPI
     if cpus == 2:
         expect("waits that gave up (bit = step)", r["fails"], 0)
@@ -154,7 +167,7 @@ def check(r, cpus, problems):
         expect("AP x87 1.5 to integer", r["ap_fist"], 2)
         if r["spin_seen"] == 0:
             problems.append("the AP did not run while the BSP spun")
-        took(0x40, 5, 1)                   # physical destination
+        took(0x40, 6, 1)                   # physical destination
         took(0x41, 1, 0)                   # AP -> BSP
         took(0x42, 3, 1)                   # PIT through the I/O APIC
         took(0x44, 1, 1)                   # logical destination
@@ -168,7 +181,7 @@ def check(r, cpus, problems):
                 problems.append(f"{vec}: taken with no second CPU")
         # the steps that wait for the AP give up; the BSP's own (7: self, 10: timer) do not
         expect("BSP-only steps that gave up", r["fails"] & (1 << 7 | 1 << 10), 0)
-        expect("steps that waited for the AP and gave up", r["fails"] & ~(1 << 7 | 1 << 10), 0x1b7f)
+        expect("steps that waited for the AP and gave up", r["fails"] & ~(1 << 7 | 1 << 10), 0x3b7f)
 
 
 def run_case(exe, bios, work, case, timeout_ms):
@@ -199,7 +212,7 @@ def run_case(exe, bios, work, case, timeout_ms):
             if res["failures"]:
                 problems.append(f"the test BIOS reports {res['failures']} failures")
             r = run_program(client, timeout_ms)
-            check(r, cpus, problems)
+            check(r, cpus, problems, threads)
             check_activity(client, cpus, problems)
             after = parse_results(client.tool("read_memory", address=RESULTS, length=72, format="hex"))
             if after["unexpected"] != res["unexpected"]:

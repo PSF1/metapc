@@ -257,6 +257,7 @@ static void ap_thread(void *p) {
         int last = 0;
 
         cpu_cur_set(&cpu_ctxs[c]);
+        thread_prefer_performance(); /*on the cores the emulation thread asks for, too*/
         for (;;) {
                 int go = ap_wait(c, last);
 
