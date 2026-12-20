@@ -527,6 +527,16 @@ void host_arm64_BIC_REG_V(codeblock_t *block, int dst_reg, int src_n_reg, int sr
         codegen_addlong(block, OPCODE_BIC_V | Rd(dst_reg) | Rn(src_n_reg) | Rm(src_m_reg));
 }
 
+/*(MetaPC) if (*flag) DMB with the given CRm (ARM64_DMB_ISHLD, ARM64_DMB_ISHST); tmp_reg is
+  overwritten.*/
+void host_arm64_DMB_IF(codeblock_t *block, int tmp_reg, int *flag, int crm) {
+        codegen_alloc(block, 28);
+        host_arm64_MOVX_IMM(block, tmp_reg, (uint64_t)(uintptr_t)flag);
+        host_arm64_LDR_IMM_W(block, tmp_reg, tmp_reg, 0);
+        codegen_addlong(block, OPCODE_CBZ | OFFSET19(8) | Rt(tmp_reg));
+        codegen_addlong(block, 0xd50330bf | (crm << 8)); /*DMB*/
+}
+
 void host_arm64_CBNZ(codeblock_t *block, int reg, uintptr_t dest) {
         int offset;
 

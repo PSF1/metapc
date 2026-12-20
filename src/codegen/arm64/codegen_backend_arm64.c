@@ -10,6 +10,7 @@
 #include "codegen_reg.h"
 #include "x86.h"
 #include "x87.h"
+#include "cpu_irq.h"
 
 #if defined(__linux__) || defined(__APPLE__)
 #include <sys/mman.h>
@@ -48,7 +49,7 @@ static void build_load_routine(codeblock_t *block, int size, int is_float) {
           LDP X29, X30, [SP, #-16]
           RET
         */
-        codegen_alloc(block, 80);
+        codegen_alloc(block, 112);
         host_arm64_MOV_REG_LSR(block, REG_W1, REG_W0, 12);
         host_arm64_MOVX_IMM(block, REG_X2, (uint64_t)readlookup2);
         host_arm64_LDRX_REG_LSL3(block, REG_X1, REG_X2, REG_X1);
@@ -68,6 +69,9 @@ static void build_load_routine(codeblock_t *block, int size, int is_float) {
                 host_arm64_LDR_REG_F32(block, REG_V_TEMP, REG_W1, REG_W0);
         else if (size == 8)
                 host_arm64_LDR_REG_F64(block, REG_V_TEMP, REG_W1, REG_W0);
+        /*(MetaPC) the x86 order of a CPU's loads and stores while the CPUs run on their own
+          threads (smp_load_order(), cpu_irq.h); the slow path's is in readmembl() and the others*/
+        host_arm64_DMB_IF(block, REG_X2, &smp_lock_ops, ARM64_DMB_ISHLD);
         host_arm64_MOVZ_IMM(block, REG_W1, 0);
         host_arm64_RET(block, REG_X30);
 
@@ -115,7 +119,7 @@ static void build_store_routine(codeblock_t *block, int size, int is_float) {
           LDP X29, X30, [SP, #-16]
           RET
         */
-        codegen_alloc(block, 80);
+        codegen_alloc(block, 112);
         host_arm64_MOV_REG_LSR(block, REG_W2, REG_W0, 12);
         host_arm64_MOVX_IMM(block, REG_X3, (uint64_t)writelookup2);
         host_arm64_LDRX_REG_LSL3(block, REG_X2, REG_X3, REG_X2);
@@ -125,6 +129,8 @@ static void build_store_routine(codeblock_t *block, int size, int is_float) {
         }
         host_arm64_CMPX_IMM(block, REG_X2, -1);
         branch_offset = host_arm64_BEQ_(block);
+        /*(MetaPC) as in build_load_routine()*/
+        host_arm64_DMB_IF(block, REG_X3, &smp_lock_ops, ARM64_DMB_ISHST);
         if (size == 1 && !is_float)
                 host_arm64_STRB_REG(block, REG_X1, REG_X2, REG_X0);
         else if (size == 2 && !is_float)

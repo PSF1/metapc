@@ -29,6 +29,23 @@ extern int smp_lock_ops;
 void smp_bus_lock(void);
 void smp_bus_unlock(void);
 
+/*(MetaPC) x86 keeps each CPU's loads in order, and its stores (TSO); an ARM host reorders them.
+  With smp_lock_ops set, a CPU's core follows each load of guest memory with smp_load_order() and
+  puts smp_store_order() before each store, so the other CPUs see them in the x86 order: the
+  load barrier keeps a load ahead of the later loads and stores, the store barrier the earlier
+  stores ahead of the store. Nothing on an x86 host, whose own order is TSO.*/
+#if defined(__aarch64__) && defined(__TINYC__)
+#include <stdatomic.h>
+#define smp_load_order() ({ if (smp_lock_ops) atomic_thread_fence(memory_order_acquire); })
+#define smp_store_order() ({ if (smp_lock_ops) atomic_thread_fence(memory_order_release); })
+#elif defined(__aarch64__)
+#define smp_load_order() ({ if (smp_lock_ops) __asm__ __volatile__("dmb ishld" ::: "memory"); })
+#define smp_store_order() ({ if (smp_lock_ops) __asm__ __volatile__("dmb ishst" ::: "memory"); })
+#else
+#define smp_load_order() ((void)0)
+#define smp_store_order() ((void)0)
+#endif
+
 /*Set by HLT while it waits; cpu_halted_pc is where the HLT is.*/
 #ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int cpu_halted;

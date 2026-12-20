@@ -1,6 +1,8 @@
 #ifndef _386_COMMON_H_
 #define _386_COMMON_H_
 
+#include "cpu_irq.h" /*smp_lock_ops, smp_load_order(), smp_store_order()*/
+
 #ifdef __TINYC__
 #include <stdatomic.h> /*the __atomic builtins' memory orders, for LOCKED_RAM()*/
 #ifndef __atomic_exchange_n
@@ -27,40 +29,40 @@
 #define readmemb(s, a)                                                                                                           \
         ((readlookup2[(uint32_t)((s) + (a)) >> 12] == -1)                                                                        \
                  ? readmembl((s) + (a))                                                                                          \
-                 : *(uint8_t *)(readlookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))))
+                 : ({ uint8_t v_ = *(uint8_t *)(readlookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))); smp_load_order(); v_; }))
 #define readmemw(s, a)                                                                                                           \
         ((readlookup2[(uint32_t)((s) + (a)) >> 12] == -1 || (((s) + (a)) & 1))                                                   \
                  ? readmemwl((s) + (a))                                                                                          \
-                 : *(uint16_t *)(readlookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))))
+                 : ({ uint16_t v_ = *(uint16_t *)(readlookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))); smp_load_order(); v_; }))
 #define readmeml(s, a)                                                                                                           \
         ((readlookup2[(uint32_t)((s) + (a)) >> 12] == -1 || (((s) + (a)) & 3))                                                   \
                  ? readmemll((s) + (a))                                                                                          \
-                 : *(uint32_t *)(readlookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))))
+                 : ({ uint32_t v_ = *(uint32_t *)(readlookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))); smp_load_order(); v_; }))
 #define readmemq(s, a)                                                                                                           \
         ((readlookup2[(uint32_t)((s) + (a)) >> 12] == -1 || (((s) + (a)) & 7))                                                   \
                  ? readmemql((s) + (a))                                                                                          \
-                 : *(uint64_t *)(readlookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))))
+                 : ({ uint64_t v_ = *(uint64_t *)(readlookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))); smp_load_order(); v_; }))
 
 #define writememb(s, a, v)                                                                                                       \
         if (writelookup2[(uint32_t)((s) + (a)) >> 12] == -1)                                                                     \
                 writemembl((s) + (a), v);                                                                                        \
         else                                                                                                                     \
-                *(uint8_t *)(writelookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))) = v
+                *(uint8_t *)(writelookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))) = (smp_store_order(), (v))
 #define writememw(s, a, v)                                                                                                       \
         if (writelookup2[(uint32_t)((s) + (a)) >> 12] == -1 || (((s) + (a)) & 1))                                                \
                 writememwl((s) + (a), v);                                                                                        \
         else                                                                                                                     \
-                *(uint16_t *)(writelookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))) = v
+                *(uint16_t *)(writelookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))) = (smp_store_order(), (v))
 #define writememl(s, a, v)                                                                                                       \
         if (writelookup2[(uint32_t)((s) + (a)) >> 12] == -1 || (((s) + (a)) & 3))                                                \
                 writememll((s) + (a), v);                                                                                        \
         else                                                                                                                     \
-                *(uint32_t *)(writelookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))) = v
+                *(uint32_t *)(writelookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))) = (smp_store_order(), (v))
 #define writememq(s, a, v)                                                                                                       \
         if (writelookup2[(uint32_t)((s) + (a)) >> 12] == -1 || (((s) + (a)) & 7))                                                \
                 writememql((s) + (a), v);                                                                                        \
         else                                                                                                                     \
-                *(uint64_t *)(writelookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))) = v
+                *(uint64_t *)(writelookup2[(uint32_t)((s) + (a)) >> 12] + (uint32_t)((s) + (a))) = (smp_store_order(), (v))
 
 int checkio(int port);
 
@@ -204,7 +206,7 @@ static inline uint8_t geteab() {
         if (cpu_mod == 3)
                 return (cpu_rm & 4) ? cpu_state.regs[cpu_rm & 3].b.h : cpu_state.regs[cpu_rm & 3].b.l;
         if (eal_r)
-                return *(uint8_t *)eal_r;
+                return ({ uint8_t v_ = *(uint8_t *)eal_r; smp_load_order(); v_; });
         return readmemb(easeg, cpu_state.eaaddr);
 }
 
@@ -212,7 +214,7 @@ static inline uint16_t geteaw() {
         if (cpu_mod == 3)
                 return cpu_state.regs[cpu_rm].w;
         if (eal_r)
-                return *(uint16_t *)eal_r;
+                return ({ uint16_t v_ = *(uint16_t *)eal_r; smp_load_order(); v_; });
         return readmemw(easeg, cpu_state.eaaddr);
 }
 
@@ -220,7 +222,7 @@ static inline uint32_t geteal() {
         if (cpu_mod == 3)
                 return cpu_state.regs[cpu_rm].l;
         if (eal_r)
-                return *eal_r;
+                return ({ uint32_t v_ = *eal_r; smp_load_order(); v_; });
         return readmeml(easeg, cpu_state.eaaddr);
 }
 
@@ -228,17 +230,17 @@ static inline uint64_t geteaq() { return readmemq(easeg, cpu_state.eaaddr); }
 
 static inline uint8_t geteab_mem() {
         if (eal_r)
-                return *(uint8_t *)eal_r;
+                return ({ uint8_t v_ = *(uint8_t *)eal_r; smp_load_order(); v_; });
         return readmemb(easeg, cpu_state.eaaddr);
 }
 static inline uint16_t geteaw_mem() {
         if (eal_r)
-                return *(uint16_t *)eal_r;
+                return ({ uint16_t v_ = *(uint16_t *)eal_r; smp_load_order(); v_; });
         return readmemw(easeg, cpu_state.eaaddr);
 }
 static inline uint32_t geteal_mem() {
         if (eal_r)
-                return *eal_r;
+                return ({ uint32_t v_ = *eal_r; smp_load_order(); v_; });
         return readmeml(easeg, cpu_state.eaaddr);
 }
 
@@ -247,7 +249,7 @@ static inline void seteaq(uint64_t v) { writememql(easeg + cpu_state.eaaddr, v);
 #define seteab(v)                                                                                                                \
         if (cpu_mod != 3) {                                                                                                      \
                 if (eal_w)                                                                                                       \
-                        *(uint8_t *)eal_w = v;                                                                                   \
+                        *(uint8_t *)eal_w = (smp_store_order(), (v));                                                                                   \
                 else                                                                                                             \
                         writemembl(easeg + cpu_state.eaaddr, v);                                                                 \
         } else if (cpu_rm & 4)                                                                                                   \
@@ -257,7 +259,7 @@ static inline void seteaq(uint64_t v) { writememql(easeg + cpu_state.eaaddr, v);
 #define seteaw(v)                                                                                                                \
         if (cpu_mod != 3) {                                                                                                      \
                 if (eal_w)                                                                                                       \
-                        *(uint16_t *)eal_w = v;                                                                                  \
+                        *(uint16_t *)eal_w = (smp_store_order(), (v));                                                                                  \
                 else                                                                                                             \
                         writememwl(easeg + cpu_state.eaaddr, v);                                                                 \
         } else                                                                                                                   \
@@ -265,7 +267,7 @@ static inline void seteaq(uint64_t v) { writememql(easeg + cpu_state.eaaddr, v);
 #define seteal(v)                                                                                                                \
         if (cpu_mod != 3) {                                                                                                      \
                 if (eal_w)                                                                                                       \
-                        *eal_w = v;                                                                                              \
+                        *eal_w = (smp_store_order(), (v));                                                                                              \
                 else                                                                                                             \
                         writememll(easeg + cpu_state.eaaddr, v);                                                                 \
         } else                                                                                                                   \
@@ -273,17 +275,17 @@ static inline void seteaq(uint64_t v) { writememql(easeg + cpu_state.eaaddr, v);
 
 #define seteab_mem(v)                                                                                                            \
         if (eal_w)                                                                                                               \
-                *(uint8_t *)eal_w = v;                                                                                           \
+                *(uint8_t *)eal_w = (smp_store_order(), (v));                                                                                           \
         else                                                                                                                     \
                 writemembl(easeg + cpu_state.eaaddr, v);
 #define seteaw_mem(v)                                                                                                            \
         if (eal_w)                                                                                                               \
-                *(uint16_t *)eal_w = v;                                                                                          \
+                *(uint16_t *)eal_w = (smp_store_order(), (v));                                                                                          \
         else                                                                                                                     \
                 writememwl(easeg + cpu_state.eaaddr, v);
 #define seteal_mem(v)                                                                                                            \
         if (eal_w)                                                                                                               \
-                *eal_w = v;                                                                                                      \
+                *eal_w = (smp_store_order(), (v));                                                                                                      \
         else                                                                                                                     \
                 writememll(easeg + cpu_state.eaaddr, v);
 

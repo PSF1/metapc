@@ -20,6 +20,7 @@
 #include "codegen.h"
 #include "xi8088.h"
 #include "smp.h"
+#include "cpu_irq.h"
 
 /*pages, page_lookup, the byte masks, the lookup tables (the TLB),
   mmu_perm, purgable_page_list_head, purgeable_page_count, get_phys_virt and get_phys_phys:
@@ -830,7 +831,8 @@ static void writememql_cpu(uint32_t addr, uint64_t val) {
 }
 
 /*The slow paths of the CPU's memory accesses (a TLB miss, memory that is not RAM): while the CPUs
-  run at the same time (smp.h), under the I/O lock, as devices answer them.*/
+  run at the same time (smp.h), under the I/O lock, as devices answer them, and in the x86 order
+  (smp_load_order(), cpu_irq.h).*/
 #define MEM_LOCKED(ret, name, args, call)                                                                                        \
         ret name args {                                                                                                          \
                 ret v;                                                                                                           \
@@ -840,6 +842,7 @@ static void writememql_cpu(uint32_t addr, uint64_t val) {
                 smp_io_lock();                                                                                                   \
                 v = name##_cpu call;                                                                                             \
                 smp_io_unlock();                                                                                                 \
+                smp_load_order();                                                                                                \
                 return v;                                                                                                        \
         }
 #define MEM_LOCKED_VOID(name, args, call)                                                                                        \
@@ -848,6 +851,7 @@ static void writememql_cpu(uint32_t addr, uint64_t val) {
                         name##_cpu call;                                                                                         \
                         return;                                                                                                  \
                 }                                                                                                                \
+                smp_store_order();                                                                                               \
                 smp_io_lock();                                                                                                   \
                 name##_cpu call;                                                                                                 \
                 smp_io_unlock();                                                                                                 \

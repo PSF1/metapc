@@ -66,6 +66,9 @@ void host_arm64_BR(codeblock_t *block, int addr_reg);
 void host_arm64_BIC_REG_V(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg);
 
 void host_arm64_CBNZ(codeblock_t *block, int reg, uintptr_t dest);
+#define ARM64_DMB_ISHLD 0x9
+#define ARM64_DMB_ISHST 0xa
+void host_arm64_DMB_IF(codeblock_t *block, int tmp_reg, int *flag, int crm);
 
 void host_arm64_CMEQ_V8B(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg);
 void host_arm64_CMEQ_V4H(codeblock_t *block, int dst_reg, int src_n_reg, int src_m_reg);
