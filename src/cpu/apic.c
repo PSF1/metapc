@@ -136,7 +136,7 @@ static int lapic_nmi_pending(lapic_t *a) { return a->nmi_pending || (nmi && nmi_
 /*The hooks of the CPU core (cpu_irq.h), for the CPU running.*/
 static int apic_hook_irq_pending(void) { return lapic_irq_pending(&lapic[smp_cpu]); }
 
-static uint8_t apic_hook_irq_ack(void) {
+static uint8_t apic_hook_irq_ack_cpu(void) {
         lapic_t *a = &lapic[smp_cpu];
         int v = lapic_deliverable(a);
 
@@ -150,17 +150,35 @@ static uint8_t apic_hook_irq_ack(void) {
         return 0xff;
 }
 
+/*The acknowledges change the APICs and the 8259s: under the I/O lock while the CPUs run at the
+  same time (smp.h)*/
+static uint8_t apic_hook_irq_ack(void) {
+        uint8_t v;
+
+        if (!smp_concurrent)
+                return apic_hook_irq_ack_cpu();
+        smp_io_lock();
+        v = apic_hook_irq_ack_cpu();
+        smp_io_unlock();
+        return v;
+}
+
 static int apic_hook_nmi_pending(void) { return lapic_nmi_pending(&lapic[smp_cpu]); }
 
 static void apic_hook_nmi_ack(void) {
         lapic_t *a = &lapic[smp_cpu];
+        int locked = smp_concurrent;
 
+        if (locked)
+                smp_io_lock();
         if (a->nmi_pending)
                 a->nmi_pending = 0;
         else if (nmi_auto_clear) {
                 nmi_auto_clear = 0;
                 nmi = 0;
         }
+        if (locked)
+                smp_io_unlock();
 }
 
 int apic_cpu_wakeup(int cpu, int if_flag) {

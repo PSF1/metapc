@@ -12,6 +12,9 @@
   Licensed under the GNU General Public License, version 2 (see COPYING).
 */
 #include <stdlib.h>
+#ifdef __TINYC__
+#include <stdatomic.h> /*__atomic_load_n and the memory orders*/
+#endif
 #include "ibm.h"
 #include "cpu.h"
 #include "x86.h"
@@ -470,6 +473,13 @@ void codegen_check_flush(page_t *page, uint64_t mask, uint32_t phys_addr) {
         uint16_t block_nr = page->block;
         int remove_from_evict_list = 0;
         int c;
+        /*The marks this flush handles: on a multiprocessor board another CPU's thread may mark the
+          page meanwhile, and those marks stay for the next check. (MetaPC)*/
+        uint64_t dirty = __atomic_load_n(&page->dirty_mask, __ATOMIC_ACQUIRE);
+        uint64_t byte_dirty[64];
+
+        for (c = 0; c < 64; c++)
+                byte_dirty[c] = __atomic_load_n(&page->byte_dirty_mask[c], __ATOMIC_ACQUIRE);
 
         while (block_nr) {
                 codeblock_t *block = &codeblock[block_nr];
@@ -508,16 +518,18 @@ void codegen_check_flush(page_t *page, uint64_t mask, uint32_t phys_addr) {
                 block_nr = next_block;
         }
 
-        if (page->code_present_mask & page->dirty_mask)
+        if (page->code_present_mask & dirty)
                 remove_from_evict_list = 1;
-        page->code_present_mask &= ~page->dirty_mask;
-        page->dirty_mask = 0;
+        page->code_present_mask &= ~dirty;
+        if (dirty)
+                __atomic_fetch_and(&page->dirty_mask, ~dirty, __ATOMIC_RELAXED);
 
         for (c = 0; c < 64; c++) {
-                if (page->byte_code_present_mask[c] & page->byte_dirty_mask[c])
+                if (page->byte_code_present_mask[c] & byte_dirty[c])
                         remove_from_evict_list = 0;
-                page->byte_code_present_mask[c] &= ~page->byte_dirty_mask[c];
-                page->byte_dirty_mask[c] = 0;
+                page->byte_code_present_mask[c] &= ~byte_dirty[c];
+                if (byte_dirty[c])
+                        __atomic_fetch_and(&page->byte_dirty_mask[c], ~byte_dirty[c], __ATOMIC_RELAXED);
         }
         if (remove_from_evict_list)
                 page_remove_from_evict_list(page);
@@ -530,9 +542,11 @@ void codegen_block_init(uint32_t phys_addr) {
 
         /*Dirty marks only matter where code is present: the others are dropped before this
           block's first run, whose own writes still mark the page. (MetaPC)*/
-        page->dirty_mask &= page->code_present_mask;
+        if (page->dirty_mask & ~page->code_present_mask)
+                __atomic_fetch_and(&page->dirty_mask, page->code_present_mask, __ATOMIC_RELAXED);
         for (c = 0; c < 64; c++)
-                page->byte_dirty_mask[c] &= page->byte_code_present_mask[c];
+                if (page->byte_dirty_mask[c] & ~page->byte_code_present_mask[c])
+                        __atomic_fetch_and(&page->byte_dirty_mask[c], page->byte_code_present_mask[c], __ATOMIC_RELAXED);
 
         if (!page->block)
                 mem_flush_write_page(phys_addr, cs + cpu_state.pc);

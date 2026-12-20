@@ -160,6 +160,7 @@ typedef struct cpu_ctx_t {
         void *codegen_fp_round; /*arm32*/
         void *codegen_gpf_rout, *codegen_exit_rout;
         int codegen_ready; /*codegen_init() ran for this CPU*/
+        int tlb_flush_pending; /*another CPU's thread asked for a flush of the TLB (mem.c)*/
 
         struct {
 #define CPU_CTX_TABLE_FIELD(n) cpu_ctx_opfn_t *n;

@@ -19,6 +19,7 @@
 #include "x86_ops.h"
 #include "codegen.h"
 #include "xi8088.h"
+#include "smp.h"
 
 /*pages, page_lookup, the byte masks, the lookup tables (the TLB),
   mmu_perm, purgable_page_list_head, purgeable_page_count, get_phys_virt and get_phys_phys:
@@ -71,12 +72,21 @@ int mem_addr_is_ram(uint32_t addr) {
                (mapping == &ram_remapped_mapping);
 }
 
-/*Runs fn on every CPU whose TLB and pages exist, cpu_cur pointing at each in turn.*/
-static void mem_on_each_cpu(void (*fn)(void)) {
+/*Runs fn on every CPU whose TLB and pages exist, cpu_cur pointing at each in turn. While the
+  CPUs run at the same time, each on its own thread (smp_concurrent, smp.h), no thread touches
+  another CPU's TLB: that CPU flushes it (as pending says, MEM_FLUSH_*) when it next starts a
+  period (mem_take_pending_flush()).*/
+#define MEM_FLUSH_TLB 1
+#define MEM_FLUSH_RESET 2
+static void mem_on_each_cpu(void (*fn)(void), int pending) {
         cpu_ctx_t *cur = cpu_cur;
         int c;
 
         for (c = 0; c < mem_cpus; c++) {
+                if (smp_concurrent && &cpu_ctxs[c] != cur) {
+                        __atomic_fetch_or(&cpu_ctxs[c].tlb_flush_pending, pending, __ATOMIC_RELAXED);
+                        continue;
+                }
                 cpu_cur_set(&cpu_ctxs[c]);
                 fn();
         }
@@ -100,7 +110,7 @@ static void resetreadlookup_cpu() {
 }
 
 /*Every CPU's TLB*/
-void resetreadlookup() { mem_on_each_cpu(resetreadlookup_cpu); }
+void resetreadlookup() { mem_on_each_cpu(resetreadlookup_cpu, MEM_FLUSH_RESET); }
 
 static void flushmmucache_cpu() {
         int c;
@@ -152,7 +162,7 @@ static void flushmmucache_cpu() {
 /*Every CPU's TLB: the memory map changed, or the CPU's paging (CR0, CR4, ...). The CPU's own
   changes reach the other CPUs too, as no CPU caches more than it may.*/
 void flushmmucache() {
-        mem_on_each_cpu(flushmmucache_cpu);
+        mem_on_each_cpu(flushmmucache_cpu, MEM_FLUSH_TLB);
         codegen_flush();
 }
 
@@ -172,7 +182,18 @@ static void flushmmucache_nopc_cpu() {
 }
 
 /*Every CPU's TLB, the prefetch cache left as it is (the chipsets' shadow RAM settings)*/
-void flushmmucache_nopc() { mem_on_each_cpu(flushmmucache_nopc_cpu); }
+void flushmmucache_nopc() { mem_on_each_cpu(flushmmucache_nopc_cpu, MEM_FLUSH_TLB); }
+
+/*The running CPU flushes its TLB as another CPU asked while they ran at the same time
+  (mem_on_each_cpu()).*/
+void mem_take_pending_flush(void) {
+        int pending = __atomic_exchange_n(&cpu_cur->tlb_flush_pending, 0, __ATOMIC_ACQ_REL);
+
+        if (pending & MEM_FLUSH_RESET)
+                resetreadlookup_cpu();
+        if (pending & MEM_FLUSH_TLB)
+                flushmmucache_cpu();
+}
 
 /*The running CPU's TLB (a CR3 load, INVLPG)*/
 void flushmmucache_cr3() {
@@ -222,6 +243,11 @@ void mem_flush_write_page(uint32_t addr, uint32_t virt) {
                 page_t *page_target;
                 int c;
 
+                if (smp_concurrent && &cpu_ctxs[n] != cur) {
+                        /*The other CPU's whole TLB, when it next starts a period*/
+                        __atomic_fetch_or(&cpu_ctxs[n].tlb_flush_pending, MEM_FLUSH_TLB, __ATOMIC_RELAXED);
+                        continue;
+                }
                 cpu_cur_set(&cpu_ctxs[n]);
                 page_target = &pages[addr >> 12];
                 for (c = 0; c < 256; c++) {
@@ -484,7 +510,7 @@ uint8_t *getpccache(uint32_t a) {
         return &ff_array[0 - (uintptr_t)(a2 & ~0xFFF)];
 }
 
-uint8_t readmembl(uint32_t addr) {
+static uint8_t readmembl_cpu(uint32_t addr) {
         mem_mapping_t *map;
 
         mem_logical_addr = addr;
@@ -502,7 +528,7 @@ uint8_t readmembl(uint32_t addr) {
         return 0xFF;
 }
 
-void writemembl(uint32_t addr, uint8_t val) {
+static void writemembl_cpu(uint32_t addr, uint8_t val) {
         mem_mapping_t *map;
 
         mem_logical_addr = addr;
@@ -524,7 +550,7 @@ void writemembl(uint32_t addr, uint8_t val) {
         //        else                          pclog("Bad writemembl %08X %02X  %04X:%08X\n", addr, val, CS, pc);
 }
 
-uint16_t readmemwl(uint32_t addr) {
+static uint16_t readmemwl_cpu(uint32_t addr) {
         mem_mapping_t *map;
 
         mem_logical_addr = addr;
@@ -539,7 +565,7 @@ uint16_t readmemwl(uint32_t addr) {
                                 if (mmutranslate_read(addr + 1) == 0xffffffff)
                                         return 0xffff;
                         }
-                        return readmembl(addr) | (readmembl(addr + 1) << 8);
+                        return readmembl_cpu(addr) | (readmembl_cpu(addr + 1) << 8);
                 } else if (readlookup2[addr >> 12] != -1)
                         return *(uint16_t *)(readlookup2[addr >> 12] + addr);
         }
@@ -564,7 +590,7 @@ uint16_t readmemwl(uint32_t addr) {
         return 0xffff;
 }
 
-void writememwl(uint32_t addr, uint16_t val) {
+static void writememwl_cpu(uint32_t addr, uint16_t val) {
         mem_mapping_t *map;
 
         mem_logical_addr = addr;
@@ -579,8 +605,8 @@ void writememwl(uint32_t addr, uint16_t val) {
                                 if (mmutranslate_write(addr + 1) == 0xffffffff)
                                         return;
                         }
-                        writemembl(addr, val);
-                        writemembl(addr + 1, val >> 8);
+                        writemembl_cpu(addr, val);
+                        writemembl_cpu(addr + 1, val >> 8);
                         return;
                 } else if (writelookup2[addr >> 12] != -1) {
                         *(uint16_t *)(writelookup2[addr >> 12] + addr) = val;
@@ -613,7 +639,7 @@ void writememwl(uint32_t addr, uint16_t val) {
         //        pclog("Bad writememwl %08X %04X\n", addr, val);
 }
 
-uint32_t readmemll(uint32_t addr) {
+static uint32_t readmemll_cpu(uint32_t addr) {
         mem_mapping_t *map;
 
         mem_logical_addr = addr;
@@ -628,7 +654,7 @@ uint32_t readmemll(uint32_t addr) {
                                 if (mmutranslate_read(addr + 3) == 0xffffffff)
                                         return 0xffffffff;
                         }
-                        return readmemwl(addr) | (readmemwl(addr + 2) << 16);
+                        return readmemwl_cpu(addr) | (readmemwl_cpu(addr + 2) << 16);
                 } else if (readlookup2[addr >> 12] != -1)
                         return *(uint32_t *)(readlookup2[addr >> 12] + addr);
         }
@@ -658,7 +684,7 @@ uint32_t readmemll(uint32_t addr) {
         return 0xffffffff;
 }
 
-void writememll(uint32_t addr, uint32_t val) {
+static void writememll_cpu(uint32_t addr, uint32_t val) {
         mem_mapping_t *map;
 
         mem_logical_addr = addr;
@@ -673,8 +699,8 @@ void writememll(uint32_t addr, uint32_t val) {
                                 if (mmutranslate_write(addr + 3) == 0xffffffff)
                                         return;
                         }
-                        writememwl(addr, val);
-                        writememwl(addr + 2, val >> 16);
+                        writememwl_cpu(addr, val);
+                        writememwl_cpu(addr + 2, val >> 16);
                         return;
                 } else if (writelookup2[addr >> 12] != -1) {
                         *(uint32_t *)(writelookup2[addr >> 12] + addr) = val;
@@ -710,7 +736,7 @@ void writememll(uint32_t addr, uint32_t val) {
         //        pclog("Bad writememll %08X %08X\n", addr, val);
 }
 
-uint64_t readmemql(uint32_t addr) {
+static uint64_t readmemql_cpu(uint32_t addr) {
         mem_mapping_t *map;
 
         mem_logical_addr = addr;
@@ -724,7 +750,7 @@ uint64_t readmemql(uint32_t addr) {
                                 if (mmutranslate_read(addr + 7) == 0xffffffff)
                                         return 0xffffffff;
                         }
-                        return readmemll(addr) | ((uint64_t)readmemll(addr + 4) << 32);
+                        return readmemll_cpu(addr) | ((uint64_t)readmemll_cpu(addr + 4) << 32);
                 } else if (readlookup2[addr >> 12] != -1)
                         return *(uint64_t *)(readlookup2[addr >> 12] + addr);
         }
@@ -741,10 +767,10 @@ uint64_t readmemql(uint32_t addr) {
         if (map && map->read_l)
                 return map->read_l(addr, map->p) | ((uint64_t)map->read_l(addr + 4, map->p) << 32);
 
-        return readmemll(addr) | ((uint64_t)readmemll(addr + 4) << 32);
+        return readmemll_cpu(addr) | ((uint64_t)readmemll_cpu(addr + 4) << 32);
 }
 
-void writememql(uint32_t addr, uint64_t val) {
+static void writememql_cpu(uint32_t addr, uint64_t val) {
         mem_mapping_t *map;
 
         mem_logical_addr = addr;
@@ -758,8 +784,8 @@ void writememql(uint32_t addr, uint64_t val) {
                                 if (mmutranslate_write(addr + 7) == 0xffffffff)
                                         return;
                         }
-                        writememll(addr, val);
-                        writememll(addr + 4, val >> 32);
+                        writememll_cpu(addr, val);
+                        writememll_cpu(addr + 4, val >> 32);
                         return;
                 } else if (writelookup2[addr >> 12] != -1) {
                         *(uint64_t *)(writelookup2[addr >> 12] + addr) = val;
@@ -802,6 +828,38 @@ void writememql(uint32_t addr, uint64_t val) {
         }
         //        pclog("Bad writememql %08X %08X\n", addr, val);
 }
+
+/*The slow paths of the CPU's memory accesses (a TLB miss, memory that is not RAM): while the CPUs
+  run at the same time (smp.h), under the I/O lock, as devices answer them.*/
+#define MEM_LOCKED(ret, name, args, call)                                                                                        \
+        ret name args {                                                                                                          \
+                ret v;                                                                                                           \
+                                                                                                                                 \
+                if (!smp_concurrent)                                                                                             \
+                        return name##_cpu call;                                                                                  \
+                smp_io_lock();                                                                                                   \
+                v = name##_cpu call;                                                                                             \
+                smp_io_unlock();                                                                                                 \
+                return v;                                                                                                        \
+        }
+#define MEM_LOCKED_VOID(name, args, call)                                                                                        \
+        void name args {                                                                                                         \
+                if (!smp_concurrent) {                                                                                           \
+                        name##_cpu call;                                                                                         \
+                        return;                                                                                                  \
+                }                                                                                                                \
+                smp_io_lock();                                                                                                   \
+                name##_cpu call;                                                                                                 \
+                smp_io_unlock();                                                                                                 \
+        }
+MEM_LOCKED(uint8_t, readmembl, (uint32_t addr), (addr))
+MEM_LOCKED(uint16_t, readmemwl, (uint32_t addr), (addr))
+MEM_LOCKED(uint32_t, readmemll, (uint32_t addr), (addr))
+MEM_LOCKED(uint64_t, readmemql, (uint32_t addr), (addr))
+MEM_LOCKED_VOID(writemembl, (uint32_t addr, uint8_t val), (addr, val))
+MEM_LOCKED_VOID(writememwl, (uint32_t addr, uint16_t val), (addr, val))
+MEM_LOCKED_VOID(writememll, (uint32_t addr, uint32_t val), (addr, val))
+MEM_LOCKED_VOID(writememql, (uint32_t addr, uint64_t val), (addr, val))
 
 uint8_t mem_readb_phys(uint32_t addr) {
         mem_mapping_t *map = read_mapping[addr >> 14];
@@ -906,42 +964,52 @@ void page_remove_from_evict_list(page_t *p) {
         purgeable_page_count--;
 }
 
+/*Sets bits in a page's dirty masks: atomically while the CPUs run at the same time (smp.h), as
+  the CPU that owns the page record may mark or clear them on its own thread.*/
+static inline void mark_mask(uint64_t *m, uint64_t bits) {
+        if (smp_concurrent)
+                __atomic_fetch_or(m, bits, __ATOMIC_RELAXED);
+        else
+                *m |= bits;
+}
+
 /*What a write to the page marks: the code it changes, for the code cache of the CPU whose
-  page_t p is (cpu_cur's)*/
-static void mark_ramb(uint32_t addr, page_t *p) {
+  page_t p is (cpu_cur's). Only that CPU's thread (own) puts the page in its evict list; for
+  the others the dirty marks are enough, which they check before running a block.*/
+static void mark_ramb(uint32_t addr, page_t *p, int own) {
         uint64_t mask = (uint64_t)1 << ((addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
         int byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
         uint64_t byte_mask = (uint64_t)1 << (addr & PAGE_BYTE_MASK_MASK);
 
-        p->dirty_mask |= mask;
-        if ((p->code_present_mask & mask) && !page_in_evict_list(p)) {
+        mark_mask(&p->dirty_mask, mask);
+        if ((p->code_present_mask & mask) && own && !page_in_evict_list(p)) {
                 //                        pclog("ramb add %08x %016llx %016llx\n", addr, p->code_present_mask[index],
                 //                        mask);
                 page_add_to_evict_list(p);
         }
-        p->byte_dirty_mask[byte_offset] |= byte_mask;
-        if ((p->byte_code_present_mask[byte_offset] & byte_mask) && !page_in_evict_list(p)) {
+        mark_mask(&p->byte_dirty_mask[byte_offset], byte_mask);
+        if ((p->byte_code_present_mask[byte_offset] & byte_mask) && own && !page_in_evict_list(p)) {
                 //                        pclog("   ramb add %08x %016llx %016llx\n", addr,
                 //                        p->byte_code_present_mask[byte_offset], byte_mask);
                 page_add_to_evict_list(p);
         }
 }
-static void mark_ramw(uint32_t addr, page_t *p) {
+static void mark_ramw(uint32_t addr, page_t *p, int own) {
         uint64_t mask = (uint64_t)1 << ((addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
         int byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
         uint64_t byte_mask = (uint64_t)1 << (addr & PAGE_BYTE_MASK_MASK);
 
         if ((addr & 0xf) == 0xf)
                 mask |= (mask << 1);
-        p->dirty_mask |= mask;
-        if ((p->code_present_mask & mask) && !page_in_evict_list(p)) {
+        mark_mask(&p->dirty_mask, mask);
+        if ((p->code_present_mask & mask) && own && !page_in_evict_list(p)) {
                 //                        pclog("ramw add %08x %016llx %016llx\n", addr, p->code_present_mask[index],
                 //                        mask);
                 page_add_to_evict_list(p);
         }
         if ((addr & PAGE_BYTE_MASK_MASK) == PAGE_BYTE_MASK_MASK) {
-                p->byte_dirty_mask[byte_offset + 1] |= 1;
-                if ((p->byte_code_present_mask[byte_offset + 1] & 1) && !page_in_evict_list(p)) {
+                mark_mask(&p->byte_dirty_mask[byte_offset + 1], 1);
+                if ((p->byte_code_present_mask[byte_offset + 1] & 1) && own && !page_in_evict_list(p)) {
                         //                                pclog("ramw add %08x %016llx %016llx\n", addr,
                         //                                p->code_present_mask[index], mask);
                         page_add_to_evict_list(p);
@@ -949,24 +1017,24 @@ static void mark_ramw(uint32_t addr, page_t *p) {
         } else
                 byte_mask |= (byte_mask << 1);
 
-        p->byte_dirty_mask[byte_offset] |= byte_mask;
+        mark_mask(&p->byte_dirty_mask[byte_offset], byte_mask);
 
-        if ((p->byte_code_present_mask[byte_offset] & byte_mask) && !page_in_evict_list(p)) {
+        if ((p->byte_code_present_mask[byte_offset] & byte_mask) && own && !page_in_evict_list(p)) {
                 //                        pclog("ramw add %08x %016llx %016llx\n", addr, p->code_present_mask[index],
                 //                        mask);
                 page_add_to_evict_list(p);
         }
 }
-static void mark_raml(uint32_t addr, page_t *p) {
+static void mark_raml(uint32_t addr, page_t *p, int own) {
         uint64_t mask = (uint64_t)1 << ((addr >> PAGE_MASK_SHIFT) & PAGE_MASK_MASK);
         int byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
         uint64_t byte_mask = (uint64_t)0xf << (addr & PAGE_BYTE_MASK_MASK);
 
         if ((addr & 0xf) >= 0xd)
                 mask |= (mask << 1);
-        p->dirty_mask |= mask;
-        p->byte_dirty_mask[byte_offset] |= byte_mask;
-        if (!page_in_evict_list(p) &&
+        mark_mask(&p->dirty_mask, mask);
+        mark_mask(&p->byte_dirty_mask[byte_offset], byte_mask);
+        if (own && !page_in_evict_list(p) &&
             ((p->code_present_mask & mask) || (p->byte_code_present_mask[byte_offset] & byte_mask))) {
                 //                        pclog("raml add %08x %016llx %016llx\n", addr, p->code_present_mask[index],
                 //                        mask);
@@ -975,8 +1043,8 @@ static void mark_raml(uint32_t addr, page_t *p) {
         if ((addr & PAGE_BYTE_MASK_MASK) > (PAGE_BYTE_MASK_MASK - 3)) {
                 uint32_t byte_mask_2 = 0xf >> (4 - (addr & 3));
 
-                p->byte_dirty_mask[byte_offset + 1] |= byte_mask_2;
-                if ((p->byte_code_present_mask[byte_offset + 1] & byte_mask_2) && !page_in_evict_list(p)) {
+                mark_mask(&p->byte_dirty_mask[byte_offset + 1], byte_mask_2);
+                if ((p->byte_code_present_mask[byte_offset + 1] & byte_mask_2) && own && !page_in_evict_list(p)) {
                         //                                pclog("raml add %08x %016llx %016llx\n", addr,
                         //                                p->code_present_mask[index], mask);
                         page_add_to_evict_list(p);
@@ -985,9 +1053,9 @@ static void mark_raml(uint32_t addr, page_t *p) {
 }
 
 /*Marks the write for every CPU: p is the page as the running CPU (cpu_cur) sees it.*/
-static void mark_all(uint32_t addr, page_t *p, void (*mark)(uint32_t addr, page_t *p)) {
+static void mark_all(uint32_t addr, page_t *p, void (*mark)(uint32_t addr, page_t *p, int own)) {
         if (mem_cpus == 1)
-                mark(addr, p);
+                mark(addr, p, 1);
         else {
                 cpu_ctx_t *cur = cpu_cur;
                 int index = page_index(p);
@@ -995,7 +1063,7 @@ static void mark_all(uint32_t addr, page_t *p, void (*mark)(uint32_t addr, page_
 
                 for (c = 0; c < mem_cpus; c++) {
                         cpu_cur_set(&cpu_ctxs[c]);
-                        mark(addr, &pages[index]);
+                        mark(addr, &pages[index], !smp_concurrent || &cpu_ctxs[c] == cur);
                 }
                 cpu_cur_set(cur);
         }
@@ -1098,7 +1166,7 @@ void mem_write_null(uint32_t addr, uint8_t val, void *p) {}
 void mem_write_nullw(uint32_t addr, uint16_t val, void *p) {}
 void mem_write_nulll(uint32_t addr, uint32_t val, void *p) {}
 
-static void mem_invalidate_range_cpu(uint32_t start_addr, uint32_t end_addr) {
+static void mem_invalidate_range_cpu(uint32_t start_addr, uint32_t end_addr, int own) {
         start_addr &= ~PAGE_MASK_MASK;
         end_addr = (end_addr + PAGE_MASK_MASK) & ~PAGE_MASK_MASK;
 
@@ -1107,8 +1175,8 @@ static void mem_invalidate_range_cpu(uint32_t start_addr, uint32_t end_addr) {
                 page_t *p = &pages[start_addr >> 12];
 
                 // pclog("mem_invalidate: %08x\n", start_addr);
-                p->dirty_mask |= mask;
-                if ((p->code_present_mask & mask) && !page_in_evict_list(p)) {
+                mark_mask(&p->dirty_mask, mask);
+                if ((p->code_present_mask & mask) && own && !page_in_evict_list(p)) {
                         //                        pclog("invalidate add %08x %016llx %016llx\n", start_addr,
                         //                        p->code_present_mask[index], mask);
                         page_add_to_evict_list(p);
@@ -1123,7 +1191,7 @@ void mem_invalidate_range(uint32_t start_addr, uint32_t end_addr) {
 
         for (c = 0; c < mem_cpus; c++) {
                 cpu_cur_set(&cpu_ctxs[c]);
-                mem_invalidate_range_cpu(start_addr, end_addr);
+                mem_invalidate_range_cpu(start_addr, end_addr, !smp_concurrent || &cpu_ctxs[c] == cur);
         }
         cpu_cur_set(cur);
 }
@@ -1201,7 +1269,7 @@ static void mem_mapping_recalc(uint64_t base, uint64_t size) {
                 }
                 mapping = mapping->next;
         }
-        mem_on_each_cpu(flushmmucache_cr3);
+        mem_on_each_cpu(flushmmucache_cr3, MEM_FLUSH_TLB);
 }
 
 void mem_mapping_add(mem_mapping_t *mapping, uint32_t base, uint32_t size, uint8_t (*read_b)(uint32_t addr, void *p),

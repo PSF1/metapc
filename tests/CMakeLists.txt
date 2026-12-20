@@ -144,6 +144,7 @@ add_executable(test-386
         ${CMAKE_SOURCE_DIR}/src/cpu/x87.c
         ${CMAKE_SOURCE_DIR}/src/cpu/x87_timings.c
         ${CMAKE_SOURCE_DIR}/src/memory/mem.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/smp_lock.c
         ${TEST386_CODEGEN}
         ${TEST386_BACKEND}
         cpu386/test_stubs.c
@@ -269,6 +270,7 @@ if(PCEM_TINYCC)
                 )
         add_executable(test-chipset
                 ${CMAKE_SOURCE_DIR}/src/io.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/smp_lock.c
                 ${CMAKE_SOURCE_DIR}/src/post_card.c
                 ${CMAKE_SOURCE_DIR}/src/models/opti495.c
                 ${CMAKE_SOURCE_DIR}/src/models/acc2036.c
@@ -418,6 +420,7 @@ add_test(NAME cd-source COMMAND test-cd-source)
 # on whichever port it is plugged into; old configurations (lpt1_device).
 add_executable(test-lpt
         ${CMAKE_SOURCE_DIR}/src/io.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/smp_lock.c
         ${CMAKE_SOURCE_DIR}/src/post_card.c
         ${CMAKE_SOURCE_DIR}/src/lpt/lpt.c
         ${CMAKE_SOURCE_DIR}/src/lpt/lpt_tape.c
@@ -433,6 +436,7 @@ add_test(NAME parallel-ports COMMAND test-lpt)
 # card's; the joystick on the one the configuration names, or the first.
 add_executable(test-gameport
         ${CMAKE_SOURCE_DIR}/src/io.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/smp_lock.c
         ${CMAKE_SOURCE_DIR}/src/post_card.c
         ${CMAKE_SOURCE_DIR}/src/joystick/gameport.c
         gameport/test_gameport.c

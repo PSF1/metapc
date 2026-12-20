@@ -213,6 +213,8 @@ void mem_invalidate_range(uint32_t start_addr, uint32_t end_addr);
 #ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern uint32_t mem_logical_addr;
 #endif
+/*The running CPU flushes its TLB if another CPU's thread asked it to (smp.h).*/
+void mem_take_pending_flush(void);
 
 void mem_write_ramb_page(uint32_t addr, uint8_t val, page_t *p);
 void mem_write_ramw_page(uint32_t addr, uint16_t val, page_t *p);

@@ -41,6 +41,7 @@ static void s1564d_pirq(int pirq, int state) { ioapic_set_pin(16 + pirq, state);
 
 static void *s1564d_init() {
         int cpus = model_get_config_int("cpus");
+        int threads = model_get_config_int("threads");
 
         ioapic_init(IOAPIC_BASE, 2);
         pic_irq_hook = s1564d_isa_irq;
@@ -49,7 +50,7 @@ static void *s1564d_init() {
         /*Only a Pentium has the local APIC the second processor needs; any other CPU runs alone,
           without one.*/
         if (s1564d_cpu_has_apic())
-                smp_init(cpus == 1 ? 1 : 2);
+                smp_init(cpus == 1 ? 1 : 2, threads);
         else
                 pclog("S1564D: the CPU has no local APIC, one processor only\n");
         return &s1564d_device;
@@ -68,6 +69,12 @@ static device_config_t s1564d_config[] = {
          .type = CONFIG_SELECTION,
          .selection = {{.description = "One (socket 1)", .value = 1}, {.description = "Two", .value = 2}},
          .default_int = 2},
+        {.name = "threads",
+         .description = "Run the processors",
+         .type = CONFIG_SELECTION,
+         .selection = {{.description = "Each on a host thread (faster)", .value = 1},
+                       {.description = "Taking turns on one thread (repeatable)", .value = 0}},
+         .default_int = 1},
         {.type = -1}};
 
 device_t s1564d_device = {"Tyan S1564D", 0, s1564d_init, s1564d_close, NULL, NULL, NULL, NULL, s1564d_config};

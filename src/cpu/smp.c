@@ -1,11 +1,13 @@
 /*
   MetaPC multiprocessor boards (Copyright 2026 Pedro A. Pelaez, GPL v2): the
-  CPUs taking turns on one core (the built-in dynarec, or the C plugin's
-  core that runs the CPU, src/cplugin), each with its own state, TLB and
-  translated code (cpu_ctx.h), INIT and STARTUP (see smp.h).
+  CPUs, each with its own state, TLB and translated code (cpu_ctx.h), on the
+  core that runs the BSP (the built-in dynarec, or the C plugin's core,
+  src/cplugin); the APs on host threads of their own or taking turns with the
+  BSP on its thread; INIT and STARTUP (see smp.h).
 */
 
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 #if defined(__APPLE__) && defined(__aarch64__)
 #include <pthread.h>
@@ -22,6 +24,7 @@
 #include "cpu_irq.h"
 #include "apic.h"
 #include "smp.h"
+#include "thread.h"
 #ifdef PCEM_TINYCC
 #include "c-plugins.h"
 #endif
@@ -43,7 +46,11 @@ static struct {
         int fresh;           /*its state must be built before it runs (power on, INIT)*/
 } cpus[SMP_MAX_CPUS];
 
-static int in_cpu_reset;
+/*Set while a thread puts its CPU through a reset of its own (INIT), which is not the board's*/
+static __thread int in_cpu_reset;
+
+/*The APs run on their own threads (smp_init()).*/
+static int smp_threads;
 
 /*Makes cpu the running one: cpu_cur points at its context.*/
 static void switch_to(int cpu) {
@@ -94,7 +101,10 @@ static void do_init(void) {
 /*Handles what was sent to the running CPU while it was not running: INIT, then STARTUP.*/
 static void take_pending(void) {
         int c = smp_cpu;
+        int locked = smp_concurrent;
 
+        if (locked)
+                smp_io_lock();
         if (cpus[c].fresh || cpus[c].init_pending) {
                 cpus[c].fresh = 0;
                 cpus[c].init_pending = 0;
@@ -113,6 +123,8 @@ static void take_pending(void) {
                         cpus[c].halted = 0;
                 }
         }
+        if (locked)
+                smp_io_unlock();
 }
 
 static int wants_to_run(int c) {
@@ -137,7 +149,6 @@ static void run_turn(void) {
         exec386_dynarec_run();
 }
 
-/*cpu_smp_period_hook: the BSP has run for `ran` cycles; the APs run as long, from the same time.*/
 /*How busy each CPU is: the cycles of its turns that did not end stopped on a HLT, over windows
   of half a second of emulated time.*/
 static uint64_t act_busy[SMP_MAX_CPUS], act_total;
@@ -159,30 +170,28 @@ static void account_period(const int *busy, int ran) {
         }
 }
 
-static void smp_period(int ran) {
-        uint64_t tsc_end = tsc; /*the BSP's: the machine's time*/
-        int busy[SMP_MAX_CPUS] = {0};
-        int c;
+/*Runs the running CPU, an AP, for a period of cycs cycles: what was sent to it first. Non-zero if
+  it was busy (it did not end the period stopped on a HLT).*/
+static int ap_period(int cycs) {
+        int c = smp_cpu;
 
-        busy[0] = !(cpu_halted && cs + cpu_state.pc == cpu_halted_pc);
-        for (c = 1; c < smp_cpus; c++) {
-                if (!wants_to_run(c))
-                        continue;
-                switch_to(c);
-                tsc = tsc_end - ran;
-                take_pending();
-                if (cpus[c].run_state == SMP_RUNNING) {
-                        cycles += ran;
-                        cpu_halted = 0;
-                        run_turn();
-                        cpus[c].halted = cpu_halted && (cs + cpu_state.pc == cpu_halted_pc);
-                        busy[c] = !cpus[c].halted;
-                } else
-                        cycles = 0;
-                tsc = tsc_end;
-                switch_to(0);
+        mem_take_pending_flush(); /*what another CPU asked of its TLB while they ran at the same time*/
+        take_pending();
+        if (cpus[c].run_state != SMP_RUNNING) {
+                cycles = 0;
+                return 0;
         }
-        /*an INIT sent to the BSP (by an AP, or the BSP itself)*/
+        cycles += cycs;
+        cpu_halted = 0;
+        run_turn();
+        cpus[c].halted = cpu_halted && (cs + cpu_state.pc == cpu_halted_pc);
+        return !cpus[c].halted;
+}
+
+/*The end of a period, for the BSP: an INIT sent to it (by an AP, or the BSP itself), how busy
+  the CPUs were.*/
+static void bsp_period_end(int *busy, int ran) {
+        busy[0] = !(cpu_halted && cs + cpu_state.pc == cpu_halted_pc);
         if (cpus[0].init_pending) {
                 cpus[0].init_pending = 0;
                 do_init();
@@ -191,14 +200,222 @@ static void smp_period(int ran) {
         cpu_halted = 0; /*the BSP's HLT sets it again while it stays stopped*/
 }
 
+/*Taking turns: the BSP has run for `ran` cycles; the APs run as long, from the same time.*/
+static void smp_period(int ran) {
+        uint64_t tsc_end = tsc; /*the BSP's: the machine's time*/
+        int busy[SMP_MAX_CPUS] = {0};
+        int c;
+
+        for (c = 1; c < smp_cpus; c++) {
+                if (!wants_to_run(c))
+                        continue;
+                switch_to(c);
+                tsc = tsc_end - ran;
+                busy[c] = ap_period(ran);
+                tsc = tsc_end;
+                switch_to(0);
+        }
+        bsp_period_end(busy, ran);
+}
+
+/*Threads: each AP's thread, and what the BSP tells it.*/
+static struct {
+        thread_t *thread;
+        event_t *wake;   /*set when the thread sleeps and the BSP has a period for it*/
+        event_t *exited; /*the thread is gone*/
+        int go;          /*the last period the BSP gave it, -1 to end the thread*/
+        int done;        /*the last period it finished*/
+        int sleeping;
+        int cycs; /*how long the period is*/
+        int busy; /*it did not end the period on a HLT*/
+        int launched; /*it runs this period*/
+} ap_threads[SMP_MAX_CPUS];
+static int period_nr;
+
+/*Waits for the BSP to give the thread a period after `last`: spins for a while, as one comes
+  every few microseconds while the CPU is busy, then sleeps. The period, or -1 to end.*/
+static int ap_wait(int c, int last) {
+        int spins, go;
+
+        for (;;) {
+                for (spins = 0; spins < 20000; spins++) {
+                        go = __atomic_load_n(&ap_threads[c].go, __ATOMIC_ACQUIRE);
+                        if (go != last)
+                                return go;
+                        smp_cpu_relax();
+                }
+                __atomic_store_n(&ap_threads[c].sleeping, 1, __ATOMIC_SEQ_CST);
+                if (__atomic_load_n(&ap_threads[c].go, __ATOMIC_SEQ_CST) == last)
+                        thread_wait_event(ap_threads[c].wake, -1);
+                thread_reset_event(ap_threads[c].wake);
+                __atomic_store_n(&ap_threads[c].sleeping, 0, __ATOMIC_SEQ_CST);
+        }
+}
+
+static void ap_thread(void *p) {
+        int c = (int)(intptr_t)p;
+        int last = 0;
+
+        cpu_cur_set(&cpu_ctxs[c]);
+        for (;;) {
+                int go = ap_wait(c, last);
+
+                if (go < 0)
+                        break;
+                last = go;
+                ap_threads[c].busy = ap_period(ap_threads[c].cycs);
+                __atomic_store_n(&ap_threads[c].done, go, __ATOMIC_RELEASE);
+        }
+        thread_set_event(ap_threads[c].exited);
+}
+
+static void ap_tell(int c, int go) {
+        __atomic_store_n(&ap_threads[c].go, go, __ATOMIC_SEQ_CST);
+        if (__atomic_load_n(&ap_threads[c].sleeping, __ATOMIC_SEQ_CST))
+                thread_set_event(ap_threads[c].wake);
+}
+
+/*Non-zero if this period the APs can run on their threads: the C plugin's core runs the CPUs,
+  and its copy for each AP compiles (here, on the BSP's thread: TinyCC is not reentrant).*/
+static int threads_can_run(void) {
+#ifdef PCEM_TINYCC
+        int c;
+
+        if (!smp_threads || !c_cpu_running())
+                return 0;
+        for (c = 1; c < smp_cpus; c++)
+                if (!c_cpu_can_run(c))
+                        return 0;
+        return 1;
+#else
+        return 0;
+#endif
+}
+
+/*Sets the time of CPU c, which is not running.*/
+static void set_tsc(int c, uint64_t t) {
+        cpu_ctx_t *cur = cpu_cur;
+
+        cpu_cur_set(&cpu_ctxs[c]);
+        tsc = t;
+        cpu_cur_set(cur);
+}
+
+/*The start of a period: the APs with something to do start it on their threads, from the BSP's
+  time now, for cycs cycles.*/
+static void aps_start(int cycs) {
+        uint64_t start = tsc;
+        int c;
+
+        period_nr = period_nr % 0x3fffffff + 1; /*never 0, where the threads start*/
+        for (c = 1; c < smp_cpus; c++) {
+                ap_threads[c].launched = wants_to_run(c);
+                if (!ap_threads[c].launched)
+                        continue;
+                set_tsc(c, start);
+                ap_threads[c].cycs = cycs;
+                smp_concurrent = 1;
+                ap_tell(c, period_nr);
+        }
+}
+
+/*The end of a period: the BSP has run for `ran` cycles and waits for the APs it started.*/
+static void aps_finish(int ran) {
+        uint64_t tsc_end = tsc;
+        int busy[SMP_MAX_CPUS] = {0};
+        int c;
+
+        for (c = 1; c < smp_cpus; c++) {
+                int spins = 0;
+
+                if (!ap_threads[c].launched)
+                        continue;
+                while (__atomic_load_n(&ap_threads[c].done, __ATOMIC_ACQUIRE) != period_nr) {
+                        smp_cpu_relax();
+                        if (++spins >= 10000) {
+                                smp_yield();
+                                spins = 0;
+                        }
+                }
+                busy[c] = ap_threads[c].busy;
+                set_tsc(c, tsc_end);
+        }
+        smp_concurrent = 0;
+        mem_take_pending_flush();
+        bsp_period_end(busy, ran);
+}
+
+/*How the APs ran last (logged when it changes)*/
+static int threads_running;
+
+void smp_exec(int cycs) {
+        int threads = threads_can_run();
+        /*5 us periods taking turns, as the built-in dynarec runs one CPU; 10 us on threads, where
+          each period costs a wait for the other CPUs*/
+        int cyc_period = cycs / (threads ? 1000 : 2000);
+
+        if (smp_threads && threads != threads_running) {
+                threads_running = threads;
+                pclog("SMP: the APs run %s\n", threads ? "on their own threads" : "taking turns with the BSP");
+        }
+        cycles_main += cycs;
+        while (cycles_main > 0) {
+                int cycles_start, ran;
+
+                cycles += cyc_period;
+                cycles_start = cycles;
+                if (threads)
+                        aps_start(cyc_period);
+                run_turn();
+                ran = cycles_start - cycles;
+                if (threads)
+                        aps_finish(ran);
+                else
+                        smp_period(ran);
+                if (TIMER_VAL_LESS_THAN_VAL(timer_target, (uint32_t)tsc))
+                        timer_process();
+                cycles_main -= ran;
+        }
+}
+
+static void threads_start(void) {
+        int c;
+
+        for (c = 1; c < smp_cpus; c++) {
+                ap_threads[c].go = ap_threads[c].done = 0;
+                ap_threads[c].sleeping = 0;
+                ap_threads[c].wake = thread_create_event();
+                ap_threads[c].exited = thread_create_event();
+                ap_threads[c].thread = thread_create(ap_thread, (void *)(intptr_t)c);
+        }
+}
+
+static void threads_stop(void) {
+        int c;
+
+        for (c = 1; c < SMP_MAX_CPUS; c++) {
+                if (!ap_threads[c].thread)
+                        continue;
+                ap_tell(c, -1);
+                thread_set_event(ap_threads[c].wake);
+                thread_wait_event(ap_threads[c].exited, -1);
+                thread_destroy_event(ap_threads[c].wake);
+                thread_destroy_event(ap_threads[c].exited);
+                ap_threads[c].thread = NULL;
+        }
+}
+
 /*cpu_reset_hook: the machine was reset (hard), or a CPU went through a soft reset (the keyboard
   controller's or port 92h's reset line, a triple fault). On these boards the reset line reaches
   every CPU: the BSP starts the BIOS again and the APs wait for a STARTUP IPI.*/
 static void smp_cpu_reset(int hard) {
+        int locked = smp_concurrent;
         int c;
 
         if (in_cpu_reset)
                 return;
+        if (locked)
+                smp_io_lock();
         if (smp_cpu != 0) {
                 /*An AP reset the machine: the BSP resets when it runs again, the AP stops here.*/
                 cpus[0].init_pending = 1;
@@ -213,6 +430,8 @@ static void smp_cpu_reset(int hard) {
                 cpus[c].halted = 0;
                 apic_reset_cpu(c);
         }
+        if (locked)
+                smp_io_unlock();
         (void)hard;
 }
 
@@ -245,7 +464,7 @@ int smp_cpu_waiting(int cpu) { return cpu > 0 && cpu < smp_cpus && cpus[cpu].run
 
 int smp_cpu_busy(int cpu) { return (cpu >= 0 && cpu < smp_cpus) ? act_percent[cpu] : -1; }
 
-void smp_init(int n) {
+void smp_init(int n, int threads) {
         int c;
 
         if (n < 1)
@@ -292,18 +511,22 @@ void smp_init(int n) {
         apic_init(n);
         cpu_update_waitstates(); /*the APs' memory timings*/
         cpu_reset_hook = smp_cpu_reset;
-        cpu_smp_period_hook = (n > 1) ? smp_period : NULL;
+        smp_threads = threads && n > 1;
+        threads_running = 0;
+        if (smp_threads)
+                threads_start();
 #ifdef PCEM_TINYCC
         /*Only a C core that can run the other CPUs' turns runs the CPU now*/
         c_cpu_contexts = n;
 #endif
-        pclog("SMP: %i CPU(s) with local APICs\n", n);
+        pclog("SMP: %i CPU(s) with local APICs%s\n", n, smp_threads ? ", the APs on their own threads" : "");
 }
 
 void smp_close(void) {
+        threads_stop();
+        smp_threads = 0;
         switch_to(0);
         cpu_reset_hook = NULL;
-        cpu_smp_period_hook = NULL;
         mem_set_cpus(1);
 #ifdef PCEM_TINYCC
         c_cpu_contexts = 1;

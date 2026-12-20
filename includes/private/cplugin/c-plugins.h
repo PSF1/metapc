@@ -41,6 +41,9 @@ int c_cpu_ready(void);
 
 /*Run the current CPU's C core for cycs cycles (after c_cpu_ready()).*/
 void c_cpu_exec(int cycs);
+/*The same, with MetaPC's exec running the core (the multiprocessor scheduler, smp_exec(), which
+  runs each CPU's blocks through c_cpu_run()).*/
+void c_cpu_exec_with(void (*exec)(int cycs), int cycs);
 
 /*How many CPU contexts the machine has (cpu/smp.c sets it; 1 by default).
   With more than one, only a core with metapc_cpu_run() runs the CPU: the

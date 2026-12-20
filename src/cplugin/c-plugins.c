@@ -1182,6 +1182,13 @@ void c_cpu_exec(int cycs) {
         in_exec = 0;
 }
 
+void c_cpu_exec_with(void (*exec)(int cycs), int cycs) {
+        swap_tables(running, 1);
+        in_exec = 1;
+        exec(cycs);
+        in_exec = 0;
+}
+
 /*The running core's copy for CPU cpu (> 0), compiled the first time: NULL if it cannot be.*/
 static c_plugin_t *cpu_copy(int cpu) {
         c_plugin_t *copy = running->cpu_copy[cpu];

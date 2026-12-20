@@ -6,6 +6,7 @@
 #include "cpu.h"
 #include "post_card.h"
 #include "timer.h"
+#include "smp.h"
 
 uint8_t (*port_inb[0x10000][2])(uint16_t addr, void *priv);
 uint16_t (*port_inw[0x10000][2])(uint16_t addr, void *priv);
@@ -200,43 +201,73 @@ static void io_outl(uint16_t port, uint32_t val) {
         io_outw(port + 2, val >> 16);
 }
 
+/*While the CPUs run at the same time on their own threads, one at a time in the devices (smp.h)*/
+#define IO_LOCK()                                                                                                                \
+        int locked = smp_concurrent;                                                                                             \
+        if (locked)                                                                                                              \
+        smp_io_lock()
+#define IO_UNLOCK()                                                                                                              \
+        if (locked)                                                                                                              \
+        smp_io_unlock()
+
 uint8_t inb(uint16_t port) {
-        uint8_t val = io_inb(port);
+        uint8_t val;
+        IO_LOCK();
+
+        val = io_inb(port);
         if (io_watch_hook)
                 io_watch_hook(port, 8, 0, val);
+        IO_UNLOCK();
         return val;
 }
 
 uint8_t cpu_readport(uint32_t port) { return inb(port); }
 
 void outb(uint16_t port, uint8_t val) {
+        IO_LOCK();
+
         if (io_watch_hook)
                 io_watch_hook(port, 8, 1, val);
         io_outb(port, val);
+        IO_UNLOCK();
 }
 
 uint16_t inw(uint16_t port) {
-        uint16_t val = io_inw(port);
+        uint16_t val;
+        IO_LOCK();
+
+        val = io_inw(port);
         if (io_watch_hook)
                 io_watch_hook(port, 16, 0, val);
+        IO_UNLOCK();
         return val;
 }
 
 void outw(uint16_t port, uint16_t val) {
+        IO_LOCK();
+
         if (io_watch_hook)
                 io_watch_hook(port, 16, 1, val);
         io_outw(port, val);
+        IO_UNLOCK();
 }
 
 uint32_t inl(uint16_t port) {
-        uint32_t val = io_inl(port);
+        uint32_t val;
+        IO_LOCK();
+
+        val = io_inl(port);
         if (io_watch_hook)
                 io_watch_hook(port, 32, 0, val);
+        IO_UNLOCK();
         return val;
 }
 
 void outl(uint16_t port, uint32_t val) {
+        IO_LOCK();
+
         if (io_watch_hook)
                 io_watch_hook(port, 32, 1, val);
         io_outl(port, val);
+        IO_UNLOCK();
 }

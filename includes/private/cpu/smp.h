@@ -5,14 +5,26 @@
 
 /*Boards with more than one CPU (cpu/smp.c).
 
-  MetaPC runs every CPU on one host thread: the CPUs take turns, each
-  running for the same stretch of emulated time (the dynarec's 5 us period)
-  before the timers fire. Each CPU has its own state, TLB and translated code
-  (cpu_ctx.h), and its own copy of the C plugin's core, compiled for it; a
-  turn starts by pointing cpu_cur at the CPU, with nothing copied or
-  flushed. The first CPU (the bootstrap processor, BSP) owns the
-  machine's time; the others are application processors (APs), which wait
-  for a STARTUP IPI after reset, as a Dual processor Pentium does.
+  Each CPU has its own state, TLB and translated code (cpu_ctx.h), and its
+  own copy of the C plugin's core, compiled for it. The first CPU (the
+  bootstrap processor, BSP) owns the machine's time; the others are
+  application processors (APs), which wait for a STARTUP IPI after reset, as
+  a Dual processor Pentium does. The CPUs run in periods of emulated time,
+  after which the timers fire; smp_exec() runs them, in one of two ways:
+
+  - Threads (the default): each AP runs on a host thread of its own, at the
+    same time as the BSP, which stays on the emulation thread with the
+    timers and the devices. Each period every CPU runs its share and waits
+    for the others; then the timers fire. While the CPUs run at the same
+    time (smp_concurrent), whatever reaches the devices from a CPU (ports,
+    memory that is not RAM, interrupt acknowledges) takes the I/O lock,
+    and no thread touches another CPU's TLB or code cache: it leaves marks
+    the other CPU takes. An AP that has nothing to do (HLT) is not run, and
+    its thread sleeps. Only the C plugin cores run this way.
+  - Turns: one host thread runs every CPU, in turn, for the same stretch of
+    emulated time; a turn starts by pointing cpu_cur at the CPU. Repeatable
+    to the cycle, for the tests and for bisecting by emulated time; the
+    built-in core always runs this way.
 
   Only Pentiums with a local APIC can be paired, on the built-in dynarec core
   or on a C plugin built on plugins/cpu/dynarec.*/
@@ -25,9 +37,24 @@ extern int smp_cpus;
 extern int smp_cpu;
 #endif
 
-/*Starts the board's CPUs (1 or 2), their local APICs included; once at machine start.*/
-void smp_init(int cpus);
+/*Starts the board's CPUs (1 or 2), their local APICs included; once at machine start. threads:
+  the APs run on their own host threads (1), or every CPU takes turns on one (0).*/
+void smp_init(int cpus, int threads);
 void smp_close(void);
+
+/*Runs the CPUs for cycs cycles of the BSP (instead of the core's own exec function) when the
+  machine has more than one.*/
+void smp_exec(int cycs);
+
+/*Non-zero while the CPUs run at the same time on their own threads (see above).*/
+extern volatile int smp_concurrent;
+/*The I/O lock: one CPU at a time in the devices while smp_concurrent. A thread may take it again
+  while it holds it.*/
+void smp_io_lock(void);
+void smp_io_unlock(void);
+/*For a thread that waits on another: a pause while it spins, and its time slice given up.*/
+void smp_cpu_relax(void);
+void smp_yield(void);
 
 /*An INIT reaches a CPU: it starts again, waiting for a STARTUP IPI if it is an AP.*/
 void smp_send_init(int cpu);

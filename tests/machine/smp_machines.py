@@ -45,21 +45,22 @@ MAILBOX = OUT + 0x90               # smp.S's mailbox: 3 = the AP spins at the en
 PROG_PTR, PROG_GO = 0x7F0, 0x7F4   # the test BIOS runs a program once done (testbios.S)
 
 PENTIUM_200 = 8                    # index in the S1564D's Intel CPUs (cpus_Pentium)
-# name, processors, plugin that runs them (None: the built-in core)
-CASES = [("s1564d-2", 2, "pentium"), ("s1564d-1", 1, "pentium"), ("s1564d-2-builtin", 2, None)]
+# name, processors, plugin that runs them (None: the built-in core), the APs on their own threads
+CASES = [("s1564d-2", 2, "pentium", 0), ("s1564d-2-threads", 2, "pentium", 1), ("s1564d-1", 1, "pentium", 1),
+         ("s1564d-2-builtin", 2, None, 1)]
 
 FIELDS = ["bsp_id", "bsp_version", "bsp_cpuid_a", "bsp_cpuid_d", "ap_alive", "ap_id", "ap_cpuid_a", "ap_cpuid_d",
           "ap_spin", "spin_seen", "ioapic_id", "ioapic_ver", "timer_cur", "fails", "ap_ppr", "ap_fist"]
 VECTORS = [0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, "NMI"]
 
 
-def write_config(path, cpus, bios):
+def write_config(path, cpus, bios, threads):
     with open(path, "w") as f:
         f.write(f"model = s1564d\ncpu_manufacturer = 0\ncpu = {PENTIUM_200}\nfpu = builtin\n"
                 f"cpu_use_dynarec = 1\ngfxcard = cga\nsndcard = none\nmem_size = 16384\n"
                 f"hdd_controller = none\ndrive_sounds = 0\ndisc_a = \ndisc_b = \n"
                 f"custom_bios = {bios}\ncustom_bios_model = s1564d\n"
-                f"\n[Tyan S1564D]\ncpus = {cpus}\n")
+                f"\n[Tyan S1564D]\ncpus = {cpus}\nthreads = {threads}\n")
 
 
 def run_program(client, timeout_ms):
@@ -166,14 +167,14 @@ def check(r, cpus, problems):
 
 
 def run_case(exe, bios, work, case, timeout_ms):
-    name, cpus, plugin = case
+    name, cpus, plugin, threads = case
     data = os.path.join(work, name)
     shutil.rmtree(data, ignore_errors=True)
     os.makedirs(data)
     if not plugin:
         turn_off(data, "pentium")
     cfg = os.path.join(data, f"{name}.cfg")
-    write_config(cfg, cpus, bios)
+    write_config(cfg, cpus, bios, threads)
     log = open(os.path.join(data, "stderr.txt"), "w")
     client = McpClient([exe, "--config", cfg, "--data-dir", data, "--mcp", "--mcp-paused"], log)
     problems = []
@@ -205,6 +206,11 @@ def run_case(exe, bios, work, case, timeout_ms):
         log.close()
     if code != 0:
         problems.append(f"MetaPC did not exit cleanly (exit code {code})")
+    machine_log = os.path.join(data, "logs", f"{name}.log")
+    text = open(machine_log, errors="replace").read() if os.path.exists(machine_log) else ""
+    on_threads = "SMP: the APs run on their own threads" in text
+    if on_threads != bool(cpus == 2 and plugin and threads):
+        problems.append(f"the APs ran on their own threads: {on_threads}, want {not on_threads}")
     ran = cores_run(data, name)
     if ran != ([plugin] if plugin else []):
         problems.append(f"the C plugins that ran: {ran or 'none'}, want {plugin or 'none'}")

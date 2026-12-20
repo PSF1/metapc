@@ -588,12 +588,17 @@ static const char *title_board_name() {
 static void cpu_exec_slice(int cycles_to_run) {
 #ifdef PCEM_TINYCC
         if (c_cpu_ready()) {
-                c_cpu_exec(cycles_to_run);
+                if (smp_cpus > 1)
+                        c_cpu_exec_with(smp_exec, cycles_to_run);
+                else
+                        c_cpu_exec(cycles_to_run);
                 return;
         }
 #endif
         if (is386) {
-                if (cpu_use_dynarec)
+                if (cpu_use_dynarec && smp_cpus > 1)
+                        smp_exec(cycles_to_run);
+                else if (cpu_use_dynarec)
                         exec386_dynarec(cycles_to_run);
                 else
                         exec386(cycles_to_run);
