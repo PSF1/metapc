@@ -1,6 +1,29 @@
 #ifndef _386_COMMON_H_
 #define _386_COMMON_H_
 
+#ifdef __TINYC__
+#include <stdatomic.h> /*the __atomic builtins' memory orders, for LOCKED_RAM()*/
+#ifndef __atomic_exchange_n
+#define __atomic_exchange_n(ptr, val, order)                                                                                     \
+        ({                                                                                                                       \
+                __typeof__(*(ptr)) xchg_new_ = (val), xchg_old_;                                                                 \
+                __atomic_exchange((ptr), &xchg_new_, &xchg_old_, (order));                                                       \
+                xchg_old_;                                                                                                       \
+        })
+#endif
+#endif
+
+/*(MetaPC) The host address of a locked instruction's memory operand (XCHG, CMPXCHG, CMPXCHG8B,
+  XADD), for writing it with one host atomic while the CPUs run on their own threads
+  (smp_lock_ops, cpu_irq.h): another CPU's plain store then never falls between the read and the
+  write. Only for RAM the TLB maps for writes, aligned to the operand's size; NULL otherwise, and
+  then the instruction writes the plain way, under the bus lock still.*/
+#define LOCKED_RAM(type)                                                                                                         \
+        ((smp_lock_ops && cpu_mod != 3 && !((easeg + cpu_state.eaaddr) & (sizeof(type) - 1)) &&                                  \
+          writelookup2[(uint32_t)(easeg + cpu_state.eaaddr) >> 12] != -1)                                                        \
+                 ? (type *)(writelookup2[(uint32_t)(easeg + cpu_state.eaaddr) >> 12] + (uint32_t)(easeg + cpu_state.eaaddr))     \
+                 : (type *)NULL)
+
 #define readmemb(s, a)                                                                                                           \
         ((readlookup2[(uint32_t)((s) + (a)) >> 12] == -1)                                                                        \
                  ? readmembl((s) + (a))                                                                                          \

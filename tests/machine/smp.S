@@ -14,7 +14,10 @@
     - sends a logical-destination IPI (flat model), a lowest-priority one
       (the BSP's TPR higher), one to all but itself, one to itself, an NMI;
     - routes the PIT (IRQ0, I/O APIC input 2) to the AP;
-    - runs its own APIC timer, periodic.
+    - runs its own APIC timer, periodic;
+    - has both CPUs add 1 to shared counters at the same time, many times
+      over: with LOCK INC, around a spinlock taken with XCHG, with a LOCK
+      CMPXCHG loop (the sums must come out exact).
   Each interrupt handler counts its vector and records the APIC ID of the
   CPU that took it. At the end the AP spins with interrupts off (halts once
   mailbox, at +90h, is 4), the BSP's
@@ -34,6 +37,8 @@
         .set IOAPIC, 0xfec00000
         .set TRAMPOLINE, 0x9000         /* STARTUP vector 09h */
         .set WAIT, 4000000              /* spins before a wait gives up */
+        .set LOCKS, 0x38000             /* step 11's counters: a page of their own, without code */
+        .set LOCK_ROUNDS, 100000        /* each CPU's additions to each counter */
 
         .text
         .globl _start
@@ -66,7 +71,11 @@ counts:
 r_esr_init:     .long 0         /* +88 ESR after the INIT to APIC ID 1 (4: no APIC took it) */
 
 one_half:       .float 1.5
-mailbox:        .long 0         /* +90 BSP -> AP: 1 = send vector 41h to the BSP, 2 = spin, 3 = stop */
+mailbox:        .long 0         /* +90 BSP -> AP: 1 = send vector 41h to the BSP, 2 = spin, 3 = stop,
+                                           5 = step 11 */
+r_lock_inc:     .long 0         /* +94 step 11: the LOCK INC counter */
+r_xchg_inc:     .long 0         /* +98 the counter behind the XCHG spinlock */
+r_cas_inc:      .long 0         /* +9C the LOCK CMPXCHG counter */
 gdt:    .quad 0
         .quad 0x008f92000000ffff        /* data, base 0, 4 GB, 16-bit */
 gdtr:   .word 15
@@ -123,6 +132,36 @@ wait_ge:
         or %eax, %cs:r_fails
         pop %eax
 2:      pop %edx
+        ret
+
+/* step 11, on each CPU: LOCK_ROUNDS times, 1 added to each counter at LOCKS: +0 with LOCK INC,
+   +4 with a plain add inside a spinlock (+8) taken with XCHG, +0Ch with a LOCK CMPXCHG loop */
+locked_work:
+        push %eax
+        push %ebx
+        push %ecx
+        push %edx
+        mov $LOCKS, %ebx
+        mov $LOCK_ROUNDS, %ecx
+1:      lock incl (%ebx)
+2:      mov $1, %eax
+        xchg %eax, 8(%ebx)
+        test %eax, %eax
+        jnz 2b
+        mov 4(%ebx), %eax
+        inc %eax
+        mov %eax, 4(%ebx)
+        movl $0, 8(%ebx)
+3:      mov 12(%ebx), %eax
+        lea 1(%eax), %edx
+        lock cmpxchg %edx, 12(%ebx)
+        jne 3b
+        dec %ecx
+        jnz 1b
+        pop %edx
+        pop %ecx
+        pop %ebx
+        pop %eax
         ret
 
 /* sends an IPI: EDX = ICR high, EAX = ICR low */
@@ -239,7 +278,14 @@ ap_loop:
         cmpl $2, %cs:mailbox
         je 2b
         jmp ap_loop
-3:      cmpl $3, %cs:mailbox            /* stop: interrupts off, busy until mailbox = 4 (written */
+3:      cmpl $5, %cs:mailbox            /* step 11, once (LOCKS + 10h: done) */
+        jne 6f
+        addr32 cmpl $0, LOCKS + 0x10
+        jne ap_loop
+        call locked_work
+        addr32 lock incl LOCKS + 0x10
+        jmp ap_loop
+6:      cmpl $3, %cs:mailbox            /* stop: interrupts off, busy until mailbox = 4 (written */
         jne ap_loop                     /* by the test, to see the CPU busy then idle) */
 4:      cmpl $3, %cs:mailbox
         je 4b
@@ -434,6 +480,36 @@ bsp_main:
         addr32 movl $0x14, (%ebx)
         addr32 movl $0x10000, 0x10(%ebx)
 
+        /* step 11: both CPUs add to the shared counters at the same time */
+        cli
+        xor %eax, %eax
+        mov $LOCKS, %ebx
+        mov %eax, (%ebx)
+        mov %eax, 4(%ebx)
+        mov %eax, 8(%ebx)
+        mov %eax, 12(%ebx)
+        mov %eax, 16(%ebx)
+        movl $5, %cs:mailbox
+        mov $0x01000000, %edx
+        mov $0x40, %eax
+        call send_ipi
+        call locked_work
+        mov $LOCKS + 0x10, %ebx         /* the AP is done */
+        mov $WAIT, %edx
+1:      cmpl $0, (%ebx)
+        jne 2f
+        dec %edx
+        jnz 1b
+        orl $1 << 12, %cs:r_fails
+2:      movl $0, %cs:mailbox
+        mov $LOCKS, %ebx
+        mov (%ebx), %eax
+        mov %eax, %cs:r_lock_inc
+        mov 4(%ebx), %eax
+        mov %eax, %cs:r_xchg_inc
+        mov 12(%ebx), %eax
+        mov %eax, %cs:r_cas_inc
+
         /* step 10: the BSP's timer, periodic, vector 43h */
         mov $0x3e0, %ebx                /* divide by 1 */
         mov $0xb, %eax
@@ -465,7 +541,7 @@ bsp_main:
         mov $0x01000000, %edx
         mov $0x40, %eax
         call send_ipi
-        mov $4, %eax                    /* taken before its vector is put back */
+        mov $5, %eax                    /* taken before its vector is put back */
         mov $counts + 0 * 8, %si
         mov $11, %cl
         call wait_ge

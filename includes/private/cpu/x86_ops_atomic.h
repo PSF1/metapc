@@ -12,9 +12,14 @@ static int opCMPXCHG_b_a16(uint32_t fetchdat) {
         temp = geteab();
         if (cpu_state.abrt)
                 return 1;
-        if (AL == temp)
-                seteab(getr8(cpu_reg));
-        else
+        if (AL == temp) {
+                uint8_t *locked = LOCKED_RAM(uint8_t);
+
+                if (!locked) {
+                        seteab(getr8(cpu_reg));
+                } else if (!__atomic_compare_exchange_n(locked, &temp, (uint8_t)(getr8(cpu_reg)), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+                        AL = temp; /*changed meanwhile: as if it had not matched (MetaPC)*/
+        } else
                 AL = temp;
         if (cpu_state.abrt)
                 return 1;
@@ -34,9 +39,14 @@ static int opCMPXCHG_b_a32(uint32_t fetchdat) {
         temp = geteab();
         if (cpu_state.abrt)
                 return 1;
-        if (AL == temp)
-                seteab(getr8(cpu_reg));
-        else
+        if (AL == temp) {
+                uint8_t *locked = LOCKED_RAM(uint8_t);
+
+                if (!locked) {
+                        seteab(getr8(cpu_reg));
+                } else if (!__atomic_compare_exchange_n(locked, &temp, (uint8_t)(getr8(cpu_reg)), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+                        AL = temp; /*changed meanwhile: as if it had not matched (MetaPC)*/
+        } else
                 AL = temp;
         if (cpu_state.abrt)
                 return 1;
@@ -57,9 +67,14 @@ static int opCMPXCHG_w_a16(uint32_t fetchdat) {
         temp = geteaw();
         if (cpu_state.abrt)
                 return 1;
-        if (AX == temp)
-                seteaw(cpu_state.regs[cpu_reg].w);
-        else
+        if (AX == temp) {
+                uint16_t *locked = LOCKED_RAM(uint16_t);
+
+                if (!locked) {
+                        seteaw(cpu_state.regs[cpu_reg].w);
+                } else if (!__atomic_compare_exchange_n(locked, &temp, (uint16_t)(cpu_state.regs[cpu_reg].w), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+                        AX = temp; /*changed meanwhile: as if it had not matched (MetaPC)*/
+        } else
                 AX = temp;
         if (cpu_state.abrt)
                 return 1;
@@ -79,9 +94,14 @@ static int opCMPXCHG_w_a32(uint32_t fetchdat) {
         temp = geteaw();
         if (cpu_state.abrt)
                 return 1;
-        if (AX == temp)
-                seteaw(cpu_state.regs[cpu_reg].w);
-        else
+        if (AX == temp) {
+                uint16_t *locked = LOCKED_RAM(uint16_t);
+
+                if (!locked) {
+                        seteaw(cpu_state.regs[cpu_reg].w);
+                } else if (!__atomic_compare_exchange_n(locked, &temp, (uint16_t)(cpu_state.regs[cpu_reg].w), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+                        AX = temp; /*changed meanwhile: as if it had not matched (MetaPC)*/
+        } else
                 AX = temp;
         if (cpu_state.abrt)
                 return 1;
@@ -102,9 +122,14 @@ static int opCMPXCHG_l_a16(uint32_t fetchdat) {
         temp = geteal();
         if (cpu_state.abrt)
                 return 1;
-        if (EAX == temp)
-                seteal(cpu_state.regs[cpu_reg].l);
-        else
+        if (EAX == temp) {
+                uint32_t *locked = LOCKED_RAM(uint32_t);
+
+                if (!locked) {
+                        seteal(cpu_state.regs[cpu_reg].l);
+                } else if (!__atomic_compare_exchange_n(locked, &temp, (uint32_t)(cpu_state.regs[cpu_reg].l), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+                        EAX = temp; /*changed meanwhile: as if it had not matched (MetaPC)*/
+        } else
                 EAX = temp;
         if (cpu_state.abrt)
                 return 1;
@@ -124,9 +149,14 @@ static int opCMPXCHG_l_a32(uint32_t fetchdat) {
         temp = geteal();
         if (cpu_state.abrt)
                 return 1;
-        if (EAX == temp)
-                seteal(cpu_state.regs[cpu_reg].l);
-        else
+        if (EAX == temp) {
+                uint32_t *locked = LOCKED_RAM(uint32_t);
+
+                if (!locked) {
+                        seteal(cpu_state.regs[cpu_reg].l);
+                } else if (!__atomic_compare_exchange_n(locked, &temp, (uint32_t)(cpu_state.regs[cpu_reg].l), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+                        EAX = temp; /*changed meanwhile: as if it had not matched (MetaPC)*/
+        } else
                 EAX = temp;
         if (cpu_state.abrt)
                 return 1;
@@ -149,8 +179,20 @@ static int opCMPXCHG8B_a16(uint32_t fetchdat) {
         if (cpu_state.abrt)
                 return 0;
         if (EAX == temp && EDX == temp_hi) {
-                seteal(EBX);
-                writememl(easeg, cpu_state.eaaddr + 4, ECX);
+                uint64_t *locked = LOCKED_RAM(uint64_t);
+                uint64_t was = temp | ((uint64_t)temp_hi << 32);
+
+                if (!locked) {
+                        seteal(EBX);
+                        writememl(easeg, cpu_state.eaaddr + 4, ECX);
+                } else if (!__atomic_compare_exchange_n(locked, &was, EBX | ((uint64_t)ECX << 32), 0, __ATOMIC_SEQ_CST,
+                                                        __ATOMIC_SEQ_CST)) {
+                        /*changed meanwhile: as if it had not matched (MetaPC)*/
+                        temp = (uint32_t)was;
+                        temp_hi = (uint32_t)(was >> 32);
+                        EAX = temp;
+                        EDX = temp_hi;
+                }
         } else {
                 EAX = temp;
                 EDX = temp_hi;
@@ -179,8 +221,20 @@ static int opCMPXCHG8B_a32(uint32_t fetchdat) {
         if (cpu_state.abrt)
                 return 0;
         if (EAX == temp && EDX == temp_hi) {
-                seteal(EBX);
-                writememl(easeg, cpu_state.eaaddr + 4, ECX);
+                uint64_t *locked = LOCKED_RAM(uint64_t);
+                uint64_t was = temp | ((uint64_t)temp_hi << 32);
+
+                if (!locked) {
+                        seteal(EBX);
+                        writememl(easeg, cpu_state.eaaddr + 4, ECX);
+                } else if (!__atomic_compare_exchange_n(locked, &was, EBX | ((uint64_t)ECX << 32), 0, __ATOMIC_SEQ_CST,
+                                                        __ATOMIC_SEQ_CST)) {
+                        /*changed meanwhile: as if it had not matched (MetaPC)*/
+                        temp = (uint32_t)was;
+                        temp_hi = (uint32_t)(was >> 32);
+                        EAX = temp;
+                        EDX = temp_hi;
+                }
         } else {
                 EAX = temp;
                 EDX = temp_hi;
@@ -208,7 +262,14 @@ static int opXADD_b_a16(uint32_t fetchdat) {
         temp = geteab();
         if (cpu_state.abrt)
                 return 1;
-        seteab(temp + getr8(cpu_reg));
+        {
+                uint8_t *locked = LOCKED_RAM(uint8_t);
+
+                if (locked)
+                        temp = __atomic_fetch_add(locked, (uint8_t)(getr8(cpu_reg)), __ATOMIC_SEQ_CST); /*(MetaPC)*/
+                else
+                        seteab(temp + getr8(cpu_reg));
+        }
         if (cpu_state.abrt)
                 return 1;
         setadd8(temp, getr8(cpu_reg));
@@ -228,7 +289,14 @@ static int opXADD_b_a32(uint32_t fetchdat) {
         temp = geteab();
         if (cpu_state.abrt)
                 return 1;
-        seteab(temp + getr8(cpu_reg));
+        {
+                uint8_t *locked = LOCKED_RAM(uint8_t);
+
+                if (locked)
+                        temp = __atomic_fetch_add(locked, (uint8_t)(getr8(cpu_reg)), __ATOMIC_SEQ_CST); /*(MetaPC)*/
+                else
+                        seteab(temp + getr8(cpu_reg));
+        }
         if (cpu_state.abrt)
                 return 1;
         setadd8(temp, getr8(cpu_reg));
@@ -249,7 +317,14 @@ static int opXADD_w_a16(uint32_t fetchdat) {
         temp = geteaw();
         if (cpu_state.abrt)
                 return 1;
-        seteaw(temp + cpu_state.regs[cpu_reg].w);
+        {
+                uint16_t *locked = LOCKED_RAM(uint16_t);
+
+                if (locked)
+                        temp = __atomic_fetch_add(locked, (uint16_t)(cpu_state.regs[cpu_reg].w), __ATOMIC_SEQ_CST); /*(MetaPC)*/
+                else
+                        seteaw(temp + cpu_state.regs[cpu_reg].w);
+        }
         if (cpu_state.abrt)
                 return 1;
         setadd16(temp, cpu_state.regs[cpu_reg].w);
@@ -269,7 +344,14 @@ static int opXADD_w_a32(uint32_t fetchdat) {
         temp = geteaw();
         if (cpu_state.abrt)
                 return 1;
-        seteaw(temp + cpu_state.regs[cpu_reg].w);
+        {
+                uint16_t *locked = LOCKED_RAM(uint16_t);
+
+                if (locked)
+                        temp = __atomic_fetch_add(locked, (uint16_t)(cpu_state.regs[cpu_reg].w), __ATOMIC_SEQ_CST); /*(MetaPC)*/
+                else
+                        seteaw(temp + cpu_state.regs[cpu_reg].w);
+        }
         if (cpu_state.abrt)
                 return 1;
         setadd16(temp, cpu_state.regs[cpu_reg].w);
@@ -290,7 +372,14 @@ static int opXADD_l_a16(uint32_t fetchdat) {
         temp = geteal();
         if (cpu_state.abrt)
                 return 1;
-        seteal(temp + cpu_state.regs[cpu_reg].l);
+        {
+                uint32_t *locked = LOCKED_RAM(uint32_t);
+
+                if (locked)
+                        temp = __atomic_fetch_add(locked, (uint32_t)(cpu_state.regs[cpu_reg].l), __ATOMIC_SEQ_CST); /*(MetaPC)*/
+                else
+                        seteal(temp + cpu_state.regs[cpu_reg].l);
+        }
         if (cpu_state.abrt)
                 return 1;
         setadd32(temp, cpu_state.regs[cpu_reg].l);
@@ -310,7 +399,14 @@ static int opXADD_l_a32(uint32_t fetchdat) {
         temp = geteal();
         if (cpu_state.abrt)
                 return 1;
-        seteal(temp + cpu_state.regs[cpu_reg].l);
+        {
+                uint32_t *locked = LOCKED_RAM(uint32_t);
+
+                if (locked)
+                        temp = __atomic_fetch_add(locked, (uint32_t)(cpu_state.regs[cpu_reg].l), __ATOMIC_SEQ_CST); /*(MetaPC)*/
+                else
+                        seteal(temp + cpu_state.regs[cpu_reg].l);
+        }
         if (cpu_state.abrt)
                 return 1;
         setadd32(temp, cpu_state.regs[cpu_reg].l);

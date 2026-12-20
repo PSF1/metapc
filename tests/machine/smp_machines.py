@@ -51,6 +51,7 @@ CASES = [("s1564d-2", 2, "pentium", 0), ("s1564d-2-threads", 2, "pentium", 1), (
 
 FIELDS = ["bsp_id", "bsp_version", "bsp_cpuid_a", "bsp_cpuid_d", "ap_alive", "ap_id", "ap_cpuid_a", "ap_cpuid_d",
           "ap_spin", "spin_seen", "ioapic_id", "ioapic_ver", "timer_cur", "fails", "ap_ppr", "ap_fist"]
+LOCK_ROUNDS = 100000               # smp.S's step 11: each CPU's additions to each shared counter
 VECTORS = [0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, "NMI"]
 
 
@@ -75,10 +76,11 @@ def run_program(client, timeout_ms):
             break
     else:
         raise RuntimeError("smp.bin did not return")
-    raw = memory(OUT, 0x40 + 8 * len(VECTORS) + 4)
+    raw = memory(OUT, 0xa0)
     out = dict(zip(FIELDS, struct.unpack_from("<16I", raw)))
     out["vectors"] = {v: struct.unpack_from("<2I", raw, 0x40 + 8 * i) for i, v in enumerate(VECTORS)}
     out["esr_init"] = struct.unpack_from("<I", raw, 0x40 + 8 * len(VECTORS))[0]
+    out["lock_inc"], out["xchg_inc"], out["cas_inc"] = struct.unpack_from("<3I", raw, 0x94)
     return out
 
 
@@ -136,6 +138,9 @@ def check(r, cpus, problems):
             problems.append(f"{name}: taken by APIC ID {who}, want {cpu}")
 
     took(0x43, 3, 0)                       # the BSP's timer
+    # the CPUs added to shared counters at the same time: locked instructions must not lose any
+    for what in ("lock_inc", "xchg_inc", "cas_inc"):
+        expect(f"shared counter {what}", r[what], LOCK_ROUNDS * cpus)
     took(0x47, 1, 0)                       # self IPI
     if cpus == 2:
         expect("waits that gave up (bit = step)", r["fails"], 0)
@@ -149,7 +154,7 @@ def check(r, cpus, problems):
         expect("AP x87 1.5 to integer", r["ap_fist"], 2)
         if r["spin_seen"] == 0:
             problems.append("the AP did not run while the BSP spun")
-        took(0x40, 4, 1)                   # physical destination
+        took(0x40, 5, 1)                   # physical destination
         took(0x41, 1, 0)                   # AP -> BSP
         took(0x42, 3, 1)                   # PIT through the I/O APIC
         took(0x44, 1, 1)                   # logical destination
@@ -163,7 +168,7 @@ def check(r, cpus, problems):
                 problems.append(f"{vec}: taken with no second CPU")
         # the steps that wait for the AP give up; the BSP's own (7: self, 10: timer) do not
         expect("BSP-only steps that gave up", r["fails"] & (1 << 7 | 1 << 10), 0)
-        expect("steps that waited for the AP and gave up", r["fails"] & ~(1 << 7 | 1 << 10), 0xb7f)
+        expect("steps that waited for the AP and gave up", r["fails"] & ~(1 << 7 | 1 << 10), 0x1b7f)
 
 
 def run_case(exe, bios, work, case, timeout_ms):

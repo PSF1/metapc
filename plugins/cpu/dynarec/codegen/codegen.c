@@ -18,6 +18,7 @@
 #include "x86.h"
 
 #include "386_common.h"
+#include "cpu_irq.h"
 
 #include "codegen_accumulate.h"
 #include "codegen_allocator.h"
@@ -509,6 +510,12 @@ void codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t 
                         break;
 
                 case 0xf0: /*LOCK*/
+                        /*With the CPUs on their own threads the interpreter's opLOCK runs the whole
+                          instruction, under the bus lock (cpu_irq.h). (MetaPC)*/
+                        if (smp_lock_ops) {
+                                recomp_op_table = NULL;
+                                goto generate_call;
+                        }
                         break;
 
                 case 0xf2: /*REPNE*/
@@ -626,6 +633,9 @@ generate_call:
             (opcode == 0x6c || opcode == 0x6d || opcode == 0xe4 || opcode == 0xe5 || opcode == 0xec || opcode == 0xed))
                 codegen_block_reads_io = 1; /*IN, INS: see codegen_can_unroll()*/
         //        pclog("%04x:%08x : %02x\n", CS, new_pc, opcode);
+        /*XCHG with memory is locked: the interpreter runs it, under the bus lock (cpu_irq.h). (MetaPC)*/
+        if (smp_lock_ops && op_table == x86_dynarec_opcodes && (opcode & 0xfe) == 0x86 && (fetchdat & 0xc0) != 0xc0)
+                recomp_op_table = NULL;
         if (recomp_op_table && recomp_op_table[(opcode | op_32) & recomp_opcode_mask]) {
                 uint32_t new_pc =
                         recomp_op_table[(opcode | op_32) & recomp_opcode_mask](block, ir, opcode, fetchdat, op_32, op_pc);

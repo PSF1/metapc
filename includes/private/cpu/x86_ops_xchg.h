@@ -1,6 +1,6 @@
 #ifndef _X86_OPS_XCHG_H_
 #define _X86_OPS_XCHG_H_
-static int opXCHG_b_a16(uint32_t fetchdat) {
+static int opXCHG_b_a16_unlocked(uint32_t fetchdat) {
         uint8_t temp;
 
         fetch_ea_16(fetchdat);
@@ -9,7 +9,14 @@ static int opXCHG_b_a16(uint32_t fetchdat) {
         temp = geteab();
         if (cpu_state.abrt)
                 return 1;
-        seteab(getr8(cpu_reg));
+        {
+                uint8_t *locked = LOCKED_RAM(uint8_t);
+
+                if (locked)
+                        temp = __atomic_exchange_n(locked, (uint8_t)(getr8(cpu_reg)), __ATOMIC_SEQ_CST); /*(MetaPC)*/
+                else
+                        seteab(getr8(cpu_reg));
+        }
         if (cpu_state.abrt)
                 return 1;
         setr8(cpu_reg, temp);
@@ -17,7 +24,7 @@ static int opXCHG_b_a16(uint32_t fetchdat) {
         PREFETCH_RUN((cpu_mod == 3) ? 3 : 5, 2, rmdat, (cpu_mod == 3) ? 0 : 1, 0, (cpu_mod == 3) ? 0 : 1, 0, 0);
         return 0;
 }
-static int opXCHG_b_a32(uint32_t fetchdat) {
+static int opXCHG_b_a32_unlocked(uint32_t fetchdat) {
         uint8_t temp;
 
         fetch_ea_32(fetchdat);
@@ -26,7 +33,14 @@ static int opXCHG_b_a32(uint32_t fetchdat) {
         temp = geteab();
         if (cpu_state.abrt)
                 return 1;
-        seteab(getr8(cpu_reg));
+        {
+                uint8_t *locked = LOCKED_RAM(uint8_t);
+
+                if (locked)
+                        temp = __atomic_exchange_n(locked, (uint8_t)(getr8(cpu_reg)), __ATOMIC_SEQ_CST); /*(MetaPC)*/
+                else
+                        seteab(getr8(cpu_reg));
+        }
         if (cpu_state.abrt)
                 return 1;
         setr8(cpu_reg, temp);
@@ -35,7 +49,7 @@ static int opXCHG_b_a32(uint32_t fetchdat) {
         return 0;
 }
 
-static int opXCHG_w_a16(uint32_t fetchdat) {
+static int opXCHG_w_a16_unlocked(uint32_t fetchdat) {
         uint16_t temp;
 
         fetch_ea_16(fetchdat);
@@ -44,7 +58,14 @@ static int opXCHG_w_a16(uint32_t fetchdat) {
         temp = geteaw();
         if (cpu_state.abrt)
                 return 1;
-        seteaw(cpu_state.regs[cpu_reg].w);
+        {
+                uint16_t *locked = LOCKED_RAM(uint16_t);
+
+                if (locked)
+                        temp = __atomic_exchange_n(locked, (uint16_t)(cpu_state.regs[cpu_reg].w), __ATOMIC_SEQ_CST); /*(MetaPC)*/
+                else
+                        seteaw(cpu_state.regs[cpu_reg].w);
+        }
         if (cpu_state.abrt)
                 return 1;
         cpu_state.regs[cpu_reg].w = temp;
@@ -52,7 +73,7 @@ static int opXCHG_w_a16(uint32_t fetchdat) {
         PREFETCH_RUN((cpu_mod == 3) ? 3 : 5, 2, rmdat, (cpu_mod == 3) ? 0 : 1, 0, (cpu_mod == 3) ? 0 : 1, 0, 0);
         return 0;
 }
-static int opXCHG_w_a32(uint32_t fetchdat) {
+static int opXCHG_w_a32_unlocked(uint32_t fetchdat) {
         uint16_t temp;
 
         fetch_ea_32(fetchdat);
@@ -61,7 +82,14 @@ static int opXCHG_w_a32(uint32_t fetchdat) {
         temp = geteaw();
         if (cpu_state.abrt)
                 return 1;
-        seteaw(cpu_state.regs[cpu_reg].w);
+        {
+                uint16_t *locked = LOCKED_RAM(uint16_t);
+
+                if (locked)
+                        temp = __atomic_exchange_n(locked, (uint16_t)(cpu_state.regs[cpu_reg].w), __ATOMIC_SEQ_CST); /*(MetaPC)*/
+                else
+                        seteaw(cpu_state.regs[cpu_reg].w);
+        }
         if (cpu_state.abrt)
                 return 1;
         cpu_state.regs[cpu_reg].w = temp;
@@ -70,7 +98,7 @@ static int opXCHG_w_a32(uint32_t fetchdat) {
         return 0;
 }
 
-static int opXCHG_l_a16(uint32_t fetchdat) {
+static int opXCHG_l_a16_unlocked(uint32_t fetchdat) {
         uint32_t temp;
 
         fetch_ea_16(fetchdat);
@@ -79,7 +107,14 @@ static int opXCHG_l_a16(uint32_t fetchdat) {
         temp = geteal();
         if (cpu_state.abrt)
                 return 1;
-        seteal(cpu_state.regs[cpu_reg].l);
+        {
+                uint32_t *locked = LOCKED_RAM(uint32_t);
+
+                if (locked)
+                        temp = __atomic_exchange_n(locked, (uint32_t)(cpu_state.regs[cpu_reg].l), __ATOMIC_SEQ_CST); /*(MetaPC)*/
+                else
+                        seteal(cpu_state.regs[cpu_reg].l);
+        }
         if (cpu_state.abrt)
                 return 1;
         cpu_state.regs[cpu_reg].l = temp;
@@ -87,7 +122,7 @@ static int opXCHG_l_a16(uint32_t fetchdat) {
         PREFETCH_RUN((cpu_mod == 3) ? 3 : 5, 2, rmdat, 0, (cpu_mod == 3) ? 0 : 1, 0, (cpu_mod == 3) ? 0 : 1, 0);
         return 0;
 }
-static int opXCHG_l_a32(uint32_t fetchdat) {
+static int opXCHG_l_a32_unlocked(uint32_t fetchdat) {
         uint32_t temp;
 
         fetch_ea_32(fetchdat);
@@ -96,7 +131,14 @@ static int opXCHG_l_a32(uint32_t fetchdat) {
         temp = geteal();
         if (cpu_state.abrt)
                 return 1;
-        seteal(cpu_state.regs[cpu_reg].l);
+        {
+                uint32_t *locked = LOCKED_RAM(uint32_t);
+
+                if (locked)
+                        temp = __atomic_exchange_n(locked, (uint32_t)(cpu_state.regs[cpu_reg].l), __ATOMIC_SEQ_CST); /*(MetaPC)*/
+                else
+                        seteal(cpu_state.regs[cpu_reg].l);
+        }
         if (cpu_state.abrt)
                 return 1;
         cpu_state.regs[cpu_reg].l = temp;
@@ -104,6 +146,26 @@ static int opXCHG_l_a32(uint32_t fetchdat) {
         PREFETCH_RUN((cpu_mod == 3) ? 3 : 5, 2, rmdat, 0, (cpu_mod == 3) ? 0 : 1, 0, (cpu_mod == 3) ? 0 : 1, 1);
         return 0;
 }
+
+/*XCHG with memory is a locked instruction: on a multiprocessor board whose CPUs run on their own
+  threads it runs under the bus lock (cpu_irq.h). (MetaPC)*/
+#define XCHG_LOCKED(name)                                                                                                        \
+        static int name(uint32_t fetchdat) {                                                                                     \
+                int ret;                                                                                                         \
+                                                                                                                                 \
+                if (!smp_lock_ops)                                                                                               \
+                        return name##_unlocked(fetchdat);                                                                        \
+                smp_bus_lock();                                                                                                  \
+                ret = name##_unlocked(fetchdat);                                                                                 \
+                smp_bus_unlock();                                                                                                \
+                return ret;                                                                                                      \
+        }
+XCHG_LOCKED(opXCHG_b_a16)
+XCHG_LOCKED(opXCHG_b_a32)
+XCHG_LOCKED(opXCHG_w_a16)
+XCHG_LOCKED(opXCHG_w_a32)
+XCHG_LOCKED(opXCHG_l_a16)
+XCHG_LOCKED(opXCHG_l_a32)
 
 static int opXCHG_AX_BX(uint32_t fetchdat) {
         uint16_t temp = AX;

@@ -723,6 +723,15 @@ static int opLOCK(uint32_t fetchdat) {
 
         CLOCK_CYCLES(4);
         PREFETCH_PREFIX();
+        if (smp_lock_ops) {
+                /*The instruction runs under the bus lock (cpu_irq.h). (MetaPC)*/
+                int ret;
+
+                smp_bus_lock();
+                ret = x86_opcodes[(fetchdat & 0xff) | cpu_state.op32](fetchdat >> 8);
+                smp_bus_unlock();
+                return ret;
+        }
         return x86_opcodes[(fetchdat & 0xff) | cpu_state.op32](fetchdat >> 8);
 }
 

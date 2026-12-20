@@ -20,6 +20,15 @@ extern void (*cpu_apic_nmi_ack)(void);
 extern void (*cpu_smp_period_hook)(int ran);
 void exec386_dynarec_run(void);
 
+/*(api 4) Locked instructions (the LOCK prefix, XCHG with memory) on a multiprocessor board whose
+  CPUs run at the same time on their own threads (smp.h): smp_lock_ops is set for the machine,
+  the recompilers leave those instructions to the interpreter, and the interpreter runs each one
+  under the bus lock, which keeps the other CPUs' locked instructions out meanwhile. The lock
+  is taken only while the CPUs do run at the same time, and may be taken again by its holder.*/
+extern int smp_lock_ops;
+void smp_bus_lock(void);
+void smp_bus_unlock(void);
+
 /*Set by HLT while it waits; cpu_halted_pc is where the HLT is.*/
 #ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int cpu_halted;

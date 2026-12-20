@@ -512,6 +512,7 @@ void smp_init(int n, int threads) {
         cpu_update_waitstates(); /*the APs' memory timings*/
         cpu_reset_hook = smp_cpu_reset;
         smp_threads = threads && n > 1;
+        smp_lock_ops = smp_threads; /*before any code is translated for the machine*/
         threads_running = 0;
         if (smp_threads)
                 threads_start();
@@ -525,6 +526,7 @@ void smp_init(int n, int threads) {
 void smp_close(void) {
         threads_stop();
         smp_threads = 0;
+        smp_lock_ops = 0;
         switch_to(0);
         cpu_reset_hook = NULL;
         mem_set_cpus(1);
