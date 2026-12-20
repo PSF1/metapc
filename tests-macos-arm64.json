@@ -1,1 +1,1 @@
-{"schemaVersion": 1, "label": "macOS arm64", "message": "passing", "color": "brightgreen", "cacheSeconds": 300}
+{"schemaVersion": 1, "label": "macOS arm64", "message": "failing", "color": "red", "cacheSeconds": 300}
