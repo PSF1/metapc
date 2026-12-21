@@ -6,7 +6,9 @@
 
 static struct {
         FILE *f;
-        uint8_t track_data[2][20 * 1024];
+        long offset; /* Where the sectors start: past the header of a SaveDskF image, else 0. */
+        /* One side of a track: up to 48 sectors of 512 bytes (extended-density XXDF). */
+        uint8_t track_data[2][24 * 1024];
         int sectors, tracks, sides;
         int sector_size;
         int rate;
@@ -139,29 +141,48 @@ void img_load(int drive, char *fn) {
         }
         fwriteprot[drive] = writeprot[drive];
 
+        /* IBM's SaveDskF (.DSK, OS/2 diskettes) puts a header before the sectors: magic 0x59AA when they follow
+           uncompressed, with the offset they start at in the word at 0x26; 0x5AAA when they are compressed. */
+        img[drive].offset = 0;
+        fseek(img[drive].f, 0, SEEK_SET);
+        if (fgetc(img[drive].f) == 0xAA) {
+                int magic = fgetc(img[drive].f);
+                if (magic == 0x59) {
+                        fseek(img[drive].f, 0x26, SEEK_SET);
+                        img[drive].offset = fgetc(img[drive].f);
+                        img[drive].offset |= fgetc(img[drive].f) << 8;
+                        pclog("SaveDskF image, sectors start at %li\n", img[drive].offset);
+                } else if (magic == 0x5A) {
+                        pclog("Compressed SaveDskF image: not supported, ejecting\n");
+                        img_close(drive);
+                        return;
+                }
+        }
+
         /* Read the BPB */
-        fseek(img[drive].f, 0x0B, SEEK_SET);
+        fseek(img[drive].f, img[drive].offset + 0x0B, SEEK_SET);
         fread(&bpb_bps, 1, 2, img[drive].f);
-        fseek(img[drive].f, 0x13, SEEK_SET);
+        fseek(img[drive].f, img[drive].offset + 0x13, SEEK_SET);
         fread(&bpb_total, 1, 2, img[drive].f);
-        fseek(img[drive].f, 0x15, SEEK_SET);
+        fseek(img[drive].f, img[drive].offset + 0x15, SEEK_SET);
         bpb_mid = fgetc(img[drive].f);
-        fseek(img[drive].f, 0x18, SEEK_SET);
+        fseek(img[drive].f, img[drive].offset + 0x18, SEEK_SET);
         bpb_sectors = fgetc(img[drive].f);
-        fseek(img[drive].f, 0x1A, SEEK_SET);
+        fseek(img[drive].f, img[drive].offset + 0x1A, SEEK_SET);
         bpb_sides = fgetc(img[drive].f);
 
         fseek(img[drive].f, -1, SEEK_END);
-        size = ftell(img[drive].f) + 1;
+        size = ftell(img[drive].f) + 1 - img[drive].offset;
 
         img[drive].sides = 2;
         img[drive].sector_size = 512;
 
         pclog("BPB reports %i sides and %i bytes per sector\n", bpb_sides, bpb_bps);
 
-        if (bpb_disable || (bpb_sides < 1) || (bpb_sides > 2) || (bpb_bps < 128) || (bpb_bps > 2048)) {
-                /* The BPB is giving us a wacky number of sides and/or bytes per sector, therefore it is most probably
-                   not a BPB at all, so we have to guess the parameters from file size. */
+        if (bpb_disable || (bpb_sides < 1) || (bpb_sides > 2) || (bpb_bps < 128) || (bpb_bps > 2048) || !bpb_sectors ||
+            (bpb_sectors * 512 > sizeof(img[drive].track_data[0]))) {
+                /* The BPB is giving us a wacky number of sides, bytes or sectors per track (more than a track holds),
+                   therefore it is most probably not a BPB at all, so we have to guess the parameters from file size. */
 
                 if (size <= (160 * 1024)) {
                         img[drive].sectors = 8;
@@ -245,7 +266,7 @@ void img_load(int drive, char *fn) {
                 } else /* Image too big, eject */
                 {
                         pclog("Image has more than 25000 bytes per track, ejecting...\n");
-                        fclose(img[drive].f);
+                        img_close(drive);
                         return;
                 }
 
@@ -273,7 +294,7 @@ void img_load(int drive, char *fn) {
                                                 img[drive].xdf_type = 5;
                                                 break;
                                         default: /* Unknown, as we're beyond maximum sectors, get out */
-                                                fclose(img[drive].f);
+                                                img_close(drive);
                                                 return;
                                         }
                                 } else /* Amount of sectors per track that fits into a track, therefore not XDF */
@@ -344,11 +365,11 @@ void img_seek(int drive, int track) {
         disc_track[drive] = track;
 
         if (img[drive].sides == 2) {
-                fseek(img[drive].f, track * img[drive].sectors * img[drive].sector_size * 2, SEEK_SET);
+                fseek(img[drive].f, img[drive].offset + track * img[drive].sectors * img[drive].sector_size * 2, SEEK_SET);
                 fread(img[drive].track_data[0], img[drive].sectors * img[drive].sector_size, 1, img[drive].f);
                 fread(img[drive].track_data[1], img[drive].sectors * img[drive].sector_size, 1, img[drive].f);
         } else {
-                fseek(img[drive].f, track * img[drive].sectors * img[drive].sector_size, SEEK_SET);
+                fseek(img[drive].f, img[drive].offset + track * img[drive].sectors * img[drive].sector_size, SEEK_SET);
                 fread(img[drive].track_data[0], img[drive].sectors * img[drive].sector_size, 1, img[drive].f);
         }
 
@@ -429,11 +450,11 @@ void img_writeback(int drive, int track) {
                 return; /*Should never happen*/
 
         if (img[drive].sides == 2) {
-                fseek(img[drive].f, track * img[drive].sectors * img[drive].sector_size * 2, SEEK_SET);
+                fseek(img[drive].f, img[drive].offset + track * img[drive].sectors * img[drive].sector_size * 2, SEEK_SET);
                 fwrite(img[drive].track_data[0], img[drive].sectors * img[drive].sector_size, 1, img[drive].f);
                 fwrite(img[drive].track_data[1], img[drive].sectors * img[drive].sector_size, 1, img[drive].f);
         } else {
-                fseek(img[drive].f, track * img[drive].sectors * img[drive].sector_size, SEEK_SET);
+                fseek(img[drive].f, img[drive].offset + track * img[drive].sectors * img[drive].sector_size, SEEK_SET);
                 fwrite(img[drive].track_data[0], img[drive].sectors * img[drive].sector_size, 1, img[drive].f);
         }
 }

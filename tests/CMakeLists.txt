@@ -439,6 +439,16 @@ target_compile_definitions(test-lpt PRIVATE AUDIO_ROUTE_TEST)
 target_compile_options(test-lpt PRIVATE -fno-common)
 add_test(NAME parallel-ports COMMAND test-lpt)
 
+# Floppy images (src/disc/disc_img.c): raw and IBM SaveDskF images, boot
+# sectors whose geometry cannot be, images refused or closed twice.
+add_executable(test-disc-img
+        ${CMAKE_SOURCE_DIR}/src/disc/disc_img.c
+        disc/test_disc_img.c
+        )
+target_compile_options(test-disc-img PRIVATE -fno-common)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/disc-img)
+add_test(NAME floppy-images COMMAND test-disc-img ${CMAKE_CURRENT_BINARY_DIR}/disc-img)
+
 # Game ports (src/joystick/gameport.c): the motherboard's and the sound
 # card's; the joystick on the one the configuration names, or the first.
 add_executable(test-gameport
