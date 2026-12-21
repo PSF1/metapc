@@ -21,42 +21,76 @@ FILE *allog;
 #ifdef USE_OPENAL
 ALuint buffers[4];       // front and back buffers
 static ALuint source[1]; // audio source
+static ALCdevice *al_device;
+static ALCcontext *al_context;
+#ifndef ALC_CONNECTED
+#define ALC_CONNECTED 0x313 /*ALC_EXT_disconnect*/
+#endif
+/*How often, in buffers given to OpenAL, to check that the output device is still there (about once a second)*/
+#define AL_CHECK_EVERY 20
+static int al_check_count;
+static int al_lost;
 #endif
 #define FREQ 48000
 
 int sound_buf_len_al = 48000 / 20;
 
 void closeal();
+void inital();
 ALvoid alutInit(ALint *argc, ALbyte **argv) {
-        ALCcontext *Context;
-        ALCdevice *Device;
-
-        // Open device
-        // 	Device=alcOpenDevice((ALubyte*)"");
-        Device = alcOpenDevice((void *)"");
-        // Create context(s)
-        Context = alcCreateContext(Device, NULL);
-        // Set active context
-        alcMakeContextCurrent(Context);
-        // Register extensions
+        al_device = alcOpenDevice((void *)"");
+        if (!al_device)
+                return;
+        al_context = alcCreateContext(al_device, NULL);
+        if (!al_context) {
+                alcCloseDevice(al_device);
+                al_device = NULL;
+                return;
+        }
+        alcMakeContextCurrent(al_context);
 }
 
 ALvoid alutExit(ALvoid) {
-        ALCcontext *Context;
-        ALCdevice *Device;
-
-        // Unregister extensions
-
-        // Get active context
-        Context = alcGetCurrentContext();
-        // Get device for active context
-        Device = alcGetContextsDevice(Context);
-        // Disable context
         alcMakeContextCurrent(NULL);
-        // Release context(s)
-        alcDestroyContext(Context);
-        // Close device
-        alcCloseDevice(Device);
+        if (al_context)
+                alcDestroyContext(al_context);
+        if (al_device)
+                alcCloseDevice(al_device);
+        al_context = NULL;
+        al_device = NULL;
+}
+
+/*The output device can go away while MetaPC runs: Windows invalidates it when the session is locked, headphones
+  are unplugged, the default device changes. OpenAL then plays nothing on it for good, so it is opened again.*/
+static int al_device_gone(void) {
+        ALCint connected = ALC_TRUE;
+
+        if (!al_device)
+                return 1;
+        if (!alcIsExtensionPresent(al_device, "ALC_EXT_disconnect"))
+                return 0;
+        alcGetIntegerv(al_device, ALC_CONNECTED, 1, &connected);
+        return connected != ALC_TRUE;
+}
+
+static void al_reopen_if_gone(void) {
+        if (++al_check_count < AL_CHECK_EVERY)
+                return;
+        al_check_count = 0;
+        if (!al_device_gone())
+                return;
+        if (!al_lost)
+                pclog("Sound: the audio output device was lost, opening it again\n");
+        alutExit();
+        alutInit(0, 0);
+        if (al_device) {
+                inital();
+                if (al_lost)
+                        pclog("Sound: audio output device back\n");
+                al_lost = 0;
+        } else {
+                al_lost = 1; /*No device yet (the session may still be locked): try again later*/
+        }
 }
 void initalmain(int argc, char *argv[]) {
 #ifdef USE_OPENAL
@@ -87,6 +121,9 @@ void inital() {
 #ifdef USE_OPENAL
         int c;
         int16_t buf[MAXSOUNDBUFLEN * 2];
+
+        if (!al_device)
+                return;
 
         assert(sound_buf_len_al <= MAXSOUNDBUFLEN);
 
@@ -133,7 +170,9 @@ void givealbuffer(int32_t *buf) {
 
         assert(sound_buf_len_al <= MAXSOUNDBUFLEN);
 
-        // return;
+        al_reopen_if_gone();
+        if (!al_device)
+                return;
 
         //        printf("Start\n");
         check();

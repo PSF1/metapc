@@ -471,6 +471,17 @@ if(NOT APPLE)
 endif()
 add_test(NAME pc-speaker COMMAND test-pc-speaker)
 
+# Fakes OpenAL with the OpenAL Soft headers; Apple's framework declares the API differently
+if(NOT APPLE)
+        add_executable(test-openal-reopen
+                ${CMAKE_SOURCE_DIR}/src/sound/soundopenal.c
+                sound/test_openal_reopen.c
+                )
+        target_compile_definitions(test-openal-reopen PRIVATE AL_LIBTYPE_STATIC)
+        target_compile_options(test-openal-reopen PRIVATE -fno-common)
+        add_test(NAME openal-reopen COMMAND test-openal-reopen)
+endif()
+
 # Game ports (src/joystick/gameport.c): the motherboard's and the sound
 # card's; the joystick on the one the configuration names, or the first.
 add_executable(test-gameport
