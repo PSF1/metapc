@@ -179,6 +179,23 @@ void host_x86_MOVQ_BASE_OFFSET_XREG(codeblock_t *block, int base_reg, int offset
                 fatal("MOVQ_BASE_OFFSET_XREG - offset %i\n", offset);
 }
 
+/*(MetaPC) all 128 bits of an XMM register to and from the stack: the prologue and epilogue keep
+  XMM6 and XMM7 for the Windows x64 caller (codegen_backend_x86-64.c)*/
+void host_x86_MOVDQU_BASE_OFFSET_XREG(codeblock_t *block, int base_reg, int offset, int src_reg) {
+        if (base_reg != REG_RSP || offset < -128 || offset >= 127)
+                fatal("MOVDQU_BASE_OFFSET_XREG - base %i offset %i\n", base_reg, offset);
+        codegen_alloc_bytes(block, 6);
+        codegen_addbyte4(block, 0xf3, 0x0f, 0x7f, 0x44 | (src_reg << 3)); /*MOVDQU [RSP + offset], XMMx*/
+        codegen_addbyte2(block, 0x24, offset);
+}
+void host_x86_MOVDQU_XREG_BASE_OFFSET(codeblock_t *block, int dst_reg, int base_reg, int offset) {
+        if (base_reg != REG_RSP || offset < -128 || offset >= 127)
+                fatal("MOVDQU_XREG_BASE_OFFSET - base %i offset %i\n", base_reg, offset);
+        codegen_alloc_bytes(block, 6);
+        codegen_addbyte4(block, 0xf3, 0x0f, 0x6f, 0x44 | (dst_reg << 3)); /*MOVDQU XMMx, [RSP + offset]*/
+        codegen_addbyte2(block, 0x24, offset);
+}
+
 void host_x86_MOVQ_XREG_ABS(codeblock_t *block, int dst_reg, void *p) {
         int offset = (uintptr_t)p - (((uintptr_t)&cpu_state) + 128);
 

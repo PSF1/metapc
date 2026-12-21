@@ -44,6 +44,28 @@ host_reg_def_t codegen_host_fp_reg_list[CODEGEN_HOST_FP_REGS] = {
         {REG_XMM4, HOST_REG_FLAG_VOLATILE},
         {REG_XMM5, HOST_REG_FLAG_VOLATILE}};
 
+/*(MetaPC) The stack frame of the translated code: the temporaries (codegen_reg.c, up to 0x38), then
+  on Windows x64 XMM6 and XMM7. Windows' calling convention has them kept by the function called,
+  and the code uses them (codegen_host_fp_reg_list[]): the prologue saves them for the C code that
+  calls it, the epilogue and the exit routine put them back. With RSP 16-byte aligned for calls.*/
+#if WIN64
+#define CODEGEN_FRAME_SIZE 0x58
+#define CODEGEN_FRAME_XMM6 0x38
+#define CODEGEN_FRAME_XMM7 0x48
+static void codegen_backend_save_xmm(codeblock_t *block) {
+        host_x86_MOVDQU_BASE_OFFSET_XREG(block, REG_RSP, CODEGEN_FRAME_XMM6, REG_XMM6);
+        host_x86_MOVDQU_BASE_OFFSET_XREG(block, REG_RSP, CODEGEN_FRAME_XMM7, REG_XMM7);
+}
+static void codegen_backend_restore_xmm(codeblock_t *block) {
+        host_x86_MOVDQU_XREG_BASE_OFFSET(block, REG_XMM6, REG_RSP, CODEGEN_FRAME_XMM6);
+        host_x86_MOVDQU_XREG_BASE_OFFSET(block, REG_XMM7, REG_RSP, CODEGEN_FRAME_XMM7);
+}
+#else
+#define CODEGEN_FRAME_SIZE 0x38
+static void codegen_backend_save_xmm(codeblock_t *block) { (void)block; }
+static void codegen_backend_restore_xmm(codeblock_t *block) { (void)block; }
+#endif
+
 static void build_load_routine(codeblock_t *block, int size, int is_float) {
         uint8_t *branch_offset;
         uint8_t *misaligned_offset;
@@ -284,7 +306,8 @@ void codegen_backend_init() {
 #endif
         host_x86_CALL(block, (void *)x86gpf);
         codegen_exit_rout = &codeblock[block_current].data[block_pos];
-        host_x86_ADD64_REG_IMM(block, REG_RSP, 0x38);
+        codegen_backend_restore_xmm(block);
+        host_x86_ADD64_REG_IMM(block, REG_RSP, CODEGEN_FRAME_SIZE);
         host_x86_POP(block, REG_R15);
         host_x86_POP(block, REG_R14);
         host_x86_POP(block, REG_R13);
@@ -313,7 +336,8 @@ void codegen_backend_prologue(codeblock_t *block) {
         host_x86_PUSH(block, REG_R13);
         host_x86_PUSH(block, REG_R14);
         host_x86_PUSH(block, REG_R15);
-        host_x86_SUB64_REG_IMM(block, REG_RSP, 0x38);
+        host_x86_SUB64_REG_IMM(block, REG_RSP, CODEGEN_FRAME_SIZE);
+        codegen_backend_save_xmm(block);
         host_x86_MOV64_REG_IMM(block, REG_RBP, ((uintptr_t)&cpu_state) + 128);
         if (block->flags & CODEBLOCK_HAS_FPU) {
                 host_x86_MOV32_REG_ABS(block, REG_EAX, &cpu_state.TOP);
@@ -325,7 +349,8 @@ void codegen_backend_prologue(codeblock_t *block) {
 }
 
 void codegen_backend_epilogue(codeblock_t *block) {
-        host_x86_ADD64_REG_IMM(block, REG_RSP, 0x38);
+        codegen_backend_restore_xmm(block);
+        host_x86_ADD64_REG_IMM(block, REG_RSP, CODEGEN_FRAME_SIZE);
         host_x86_POP(block, REG_R15);
         host_x86_POP(block, REG_R14);
         host_x86_POP(block, REG_R13);
