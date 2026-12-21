@@ -125,6 +125,62 @@ int main(void) {
         CHECK(peak > 3 * quiet, "away and back in one buffer: click %d, quiet %d", peak, quiet);
         run(400);
 
+        settle_at_0();
+
+        /* A burst of trips to the far cylinder and back, as OS/2 updating
+           HPFS makes: a mechanism needs time for each, so they go on being
+           heard after the first, not merged into one knock. */
+        {
+                int i, later;
+                for (i = 0; i < 8; i++) {
+                        drivesnd_hdd_access(0, FAR);
+                        drivesnd_hdd_access(0, 0);
+                }
+                peak = run(50);
+                later = run(50);
+                CHECK(peak > 3 * quiet && later > 3 * quiet, "a burst of 8 trips: clicks %d then %d, quiet %d", peak,
+                      later, quiet);
+                run(1000);
+                settle_at_0();
+
+                /* ... and the seeks of a burst do not come at even steps: a
+                   train of identical knocks at a fixed rate sounds like a buzz,
+                   while a real disk waits for its sector to come round between
+                   two seeks. */
+                {
+                        static int32_t snd[RATE / 2 * 2];
+                        int onsets[64], n = 0, last = -1000, k;
+                        double mean = 0, var = 0;
+                        for (i = 0; i < 8; i++) {
+                                drivesnd_hdd_access(0, FAR);
+                                drivesnd_hdd_access(0, 0);
+                        }
+                        memset(snd, 0, sizeof(snd));
+                        render(snd, RATE / 2, render_p);
+                        for (k = 1; k < RATE / 2 && n < 64; k++) {
+                                if (abs(snd[k * 2] - snd[(k - 1) * 2]) > 3 * quiet) {
+                                        if (k - last > RATE / 1000 * 4)
+                                                onsets[n++] = k;
+                                        last = k;
+                                }
+                        }
+                        for (k = 1; k < n; k++)
+                                mean += onsets[k] - onsets[k - 1];
+                        mean /= n > 1 ? n - 1 : 1;
+                        for (k = 1; k < n; k++)
+                                var += (onsets[k] - onsets[k - 1] - mean) * (onsets[k] - onsets[k - 1] - mean);
+                        var /= n > 1 ? n - 1 : 1;
+                        CHECK(n >= 8, "a burst of 8 trips: %d knocks", n);
+                        CHECK(sqrt(var) > RATE / 1000 * 1.5, "knocks of a burst every %.1f ms, spread only %.2f ms",
+                              mean * 1000 / RATE, sqrt(var) * 1000 / RATE);
+                }
+                run(1000);
+                /* ... and it ends: the guest's trips are not queued forever. */
+                drivesnd_hdd_access(0, 0);
+                peak = run(100);
+                CHECK(peak < 2 * quiet, "after a burst: click %d, quiet %d", peak, quiet);
+        }
+
         /* Repeated commands where the heads already are: silence. */
         drivesnd_hdd_access(0, 0);
         drivesnd_hdd_access(0, 0);

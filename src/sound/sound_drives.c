@@ -13,9 +13,11 @@
     change across the disc for slow drives, optical sled seeks, and the tray.
 
   Events are timestamped with the sample position inside the current sound buffer,
-  so rapid steps and seeks keep their real spacing. Seeks that arrive while the
-  mechanism is still moving are merged into one pending seek, which keeps the
-  sound rate-limited to what a real mechanism could do.*/
+  so rapid steps and seeks keep their real spacing. Floppy seeks that arrive while
+  the head is still moving are merged into one pending seek; hard disk seeks wait
+  in a short queue and play one after another, each taking the time a real
+  mechanism would. Either way the sound stays rate-limited to what a real
+  mechanism could do.*/
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -38,6 +40,10 @@
 #define MAX_TRAY 4
 
 #define MS(x) ((uint64_t)((x) * (DS_RATE / 1000.0f)))
+/*Hard disk seeks kept while the heads are moving. The guest can ask for many more than a mechanism makes in
+  that time (an emulated disk answers at once): they are played one after another, and past this many the
+  last one goes further instead, so a burst is heard as a burst but does not go on long after it.*/
+#define HDD_SEEK_QUEUE 16
 
 int drive_sounds_enabled = 0;
 
@@ -324,9 +330,9 @@ static const hdd_profile_t hdd_profiles[] = {
                            .whine_mult = 8, .whine_amp = 0.006f,
                            .air_fc = 1500, .air_amp = 0.035f,
                            .seek_ms_min = 2.0f, .seek_ms_max = 20.0f,
-                           .seek_start_amp = 0.32f, .seek_end_amp = 0.4f, .track_amp = 0.07f,
-                           .buzz_fc = 1600, .buzz_q = 1.2f, .buzz_amp = 0.15f,
-                           .modes = {{400, 0.012f, 0.45f}, {1100, 0.01f, 0.6f}, {2400, 0.006f, 0.45f}, {4100, 0.004f, 0.3f},
+                           .seek_start_amp = 0.2f, .seek_end_amp = 0.22f, .track_amp = 0.07f,
+                           .buzz_fc = 1600, .buzz_q = 1.2f, .buzz_amp = 0.06f,
+                           .modes = {{400, 0.012f, 0.2f}, {1100, 0.01f, 0.4f}, {2400, 0.006f, 0.45f}, {4100, 0.004f, 0.3f},
                                      {5600, 0.003f, 0.15f}},
                            .burst_ms = 1.0f, .burst_ratio = 0.45f, .burst_lp_hz = 6000, .burst_direct = 0.25f,
                            .unpark_amp = 0.45f},
@@ -336,9 +342,9 @@ static const hdd_profile_t hdd_profiles[] = {
                            .whine_mult = 6, .whine_amp = 0.008f,
                            .air_fc = 2000, .air_amp = 0.03f,
                            .seek_ms_min = 1.5f, .seek_ms_max = 16.0f,
-                           .seek_start_amp = 0.28f, .seek_end_amp = 0.32f, .track_amp = 0.06f,
-                           .buzz_fc = 2200, .buzz_q = 1.2f, .buzz_amp = 0.13f,
-                           .modes = {{700, 0.008f, 0.4f}, {1700, 0.007f, 0.6f}, {3200, 0.005f, 0.45f}, {4800, 0.003f, 0.3f},
+                           .seek_start_amp = 0.18f, .seek_end_amp = 0.18f, .track_amp = 0.06f,
+                           .buzz_fc = 2200, .buzz_q = 1.2f, .buzz_amp = 0.05f,
+                           .modes = {{700, 0.008f, 0.25f}, {1700, 0.007f, 0.45f}, {3200, 0.005f, 0.45f}, {4800, 0.003f, 0.3f},
                                      {5800, 0.002f, 0.15f}},
                            .burst_ms = 0.8f, .burst_ratio = 0.45f, .burst_lp_hz = 7000, .burst_direct = 0.25f,
                            .unpark_amp = 0.35f},
@@ -432,7 +438,7 @@ typedef struct {
         body_t body;
         svf_t buzz;
         int cyl, target, pending;
-        int pend_far; /*The cylinder farthest from cyl the guest went to while a seek was pending*/
+        int queue[HDD_SEEK_QUEUE], queued; /*Seeks asked for while the mechanism was busy, in order*/
         uint64_t pend_t, busy_until;
         int steps_left, steps_done, dir;
         uint64_t next_step_t;
@@ -626,22 +632,41 @@ void drivesnd_hdd_attach(int id, int cylinders, uint64_t bytes) {
         h->unparked = 0;
 }
 
-static void hdd_start_seek(hdd_snd_t *h, uint64_t n) {
-        const hdd_profile_t *p = h->prof;
-        /*Away and back while the mechanism was busy: the heads went there first, then come back*/
-        int dest = h->target != h->cyl ? h->target : h->pend_far;
-        int dist = abs(dest - h->cyl);
-        float dn = sqrtf((float)dist / (float)h->cylinders);
-        float r = 0.9f + 0.15f * frand(&h->seed);
-
-        h->pending = 0;
-        h->pend_far = h->target;
-        if (!dist)
-                return;
-        if (dest != h->target) {
+static void hdd_queue_seek(hdd_snd_t *h, int cylinder, uint64_t n) {
+        if (h->queued < HDD_SEEK_QUEUE)
+                h->queue[h->queued++] = cylinder;
+        else
+                h->queue[HDD_SEEK_QUEUE - 1] = cylinder; /*Full: the last seek goes further instead*/
+        if (!h->pending) {
                 h->pending = 1;
                 h->pend_t = n;
         }
+}
+
+static void hdd_start_seek(hdd_snd_t *h, uint64_t n) {
+        const hdd_profile_t *p = h->prof;
+        int dest = h->cyl, dist, i;
+        /*Straight after the last seek, the arm is still moving: no full strike to start it*/
+        int chained = h->busy_until && n <= h->busy_until + MS(1);
+        float dn, r;
+        /*Before the next command the sector has to come round under the head: up to a turn, at random. Without
+          it a queue of equal seeks plays as an even train of knocks, which sounds like a buzz*/
+        uint64_t latency = MS((0.5f + 0.5f * frand(&h->seed)) * 60000.0f / p->rpm);
+
+        /*The next seek that moves the heads; the others after it wait their turn*/
+        while (h->queued && dest == h->cyl) {
+                dest = h->queue[0];
+                for (i = 1; i < h->queued; i++)
+                        h->queue[i - 1] = h->queue[i];
+                h->queued--;
+        }
+        h->pending = h->queued > 0;
+        h->pend_t = n;
+        dist = abs(dest - h->cyl);
+        dn = sqrtf((float)dist / (float)h->cylinders);
+        r = 0.9f + 0.15f * frand(&h->seed);
+        if (!dist)
+                return;
 
         if (p->stepper) {
                 h->steps_left = dist;
@@ -653,17 +678,17 @@ static void hdd_start_seek(hdd_snd_t *h, uint64_t n) {
 
         if (dist <= 2) {
                 body_excite(&h->body, p->track_amp * r);
-                h->busy_until = n + MS(p->seek_ms_min * 0.5f);
+                h->busy_until = n + MS(p->seek_ms_min * 0.5f) + latency;
         } else {
                 uint64_t dur = MS(p->seek_ms_min + (p->seek_ms_max - p->seek_ms_min) * dn);
 
-                body_excite(&h->body, p->seek_start_amp * (0.35f + 0.65f * dn) * r);
+                body_excite(&h->body, p->seek_start_amp * (0.35f + 0.65f * dn) * r * (chained ? 0.4f : 1.0f));
                 h->buzz_start = n;
                 h->buzz_end = n + dur;
                 h->buzz_amp = p->buzz_amp * (0.3f + 0.7f * dn);
                 h->end_hit_t = n + dur;
                 h->end_hit_amp = p->seek_end_amp * (0.4f + 0.6f * dn) * r;
-                h->busy_until = n + dur + MS(0.5f);
+                h->busy_until = n + dur + MS(0.5f) + latency;
         }
         h->cyl = dest;
 }
@@ -677,9 +702,8 @@ static inline float hdd_run(hdd_snd_t *h, uint64_t n) {
                 h->unparked = 1;
                 if (p->unpark_amp > 0.0f) {
                         body_excite(&h->body, p->unpark_amp);
-                        h->target = h->pend_far = h->cylinders / 2;
-                        h->pending = 1;
-                        h->pend_t = n + MS(120);
+                        h->target = h->cylinders / 2;
+                        hdd_queue_seek(h, h->target, n + MS(120));
                 }
         }
 
@@ -733,16 +757,11 @@ void drivesnd_hdd_access(int id, int cylinder) {
         h = &ds->hdd[id];
         if (!h->present)
                 return;
-        /*Several commands to one cylinder are one seek, still to be made if it is pending*/
+        /*Several commands to one cylinder are one seek*/
         if (cylinder == h->target)
                 return;
         h->target = cylinder;
-        if (!h->pending) {
-                h->pending = 1;
-                h->pend_t = ds_now();
-                h->pend_far = cylinder;
-        } else if (abs(cylinder - h->cyl) > abs(h->pend_far - h->cyl))
-                h->pend_far = cylinder;
+        hdd_queue_seek(h, cylinder, ds_now());
 }
 
 /* ---------------------------------------------------------------- CD/DVD */
