@@ -44,7 +44,9 @@ void speaker_update() {
 
         write_pos = (speaker_buf_count * FREQ_ADJ * sound_buf_len_al) + (sound_pos_global * FREQ_ADJ) + (sound_poll_remaining / PITCONST);
 
-        val = !(speaker_enable && speakon) ? 0x1400 : 0;
+        /*Off is no output at all. A level held while the speaker is off is not heard, but it drops to zero and
+          back whenever the host audio stream stops for a moment, and that is a knock*/
+        val = (speaker_enable && speakon) ? 0x1400 : 0;
 
         if ((write_pos - speaker_pos) >= (1u << 31))
                 return;

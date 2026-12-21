@@ -461,6 +461,16 @@ if(NOT APPLE)
 endif()
 add_test(NAME drive-sounds COMMAND test-drive-sounds)
 
+add_executable(test-pc-speaker
+        ${CMAKE_SOURCE_DIR}/src/sound/sound_speaker.c
+        sound/test_pc_speaker.c
+        )
+target_compile_options(test-pc-speaker PRIVATE -fno-common)
+if(NOT APPLE)
+        target_link_libraries(test-pc-speaker PRIVATE m)
+endif()
+add_test(NAME pc-speaker COMMAND test-pc-speaker)
+
 # Game ports (src/joystick/gameport.c): the motherboard's and the sound
 # card's; the joystick on the one the configuration names, or the first.
 add_executable(test-gameport
