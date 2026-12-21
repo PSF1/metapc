@@ -125,6 +125,54 @@ static int ILLEGAL(uint32_t fetchdat) {
         return 0;
 }
 
+/*A chain of prefixes calls one handler from another. Past PREFIX_NEST_MAX deep, the
+  next handler is left to the outermost prefix, which runs the rest of the chain in a
+  loop: a long chain (PCem does not apply the 15-byte limit) would otherwise use host
+  stack for every prefix, and TinyCC makes no tail calls (issue #69). Prefix handlers
+  do nothing after that call, so the work is done in the same order. Each copy of this
+  file (and each CPU's plugin compile) has its own state; one CPU runs per thread. (MetaPC)*/
+#define PREFIX_NEST_MAX 16
+static int prefix_depth;
+static OpFn prefix_pending;
+static uint32_t prefix_pending_fetchdat;
+
+static int prefix_next(OpFn op, uint32_t fetchdat) {
+        int ret;
+
+        if (prefix_depth) {
+                if (prefix_depth >= PREFIX_NEST_MAX) {
+                        prefix_pending = op;
+                        prefix_pending_fetchdat = fetchdat;
+                        return 0;
+                }
+                prefix_depth++;
+                ret = op(fetchdat);
+                prefix_depth--;
+                return ret;
+        }
+        prefix_depth = 1;
+        ret = op(fetchdat);
+        while (prefix_pending) {
+                op = prefix_pending;
+                prefix_pending = NULL;
+                prefix_depth = 1;
+                ret = op(prefix_pending_fetchdat);
+        }
+        prefix_depth = 0;
+        return ret;
+}
+
+/*For a prefix that does work after the instruction (LOCK): the chain after it ends
+  before it returns. (MetaPC)*/
+static int prefix_next_whole(OpFn op, uint32_t fetchdat) {
+        int depth = prefix_depth, ret;
+
+        prefix_depth = 0;
+        ret = prefix_next(op, fetchdat);
+        prefix_depth = depth;
+        return ret;
+}
+
 #include "x86_ops_arith.h"
 #include "x86_ops_atomic.h"
 #include "x86_ops_bcd.h"

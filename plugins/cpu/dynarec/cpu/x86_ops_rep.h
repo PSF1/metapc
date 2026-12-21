@@ -760,8 +760,8 @@ static int opREPNE(uint32_t fetchdat) {
         CLOCK_CYCLES(2);
         PREFETCH_PREFIX();
         if (x86_opcodes_REPNE[(fetchdat & 0xff) | cpu_state.op32])
-                return x86_opcodes_REPNE[(fetchdat & 0xff) | cpu_state.op32](fetchdat >> 8);
-        return x86_opcodes[(fetchdat & 0xff) | cpu_state.op32](fetchdat >> 8);
+                return prefix_next(x86_opcodes_REPNE[(fetchdat & 0xff) | cpu_state.op32], fetchdat >> 8);
+        return prefix_next(x86_opcodes[(fetchdat & 0xff) | cpu_state.op32], fetchdat >> 8);
 }
 static int opREPE(uint32_t fetchdat) {
         fetchdat = fastreadl(cs + cpu_state.pc);
@@ -772,8 +772,8 @@ static int opREPE(uint32_t fetchdat) {
         CLOCK_CYCLES(2);
         PREFETCH_PREFIX();
         if (x86_opcodes_REPE[(fetchdat & 0xff) | cpu_state.op32])
-                return x86_opcodes_REPE[(fetchdat & 0xff) | cpu_state.op32](fetchdat >> 8);
-        return x86_opcodes[(fetchdat & 0xff) | cpu_state.op32](fetchdat >> 8);
+                return prefix_next(x86_opcodes_REPE[(fetchdat & 0xff) | cpu_state.op32], fetchdat >> 8);
+        return prefix_next(x86_opcodes[(fetchdat & 0xff) | cpu_state.op32], fetchdat >> 8);
 }
 
 #endif /* _X86_OPS_REP_H_ */

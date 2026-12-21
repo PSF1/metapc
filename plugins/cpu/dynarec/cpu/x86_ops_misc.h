@@ -733,7 +733,7 @@ static int opLOCK(uint32_t fetchdat) {
                 smp_bus_lock();
                 for (;;) {
                         cpu_lock_rmw.state = 1;
-                        ret = x86_opcodes[(fetchdat & 0xff) | cpu_state.op32](fetchdat >> 8);
+                        ret = prefix_next_whole(x86_opcodes[(fetchdat & 0xff) | cpu_state.op32], fetchdat >> 8);
                         if (cpu_lock_rmw.state != 2 || cpu_state.abrt || lock_rmw_commit())
                                 break;
                         cpu_state = saved;
@@ -742,7 +742,7 @@ static int opLOCK(uint32_t fetchdat) {
                 smp_bus_unlock();
                 return ret;
         }
-        return x86_opcodes[(fetchdat & 0xff) | cpu_state.op32](fetchdat >> 8);
+        return prefix_next(x86_opcodes[(fetchdat & 0xff) | cpu_state.op32], fetchdat >> 8);
 }
 
 static int opBOUND_w_a16(uint32_t fetchdat) {

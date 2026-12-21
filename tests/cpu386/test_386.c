@@ -732,10 +732,69 @@ static int jmp_loop(exec_fn_t exec, int slice) {
         return failed;
 }
 
+/* One instruction behind a very long chain of prefixes (PCem does not apply
+   the 15-byte limit, and random programs make such chains): it runs once,
+   with the host stack no deeper for a long chain than for a short one
+   (issue #69: the C plugin, compiled by TinyCC, which makes no tail calls,
+   used host stack for every prefix). Case 1 mixes every prefix but LOCK
+   before INC CX; case 2 puts LOCK first, then segment and REP prefixes,
+   before INC dword [res]. */
+static int prefix_chain(exec_fn_t exec, int slice) {
+#define PC_LEN 500000 /* the chain ends below the stack (9F000h); the plugin overflowed from ~50000 */
+        static const uint8_t mixed[] = {0x3e, 0x26, 0x2e, 0x36, 0x64, 0x65, 0x66, 0x67, 0xf3, 0xf2};
+        static const uint8_t segs[] = {0x3e, 0x26, 0x2e, 0x36, 0x64, 0x65, 0xf3, 0xf2};
+        const uint32_t res_addr = DATA_START + 0x10, code = TEST_PROGRAM_ENTRY;
+        uint32_t res, zero = 0, p, end;
+        int s, failed = 0;
+
+        /* case 1: xor %ecx, %ecx; PC_LEN prefixes; inc %cx; jmp . */
+        test_boot(TEST_PROGRAM_ENTRY);
+        ram[code] = 0x31;
+        ram[code + 1] = 0xc9;
+        for (p = 0; p < PC_LEN; p++)
+                ram[code + 2 + p] = mixed[p % sizeof(mixed)];
+        end = code + 2 + PC_LEN;
+        ram[end] = 0x41;
+        ram[end + 1] = 0xeb;
+        ram[end + 2] = 0xfe;
+        for (s = 0; s < 2; s++)
+                exec(slice);
+        if ((ECX & 0xffff) != 1 || cpu_state.pc != end + 1) {
+                printf("prefixes before INC CX: ECX %08x EIP %08x, should be CX 1 and EIP %08x\n", ECX, cpu_state.pc,
+                       end + 1);
+                failed = 1;
+        }
+
+        /* case 2: lock; PC_LEN segment/REP prefixes; incl res; jmp . */
+        test_boot(TEST_PROGRAM_ENTRY);
+        memcpy(&ram[res_addr], &zero, 4);
+        ram[code] = 0xf0;
+        for (p = 0; p < PC_LEN; p++)
+                ram[code + 1 + p] = segs[p % sizeof(segs)];
+        end = code + 1 + PC_LEN;
+        ram[end] = 0xff;
+        ram[end + 1] = 0x05;
+        memcpy(&ram[end + 2], &res_addr, 4);
+        ram[end + 6] = 0xeb;
+        ram[end + 7] = 0xfe;
+        for (s = 0; s < 2; s++)
+                exec(slice);
+        memcpy(&res, &ram[res_addr], 4);
+        if (res != 1 || cpu_state.pc != end + 6) {
+                printf("LOCK and prefixes before INC dword [res]: res %u EIP %08x, should be 1 and %08x\n", res,
+                       cpu_state.pc, end + 6);
+                failed = 1;
+        }
+#undef PC_LEN
+        if (!failed)
+                printf("ok\n");
+        return failed;
+}
+
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core CORE] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop [--core CORE]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain [--core CORE]\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "CORE is dynarec (the default), interp, c or c-interp: c runs the C plugin in\n"
@@ -797,6 +856,8 @@ int main(int argc, char **argv) {
                 return loaded_code(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "jmp-loop"))
                 return jmp_loop(exec, slice);
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "prefix-chain"))
+                return prefix_chain(exec, slice);
         test_boot(entry_of(argv[2]));
 
         if (!strcmp(argv[1], "bench")) {
