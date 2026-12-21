@@ -232,14 +232,18 @@ void flushmmucache_cr3() {
 
 /*Code was translated from the page at physical address addr: writes to it must go through the
   page's write functions, which mark what they change dirty. Takes the page out of the direct
-  write path of every CPU's TLB, at whatever virtual address it is mapped (virt, where the CPU
-  translating the code reaches it, is not needed).*/
+  write path of every CPU's TLB, at whatever virtual address it is mapped.
+
+  The CPU translating the code (which reaches the page at virt) also drops, as PCem does, every
+  entry with the same offset from virtual to physical address, other pages too: with memory
+  mapped one to one, that is every such entry. The TLB misses that follow cost cycles
+  (addwritelookup()), so the CPU's timing stays PCem's.*/
 void mem_flush_write_page(uint32_t addr, uint32_t virt) {
         cpu_ctx_t *cur = cpu_cur;
         uintptr_t target = (uintptr_t)&ram[addr & ~0xfff];
+        uintptr_t same_offset = (uintptr_t)&ram[(uintptr_t)(addr & ~0xfff) - (virt & ~0xfff)];
         int n;
 
-        (void)virt;
         for (n = 0; n < mem_cpus; n++) {
                 page_t *page_target;
                 int c;
@@ -256,6 +260,7 @@ void mem_flush_write_page(uint32_t addr, uint32_t virt) {
                                 uintptr_t entry = writelookup2[writelookup[c]];
 
                                 if ((entry != (uintptr_t)-1 && entry + ((uintptr_t)writelookup[c] << 12) == target) ||
+                                    (&cpu_ctxs[n] == cur && entry == same_offset) ||
                                     page_lookup[writelookup[c]] == page_target) {
                                         writelookup2[writelookup[c]] = -1;
                                         page_lookup[writelookup[c]] = NULL;
