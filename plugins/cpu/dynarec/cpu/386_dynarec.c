@@ -36,6 +36,7 @@
 #define CPU_BLOCK_END() cpu_block_end = 1
 
 int inrecomp = 0;
+lock_rmw_t cpu_lock_rmw; /*one per CPU: the plugin is compiled for each (386_common.h). (MetaPC)*/
 /*MetaPC's own, which it reads or writes too (see README.md): cpu_recomp_blocks,
   cpu_recomp_full_ins, cpu_new_blocks, cpu_recomp_blocks_latched,
   cpu_recomp_ins_latched, cpu_recomp_full_ins_latched, cpu_new_blocks_latched,
@@ -95,6 +96,7 @@ static inline void fetch_ea_32_long(uint32_t rmdat) {
                 if (writelookup2[addr >> 12] != -1)
                         eal_w = (uint32_t *)(writelookup2[addr >> 12] + addr);
         }
+        LOCK_RMW_EA(); /*a locked instruction's operand (386_common.h). (MetaPC)*/
 }
 
 static inline void fetch_ea_16_long(uint32_t rmdat) {
@@ -129,6 +131,7 @@ static inline void fetch_ea_16_long(uint32_t rmdat) {
                 if (writelookup2[addr >> 12] != -1)
                         eal_w = (uint32_t *)(writelookup2[addr >> 12] + addr);
         }
+        LOCK_RMW_EA(); /*a locked instruction's operand (386_common.h). (MetaPC)*/
 }
 
 #define fetch_ea_16(rmdat)                                                                                                       \

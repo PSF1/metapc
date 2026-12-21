@@ -17,7 +17,9 @@
     - runs its own APIC timer, periodic;
     - has both CPUs add 1 to shared counters at the same time, many times
       over: with LOCK INC, around a spinlock taken with XCHG, with a LOCK
-      CMPXCHG loop (the sums must come out exact);
+      CMPXCHG loop, around a spinlock taken with LOCK DEC and one taken with
+      LOCK BTS, both freed with a plain MOV as Linux and Windows NT do (the
+      sums must come out exact, and no spinlock lost);
     - has each CPU publish a counter (data, then a flag) while it reads the
       other's (flag, then data): x86 keeps stores in order and loads in order,
       so the data read is never behind the flag read. A host that reorders
@@ -86,6 +88,8 @@ r_mp_bsp:       .long 0         /* +A0 step 12: data behind the flag, as the BSP
 r_mp_ap:        .long 0         /* +A4 the same, as the AP read the BSP's */
 r_mp_seen_bsp:  .long 0         /* +A8 changes of the AP's flag the BSP saw */
 r_mp_seen_ap:   .long 0         /* +AC changes of the BSP's flag the AP saw */
+r_dec_inc:      .long 0         /* +B0 step 11: the counter behind the LOCK DEC spinlock */
+r_bts_inc:      .long 0         /* +B4 the counter behind the LOCK BTS spinlock */
 gdt:    .quad 0
         .quad 0x008f92000000ffff        /* data, base 0, 4 GB, 16-bit */
 gdtr:   .word 15
@@ -145,7 +149,11 @@ wait_ge:
         ret
 
 /* step 11, on each CPU: LOCK_ROUNDS times, 1 added to each counter at LOCKS: +0 with LOCK INC,
-   +4 with a plain add inside a spinlock (+8) taken with XCHG, +0Ch with a LOCK CMPXCHG loop */
+   +4 with a plain add inside a spinlock (+8) taken with XCHG, +0Ch with a LOCK CMPXCHG loop,
+   +14h with a plain add inside a spinlock (byte +18h, 1 when free) taken with LOCK DEC and
+   freed with a plain MOV (Linux 2.x), +1Ch the same inside a spinlock (+20h bit 0, 0 when free)
+   taken with LOCK BTS (Windows NT). A lost free would leave the other CPU spinning for ever:
+   after WAIT spins it gives up the rest (bit 14 of r_fails). */
 locked_work:
         push %eax
         push %ebx
@@ -166,9 +174,35 @@ locked_work:
         lea 1(%eax), %edx
         lock cmpxchg %edx, 12(%ebx)
         jne 3b
+        mov $WAIT, %edx
+4:      lock decb 0x18(%ebx)
+        jns 6f
+5:      dec %edx
+        jz 9f
+        cmpb $0, 0x18(%ebx)
+        jle 5b
+        jmp 4b
+6:      mov 0x14(%ebx), %eax
+        inc %eax
+        mov %eax, 0x14(%ebx)
+        movb $1, 0x18(%ebx)
+        mov $WAIT, %edx
+7:      lock btsl $0, 0x20(%ebx)
+        jnc 8f
+11:     dec %edx
+        jz 9f
+        testb $1, 0x20(%ebx)
+        jnz 11b
+        jmp 7b
+8:      mov 0x1c(%ebx), %eax
+        inc %eax
+        mov %eax, 0x1c(%ebx)
+        movb $0, 0x20(%ebx)
         dec %ecx
         jnz 1b
-        pop %edx
+        jmp 10f
+9:      orl $1 << 14, %cs:r_fails
+10:     pop %edx
         pop %ecx
         pop %ebx
         pop %eax
@@ -535,6 +569,10 @@ bsp_main:
         mov %eax, 8(%ebx)
         mov %eax, 12(%ebx)
         mov %eax, 16(%ebx)
+        mov %eax, 0x14(%ebx)
+        mov %eax, 0x1c(%ebx)
+        mov %eax, 0x20(%ebx)
+        movl $1, 0x18(%ebx)
         movl $5, %cs:mailbox
         mov $0x01000000, %edx
         mov $0x40, %eax
@@ -555,6 +593,10 @@ bsp_main:
         mov %eax, %cs:r_xchg_inc
         mov 12(%ebx), %eax
         mov %eax, %cs:r_cas_inc
+        mov 0x14(%ebx), %eax
+        mov %eax, %cs:r_dec_inc
+        mov 0x1c(%ebx), %eax
+        mov %eax, %cs:r_bts_inc
 
         /* step 12: each CPU publishes a counter while it reads the other's */
         cli

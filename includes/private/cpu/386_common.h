@@ -26,6 +26,83 @@
                  ? (type *)(writelookup2[(uint32_t)(easeg + cpu_state.eaaddr) >> 12] + (uint32_t)(easeg + cpu_state.eaaddr))     \
                  : (type *)NULL)
 
+/*(MetaPC) The other locked instructions that write memory (LOCK ADD, ADC, SUB, SBB, AND, OR, XOR,
+  INC, DEC, NOT, NEG, BTS, BTR, BTC) while the CPUs run on their own threads (smp_lock_ops). The
+  bus lock keeps out the other CPUs' locked instructions, not their plain stores: a guest that
+  takes a spinlock with LOCK DEC or LOCK BTS and frees it with a plain MOV (Linux, Windows NT)
+  would lose the MOV that falls between the instruction's read and its write, and hang. So
+  opLOCK arms cpu_lock_rmw, and the memory operand the instruction then takes (fetch_ea, or the
+  bit instructions' own address) is copied to buf: 16 bytes around it, 8-byte aligned, inside
+  one RAM page the TLB maps for reads and writes. The instruction reads and writes the copy
+  (eal_r, eal_w). Then lock_rmw_commit() writes each 8 bytes it changed to RAM with a host
+  compare-and-swap against what was read; when another CPU wrote them meanwhile, opLOCK runs
+  the instruction again from its saved state. An operand across two 8-byte words (a split
+  lock) is atomic for the first word only. Elsewhere (MMIO, page boundary) the instruction runs
+  the plain way, under the bus lock still. XCHG, CMPXCHG and XADD write RAM with their own
+  atomics (LOCKED_RAM()) and leave the copy as it was.
+
+  A plugin has one for each CPU, as it is compiled once for each; the built-in core one for all,
+  as its CPUs take turns on one thread.*/
+typedef struct lock_rmw_t {
+        int state;      /*0: no locked instruction; 1: armed (opLOCK); 2: the operand is in buf*/
+        uint64_t *host; /*the first of the two words in RAM*/
+        uint64_t buf[2], old[2];
+} lock_rmw_t;
+extern lock_rmw_t cpu_lock_rmw;
+
+static inline void lock_rmw_ea(void) {
+        uint32_t addr = easeg + cpu_state.eaaddr;
+
+        cpu_lock_rmw.state = 1;
+        if (easeg == 0xFFFFFFFF || (addr & 0xFFF) >= 0xFF8 || writelookup2[addr >> 12] == (uintptr_t)-1 ||
+            readlookup2[addr >> 12] != writelookup2[addr >> 12])
+                return; /*eal_r and eal_w stay as they are: RAM, MMIO or ROM, written the plain way*/
+        cpu_lock_rmw.host = (uint64_t *)(writelookup2[addr >> 12] + (addr & ~7));
+        cpu_lock_rmw.old[0] = cpu_lock_rmw.buf[0] = __atomic_load_n(&cpu_lock_rmw.host[0], __ATOMIC_SEQ_CST);
+        cpu_lock_rmw.old[1] = cpu_lock_rmw.buf[1] = __atomic_load_n(&cpu_lock_rmw.host[1], __ATOMIC_SEQ_CST);
+        eal_r = eal_w = (uint32_t *)((uint8_t *)cpu_lock_rmw.buf + (addr & 7));
+        cpu_lock_rmw.state = 2;
+}
+
+/*The instruction's memory operand from here on is the copy (only while opLOCK has armed it)*/
+#define LOCK_RMW_EA()                                                                                                            \
+        do {                                                                                                                     \
+                if (cpu_lock_rmw.state)                                                                                          \
+                        lock_rmw_ea();                                                                                           \
+        } while (0)
+
+/*Writes what the instruction changed in the copy to RAM; 0 when another CPU wrote it meanwhile
+  and nothing was written: the instruction has to run again*/
+static inline int lock_rmw_commit(void) {
+        uint64_t was;
+
+        if (cpu_lock_rmw.buf[0] != cpu_lock_rmw.old[0]) {
+                was = cpu_lock_rmw.old[0];
+                if (!__atomic_compare_exchange_n(&cpu_lock_rmw.host[0], &was, cpu_lock_rmw.buf[0], 0, __ATOMIC_SEQ_CST,
+                                                 __ATOMIC_SEQ_CST))
+                        return 0;
+        }
+        if (cpu_lock_rmw.buf[1] != cpu_lock_rmw.old[1]) {
+                /*the bytes the instruction changed, keeping the others as they are now*/
+                uint64_t mask = 0;
+                int c;
+
+                for (c = 0; c < 64; c += 8)
+                        if (((cpu_lock_rmw.buf[1] ^ cpu_lock_rmw.old[1]) >> c) & 0xff)
+                                mask |= (uint64_t)0xff << c;
+                was = cpu_lock_rmw.old[1];
+                if (cpu_lock_rmw.buf[0] == cpu_lock_rmw.old[0]) {
+                        if (!__atomic_compare_exchange_n(&cpu_lock_rmw.host[1], &was, cpu_lock_rmw.buf[1], 0, __ATOMIC_SEQ_CST,
+                                                         __ATOMIC_SEQ_CST))
+                                return 0;
+                } else
+                        while (!__atomic_compare_exchange_n(&cpu_lock_rmw.host[1], &was, (was & ~mask) | (cpu_lock_rmw.buf[1] & mask),
+                                                            0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+                                ;
+        }
+        return 1;
+}
+
 #define readmemb(s, a)                                                                                                           \
         ((readlookup2[(uint32_t)((s) + (a)) >> 12] == -1)                                                                        \
                  ? readmembl((s) + (a))                                                                                          \

@@ -275,9 +275,11 @@ GitHub Actions runs it after `machine_paths.py`, on the package.
 
 `smp_machines.py` boots the test BIOS on the Tyan S1564D (i430HX, two
 Socket 7, an 82093AA I/O APIC) with two Pentium 200s, then with one, on
-the Pentium's C plugin (`plugins/cpu/pentium`, which then runs both CPUs'
-turns); then with two on the built-in dynarec (`s1564d-2-builtin`, the
-plugin turned off as above). Once
+the Pentium's C plugin (`plugins/cpu/pentium`): the two CPUs taking turns
+on one host thread (`s1564d-2`, the board's `threads = 0`), and each on
+its own host thread (`s1564d-2-threads`, the default); then with two on
+the built-in dynarec (`s1564d-2-builtin`, the plugin turned off as above),
+which always takes turns. Once
 the BIOS is done, `smp.bin` (`smp.S`, assembled by `make-smp.sh`) runs on
 the first CPU and does what a multiprocessor operating system does at
 start: INIT and STARTUP IPIs to wake the second CPU, then interrupts
@@ -286,7 +288,16 @@ but self, self, NMI), the PIT routed through the I/O APIC to the second
 CPU, and the first CPU's APIC timer. It checks CPUID (the APIC bit, type 2
 on the second CPU), the APIC and I/O APIC IDs and versions, that the second
 CPU runs while the first spins, and that each interrupt reached the CPU it
-was meant for. The MCP status names both CPUs and how busy each is:
+was meant for. Both CPUs then add to shared counters at the same time,
+100000 times each: with LOCK INC, with a LOCK CMPXCHG loop, and inside
+spinlocks taken with XCHG, with LOCK DEC and with LOCK BTS, the last two
+freed with a plain MOV as Linux and Windows NT do; the sums must come out
+exact, and no spinlock may be lost. And each CPU publishes a counter (data,
+then a flag) while it reads the other's (flag, then data): x86 never lets
+the data read be behind the flag, which a host that reorders memory
+accesses (Arm) would break. On threads the CPUs must have seen 100000 or
+more changes of each other's flag, or they hardly ran at the same time.
+The MCP status names both CPUs and how busy each is:
 the second spins at the end (busy), then halts (idle). With one processor, no
 second CPU answers, and the ESR reports the INIT to it as a send accept
 error.

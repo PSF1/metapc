@@ -16,6 +16,10 @@ first CPU's APIC timer. The test checks what each CPU saw:
     integers (the host's floating point control is not the CPU's);
   - every interrupt reached the CPU it was meant for, the PPR while one is
     in service, the timer counting down;
+  - shared counters both CPUs add to at the same time with locked
+    instructions, and inside spinlocks (XCHG; LOCK DEC and LOCK BTS freed
+    with a plain MOV), come out exact; no CPU reads another's data behind
+    its flag (x86 memory order, which Arm hosts must keep);
   - with one processor: no second CPU answers, the first works alone.
 
 The Pentium runs on its C plugin (plugins/cpu/pentium), which then runs both
@@ -76,12 +80,13 @@ def run_program(client, timeout_ms):
             break
     else:
         raise RuntimeError("smp.bin did not return")
-    raw = memory(OUT, 0xb0)
+    raw = memory(OUT, 0xb8)
     out = dict(zip(FIELDS, struct.unpack_from("<16I", raw)))
     out["vectors"] = {v: struct.unpack_from("<2I", raw, 0x40 + 8 * i) for i, v in enumerate(VECTORS)}
     out["esr_init"] = struct.unpack_from("<I", raw, 0x40 + 8 * len(VECTORS))[0]
     out["lock_inc"], out["xchg_inc"], out["cas_inc"] = struct.unpack_from("<3I", raw, 0x94)
     out["mp_bsp"], out["mp_ap"], out["mp_seen_bsp"], out["mp_seen_ap"] = struct.unpack_from("<4I", raw, 0xa0)
+    out["dec_inc"], out["bts_inc"] = struct.unpack_from("<2I", raw, 0xb0)
     return out
 
 
@@ -140,7 +145,9 @@ def check(r, cpus, problems, threads=0):
 
     took(0x43, 3, 0)                       # the BSP's timer
     # the CPUs added to shared counters at the same time: locked instructions must not lose any
-    for what in ("lock_inc", "xchg_inc", "cas_inc"):
+    # (dec_inc and bts_inc: spinlocks freed with a plain MOV, which a locked instruction's write
+    # must never undo)
+    for what in ("lock_inc", "xchg_inc", "cas_inc", "dec_inc", "bts_inc"):
         expect(f"shared counter {what}", r[what], LOCK_ROUNDS * cpus)
     # x86 keeps a CPU's stores in order and its loads in order: the other CPU never reads a flag
     # ahead of the data written before it (a host that reorders memory accesses, Arm, fails here)

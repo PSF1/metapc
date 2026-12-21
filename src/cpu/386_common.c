@@ -7,6 +7,7 @@
 cyrix_t cyrix;
 
 /*optype, eal_r, eal_w, cpl_override, fpucount: per CPU (cpu_ctx.h)*/
+lock_rmw_t cpu_lock_rmw; /*one is enough: the built-in core's CPUs take turns on one thread (386_common.h)*/
 extern uint32_t rmdat;
 
 /*Interrupts through the local APIC (cpu_irq.h): set by boards with local APICs.*/

@@ -72,7 +72,7 @@ static device_config_t s1564d_config[] = {
         {.name = "threads",
          .description = "Run the processors",
          .type = CONFIG_SELECTION,
-         .selection = {{.description = "Each on a host thread (faster)", .value = 1},
+         .selection = {{.description = "Each on a host thread (faster; with a CPU plugin)", .value = 1},
                        {.description = "Taking turns on one thread (repeatable)", .value = 0}},
          .default_int = 1},
         {.type = -1}};

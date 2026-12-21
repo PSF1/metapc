@@ -724,11 +724,21 @@ static int opLOCK(uint32_t fetchdat) {
         CLOCK_CYCLES(4);
         PREFETCH_PREFIX();
         if (smp_lock_ops) {
-                /*The instruction runs under the bus lock (cpu_irq.h). (MetaPC)*/
+                /*The instruction runs under the bus lock (cpu_irq.h), on a copy of its memory
+                  operand written back with a host compare-and-swap, again from the start when
+                  another CPU wrote there meanwhile (cpu_lock_rmw, 386_common.h). (MetaPC)*/
+                cpu_state_t saved = cpu_state;
                 int ret;
 
                 smp_bus_lock();
-                ret = x86_opcodes[(fetchdat & 0xff) | cpu_state.op32](fetchdat >> 8);
+                for (;;) {
+                        cpu_lock_rmw.state = 1;
+                        ret = x86_opcodes[(fetchdat & 0xff) | cpu_state.op32](fetchdat >> 8);
+                        if (cpu_lock_rmw.state != 2 || cpu_state.abrt || lock_rmw_commit())
+                                break;
+                        cpu_state = saved;
+                }
+                cpu_lock_rmw.state = 0;
                 smp_bus_unlock();
                 return ret;
         }

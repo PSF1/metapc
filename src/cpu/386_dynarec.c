@@ -82,6 +82,7 @@ static inline void fetch_ea_32_long(uint32_t rmdat) {
                 if (writelookup2[addr >> 12] != -1)
                         eal_w = (uint32_t *)(writelookup2[addr >> 12] + addr);
         }
+        LOCK_RMW_EA(); /*a locked instruction's operand (386_common.h). (MetaPC)*/
 }
 
 static inline void fetch_ea_16_long(uint32_t rmdat) {
@@ -116,6 +117,7 @@ static inline void fetch_ea_16_long(uint32_t rmdat) {
                 if (writelookup2[addr >> 12] != -1)
                         eal_w = (uint32_t *)(writelookup2[addr >> 12] + addr);
         }
+        LOCK_RMW_EA(); /*a locked instruction's operand (386_common.h). (MetaPC)*/
 }
 
 #define fetch_ea_16(rmdat)                                                                                                       \

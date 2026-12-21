@@ -91,6 +91,7 @@ static int opBT_l_r_a32(uint32_t fetchdat) {
                         SEG_CHECK_WRITE(cpu_state.ea_seg);                                                                       \
                 cpu_state.eaaddr += ((cpu_state.regs[cpu_reg].w / 16) * 2);                                                      \
                 eal_r = eal_w = 0;                                                                                               \
+                LOCK_RMW_EA(); /*the operand a locked one takes (386_common.h). (MetaPC)*/                                       \
                 temp = geteaw();                                                                                                 \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
@@ -118,6 +119,7 @@ static int opBT_l_r_a32(uint32_t fetchdat) {
                         SEG_CHECK_WRITE(cpu_state.ea_seg);                                                                       \
                 cpu_state.eaaddr += ((cpu_state.regs[cpu_reg].w / 16) * 2);                                                      \
                 eal_r = eal_w = 0;                                                                                               \
+                LOCK_RMW_EA(); /*the operand a locked one takes (386_common.h). (MetaPC)*/                                       \
                 temp = geteaw();                                                                                                 \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
@@ -145,6 +147,7 @@ static int opBT_l_r_a32(uint32_t fetchdat) {
                         SEG_CHECK_WRITE(cpu_state.ea_seg);                                                                       \
                 cpu_state.eaaddr += ((cpu_state.regs[cpu_reg].l / 32) * 4);                                                      \
                 eal_r = eal_w = 0;                                                                                               \
+                LOCK_RMW_EA(); /*the operand a locked one takes (386_common.h). (MetaPC)*/                                       \
                 temp = geteal();                                                                                                 \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
@@ -172,6 +175,7 @@ static int opBT_l_r_a32(uint32_t fetchdat) {
                         SEG_CHECK_WRITE(cpu_state.ea_seg);                                                                       \
                 cpu_state.eaaddr += ((cpu_state.regs[cpu_reg].l / 32) * 4);                                                      \
                 eal_r = eal_w = 0;                                                                                               \
+                LOCK_RMW_EA(); /*the operand a locked one takes (386_common.h). (MetaPC)*/                                       \
                 temp = geteal();                                                                                                 \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
