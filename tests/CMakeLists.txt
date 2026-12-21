@@ -449,6 +449,18 @@ target_compile_options(test-disc-img PRIVATE -fno-common)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/disc-img)
 add_test(NAME floppy-images COMMAND test-disc-img ${CMAKE_CURRENT_BINARY_DIR}/disc-img)
 
+# Drive sounds (src/sound/sound_drives.c): every hard disk seek the guest
+# makes is heard, also several commands to one cylinder or there and back.
+add_executable(test-drive-sounds
+        ${CMAKE_SOURCE_DIR}/src/sound/sound_drives.c
+        sound/test_drive_sounds.c
+        )
+target_compile_options(test-drive-sounds PRIVATE -fno-common)
+if(NOT APPLE)
+        target_link_libraries(test-drive-sounds PRIVATE m)
+endif()
+add_test(NAME drive-sounds COMMAND test-drive-sounds)
+
 # Game ports (src/joystick/gameport.c): the motherboard's and the sound
 # card's; the joystick on the one the configuration names, or the first.
 add_executable(test-gameport

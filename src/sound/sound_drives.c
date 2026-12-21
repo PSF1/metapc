@@ -432,6 +432,7 @@ typedef struct {
         body_t body;
         svf_t buzz;
         int cyl, target, pending;
+        int pend_far; /*The cylinder farthest from cyl the guest went to while a seek was pending*/
         uint64_t pend_t, busy_until;
         int steps_left, steps_done, dir;
         uint64_t next_step_t;
@@ -627,18 +628,25 @@ void drivesnd_hdd_attach(int id, int cylinders, uint64_t bytes) {
 
 static void hdd_start_seek(hdd_snd_t *h, uint64_t n) {
         const hdd_profile_t *p = h->prof;
-        int dist = abs(h->target - h->cyl);
+        /*Away and back while the mechanism was busy: the heads went there first, then come back*/
+        int dest = h->target != h->cyl ? h->target : h->pend_far;
+        int dist = abs(dest - h->cyl);
         float dn = sqrtf((float)dist / (float)h->cylinders);
         float r = 0.9f + 0.15f * frand(&h->seed);
 
         h->pending = 0;
+        h->pend_far = h->target;
         if (!dist)
                 return;
+        if (dest != h->target) {
+                h->pending = 1;
+                h->pend_t = n;
+        }
 
         if (p->stepper) {
                 h->steps_left = dist;
                 h->steps_done = 0;
-                h->dir = (h->target > h->cyl) ? 1 : -1;
+                h->dir = (dest > h->cyl) ? 1 : -1;
                 h->next_step_t = n;
                 return;
         }
@@ -657,7 +665,7 @@ static void hdd_start_seek(hdd_snd_t *h, uint64_t n) {
                 h->end_hit_amp = p->seek_end_amp * (0.4f + 0.6f * dn) * r;
                 h->busy_until = n + dur + MS(0.5f);
         }
-        h->cyl = h->target;
+        h->cyl = dest;
 }
 
 static inline float hdd_run(hdd_snd_t *h, uint64_t n) {
@@ -669,7 +677,7 @@ static inline float hdd_run(hdd_snd_t *h, uint64_t n) {
                 h->unparked = 1;
                 if (p->unpark_amp > 0.0f) {
                         body_excite(&h->body, p->unpark_amp);
-                        h->target = h->cylinders / 2;
+                        h->target = h->pend_far = h->cylinders / 2;
                         h->pending = 1;
                         h->pend_t = n + MS(120);
                 }
@@ -725,15 +733,16 @@ void drivesnd_hdd_access(int id, int cylinder) {
         h = &ds->hdd[id];
         if (!h->present)
                 return;
-        if (cylinder == h->target) {
-                h->pending = 0;
+        /*Several commands to one cylinder are one seek, still to be made if it is pending*/
+        if (cylinder == h->target)
                 return;
-        }
         h->target = cylinder;
         if (!h->pending) {
                 h->pending = 1;
                 h->pend_t = ds_now();
-        }
+                h->pend_far = cylinder;
+        } else if (abs(cylinder - h->cyl) > abs(h->pend_far - h->cyl))
+                h->pend_far = cylinder;
 }
 
 /* ---------------------------------------------------------------- CD/DVD */
