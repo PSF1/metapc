@@ -83,10 +83,10 @@ static void build_load_routine(codeblock_t *block, int size, int is_float) {
         host_arm64_LDRX_REG_LSL3(block, REG_X1, REG_X2, REG_X1);
         if (size != 1) {
                 host_arm64_TST_IMM(block, REG_W0, size - 1);
-                misaligned_offset = host_arm64_BNE_(block);
+                misaligned_offset = host_arm64_BNE_short(block);
         }
         host_arm64_CMPX_IMM(block, REG_X1, -1);
-        branch_offset = host_arm64_BEQ_(block);
+        branch_offset = host_arm64_BEQ_short(block);
         if (size == 1 && !is_float)
                 host_arm64_LDRB_REG(block, REG_W0, REG_W1, REG_W0);
         else if (size == 2 && !is_float)
@@ -153,10 +153,10 @@ static void build_store_routine(codeblock_t *block, int size, int is_float) {
         host_arm64_LDRX_REG_LSL3(block, REG_X2, REG_X3, REG_X2);
         if (size != 1) {
                 host_arm64_TST_IMM(block, REG_W0, size - 1);
-                misaligned_offset = host_arm64_BNE_(block);
+                misaligned_offset = host_arm64_BNE_short(block);
         }
         host_arm64_CMPX_IMM(block, REG_X2, -1);
-        branch_offset = host_arm64_BEQ_(block);
+        branch_offset = host_arm64_BEQ_short(block);
         /*(MetaPC) as in build_load_routine()*/
         host_arm64_DMB_IF(block, REG_X3, &smp_lock_ops, ARM64_DMB_ISHST);
         if (size == 1 && !is_float)
