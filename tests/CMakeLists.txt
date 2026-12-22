@@ -471,6 +471,10 @@ if(NOT APPLE)
 endif()
 add_test(NAME pc-speaker COMMAND test-pc-speaker)
 
+# The shape of a resizable 4:3 screen (includes/private/video/screen_shape.h)
+add_executable(test-screen-shape video/test_screen_shape.c)
+add_test(NAME screen-shape COMMAND test-screen-shape)
+
 # Fakes OpenAL with the OpenAL Soft headers; Apple's framework declares the API differently
 if(NOT APPLE)
         add_executable(test-openal-reopen

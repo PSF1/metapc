@@ -723,6 +723,7 @@ void wx_handle_command(wxWindow *hwnd, int id, bool checked) {
         } else if (id_in_range(id, "IDM_VID_FS", &index)) {
                 video_fullscreen_scale = index;
                 display_resize(video_width, video_height);
+                DisplayFrame::UpdateScreenShape();
                 wx_checkmenuitem(menu, id, true);
                 saveconfig(NULL);
         } else if (id_in_range(id, "IDM_VID_SCALE_MODE", &index)) {

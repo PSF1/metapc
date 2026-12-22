@@ -249,8 +249,9 @@ Uint32 timer_onesec(Uint32 interval, void *param) {
 }
 
 void sdl_loadconfig() {
-        vid_resize = config_get_int(CFG_MACHINE, NULL, "vid_resize", 0);
-        video_fullscreen_scale = config_get_int(CFG_MACHINE, NULL, "video_fullscreen_scale", 0);
+        /* A new machine starts with a resizable 4:3 screen. */
+        vid_resize = config_get_int(CFG_MACHINE, NULL, "vid_resize", 1);
+        video_fullscreen_scale = config_get_int(CFG_MACHINE, NULL, "video_fullscreen_scale", FULLSCR_SCALE_43);
         video_fullscreen_first = config_get_int(CFG_MACHINE, NULL, "video_fullscreen_first", 1);
 
         strcpy(screenshot_format, config_get_string(CFG_MACHINE, "SDL2", "screenshot_format", IMAGE_PNG));

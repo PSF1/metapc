@@ -35,6 +35,9 @@ class DisplayFrame : public wxFrame, public PanelHost {
         static void HostSetTitle(void *frame, const char *title);
         static void HostSetStatus(void *frame, const char *message, int speed, int fps);
 
+        /* The output stretch-mode changed: a resizable screen may take another shape. */
+        static void UpdateScreenShape();
+
         void RunCommand(int id) override;
         void FocusDisplay() override;
         wxWindow *HostWindow() override { return this; }
@@ -61,7 +64,7 @@ class DisplayFrame : public wxFrame, public PanelHost {
         bool last_resizable;
 
         void *NativeCanvas();
-        void SetDisplaySize(int width, int height, bool resizable);
+        void SetDisplaySize(int width, int height, bool resizable, bool fit_window = true);
         void ShowDisplay(bool show);
         void SetDisplayFullscreen(bool fullscreen);
         void SetStatus(const char *message, int speed, int fps);

@@ -19,7 +19,9 @@ extern "C" {
 #include "ibm.h"
 #include "config.h"
 #include "sdl2-display.h"
+#include "screen_shape.h"
 #include "sound.h"
+#include "video.h"
 }
 
 #ifdef __WXOSX__
@@ -347,7 +349,8 @@ static void append_crt_items(wxMenu *menu, int current) {
 
 /* The centre pane: draws a monitor around the canvas SDL renders into. With a fixed-size
    display (the default "Original" resolution) the screen keeps its size and the monitor sits
-   centred on the desk; with a resizable display the screen fills the pane. */
+   centred on the desk; with a resizable display the screen fills the pane, or with the 4:3
+   stretch-mode is the largest 4:3 screen in it, the monitor around it. */
 class MonitorPanel : public wxPanel {
     public:
         MonitorPanel(wxWindow *parent)
@@ -403,6 +406,14 @@ class MonitorPanel : public wxPanel {
 
         void SetScreenSize(const wxSize &size) {
                 screen_size = size;
+                PlaceCanvas();
+                Refresh();
+        }
+
+        /* Whether the screen follows the window in the shape of a 4:3 monitor. */
+        static bool Keeps43() { return video_fullscreen_scale == FULLSCR_SCALE_43; }
+
+        void UpdateShape() {
                 PlaceCanvas();
                 Refresh();
         }
@@ -540,7 +551,8 @@ class MonitorPanel : public wxPanel {
                 if (screen_size.x > 0 && screen_size.y > 0) {
                         screen.x = std::min(screen_size.x, avail.x);
                         screen.y = std::min(screen_size.y, avail.y);
-                }
+                } else if (Keeps43())
+                        screen_fit_43(&screen.x, &screen.y);
                 int x = (client.x - (screen.x + chrome.x)) / 2;
                 int y = (client.y - (screen.y + chrome.y)) / 2;
                 if (ShowsBezel()) {
@@ -1046,10 +1058,18 @@ void *DisplayFrame::NativeCanvas() {
 }
 
 /* Sizes the window so the screen (the canvas) is width x height. A fixed-size display keeps
-   that size whatever the window does; a resizable one follows the window. */
-void DisplayFrame::SetDisplaySize(int width, int height, bool resizable) {
+   that size whatever the window does; a resizable one follows the window. Without fit_window
+   the window keeps its size, unless the panes beside the screen need more. */
+void DisplayFrame::SetDisplaySize(int width, int height, bool resizable, bool fit_window) {
         if (width <= 0 || height <= 0)
                 return;
+        if (resizable && MonitorPanel::Keeps43()) {
+                /* From a fixed size: at least as large as it was. */
+                if (last_resizable)
+                        screen_fit_43(&width, &height);
+                else
+                        screen_grow_43(&width, &height);
+        }
         last_size = wxSize(width, height);
         last_resizable = resizable;
         if (in_fullscreen || IsFullScreen())
@@ -1060,7 +1080,7 @@ void DisplayFrame::SetDisplaySize(int width, int height, bool resizable) {
         /* The docked panes may have been squeezed before, so the window may need a couple of
            passes to settle. */
         wxSize need = wxSize(width, height) + monitor->ChromeSize();
-        for (int pass = 0; pass < 3; pass++) {
+        for (int pass = 0; fit_window && pass < 3; pass++) {
                 wxSize have = monitor->GetSize();
                 if (need == have)
                         break;
@@ -1208,7 +1228,20 @@ void DisplayFrame::HostCanvasSize(void *frame, int *width, int *height) {
 }
 
 void DisplayFrame::HostSetSize(void *frame, int width, int height, int resizable) {
-        ((DisplayFrame *)frame)->SetDisplaySize(width, height, resizable != 0);
+        DisplayFrame *f = (DisplayFrame *)frame;
+        /* Asked for the size it has (a new renderer, back from fullscreen): a 4:3 screen may have
+           desk beside it, and the window is not to shrink around it each time. */
+        bool same = resizable && f->last_resizable && f->canvas->GetClientSize() == wxSize(width, height);
+        f->SetDisplaySize(width, height, resizable != 0, !same);
+}
+
+void DisplayFrame::UpdateScreenShape() {
+        DisplayFrame *f = current;
+        if (!f)
+                return;
+        f->monitor->UpdateShape();
+        if (f->last_resizable && !f->in_fullscreen)
+                f->last_size = f->canvas->GetClientSize();
 }
 
 /* Window position, and the size of the screen (what HostSetSize sets). */
