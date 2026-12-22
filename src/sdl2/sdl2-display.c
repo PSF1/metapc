@@ -1606,8 +1606,11 @@ int render() {
         if (present_mutex)
                 SDL_LockMutex(present_mutex);
 #endif
-        if (sdl_renderer_update(window))
+        if (sdl_renderer_update(window)) {
                 sdl_renderer_present(window);
+                /* Only the images shown count for the FPS, not every turn of this loop. */
+                ++render_frames;
+        }
 #ifdef _WIN32
         if (present_mutex)
                 SDL_UnlockMutex(present_mutex);
@@ -1616,7 +1619,6 @@ int render() {
         end_time = timer_read();
         render_time += end_time - start_time;
 
-        ++render_frames;
         uint32_t ticks = SDL_GetTicks();
         if (ticks - render_frame_time >= 1000) {
                 render_fps = render_frames / ((ticks - render_frame_time) / 1000.0);
