@@ -479,6 +479,7 @@ if(NOT APPLE)
                 )
         target_compile_definitions(test-openal-reopen PRIVATE AL_LIBTYPE_STATIC)
         target_compile_options(test-openal-reopen PRIVATE -fno-common)
+        target_link_libraries(test-openal-reopen PRIVATE m)
         add_test(NAME openal-reopen COMMAND test-openal-reopen)
 endif()
 
