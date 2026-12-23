@@ -138,6 +138,8 @@ class ConfigDialog : public wxDialog {
         /* Media and folders that only the Files page changes (the hard disks are in drives, the BIOS image in
            bios_path): floppies in the drives, the CD image, the tape, the machine's own ROM folder. */
         wxString disc_fn[2], cd_image, tape_file, roms_folder;
+        /* The machine's own discs and tapes (machine_media_get), by MachineMediaKind: also on the Files page. */
+        std::vector<wxString> media[3];
 
         /* ---- controls */
         wxTextCtrl *name_ctrl;
@@ -261,6 +263,7 @@ class ConfigDialog : public wxDialog {
         int MissingCount();
         wxString FilesLabel();
         void ShowFiles(wxSizer *s);
+        void ShowMedia(wxSizer *s, int kind);
         /* The board's own ports (machine_lpt_ports, machine_serial_ports): LptPorts and SerialPorts
            count the multi-I/O card's after them. */
         int BoardLptPorts(uint16_t *addr = nullptr) const;

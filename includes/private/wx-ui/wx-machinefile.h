@@ -12,7 +12,7 @@
 
 /* Machine files (*.metapc): a ZIP archive holding everything one machine needs to run in another MetaPC
    installation of the same version or newer: its configuration, its NVR files (CMOS settings, flash) and
-   the files its configuration points to (disk images, CD-ROM image, custom BIOS). The archive carries a
+   the files its configuration points to (disk images, CD-ROM image, custom BIOS, its own discs and tapes). The archive carries a
    manifest, metapc-machine.ini, that marks it as a MetaPC machine and records the version that made it. */
 
 /* Exports the machine name, whose configuration is cfg_path. The machine must be powered off. */
@@ -23,6 +23,16 @@ void machine_file_export(wxWindow *parent, const wxString &name, const wxString 
    imported machine, or an empty string. */
 wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxString &)> cfg_path_for,
                              std::function<bool(wxString &)> ask_name);
+
+/* The machine's own media: the floppy, CD and tape images that make its software package. They are listed on the
+   Files page of its settings, go into its .metapc file and are the first ones the drives' menus offer. The
+   list is in the [Media] section of the machine's configuration that is loaded; full paths here. */
+enum MachineMediaKind { MACHINE_MEDIA_FLOPPY, MACHINE_MEDIA_CD, MACHINE_MEDIA_TAPE, MACHINE_MEDIA_KINDS };
+std::vector<wxString> machine_media_get(MachineMediaKind kind);
+/* Replaces all the lists: one of each kind, by MachineMediaKind. */
+void machine_media_set(const std::vector<wxString> (&media)[MACHINE_MEDIA_KINDS]);
+/* False if the configuration cannot hold the path (too long, or characters this system cannot use in it). */
+bool machine_media_path_fits(const wxString &path);
 
 /* A machine's own files, for deleting and renaming it. */
 

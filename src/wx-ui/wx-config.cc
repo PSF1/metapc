@@ -269,6 +269,8 @@ void ConfigDialog::LoadFromConfig() {
         cd_image = wxString(image_path);
         tape_file = wxString(tape_deck_configured_path());
         roms_folder = wxString(machine_roms_path);
+        for (int kind = 0; kind < MACHINE_MEDIA_KINDS; kind++)
+                media[kind] = is_new ? std::vector<wxString>() : machine_media_get((MachineMediaKind)kind);
         for (int c = 0; c < CAT_COUNT; c++)
                 slot_of[c] = -1;
 
@@ -2895,6 +2897,9 @@ int ConfigDialog::MissingCount() {
         int n = 0;
         for (const MachineFile &f : Files())
                 n += FileMissing(*f.path, f.checked);
+        for (const std::vector<wxString> &list : media)
+                for (const wxString &file : list)
+                        n += FileMissing(file, true);
         return n;
 }
 
@@ -2945,10 +2950,8 @@ void ConfigDialog::ShowFiles(wxSizer *s) {
 
         std::vector<MachineFile> files = Files();
         s->Add(new wxStaticLine(detail), 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(6));
-        if (files.empty()) {
+        if (files.empty())
                 AddText(s, "The machine uses no other files.", true);
-                return;
-        }
         for (const MachineFile &f : files) {
                 wxStaticText *label = new wxStaticText(detail, wxID_ANY, f.label);
                 label->SetFont(label->GetFont().Bold());
@@ -3003,6 +3006,87 @@ void ConfigDialog::ShowFiles(wxSizer *s) {
                         text->SetValue(result);
                 });
         }
+
+        s->Add(new wxStaticLine(detail), 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(6));
+        AddText(s, "The discs and tapes that belong to this machine, such as the ones its software comes on. They go into "
+                   "its .metapc file when it is exported, and the panels of the drives and the cassette recorder offer "
+                   "them first while it runs.");
+        for (int kind = 0; kind < MACHINE_MEDIA_KINDS; kind++)
+                ShowMedia(s, kind);
+}
+
+/* The list of the machine's own floppies, CDs or tapes, to add images to and take them out of. */
+void ConfigDialog::ShowMedia(wxSizer *s, int kind) {
+        static const struct {
+                const char *heading, *add, *title, *wildcard;
+        } texts[MACHINE_MEDIA_KINDS] = {
+                {"The machine's floppy discs", "Add floppy images...", "Add floppy images", DISC_WILDCARD},
+                {"The machine's CDs", "Add CD images...", "Add CD images", CD_WILDCARD},
+                {"The machine's tapes", "Add tape images...", "Add tape images", TAPE_WILDCARD},
+        };
+        wxStaticText *h = new wxStaticText(detail, wxID_ANY, texts[kind].heading);
+        h->SetFont(h->GetFont().Bold());
+        s->Add(h, 0, wxBOTTOM, FromDIP(4));
+
+        wxListBox *list = new wxListBox(detail, wxID_ANY, wxDefaultPosition, FromDIP(wxSize(-1, 90)), 0, NULL,
+                                        wxLB_EXTENDED | wxLB_HSCROLL);
+        s->Add(list, 0, wxEXPAND | wxBOTTOM, FromDIP(4));
+        wxBoxSizer *row = new wxBoxSizer(wxHORIZONTAL);
+        wxButton *add = new wxButton(detail, wxID_ANY, texts[kind].add);
+        wxButton *remove = new wxButton(detail, wxID_ANY, "Remove");
+        remove->SetToolTip("Takes the chosen images out of the list. Their files are not deleted.");
+        row->Add(add, 0, wxRIGHT, FromDIP(6));
+        row->Add(remove, 0);
+        s->Add(row, 0, wxBOTTOM, FromDIP(10));
+
+        auto fill = [this, list, remove, kind]() {
+                list->Clear();
+                for (const wxString &file : media[kind])
+                        list->Append(wxFileName(file).GetFullName() + (FileMissing(file, true) ? "  (missing)  " : "  ") + "-  " +
+                                     file);
+                remove->Enable(false);
+                if (files_item.IsOk())
+                        tree->SetItemText(files_item, FilesLabel());
+        };
+        fill();
+        list->Bind(wxEVT_LISTBOX, [list, remove](wxCommandEvent &) {
+                wxArrayInt chosen;
+                remove->Enable(list->GetSelections(chosen) > 0);
+        });
+        add->Bind(wxEVT_BUTTON, [this, fill, kind](wxCommandEvent &) {
+                wxArrayString chosen;
+                if (!wx_getfiles(this, texts[kind].wildcard, chosen, texts[kind].title))
+                        return;
+                /* Disk 2 before disk 10, whatever order the file dialog gives them in. */
+                chosen.Sort(wxCmpNaturalGeneric);
+                wxString refused;
+                for (const wxString &file : chosen) {
+                        bool listed = false;
+                        for (const wxString &old : media[kind])
+                                listed |= wxFileName(old).SameAs(wxFileName(file));
+                        if (listed)
+                                continue;
+                        if (machine_media_path_fits(file))
+                                media[kind].push_back(file);
+                        else
+                                refused += "\n" + file;
+                }
+                fill();
+                if (!refused.empty())
+                        wx_messagebox(this, "The path of these images is too long, or has characters that cannot be used in a "
+                                            "machine configuration:" + refused,
+                                      "MetaPC", wxOK | wxICON_WARNING);
+        });
+        remove->Bind(wxEVT_BUTTON, [this, list, fill, kind](wxCommandEvent &) {
+                wxArrayInt chosen;
+                list->GetSelections(chosen);
+                std::vector<wxString> kept;
+                for (int i = 0; i < (int)media[kind].size(); i++)
+                        if (chosen.Index(i) == wxNOT_FOUND)
+                                kept.push_back(media[kind][i]);
+                media[kind] = kept;
+                fill();
+        });
 }
 
 /* ---------------------------------------------------------------- saving */
@@ -3238,6 +3322,8 @@ void ConfigDialog::Save() {
                         wx_config_set_int(CFG_MACHINE, SLOTS_SECTION, CategoryKey((Category)c), slot_of[c] + 1);
         for (const auto &kv : buses)
                 wx_config_set_string(CFG_MACHINE, SLOTS_SECTION, kv.first.mb_str(), kv.second.mb_str());
+
+        machine_media_set(media);
 
         video_speed = video_speed_sel - 1;
         enable_sync = sync;

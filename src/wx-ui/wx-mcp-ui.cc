@@ -577,6 +577,12 @@ static const char *control_kind(wxWindow *w) {
         return NULL;
 }
 
+/* The item chosen in a list, the first one if it takes several; -1 if none. */
+static int list_selection(wxListBox *lb) {
+        wxArrayInt chosen;
+        return lb->GetSelections(chosen) > 0 ? chosen[0] : -1;
+}
+
 static std::string items_of(const wxArrayString &items, int selected) {
         std::string s;
         for (size_t i = 0; i < items.size(); i++)
@@ -622,7 +628,7 @@ static void list_controls(wxWindow *root, wxWindow *w, std::string &out) {
                         else if (wxComboBox *cb = wxDynamicCast(c, wxComboBox))
                                 line += " = " + quoted(cb->GetValue()) + "  [" + items_of(cb->GetStrings(), cb->GetSelection()) + "]";
                         else if (wxListBox *lb = wxDynamicCast(c, wxListBox))
-                                line += "  [" + items_of(lb->GetStrings(), lb->GetSelection()) + "]";
+                                line += "  [" + items_of(lb->GetStrings(), list_selection(lb)) + "]";
                         else if (wxRadioBox *rb = wxDynamicCast(c, wxRadioBox)) {
                                 wxArrayString items;
                                 for (unsigned i = 0; i < rb->GetCount(); i++)
@@ -906,6 +912,9 @@ static Json gui_act(wxTopLevelWindow *w, const Json &args) {
                 } else if (wxListBox *lb = wxDynamicCast(c, wxListBox)) {
                         if ((i = find_item(lb->GetStrings(), value, error)) < 0)
                                 return mcp_error_result(error);
+                        /* a list that takes several adds to the ones chosen: choose this one alone */
+                        if (lb->HasMultipleSelection())
+                                lb->DeselectAll();
                         lb->SetSelection(i);
                         send_command(c, wxEVT_LISTBOX, i, lb->GetString(i));
                 } else if (wxRadioBox *rb = wxDynamicCast(c, wxRadioBox)) {

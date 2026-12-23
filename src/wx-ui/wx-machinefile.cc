@@ -1,4 +1,5 @@
 #include "wx-machinefile.h"
+#include "cue-files.h"
 #include "release-check.h"
 #include "wx-utils.h"
 
@@ -24,6 +25,7 @@ extern "C" {
 #include "config.h"
 #include "paths.h"
 #include "model.h"
+#include "cdrom-recorder.h"
 }
 
 /* The archive format this build writes and the newest one it reads. */
@@ -38,6 +40,9 @@ static const char *ROMS_DIR = "roms/";
 /* The machine's own ROM folder, looked up before the shared ones (machine_roms_path). */
 static const char *MACHINE_ROMS_KEY = "machine_roms";
 static const char *MANIFEST_SECTION = "MetaPC machine";
+/* The machine's own media: floppy1, floppy2..., cd1, cd2..., tape1, tape2... */
+static const char *MEDIA_SECTION = "Media";
+static const char *const MEDIA_KEYS[] = {"floppy", "cd", "tape"}; /* by MachineMediaKind */
 /* A configuration value inside the archive that names a file of the archive. */
 static const char *FILE_PLACEHOLDER = "$METAPC/";
 
@@ -131,6 +136,10 @@ static wxString file_label(const ConfigLine &l) {
                         return it->second;
                 return l.key;
         }
+        if (l.section == MEDIA_SECTION)
+                return l.key.StartsWith(MEDIA_KEYS[MACHINE_MEDIA_FLOPPY]) ? "Floppy disc"
+                       : l.key.StartsWith(MEDIA_KEYS[MACHINE_MEDIA_CD])   ? "CD"
+                                                                          : "Tape";
         return l.section + ": " + l.key;
 }
 
@@ -144,7 +153,7 @@ static bool machine_path_setting(const ConfigLine &l) {
         static const std::set<wxString> keys = {"disc_a", "disc_b", "cdrom_path", "hdc_fn", "hdd_fn", "hde_fn",
                                                 "hdf_fn", "hdg_fn", "hdh_fn", "hdi_fn", "custom_bios", "machine_roms",
                                                 "tape_image"};
-        return l.section.empty() && keys.count(l.key);
+        return (l.section.empty() && keys.count(l.key)) || l.section == MEDIA_SECTION;
 }
 
 /* The file or folder a setting names, as a full path; empty if it names none. */
@@ -184,6 +193,46 @@ static wxString format_size(wxULongLong size) {
         if (s >= 1024.0 * 1024)
                 return wxString::Format("%.1f MB", s / (1024.0 * 1024));
         return wxString::Format("%.0f KB", s / 1024.0 + 0.5);
+}
+
+/* ---------------------------------------------------------------- the machine's own media */
+
+std::vector<wxString> machine_media_get(MachineMediaKind kind) {
+        std::vector<wxString> media;
+        for (int i = 1;; i++) {
+                /* One left out of an export has an empty value; the list ends where there is no key. */
+                const char *value = wx_config_get_string(CFG_MACHINE, MEDIA_SECTION,
+                                                         wxString::Format("%s%d", MEDIA_KEYS[kind], i).mb_str(), NULL);
+                if (!value)
+                        return media;
+                char path[1024];
+                machine_path_from_config(path, value, sizeof(path));
+                if (path[0])
+                        media.push_back(wxString(path));
+        }
+}
+
+void machine_media_set(const std::vector<wxString> (&media)[MACHINE_MEDIA_KINDS]) {
+        wx_config_free_section(CFG_MACHINE, MEDIA_SECTION);
+        for (int kind = 0; kind < MACHINE_MEDIA_KINDS; kind++) {
+                int n = 0;
+                for (const wxString &file : media[kind]) {
+                        char value[1024];
+                        machine_path_to_config(value, file.mb_str(), sizeof(value));
+                        wx_config_set_string(CFG_MACHINE, MEDIA_SECTION,
+                                             wxString::Format("%s%d", MEDIA_KEYS[kind], ++n).mb_str(), value);
+                }
+        }
+}
+
+bool machine_media_path_fits(const wxString &path) {
+        wxScopedCharBuffer local = path.mb_str();
+        if (!local.data() || !local.length())
+                return false;
+        char value[1024];
+        machine_path_to_config(value, local.data(), sizeof(value));
+        /* The configuration loader reads lines of up to 254 characters: "floppy123 = <value>" and its end. */
+        return strlen(value) <= 235;
 }
 
 /* ---------------------------------------------------------------- versions */
@@ -244,7 +293,40 @@ struct ExportFile {
         wxString entry; /* its name inside the archive */
         /* For the ROM files, listed as one choice: each one's entry and path. */
         std::vector<std::pair<wxString, wxString>> roms;
+        /* The files that go with it, next to it: the tracks of a CUE sheet, the state of a recordable disc. */
+        std::vector<std::pair<wxString, wxString>> companions;
 };
+
+/* Finds the files a disc image needs next to it. Those that cannot go along (missing, or in another
+   folder, where the image would not find them after the import) are added to left_out. */
+static void find_companions(ExportFile &f, wxString &left_out) {
+        wxFileName image(f.path);
+        wxString folder = f.entry.BeforeLast('/') + "/";
+        auto add = [&](const wxFileName &fn) {
+                f.companions.push_back({folder + fn.GetFullName(), fn.GetFullPath()});
+                if (fn.GetSize() != wxInvalidSize)
+                        f.size += fn.GetSize();
+        };
+        wxFileName state(f.path + RECORDER_STATE_SUFFIX);
+        if (state.FileExists())
+                add(state);
+        if (image.GetExt().Lower() != "cue")
+                return;
+        wxFFile in(f.path, "rb");
+        if (!in.IsOpened())
+                return;
+        /* A CUE sheet is a small text: whatever comes after the first MB is not one. */
+        std::string cue(1024 * 1024, '\0');
+        cue.resize(in.Read(&cue[0], cue.size()));
+        for (const std::string &track : cue_sheet_files(cue)) {
+                wxString name(track.c_str(), wxConvLibc);
+                wxFileName fn(image.GetPath(), name);
+                if (name.empty() || name.Contains("/") || name.Contains("\\") || name.Contains(":") || !fn.FileExists())
+                        left_out += "\n" + image.GetFullName() + ": " + (name.empty() ? wxString(track.c_str(), wxConvISO8859_1) : name);
+                else
+                        add(fn);
+        }
+}
 
 /* The ROM files the machine opens when it starts, found by starting its setup in another process
    (--list-roms): which ones depends on the motherboard, the cards and their settings. */
@@ -399,6 +481,7 @@ void machine_file_export(wxWindow *parent, const wxString &name, const wxString 
         /* Each existing file named by a setting, once even if several settings name it. */
         std::vector<ExportFile> files;
         std::vector<int> line_file(lines.size(), -1);
+        wxString left_out;
         for (size_t i = 0; i < lines.size(); i++) {
                 const ConfigLine &l = lines[i];
                 wxString path = line_path(l);
@@ -418,11 +501,18 @@ void machine_file_export(wxWindow *parent, const wxString &name, const wxString 
                         f.label = file_label(l);
                         f.size = fn.GetSize() == wxInvalidSize ? wxULongLong(0) : fn.GetSize();
                         f.entry = wxString::Format("%s%d/%s", FILES_DIR, (int)files.size(), fn.GetFullName());
+                        find_companions(f, left_out);
                         index = files.size();
                         files.push_back(f);
                 }
                 line_file[i] = index;
         }
+        if (!left_out.empty() &&
+            wx_messagebox(parent,
+                          "These track files are missing, or are not in the folder of their CUE sheet, so they cannot go "
+                          "along:" + left_out + "\n\nExport the machine without them?",
+                          "Export machine", wxYES_NO | wxICON_WARNING) != wxYES)
+                return;
 
         /* The ROM files go as one choice, after the files named by the settings. */
         int roms_index = -1;
@@ -514,6 +604,10 @@ void machine_file_export(wxWindow *parent, const wxString &name, const wxString 
                                 if (files[i].roms.empty())
                                         ok = put_file(zip, files[i].entry, files[i].path, progress,
                                                       files[i].label + ": " + wxFileName(files[i].path).GetFullName());
+                                for (size_t c = 0; ok && c < files[i].companions.size(); c++)
+                                        ok = put_file(zip, files[i].companions[c].first, files[i].companions[c].second, progress,
+                                                      files[i].label + ": " +
+                                                              wxFileName(files[i].companions[c].second).GetFullName());
                                 for (size_t r = 0; ok && r < files[i].roms.size(); r++)
                                         ok = put_file(zip, files[i].roms[r].first, files[i].roms[r].second, progress,
                                                       "ROM files: " + wxFileName(files[i].roms[r].second).GetFullName());
@@ -642,6 +736,14 @@ wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxSt
         std::set<wxString> taken;
         wxString roms_folder;
         std::map<wxString, wxString> group_folder;
+        /* The names in each group: all its files go to the subfolder if one of them is taken (two CUE sheets
+           may both have a "track01.bin"). */
+        std::map<wxString, std::vector<wxString>> group_files;
+        for (const auto &e : entries)
+                if (e.first.StartsWith(FILES_DIR) && safe_entry_name(e.first)) {
+                        wxString rest = e.first.Mid(strlen(FILES_DIR));
+                        group_files[rest.BeforeFirst('/')].push_back(rest.AfterFirst('/').Lower());
+                }
         for (const auto &e : entries) {
                 const wxString &entry = e.first;
                 if (!safe_entry_name(entry))
@@ -668,8 +770,12 @@ wxString machine_file_import(wxWindow *parent, std::function<wxString(const wxSt
                         wxString group = rest.BeforeFirst('/'), file = rest.AfterFirst('/');
                         if (group.empty() || file.empty() || file.Contains("/"))
                                 continue;
-                        if (!group_folder.count(group))
-                                group_folder[group] = taken.count(file.Lower()) ? wxFileName(folder, group).GetFullPath() : folder;
+                        if (!group_folder.count(group)) {
+                                bool clash = false;
+                                for (const wxString &f : group_files[group])
+                                        clash |= taken.count(f) != 0;
+                                group_folder[group] = clash ? wxFileName(folder, group).GetFullPath() : folder;
+                        }
                         wxString target = wxFileName(group_folder[group], file).GetFullPath();
                         if (group_folder[group] == folder)
                                 taken.insert(file.Lower());
@@ -779,15 +885,15 @@ static bool path_in(const wxString &path, const wxString &folder) {
         return ps.StartsWith(fs);
 }
 
-/* The files and folders the settings of a configuration name (full paths). */
-static std::vector<wxString> config_paths(const wxString &cfg_path) {
+/* The files and folders the settings of a configuration name (full paths), with or without its own media. */
+static std::vector<wxString> config_paths(const wxString &cfg_path, bool media = true) {
         std::vector<wxString> paths;
         wxString text;
         if (!read_local_text(cfg_path, text))
                 return paths;
         for (const ConfigLine &l : parse_config(text)) {
                 wxString path = line_path(l);
-                if (!path.empty() && wxFileName(path).IsAbsolute())
+                if (!path.empty() && wxFileName(path).IsAbsolute() && (media || l.section != MEDIA_SECTION))
                         paths.push_back(path);
         }
         return paths;
@@ -809,10 +915,10 @@ std::vector<wxString> machine_file_nvr(const wxString &name) {
         return files;
 }
 
-wxString machine_file_folder(const wxString &cfg_path) {
+static wxString folder_of_paths(const std::vector<wxString> &paths) {
         wxString base = machines_dir();
         wxString found;
-        for (const wxString &p : config_paths(cfg_path)) {
+        for (const wxString &p : paths) {
                 if (!path_in(p, base))
                         continue;
                 /* The first folder under machines/ on the way to the file. */
@@ -831,6 +937,12 @@ wxString machine_file_folder(const wxString &cfg_path) {
                 found = folder;
         }
         return found;
+}
+
+wxString machine_file_folder(const wxString &cfg_path) {
+        /* One of its discs or tapes may be in another machine's folder: they only tell when nothing else does. */
+        wxString folder = folder_of_paths(config_paths(cfg_path, false));
+        return folder.empty() ? folder_of_paths(config_paths(cfg_path)) : folder;
 }
 
 wxString machine_file_named_folder(const wxString &name) {
@@ -919,9 +1031,9 @@ wxString machine_file_install_roms(const wxString &name, const std::vector<std::
 /* Settings whose file another machine may use as well: a removable disc, a CD image, a tape, a BIOS image
    of the BIOS library. They are copied only if they are in the machine's own folder. */
 static bool shared_setting(const ConfigLine &l) {
-        return l.section.empty() &&
-               (l.key == "disc_a" || l.key == "disc_b" || l.key == "cdrom_path" || l.key == "custom_bios" ||
-                l.key == "tape_image");
+        return l.section == MEDIA_SECTION ||
+               (l.section.empty() && (l.key == "disc_a" || l.key == "disc_b" || l.key == "cdrom_path" ||
+                                      l.key == "custom_bios" || l.key == "tape_image"));
 }
 
 bool machine_file_clone(wxWindow *parent, const wxString &name, const wxString &cfg_path, const wxString &new_name,

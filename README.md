@@ -47,7 +47,8 @@ The configuration selection dialog is replaced by a machine manager in the style
 - **Clone** gives the copy its own copy of everything; **Rename** and **Delete** take the machine's own
   files along.
 - **Export** saves a powered off machine to a `.metapc` file (a zip): its configuration, CMOS and flash,
-  the ROM files it uses, and the disk images, CD image and custom BIOS you choose to take along.
+  the ROM files it uses, and the disk images, CD image and custom BIOS you choose to take along, with the
+  floppies, CDs and tapes of its software package.
   **Import** puts it on another computer, in its own folder, running the same firmware it was exported
   with. Files made by a newer MetaPC, or for a motherboard the build does not have, are refused.
 
@@ -165,7 +166,10 @@ authors, under the licences The Retro Web lists for each.
   - **Machine**: model, CPU, memory, video and sound cards, state, speed and a speed graph.
   - **Controls**: pause/resume, reset, Ctrl+Alt+Del, screenshot, fullscreen, shut down, speed and turbo.
   - One panel per floppy drive, CD-ROM, ZIP drive and the hard disks, with activity LEDs, load/eject,
-    recently used images and drag and drop. The hard disks panel shows each disk's geometry
+    a menu with the machine's own discs and the recently used images, and drag and drop. The machine's
+    own discs are the floppy and CD images added on the **Files** page of its settings: the software
+    package that goes with it, also into its `.metapc` file. Tapes can be added too, for the
+    menu of the cassette recorder. The hard disks panel shows each disk's geometry
     (for example `C 306 H 4 S 17`) with a **Copy** button, for BIOSes that need it typed in.
 - The panel layout and the window position are saved per machine. Fullscreen hides the panels.
 - **Volume**: a slider in the status bar, next to the drive icons, sets the machine's own volume, and

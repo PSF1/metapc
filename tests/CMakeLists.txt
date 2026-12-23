@@ -372,6 +372,15 @@ target_include_directories(test-release-check PRIVATE ${CMAKE_SOURCE_DIR}/includ
         ${CMAKE_SOURCE_DIR}/includes/private/mcp)
 add_test(NAME release-check COMMAND test-release-check)
 
+# The track files of a CUE sheet (src/wx-ui/cue-files.cc), which go into a
+# machine file with it.
+add_executable(test-cue-files
+        ${CMAKE_SOURCE_DIR}/src/wx-ui/cue-files.cc
+        cue-files/test_cue_files.cc
+        )
+target_include_directories(test-cue-files PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/wx-ui)
+add_test(NAME cue-files COMMAND test-cue-files)
+
 # The cassette recorder (src/devices/tape_deck.c): TAP, TZX and WAV images
 # decode to the pulses the ZX Spectrum ROM reads, and the deck plays, stops
 # at the end and at TZX stop marks, winds and counts.

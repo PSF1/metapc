@@ -1,6 +1,7 @@
 #include "wx-panels.h"
 #include "wx-common.h"
 #include "wx-frontend.h"
+#include "wx-machinefile.h"
 #include "wx-machineinfo.h"
 #include "wx-utils.h"
 
@@ -38,6 +39,7 @@ drive_info_t *get_machine_info(char *, int *);
 
 #define RECENT_MAX 10
 #define ID_RECENT_BASE (wxID_HIGHEST + 5000)
+#define ID_MACHINE_MEDIA_BASE (wxID_HIGHEST + 6000)
 
 static wxBitmap panel_bitmap(const char *name) {
         wxBitmap bitmap = wxXmlResource::Get()->LoadBitmap(name);
@@ -95,6 +97,20 @@ static void append_recent(wxMenu *menu, const wxArrayString &recent) {
                 wxMenuItem *item = menu->Append(ID_RECENT_BASE + i, wxString::Format("&%d %s", (int)(i + 1) % 10, label), recent[i]);
                 item->Enable(wxFileExists(recent[i]));
         }
+}
+
+/* Puts the machine's own discs or tapes before the recent images (ids ID_MACHINE_MEDIA_BASE + index). */
+static void append_machine_media(wxMenu *menu, const std::vector<wxString> &media, const char *heading) {
+        if (media.empty())
+                return;
+        menu->Append(wxID_ANY, heading)->Enable(false);
+        for (size_t i = 0; i < media.size(); i++) {
+                wxString label = wxFileName(media[i]).GetFullName();
+                label.Replace("&", "&&");
+                menu->Append(ID_MACHINE_MEDIA_BASE + i, label, media[i])->Enable(wxFileExists(media[i]));
+        }
+        menu->AppendSeparator();
+        menu->Append(wxID_ANY, "Recent images")->Enable(false);
 }
 
 /* ---------------------------------------------------------------- common widgets */
@@ -511,10 +527,12 @@ class DrivePanel : public MachinePanel {
                 SetMinSize(wxSize(FromDIP(150), GetBestSize().y));
         }
 
-        /* Shows a menu of recent images (plus optional extra items) and returns the chosen path,
-           or the chosen extra item's id through *extra_id. */
-        wxString ChooseRecent(const char *kind, wxMenu *extra, int *extra_id, wxWindow *anchor) {
+        /* Shows a menu of the machine's own discs and the recent images (plus optional extra items) and
+           returns the chosen path, or the chosen extra item's id through *extra_id. */
+        wxString ChooseRecent(const char *kind, wxMenu *extra, int *extra_id, wxWindow *anchor,
+                              const std::vector<wxString> &discs = std::vector<wxString>()) {
                 wxMenu menu;
+                append_machine_media(&menu, discs, "This machine's discs");
                 wxArrayString recent = wx_recent_get(kind);
                 append_recent(&menu, recent);
                 if (extra) {
@@ -536,6 +554,8 @@ class DrivePanel : public MachinePanel {
                 int id = GetPopupMenuSelectionFromUser(menu, pos);
                 if (id >= ID_RECENT_BASE && id < ID_RECENT_BASE + (int)recent.size())
                         return recent[id - ID_RECENT_BASE];
+                if (id >= ID_MACHINE_MEDIA_BASE && id < ID_MACHINE_MEDIA_BASE + (int)discs.size())
+                        return discs[id - ID_MACHINE_MEDIA_BASE];
                 if (extra_id)
                         *extra_id = id;
                 return wxEmptyString;
@@ -556,11 +576,11 @@ class FloppyPanel : public DrivePanel {
                 eject = MakeButton("", "BITMAP_EJECT", "Eject the disc",
                                    [this]() { Command(XRCID(this->drive ? "IDM_EJECT_B" : "IDM_EJECT_A")); });
                 buttons->Add(eject, 0, wxRIGHT, FromDIP(4));
-                wxButton *recent = new wxButton(this, wxID_ANY, wxString::FromUTF8("Recent \xe2\x96\xbe"), wxDefaultPosition,
+                wxButton *recent = new wxButton(this, wxID_ANY, wxString::FromUTF8("Discs \xe2\x96\xbe"), wxDefaultPosition,
                                                 wxDefaultSize, wxBU_EXACTFIT);
-                recent->SetToolTip("Insert a recently used disc image");
+                recent->SetToolTip("Insert one of this machine's discs or a recently used image");
                 recent->Bind(wxEVT_BUTTON, [this, recent](wxCommandEvent &) {
-                        wxString path = ChooseRecent("floppy", NULL, NULL, recent);
+                        wxString path = ChooseRecent("floppy", NULL, NULL, recent, machine_media_get(MACHINE_MEDIA_FLOPPY));
                         if (!path.empty())
                                 wx_load_disc_file(this->drive, path);
                         this->host->FocusDisplay();
@@ -604,14 +624,14 @@ class CdromPanel : public DrivePanel {
                 buttons->Add(eject, 0, wxRIGHT, FromDIP(4));
                 wxButton *more = new wxButton(this, wxID_ANY, wxString::FromUTF8("More \xe2\x96\xbe"), wxDefaultPosition,
                                               wxDefaultSize, wxBU_EXACTFIT);
-                more->SetToolTip("Recent images and host CD/DVD drives");
+                more->SetToolTip("This machine's CDs, recent images and host CD/DVD drives");
                 more->Bind(wxEVT_BUTTON, [this, more](wxCommandEvent &) {
                         wx_refresh_host_cdrom_menu();
                         wxFrame *frame = wxDynamicCast(this->host->HostWindow(), wxFrame);
                         wxMenu *cdrom = (frame && frame->GetMenuBar()) ? wx_getsubmenu(frame->GetMenuBar(), XRCID("IDM_CDROM"))
                                                                       : NULL;
                         int id = wxID_NONE;
-                        wxString path = ChooseRecent("cdrom", cdrom, &id, more);
+                        wxString path = ChooseRecent("cdrom", cdrom, &id, more, machine_media_get(MACHINE_MEDIA_CD));
                         if (!path.empty())
                                 wx_load_cdrom_image(path);
                         else if (id != wxID_NONE)
@@ -932,16 +952,20 @@ class TapePanel : public MachinePanel {
                         saveconfig(NULL);
                 });
                 keys->Add(eject, 0, wxRIGHT, FromDIP(2));
-                wxButton *recent = new wxButton(this, wxID_ANY, wxString::FromUTF8("Recent \xe2\x96\xbe"), wxDefaultPosition,
+                wxButton *recent = new wxButton(this, wxID_ANY, wxString::FromUTF8("Tapes \xe2\x96\xbe"), wxDefaultPosition,
                                                 wxDefaultSize, wxBU_EXACTFIT);
-                recent->SetToolTip("Insert a recently used tape image");
+                recent->SetToolTip("Insert one of this machine's tapes or a recently used image");
                 recent->Bind(wxEVT_BUTTON, [this, recent](wxCommandEvent &) {
                         wxMenu menu;
+                        std::vector<wxString> tapes = machine_media_get(MACHINE_MEDIA_TAPE);
+                        append_machine_media(&menu, tapes, "This machine's tapes");
                         wxArrayString list = wx_recent_get("tape");
                         append_recent(&menu, list);
                         int id = GetPopupMenuSelectionFromUser(menu, recent->GetPosition() + wxPoint(0, recent->GetSize().y));
                         if (id >= ID_RECENT_BASE && id < ID_RECENT_BASE + (int)list.size())
                                 load_tape_file(this->host->HostWindow(), list[id - ID_RECENT_BASE]);
+                        else if (id >= ID_MACHINE_MEDIA_BASE && id < ID_MACHINE_MEDIA_BASE + (int)tapes.size())
+                                load_tape_file(this->host->HostWindow(), tapes[id - ID_MACHINE_MEDIA_BASE]);
                         this->host->FocusDisplay();
                 });
                 keys->Add(recent, 0);

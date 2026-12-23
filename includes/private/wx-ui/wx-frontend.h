@@ -19,6 +19,8 @@ void wx_load_zip_file(const wxString &file);
 
 bool wx_getfile(wxWindow *parent, const wxString &wildcard, const wxString &path, wxString &result,
                 const wxString &caption = "Open");
+/* The same for several files to open. */
+bool wx_getfiles(wxWindow *parent, const wxString &wildcard, wxArrayString &result, const wxString &caption);
 bool wx_getsfile(wxWindow *parent, const wxString &wildcard, const wxString &path, const wxString &ext, wxString &result);
 
 #endif /* _WX_FRONTEND_H_ */

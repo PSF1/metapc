@@ -482,6 +482,17 @@ bool wx_getfile(wxWindow *parent, const wxString &wildcard, const wxString &path
         return file_dialog(parent, caption, path, wildcard, wxEmptyString, true, result);
 }
 
+bool wx_getfiles(wxWindow *parent, const wxString &wildcard, wxArrayString &result, const wxString &caption) {
+        wxFileDialog dlg(parent, caption, "", "", wildcard, wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
+        bool ret = dlg.ShowModal() == wxID_OK;
+        if (ret)
+                dlg.GetPaths(result);
+#ifdef __APPLE__
+        window_doreset = 1;
+#endif
+        return ret;
+}
+
 bool wx_getsfile(wxWindow *parent, const wxString &wildcard, const wxString &path, const wxString &ext, wxString &result) {
         return file_dialog(parent, "Save", path, wildcard, ext, false, result);
 }
