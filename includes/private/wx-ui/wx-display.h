@@ -41,6 +41,9 @@ class DisplayFrame : public wxFrame, public PanelHost {
         void RunCommand(int id) override;
         void FocusDisplay() override;
         wxWindow *HostWindow() override { return this; }
+#ifdef __WXMSW__
+        bool MSWTranslateMessage(WXMSG *msg) override;
+#endif
 
     private:
         SDL_DISPLAY_CALLBACK callback;

@@ -24,6 +24,10 @@ extern "C" {
 #include "video.h"
 }
 
+#ifdef __WXMSW__
+#include <wx/msw/private.h>
+#endif
+
 #ifdef __WXOSX__
 #include <math.h>
 #include <objc/message.h>
@@ -1005,6 +1009,22 @@ void DisplayFrame::FocusDisplay() {
                         canvas->SetFocus();
         });
 }
+
+#ifdef __WXMSW__
+/* The keys typed in this window are the machine's, which gets them as raw input whatever control has the
+   focus. wxWidgets would also use them to move around the window as in a dialog: Windows beeps at each letter,
+   which is no control's mnemonic, and Space or Enter press the button that has the focus. So once the menus'
+   shortcuts have had their turn, they go no further, except to a list that is open. Those with Alt (Alt+F4)
+   are WM_SYS messages, and stay the window's. */
+bool DisplayFrame::MSWTranslateMessage(WXMSG *msg) {
+        if (wxFrame::MSWTranslateMessage(msg))
+                return true;
+        if (msg->message < WM_KEYDOWN || msg->message > WM_DEADCHAR)
+                return false;
+        wxChoice *choice = wxDynamicCast(wxFindWinFromHandle(msg->hwnd), wxChoice);
+        return !choice || !::SendMessage(msg->hwnd, CB_GETDROPPEDSTATE, 0, 0);
+}
+#endif
 
 /* Config save callback: the window's place and layout, per machine. */
 void DisplayFrame::SaveWindowConfig() {

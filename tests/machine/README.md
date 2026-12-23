@@ -224,6 +224,22 @@ python tests/machine/machine_paths.py build/dist/bin/pcem.exe --work DIR
 
 GitHub Actions runs it after `board_ports.py`, on the package.
 
+# The window's keys
+
+`window_keys.py` (Windows only) checks that the machine's window does not use
+the keys typed in it as a dialog does, since they are the machine's: with the
+focus on each kind of control, letters must not make Windows beep; Space must
+not press the Pause button and Tab must not move the focus. Alt+F4 must still
+ask to close the window. It counts the
+beeps by replacing, in the MetaPC it started, the system call that makes them,
+so nothing sounds; on ARM64 it does not count them and checks the rest.
+
+```
+python tests/machine/window_keys.py build/dist/bin/pcem.exe
+```
+
+GitHub Actions runs it after `machine_paths.py`, on the Windows packages.
+
 # AGP
 
 `agp_machines.py` checks AGP on the boards with an AGP slot (Gigabyte

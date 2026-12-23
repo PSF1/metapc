@@ -342,6 +342,9 @@ jobs:
             "$PYTHON" tests/machine/machine_paths.py "$PKG/bin/pcem.exe" \
             --work "$(cygpath -m '${{ runner.temp }}')/machines/paths"
           PATH="/c/Windows/System32:/c/Windows:/c/Windows/System32/Wbem" \
+            "$PYTHON" tests/machine/window_keys.py "$PKG/bin/pcem.exe" \
+            --work "$(cygpath -m '${{ runner.temp }}')/machines/keys"
+          PATH="/c/Windows/System32:/c/Windows:/c/Windows/System32/Wbem" \
             "$PYTHON" tests/machine/agp_machines.py "$PKG/bin/pcem.exe" \
             --work "$(cygpath -m '${{ runner.temp }}')/machines/agp"
           PATH="/c/Windows/System32:/c/Windows:/c/Windows/System32/Wbem" \
