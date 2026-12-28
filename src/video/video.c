@@ -775,6 +775,18 @@ int video_res_x, video_res_y, video_bpp;
 
 void (*video_blit_memtoscreen_func)(int x, int y, int y1, int y2, int w, int h);
 
+static const uint8_t *video_crtc;
+
+void video_set_crtc(const uint8_t *crtc) { video_crtc = crtc; }
+
+const uint8_t *video_get_crtc() {
+        svga_t *svga = svga_get_pri();
+
+        if (svga)
+                return svga->override ? NULL : svga->crtc; /*with override, another card shows the picture*/
+        return video_crtc;
+}
+
 void video_init() {
         pclog("Video_init %i %i\n", romset, gfxcard);
 

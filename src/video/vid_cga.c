@@ -434,6 +434,7 @@ void *cga_standalone_init() {
         io_sethandler(0x03d0, 0x0010, cga_in, NULL, NULL, cga_out, NULL, NULL, cga);
 
         cgapal_rebuild(display_type, contrast);
+        video_set_crtc(cga->crtc);
 
         return cga;
 }
@@ -441,6 +442,7 @@ void *cga_standalone_init() {
 void cga_close(void *p) {
         cga_t *cga = (cga_t *)p;
 
+        video_set_crtc(NULL);
         free(cga->vram);
         free(cga);
 }

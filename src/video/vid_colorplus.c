@@ -310,6 +310,7 @@ void *colorplus_init() {
         mem_mapping_add(&colorplus->cga.mapping, 0xb8000, 0x08000, colorplus_read, NULL, NULL, colorplus_write, NULL, NULL, NULL,
                         0, colorplus);
         io_sethandler(0x03d0, 0x0010, colorplus_in, NULL, NULL, colorplus_out, NULL, NULL, colorplus);
+        video_set_crtc(colorplus->cga.crtc);
 
         cgapal_rebuild(display_type, contrast);
 
@@ -319,6 +320,7 @@ void *colorplus_init() {
 void colorplus_close(void *p) {
         colorplus_t *colorplus = (colorplus_t *)p;
 
+        video_set_crtc(NULL);
         free(colorplus->cga.vram);
         free(colorplus);
 }

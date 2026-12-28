@@ -324,6 +324,7 @@ void *compaq_cga_init() {
         mem_mapping_add(&self->cga.mapping, 0xb8000, 0x08000, cga_read, NULL, NULL, cga_write, NULL, NULL, NULL,
                         MEM_MAPPING_EXTERNAL, self);
         io_sethandler(0x03d0, 0x0010, cga_in, NULL, NULL, cga_out, NULL, NULL, self);
+        video_set_crtc(self->cga.crtc);
 
         display_type = device_get_config_int("display_type");
         contrast = device_get_config_int("contrast");
@@ -355,6 +356,7 @@ void *compaq_cga_init() {
 void compaq_cga_close(void *p) {
         compaq_cga_t *self = (compaq_cga_t *)p;
 
+        video_set_crtc(NULL);
         free(self->cga.vram);
         free(self);
 }

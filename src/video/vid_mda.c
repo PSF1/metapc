@@ -240,6 +240,7 @@ void *mda_standalone_init() {
         mem_mapping_add(&mda->mapping, 0xb0000, 0x08000, mda_read, NULL, NULL, mda_write, NULL, NULL, NULL, MEM_MAPPING_EXTERNAL,
                         mda);
         io_sethandler(0x03b0, 0x0010, mda_in, NULL, NULL, mda_out, NULL, NULL, mda);
+        video_set_crtc(mda->crtc);
 
         return mda;
 }
@@ -280,6 +281,7 @@ void mda_close(void *p) {
         mda_t *mda = (mda_t *)p;
 
         mem_mapping_remove(&mda->mapping);
+        video_set_crtc(NULL);
         free(mda->vram);
         free(mda);
 }

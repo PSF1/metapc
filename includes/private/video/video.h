@@ -98,6 +98,13 @@ void video_init();
 void video_init_builtin();
 void closevideo();
 
+/*The CRTC registers (index 0 up) of the card that shows the picture, to find
+  the text page on screen (src/mcp/mcp-text.c). NULL if the card does not tell.
+  SVGA cards are found through vid_svga.c; the others set theirs when they are
+  made and NULL when they are closed*/
+const uint8_t *video_get_crtc();
+void video_set_crtc(const uint8_t *crtc);
+
 void video_updatetiming();
 
 void hline(VIDEO_BITMAP *b, int x1, int y, int x2, int col);

@@ -360,7 +360,8 @@ GitHub Actions runs it after `smp_machines.py`, on the package.
 `tests/mcp/boot_test.py` boots an AMI 386 on the free Bochs BIOS
 (`bios/bochs`) and the "VGA (free BIOS)" card, with no drives, and drives it
 through the MCP server as an agent would: the boot ends on "No bootable
-device"; `read_cmos` and `write_cmos` clear the BIOS's fast boot bit (CMOS
+device"; `read_text_screen` follows the CRTC start address and cursor, moved
+behind the BIOS's back; `read_cmos` and `write_cmos` clear the BIOS's fast boot bit (CMOS
 3Fh bit 0); after a hard `reset` it offers its boot menu, F12 (`send_keys`)
 opens it, then `read_text_screen` and `stop`, and MetaPC exits with 0.
 

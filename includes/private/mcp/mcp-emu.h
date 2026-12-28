@@ -51,7 +51,8 @@ int mcp_keys_queue(const mcp_key_event_t *events, int n); /* 0, or -1 if the que
 int mcp_keys_pending(void);
 void mcp_keys_clear(void);
 
-/* Text screen, read through the BIOS data area and the video memory. */
+/* Text screen (mcp-text.c): the mode from the BIOS data area, the page and the cursor from the
+   video card's CRTC, or from the BIOS data area if the card's registers are not known. */
 #define MCP_TEXT_MAX_COLS 160
 #define MCP_TEXT_MAX_ROWS 64
 typedef struct mcp_text_screen_t {

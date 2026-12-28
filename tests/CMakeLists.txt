@@ -352,6 +352,14 @@ else()
 endif()
 add_test(NAME mcp-json-http COMMAND test-mcp)
 
+# The MCP server's text screen (src/mcp/mcp-text.c): which page of the video memory is shown.
+add_executable(test-mcp-text
+        ${CMAKE_SOURCE_DIR}/src/mcp/mcp-text.c
+        mcp/test_mcp_text.c
+        )
+target_include_directories(test-mcp-text PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/mcp)
+add_test(NAME mcp-text-screen COMMAND test-mcp-text)
+
 # The motherboard slots of the configuration dialog (src/wx-ui/board-layout.cc):
 # slot layouts, which card fits which slot and where a machine's cards go.
 add_executable(test-board

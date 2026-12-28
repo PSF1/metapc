@@ -7,6 +7,8 @@ own, with the free Bochs BIOS MetaPC ships (bios/bochs) and the "VGA (free
 BIOS)" card, in a temporary folder, and checks:
 
 - the boot ends on "No bootable device" (the machine has no drives);
+- read_text_screen follows the CRTC start address and cursor, also when the
+  BIOS data area does not know of them (a Linux console scrolls that way);
 - read_cmos and write_cmos: CMOS 3Fh bit 0 is the Bochs BIOS's fast boot,
   which skips its boot menu; the test clears it and reads it back;
 - reset (hard): the CMOS keeps the change, so the BIOS offers its menu;
@@ -36,6 +38,7 @@ Exit status 0 when every step passed.
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -198,12 +201,38 @@ class Run:
         self.step("stop", passed, text)
 
 
+def scrolled_screen_step(run):
+    """Shows the video memory from row 25 on, as a console that scrolls by moving the CRTC start address."""
+    c = run.c
+    c.tool("pause")
+    start, cursor = 25 * 80, 25 * 80 + 3 * 80 + 5
+    row = [b for ch in b"scrolled by the CRTC" for b in (ch, 7)]
+    c.tool("write_memory", address=0xB8000 + start * 2, bytes=row)
+
+    def crtc(start, cursor):
+        for index, value in ((0x0C, start >> 8), (0x0D, start & 255), (0x0E, cursor >> 8), (0x0F, cursor & 255)):
+            c.tool("write_port", port=0x3D4, bytes=[index])
+            c.tool("write_port", port=0x3D5, bytes=[value])
+    old = []
+    for index in (0x0E, 0x0F):
+        c.tool("write_port", port=0x3D4, bytes=[index])
+        old.append(int(re.search(r"([0-9A-Fa-f]{2})h?\s*$", c.tool("read_port", port=0x3D5)[1].strip()).group(1), 16))
+    crtc(start, cursor)
+    _, text = c.tool("read_text_screen")
+    lines = text.splitlines()
+    run.step("read_text_screen follows the CRTC start address", lines[1].startswith("scrolled by the CRTC"), text)
+    run.step("read_text_screen follows the CRTC cursor", "cursor at row 3 column 5 " in lines[0], text)
+    crtc(0, old[0] << 8 | old[1])
+    c.tool("resume")
+
+
 def free_bios_steps(run, timeout_ms):
     c = run.c
     c.tool("speed", multiplier="unlimited")
     c.tool("resume")
     if not run.expect("No bootable device", timeout_ms):
         return
+    scrolled_screen_step(run)
     passed, dump = c.tool("read_cmos")
     if not run.step("read_cmos", passed and cmos_byte(dump, 0x3F) is not None, dump):
         return

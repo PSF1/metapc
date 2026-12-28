@@ -1059,6 +1059,7 @@ void *ega_standalone_init() {
         mem_mapping_add(&ega->mapping, 0xa0000, 0x20000, ega_read, NULL, NULL, ega_write, NULL, NULL, NULL, MEM_MAPPING_EXTERNAL,
                         ega);
         io_sethandler(0x03a0, 0x0040, ega_in, NULL, NULL, ega_out, NULL, NULL, ega);
+        video_set_crtc(ega->crtc);
 
         return ega;
 }
@@ -1068,6 +1069,7 @@ static int ega_standalone_available() { return rom_present("ibm_6277356_ega_card
 void ega_close(void *p) {
         ega_t *ega = (ega_t *)p;
 
+        video_set_crtc(NULL);
         free(ega->vram);
         free(ega);
 }

@@ -89,6 +89,9 @@ The guest behaves like a real PC, and some things a person never notices matter 
 - **The mouse is relative.** The emulated mouse sends movements, not positions; how far the pointer goes is
   up to the guest's driver. With the default `step` of 2 mickeys, Windows 95 moved the pointer one pixel per
   mickey; with steps of 3 or more its acceleration doubled the moves. Move, take a screenshot, correct.
+- **The text page** read is the one on the screen, also when a program (a Linux console) scrolls by moving the
+  CRTC start address. On the built-in video of a few old machines (PCjr, Tandy, PC1512...) it is the BIOS's
+  active page.
 - **Graphics modes** have no text to read: `read_text_screen` says so; use `screenshot`.
 - **Speed.** `speed unlimited` makes boots fast. Set it back to 1 before typing or moving the mouse, so the
   guest sees ordinary timing.

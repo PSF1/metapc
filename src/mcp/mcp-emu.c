@@ -292,45 +292,6 @@ void mcp_emu_tick(void) {
         }
 }
 
-/* ---- Text screen ---- */
-
-static uint16_t bda_word(uint32_t addr) { return ram[addr] | (ram[addr + 1] << 8); }
-
-void mcp_emu_read_text(void *p) {
-        mcp_text_screen_t *s = (mcp_text_screen_t *)p;
-        int x, y, page;
-        uint32_t vbase;
-
-        memset(s, 0, sizeof(*s));
-        s->mode = ram[0x449] & 0x7f;
-        s->cols = bda_word(0x44a);
-        s->rows = ram[0x484] ? ram[0x484] + 1 : 25;
-        /* Before the BIOS sets the video mode up, the data area is empty: assume 80x25 colour text. */
-        if (s->cols == 0) {
-                s->mode = 3;
-                s->cols = 80;
-        }
-        s->text = s->mode <= 3 || s->mode == 7;
-        if (s->cols > MCP_TEXT_MAX_COLS)
-                s->cols = MCP_TEXT_MAX_COLS;
-        if (s->rows < 1 || s->rows > MCP_TEXT_MAX_ROWS)
-                s->rows = 25;
-        page = ram[0x462] & 7;
-        s->cursor_x = ram[0x450 + page * 2];
-        s->cursor_y = ram[0x451 + page * 2];
-        vbase = (s->mode == 7) ? 0xb0000 : 0xb8000;
-        s->base = vbase + bda_word(0x44e);
-        if (!s->text)
-                return;
-        for (y = 0; y < s->rows; y++) {
-                for (x = 0; x < s->cols; x++) {
-                        uint32_t a = s->base + (y * s->cols + x) * 2;
-                        s->chars[y][x] = mem_readb_phys(a);
-                        s->attrs[y][x] = mem_readb_phys(a + 1);
-                }
-        }
-}
-
 /* ---- CPU ---- */
 
 void mcp_emu_read_regs(void *p) {

@@ -311,6 +311,7 @@ void *hercules_init() {
         mem_mapping_add(&hercules->mapping, 0xb0000, 0x08000, hercules_read, NULL, NULL, hercules_write, NULL, NULL, NULL,
                         MEM_MAPPING_EXTERNAL, hercules);
         io_sethandler(0x03b0, 0x0010, hercules_in, NULL, NULL, hercules_out, NULL, NULL, hercules);
+        video_set_crtc(hercules->crtc);
 
         display_type = device_get_config_int("display_type");
         cgapal_rebuild(display_type, 0);
@@ -341,6 +342,7 @@ void *hercules_init() {
 void hercules_close(void *p) {
         hercules_t *hercules = (hercules_t *)p;
 
+        video_set_crtc(NULL);
         free(hercules->vram);
         free(hercules);
 }
