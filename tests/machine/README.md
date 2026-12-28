@@ -355,6 +355,26 @@ python tests/machine/port_watch.py build/dist/bin/pcem.exe --only 486 --keep
 
 GitHub Actions runs it after `smp_machines.py`, on the package.
 
+# Stopping a machine
+
+`stop_machine.py` stops machines at bad moments, through the MCP server:
+MetaPC must exit with 0, and soon (8 s at most).
+
+| Case | What it does |
+|---|---|
+| `start` | 20 stops as soon as the machine answers, from 0 to 180 ms later, while its window may still be being made |
+| `dialogs` | a stop with a dialog open: the question of closing the machine, the custom resolution, a new disc image |
+
+Before, on Windows, the first waited 10 s and could end with a corrupted heap
+(exit code C0000374h), and the second always did.
+
+```
+python tests/machine/stop_machine.py build/dist/bin/pcem.exe
+python tests/machine/stop_machine.py build/dist/bin/pcem.exe --only start --runs 40 --jobs 4
+```
+
+GitHub Actions runs it on the Windows packages, after `window_keys.py`.
+
 # A boot through the MCP server
 
 `tests/mcp/boot_test.py` boots an AMI 386 on the free Bochs BIOS

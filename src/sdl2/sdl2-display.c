@@ -41,6 +41,7 @@ SDL_Thread *renderthread = NULL;
 SDL_Window *window = NULL;
 
 static volatile int rendering = 0;
+static int renderer_done = 0; /* the renderer's thread has finished; guarded by rendererMutex */
 
 int mousecapture = 0;
 static SDL_atomic_t host_mouse_buttons;
@@ -1110,9 +1111,6 @@ void display_stop() {
 
         SDL_DestroyMutex(rendererMutex);
         SDL_DestroyCond(rendererCond);
-#if SDL_VERSION_ATLEAST(2, 0, 2)
-        SDL_DetachThread(renderthread);
-#endif
         releasemouse();
 
 #ifdef _WIN32
@@ -1644,7 +1642,6 @@ int renderer_thread(void *params) {
         pclog("Renderer: thread running\n");
         window_setup();
 
-        rendering = 1;
         while (rendering) {
 
                 pclog("Renderer: creating the display surface (driver %s)\n", requested_render_driver.name);
@@ -1665,13 +1662,17 @@ int renderer_thread(void *params) {
         }
 
         SDL_LockMutex(rendererMutex);
+        renderer_done = 1;
         SDL_CondSignal(rendererCond);
         SDL_UnlockMutex(rendererMutex);
 
         return SDL_TRUE;
 }
 
-void display_run(void) { renderer_thread(NULL); }
+void display_run(void) {
+        rendering = 1;
+        renderer_thread(NULL);
+}
 
 void display_end(void) { rendering = 0; }
 
@@ -1681,8 +1682,13 @@ void renderer_start() {
                         host->start_render_loop(display_run);
                 } else {
                         SDL_LockMutex(rendererMutex);
+                        rendering = 1; /* here, not in the thread: a stop may come before it gets that far */
+                        renderer_done = 0;
                         renderthread = SDL_CreateThread(renderer_thread, "SDL2 Thread", NULL);
-                        SDL_CondWait(rendererCond, rendererMutex);
+                        if (renderthread)
+                                SDL_CondWait(rendererCond, rendererMutex);
+                        else
+                                rendering = 0;
                         SDL_UnlockMutex(rendererMutex);
                 }
         }
@@ -1696,14 +1702,37 @@ void renderer_stop(int timeout) {
                         host->stop_render_loop();
                 rendering = 0;
                 window_close();
-        } else if (rendering) {
-                SDL_LockMutex(rendererMutex);
+        } else if (renderthread) {
+                Uint32 start = SDL_GetTicks();
+                int done;
+
                 rendering = 0;
-                if (timeout)
-                        SDL_CondWaitTimeout(rendererCond, rendererMutex, timeout);
-                else
-                        SDL_CondWait(rendererCond, rendererMutex);
+                SDL_LockMutex(rendererMutex);
+                while (!renderer_done && (!timeout || SDL_GetTicks() - start < (Uint32)timeout)) {
+#ifdef _WIN32
+                        /* The renderer may be making or closing its window, which is a child of one of this
+                           thread's: Windows sends messages here and the renderer waits for the answers. Without
+                           them both waited until the timeout, and the window was destroyed under the renderer. */
+                        MSG msg;
+                        SDL_UnlockMutex(rendererMutex);
+                        PeekMessage(&msg, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+                        SDL_LockMutex(rendererMutex);
+                        if (renderer_done)
+                                break;
+#endif
+                        SDL_CondWaitTimeout(rendererCond, rendererMutex, 10);
+                }
+                done = renderer_done;
                 SDL_UnlockMutex(rendererMutex);
+                /* The mutex is destroyed after this: the thread must have let go of it. */
+                if (done)
+                        SDL_WaitThread(renderthread, NULL);
+                else {
+                        pclog("Renderer: the thread does not finish\n");
+#if SDL_VERSION_ATLEAST(2, 0, 2)
+                        SDL_DetachThread(renderthread);
+#endif
+                }
                 renderthread = NULL;
         }
 }

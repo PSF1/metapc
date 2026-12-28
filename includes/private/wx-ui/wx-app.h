@@ -4,6 +4,7 @@
 #include <wx/wxprec.h>
 #ifndef WX_PRECOMP
 #include <wx/wx.h>
+#include <wx/timer.h>
 #endif
 
 #include "wx-utils.h"
@@ -97,6 +98,7 @@ class Frame : public wxFrame {
         wxMenuBar *menu;
 
         bool closing;
+        wxTimer stop_timer; /* tries a stop again, when a dialog was open */
 
         void Quit(bool stop_emulator = 1);
 

@@ -90,6 +90,7 @@ Frame::Frame(App *app, const wxString &title, const wxPoint &pos, const wxSize &
         Bind(WX_STOP_EMULATION_EVENT, &Frame::OnStopEmulationEvent, this);
         Bind(WX_STOP_EMULATION_NOW_EVENT, &Frame::OnStopEmulationNowEvent, this);
         Bind(WX_CALLBACK_EVENT, &Frame::OnCallbackEvent, this);
+        stop_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent &) { StopEmulationNow(); });
 
         wx_set_app_icon(this);
         CenterOnScreen();
@@ -302,7 +303,28 @@ void Frame::OnStopEmulationEvent(wxCommandEvent &event) {
         }
 }
 
+/* The modal dialog on top, if there is any. */
+static wxDialog *modal_dialog() {
+        wxDialog *top = NULL;
+        for (wxWindowList::compatibility_iterator n = wxTopLevelWindows.GetFirst(); n; n = n->GetNext()) {
+                wxDialog *d = wxDynamicCast(n->GetData(), wxDialog);
+                if (d && d->IsModal())
+                        top = d;
+        }
+        return top;
+}
+
 void Frame::OnStopEmulationNowEvent(wxCommandEvent &event) {
+        /* This may run inside the event loop of a modal dialog. Quit() would delete the dialog, whose
+           ShowModal() is still to return: cancel it, and come back once that has happened. The timer
+           gives the dialog's loop the time to end, which an event queued here would not. */
+        wxDialog *dialog = modal_dialog();
+        if (dialog) {
+                if (dialog->IsShown())
+                        dialog->EndModal(wxID_CANCEL);
+                stop_timer.StartOnce(20);
+                return;
+        }
         stop_emulation();
         pclog_flush();
         Quit(1);
