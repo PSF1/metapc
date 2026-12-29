@@ -45,6 +45,7 @@ extern int (*test_irq_refuse)(void);
    crash of the core, as a signal is) */
 extern void (*test_fatal_hook)(void);
 
+
 /* The port accesses since test_io_reset(), as a hash (test_stubs.c) */
 uint64_t test_io_hash(void);
 /* tsc at the last two port writes, and how many there were (test_stubs.c) */

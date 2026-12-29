@@ -791,10 +791,76 @@ static int prefix_chain(exec_fn_t exec, int slice) {
         return failed;
 }
 
+/* The stack of the C functions the translated code calls must be 16-byte
+   aligned (both x86-64 calling conventions, AArch64's too): the compiler saves
+   SSE registers with aligned moves, that fault otherwise. A device's memory is
+   read and written in every size; its handlers look at their frame. */
+static unsigned stack_misaligned[2], stack_calls[2];
+
+static void stack_look(void *frame, int write) {
+        stack_calls[write]++;
+        if ((uintptr_t)frame & 15)
+                stack_misaligned[write]++;
+}
+#define STACK_LOOK(write) stack_look(__builtin_frame_address(0), write)
+static uint8_t stack_rb(uint32_t addr, void *p) {
+        STACK_LOOK(0);
+        return 0;
+}
+static uint16_t stack_rw(uint32_t addr, void *p) {
+        STACK_LOOK(0);
+        return 0;
+}
+static uint32_t stack_rl(uint32_t addr, void *p) {
+        STACK_LOOK(0);
+        return 0;
+}
+static void stack_wb(uint32_t addr, uint8_t val, void *p) { STACK_LOOK(1); }
+static void stack_ww(uint32_t addr, uint16_t val, void *p) { STACK_LOOK(1); }
+static void stack_wl(uint32_t addr, uint32_t val, void *p) { STACK_LOOK(1); }
+
+static int call_stack(exec_fn_t exec, int slice) {
+        static const uint8_t code[] = {
+                0xdb, 0xe3,                   /* fninit */
+                0xbe, 0x00, 0x00, 0x00, 0xe0, /* movl $0xe0000000, %esi */
+                0xb9, 0xc8, 0x00, 0x00, 0x00, /* movl $200, %ecx */
+                0x0f, 0xb6, 0x06,             /* 1: movzbl (%esi), %eax */
+                0x0f, 0xb7, 0x06,             /* movzwl (%esi), %eax */
+                0x8b, 0x06,                   /* movl (%esi), %eax */
+                0xd9, 0x06, 0xd9, 0x1e,       /* flds (%esi); fstps (%esi) */
+                0xdd, 0x06, 0xdd, 0x1e,       /* fldl (%esi); fstpl (%esi) */
+                0x88, 0x06,                   /* movb %al, (%esi) */
+                0x66, 0x89, 0x06,             /* movw %ax, (%esi) */
+                0x89, 0x06,                   /* movl %eax, (%esi) */
+                0x49,                         /* decl %ecx */
+                0x75, 0xe6,                   /* jnz 1b */
+                0xeb, 0xfe};                  /* jmp . */
+        static mem_mapping_t mapping;
+        int s;
+
+        test_boot(TEST_PROGRAM_ENTRY);
+        mem_mapping_add(&mapping, 0xe0000000, 0x10000, stack_rb, stack_rw, stack_rl, stack_wb, stack_ww, stack_wl, NULL,
+                        MEM_MAPPING_EXTERNAL, NULL);
+        memcpy(&ram[TEST_PROGRAM_ENTRY], code, sizeof(code));
+        for (s = 0; s < 200 && cpu_state.pc != TEST_PROGRAM_ENTRY + sizeof(code) - 2; s++)
+                exec(slice);
+        if (cpu_state.pc != TEST_PROGRAM_ENTRY + sizeof(code) - 2 || stack_calls[0] < 1000 || stack_calls[1] < 1000) {
+                printf("the program did not end: EIP %08x, %u reads, %u writes\n", cpu_state.pc, stack_calls[0], stack_calls[1]);
+                return 1;
+        }
+        if (stack_misaligned[0] || stack_misaligned[1]) {
+                printf("called with the stack misaligned: %u of %u reads, %u of %u writes\n", stack_misaligned[0],
+                       stack_calls[0], stack_misaligned[1], stack_calls[1]);
+                return 1;
+        }
+        printf("ok\n");
+        return 0;
+}
+
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core CORE] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain [--core CORE]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack [--core CORE]\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "CORE is dynarec (the default), interp, c or c-interp: c runs the C plugin in\n"
@@ -858,6 +924,8 @@ int main(int argc, char **argv) {
                 return jmp_loop(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "prefix-chain"))
                 return prefix_chain(exec, slice);
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "call-stack"))
+                return call_stack(exec, slice);
         test_boot(entry_of(argv[2]));
 
         if (!strcmp(argv[1], "bench")) {
