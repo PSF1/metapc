@@ -8,6 +8,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         )
 
 set(PCEM_SRC ${PCEM_SRC}
+        flash/flash_file.c
         flash/intel_flash.c
         flash/rom.c
         flash/rom_probe.c

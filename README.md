@@ -149,6 +149,10 @@ The motherboard's settings have a **BIOS** list:
   files are copied into the machine's own ROM folder.
 - The chosen BIOS only applies to that model: choosing another model goes back to its default. A flash
   BIOS keeps its settings in the machine's own NVR files, a file for each image.
+- What a flash BIOS holds (its code, and the Plug and Play settings the BIOS and Windows write) belongs to
+  one machine, not to all those with the same motherboard. When the BIOS of a machine is another version, it
+  starts with a clean flash. Older versions of MetaPC kept one `flash.bin` per motherboard in the ROM
+  folder: it is still read, but no longer written, by machines that have no flash of their own.
 
 MetaPC includes none of The Retro Web's data. It only contacts the site when you search or pick a
 board, waits at least 5 seconds between requests as the site's `robots.txt` asks, and identifies itself

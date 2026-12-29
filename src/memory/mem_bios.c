@@ -99,27 +99,6 @@ int custom_bios_size_supported(long size) {
         return size == 0x2000 || size == 0x4000 || size == 0x8000 || size == 0x10000 || size == 0x20000 || size == 0x40000;
 }
 
-FILE *flash_fopen(char *rel_path, char *mode) {
-        /* The flash file is the state a machine saved, not one of its ROMs: the probe has none. */
-        if (rom_probe_active)
-                return NULL;
-        if (custom_bios_active()) {
-                /* The flash file holds the BIOS's main block too, so each BIOS image gets its own
-                   file: choosing another image later must not bring the old code back. */
-                char name[256];
-                const char *base = custom_bios_path;
-                const char *p;
-
-                for (p = custom_bios_path; *p; p++) {
-                        if (*p == '/' || *p == '\\')
-                                base = p + 1;
-                }
-                snprintf(name, sizeof(name), "flash-%s", base);
-                return nvrfopen(name, mode);
-        }
-        return romfopen(rel_path, mode);
-}
-
 /* Loads the custom BIOS image flat at the top of the ROM area, the way the models' own
    64, 128 and 256 KB images are loaded. A smaller (8, 16 or 32 KB) image goes at the top of
    the 64 KB segment, where an XT or AT finds its BIOS chips, with nothing below it. */
@@ -150,7 +129,7 @@ static int load_custom_bios() {
         return 1;
 }
 
-int loadbios() {
+static int load_rom_files() {
         FILE *f = NULL, *ff = NULL;
         int c;
 
@@ -1392,4 +1371,11 @@ int loadbios() {
         if (ff)
                 romfclose(ff);
         return 0;
+}
+
+int loadbios() {
+        int loaded = load_rom_files();
+
+        flash_file_rom_loaded();
+        return loaded;
 }

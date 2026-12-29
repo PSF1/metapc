@@ -32,6 +32,7 @@ typedef struct sst_t {
         pc_timer_t page_timer;
 
         char flash_path[1024];
+        int romset; /* of the machine the chip is in: the settings may change it before the chip closes */
         uint8_t data[0x20000];
 } sst_t;
 
@@ -261,6 +262,7 @@ static void *flash_init(int chip) {
         memset(sst, 0, sizeof(sst_t));
 
         sst->chip = chip;
+        sst->romset = romset;
         sst->sdp = 1;
         sst->page = -1;
         timer_add(&sst->page_timer, at_page_timeout, sst, 0);
@@ -278,7 +280,7 @@ static void *flash_init(int chip) {
                 fatal("sst_39sf010_init on unsupported ROM set %i\n", romset);
         }
         strcat(sst->flash_path, "flash.bin");
-        f = flash_fopen(sst->flash_path, "rb");
+        f = flash_file_load(sst->flash_path);
         if (f) {
                 switch (romset) {
                 case ROM_XI8088:
@@ -311,9 +313,9 @@ static void sst_39sf010_close(void *p) {
         sst_t *sst = (sst_t *)p;
 
         timer_disable(&sst->page_timer);
-        if (sst->dirty) {
-                FILE *f = flash_fopen(sst->flash_path, "wb");
-                switch (romset) {
+        FILE *f = sst->dirty ? flash_file_save() : NULL;
+        if (f) {
+                switch (sst->romset) {
                 case ROM_XI8088:
                         if (xi8088_bios_128kb())
                                 fwrite(sst->data + 0x10000, 0x10000, 1, f);
@@ -325,9 +327,9 @@ static void sst_39sf010_close(void *p) {
                         break;
 
                 default:
-                        fatal("sst_39sf010_init on unsupported ROM set %i\n", romset);
+                        fatal("sst_39sf010_init on unsupported ROM set %i\n", sst->romset);
                 }
-                fclose(f);
+                flash_file_save_end(f);
         }
 
         free(sst);

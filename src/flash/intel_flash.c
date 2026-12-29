@@ -321,7 +321,7 @@ void *intel_flash_init(uint8_t type, uint8_t flash_id) {
 
         strcpy(fpath, flash_path);
         strcat(fpath, "flash.bin");
-        f = flash_fopen(fpath, "rb");
+        f = flash_file_load(fpath);
         if (f) {
                 fread(&(flash->array[flash->block_start[BLOCK_MAIN]]), flash->block_len[BLOCK_MAIN], 1, f);
                 if (type & FLASH_2MBIT)
@@ -351,17 +351,17 @@ void intel_flash_close(void *p) {
         FILE *f;
         flash_t *flash = (flash_t *)p;
 
-        char fpath[1024];
-
-        strcpy(fpath, flash_path);
-        strcat(fpath, "flash.bin");
-        f = flash_fopen(fpath, "wb");
+        f = flash_file_save();
+        if (!f) {
+                free(flash);
+                return;
+        }
         fwrite(&(flash->array[flash->block_start[BLOCK_MAIN]]), flash->block_len[BLOCK_MAIN], 1, f);
         if (flash->type & FLASH_2MBIT)
                 fwrite(&(flash->array[flash->block_start[BLOCK_MAIN2]]), flash->block_len[BLOCK_MAIN2], 1, f);
         fwrite(&(flash->array[flash->block_start[BLOCK_DATA1]]), flash->block_len[BLOCK_DATA1], 1, f);
         fwrite(&(flash->array[flash->block_start[BLOCK_DATA2]]), flash->block_len[BLOCK_DATA2], 1, f);
-        fclose(f);
+        flash_file_save_end(f);
 
         free(flash);
 }

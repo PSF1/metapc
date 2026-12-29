@@ -687,3 +687,12 @@ add_executable(test-pit
         )
 target_compile_options(test-pit PRIVATE -fno-common)
 add_test(NAME pit-mode4 COMMAND test-pit)
+
+# The file each machine keeps the contents of its flash BIOS in.
+add_executable(test-flash-file
+        ${CMAKE_SOURCE_DIR}/src/flash/flash_file.c
+        ${CMAKE_SOURCE_DIR}/src/flash/intel_flash.c
+        flash/test_flash_file.c
+        )
+target_compile_options(test-flash-file PRIVATE -fno-common)
+add_test(NAME flash-file COMMAND test-flash-file)

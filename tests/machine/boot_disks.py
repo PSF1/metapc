@@ -44,12 +44,14 @@ FLOPPIES = (("360", 1, 1, 40, 2, 9), ("1200", 2, 2, 80, 2, 15), ("720", 4, 3, 80
 
 # Boards with their own BIOS: model, CPU number, and the hard disk type to put
 # in the CMOS (2 = 615/4/17), or None if the BIOS finds the disk itself.
-# award286 needs an NVRAM file (--nvr) that its Setup has saved.
+# award286 needs an NVRAM file (--nvr) that its Setup has saved. A flash.bin that
+# an older MetaPC left in the board's ROM folder counts: if a system wrote the
+# resources of other cards to it, the BIOS may turn its floppy controller off.
 BOARDS = (("ami386", 0, 2), ("ibmat", 0, 2), ("ami286", 0, 2), ("award286", 0, 2), ("dtk386", 0, 2), ("ami386dx", 0, 2),
           ("mr386dx", 0, 2), ("ami486", 0, 2), ("megapc", 0, 2), ("deskpro386", 0, 2), ("sis496", 0, None),
-          ("430vx", 0, None), ("zappa", 0, None), ("p55t2p4", 0, None), ("p55tvp4", 0, None),
-          ("p55va", 0, None), ("pb570", 0, None), ("fic_va503p", 0, None), ("vs440fx", 0, None), ("ga686bx", 0, None),
-          ("s1564d", 0, None))
+          ("430vx", 0, None), ("zappa", 0, None), ("endeavor", 0, None), ("p55t2p4", 0, None),
+          ("p55tvp4", 0, None), ("p55va", 0, None), ("pb570", 0, None), ("fic_va503p", 0, None), ("vs440fx", 0, None),
+          ("ga686bx", 0, None), ("s1564d", 0, None))
 
 # KB of base and extended memory the board finds in its 2 MB, if not these
 MEMORY = {None: (640, 1024), "ibmat": (640, 1408), "award286": (256, 1024)}

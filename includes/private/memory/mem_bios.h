@@ -22,9 +22,21 @@ long custom_bios_file_size(const char *path);
 /* Non-zero if a BIOS image of this size can be loaded as a custom BIOS: 8 to 256 KB. */
 int custom_bios_size_supported(long size);
 
-/* Opens the file that keeps a flash BIOS's writable blocks (ESCD, DMI, settings) between runs.
-   rel_path is the model's own flash file under the ROM paths; a custom BIOS keeps its own file
-   next to the machine's NVR instead, so it never mixes with the model's own BIOS. */
-FILE *flash_fopen(char *rel_path, char *mode);
+/* The file that keeps what a flash BIOS chip holds (the BIOS's code, ESCD, DMI, settings) between
+   runs. Each machine has its own next to its NVR, so what a system writes to the flash of one
+   never reaches another with the same motherboard; a custom BIOS has a file per image. */
+
+/* Opens it for reading when the chip is set up; NULL if there is none for the BIOS the machine
+   has now. rel_path is the model's flash file under the ROM paths, "model/flash.bin": only read,
+   by a machine with no file yet (older versions saved there, for all the machines of the model;
+   some ROM sets bring one). */
+FILE *flash_file_load(char *rel_path);
+/* Opens it for writing when that chip closes, even if the machine has another BIOS by then; NULL
+   if it cannot be written. */
+FILE *flash_file_save(void);
+/* Ends and closes a file flash_file_save() opened. */
+void flash_file_save_end(FILE *f);
+/* Notes which BIOS is in rom[]: loadbios() calls it. */
+void flash_file_rom_loaded(void);
 
 #endif /* _MEM_BIOS_H_ */
