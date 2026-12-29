@@ -208,6 +208,7 @@ MVHDMeta *mvhd_create_fixed_raw(const char *path, FILE *raw_img, uint64_t size_i
                 MVHDGeom raw_geom = mvhd_calculate_geometry(raw_size);
                 if (mvhd_calc_size_bytes(&raw_geom) != raw_size) {
                         *err = MVHD_ERR_CONV_SIZE;
+                        fclose(f);
                         goto cleanup_vhdm;
                 }
                 mvhd_gen_footer(&vhdm->footer, raw_size, geom, MVHD_TYPE_FIXED, 0);
@@ -337,18 +338,18 @@ static MVHDMeta *mvhd_create_sparse_diff(const char *path, const char *par_path,
                 w2ku_path_buff = calloc(MVHD_MAX_PATH_CHARS, sizeof *w2ku_path_buff);
                 if (w2ku_path_buff == NULL) {
                         *err = MVHD_ERR_MEM;
-                        goto end;
+                        goto cleanup_file;
                 }
                 w2ru_path_buff = calloc(MVHD_MAX_PATH_CHARS, sizeof *w2ru_path_buff);
                 if (w2ru_path_buff == NULL) {
                         *err = MVHD_ERR_MEM;
-                        goto end;
+                        goto cleanup_file;
                 }
                 memcpy(vhdm->sparse.par_uuid, par_vhdm->footer.uuid, sizeof vhdm->sparse.par_uuid);
                 par_loc_offset = bat_offset + ((uint64_t)num_bat_sect * MVHD_SECTOR_SIZE) + (5 * MVHD_SECTOR_SIZE);
                 if (mvhd_gen_par_loc(&vhdm->sparse, path, par_path, par_loc_offset, w2ku_path_buff, w2ru_path_buff,
                                      (MVHDError *)err) < 0) {
-                        goto cleanup_vhdm;
+                        goto cleanup_file;
                 }
                 vhdm->sparse.par_timestamp = par_mod_timestamp;
         }
@@ -394,8 +395,11 @@ static MVHDMeta *mvhd_create_sparse_diff(const char *path, const char *par_path,
         f = NULL;
         free(vhdm);
         vhdm = mvhd_open(path, false, err);
-        goto end;
+        /* The new image opened the parent for itself */
+        goto cleanup_par_vhdm;
 
+cleanup_file:
+        fclose(f);
 cleanup_vhdm:
         free(vhdm);
         vhdm = NULL;

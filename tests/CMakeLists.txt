@@ -498,6 +498,25 @@ target_compile_options(test-disc-img PRIVATE -fno-common)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/disc-img)
 add_test(NAME floppy-images COMMAND test-disc-img ${CMAKE_CURRENT_BINARY_DIR}/disc-img)
 
+# Hard disk images (src/hdd): raw, VHD (fixed, dynamic, differencing) and
+# ramdisk; data kept across openings, transfers outside the disk, files closed.
+add_executable(test-hdd-images
+        ${CMAKE_SOURCE_DIR}/src/hdd/hdd_file.c
+        ${CMAKE_SOURCE_DIR}/src/hdd/ramdisk/ramdisk.c
+        ${CMAKE_SOURCE_DIR}/src/hdd/minivhd/cwalk.c
+        ${CMAKE_SOURCE_DIR}/src/hdd/minivhd/libxml2_encoding.c
+        ${CMAKE_SOURCE_DIR}/src/hdd/minivhd/minivhd_convert.c
+        ${CMAKE_SOURCE_DIR}/src/hdd/minivhd/minivhd_create.c
+        ${CMAKE_SOURCE_DIR}/src/hdd/minivhd/minivhd_io.c
+        ${CMAKE_SOURCE_DIR}/src/hdd/minivhd/minivhd_manage.c
+        ${CMAKE_SOURCE_DIR}/src/hdd/minivhd/minivhd_struct_rw.c
+        ${CMAKE_SOURCE_DIR}/src/hdd/minivhd/minivhd_util.c
+        hdd/test_hdd_images.c
+        )
+target_compile_options(test-hdd-images PRIVATE -fno-common)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/hdd-images)
+add_test(NAME hard-disk-images COMMAND test-hdd-images ${CMAKE_CURRENT_BINARY_DIR}/hdd-images)
+
 # Drive sounds (src/sound/sound_drives.c): every hard disk seek the guest
 # makes is heard, also several commands to one cylinder or there and back.
 add_executable(test-drive-sounds

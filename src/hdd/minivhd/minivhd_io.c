@@ -39,7 +39,10 @@ static inline void mvhd_check_sectors(uint32_t offset, int num_sectors, uint32_t
                                       int *trunc_sect) {
         *transfer_sect = num_sectors;
         *trunc_sect = 0;
-        if ((total_sectors - offset) < (uint32_t)*transfer_sect) {
+        if (offset >= total_sectors) {
+                *transfer_sect = 0;
+                *trunc_sect = num_sectors;
+        } else if ((total_sectors - offset) < (uint32_t)*transfer_sect) {
                 *transfer_sect = total_sectors - offset;
                 *trunc_sect = num_sectors - *transfer_sect;
         }
@@ -246,6 +249,10 @@ int mvhd_sparse_diff_write(MVHDMeta *vhdm, uint32_t offset, int num_sectors, voi
         int64_t addr;
         uint32_t s, ls;
         int blk, prev_blk, sib;
+        if (transfer_sectors <= 0) {
+                /* The current bitmap may be of a sparse block, which has no place in the file to write it to */
+                return truncated_sectors;
+        }
         ls = offset + transfer_sectors;
         prev_blk = -1;
         for (s = offset; s < ls; s++) {

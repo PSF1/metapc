@@ -446,6 +446,8 @@ MVHDMeta *mvhd_open(const char *path, bool readonly, int *err) {
                 }
                 if (memcmp(vhdm->sparse.par_uuid, vhdm->parent->footer.uuid, sizeof vhdm->sparse.par_uuid) != 0) {
                         *err = MVHD_ERR_INVALID_PAR_UUID;
+                        mvhd_close(vhdm->parent);
+                        vhdm->parent = NULL;
                         goto cleanup_format_buff;
                 }
         }
@@ -532,11 +534,16 @@ int mvhd_write_sectors(MVHDMeta *vhdm, uint32_t offset, int num_sectors, void *i
 int mvhd_format_sectors(MVHDMeta *vhdm, uint32_t offset, int num_sectors) {
         int num_full = num_sectors / vhdm->format_buffer.sector_count;
         int remain = num_sectors % vhdm->format_buffer.sector_count;
+        int truncated = 0;
         int i;
+        if (offset >= (uint32_t)(vhdm->footer.curr_sz / MVHD_SECTOR_SIZE)) {
+                /* Adding to such an offset could bring it back inside the disk */
+                return num_sectors;
+        }
         for (i = 0; i < num_full; i++) {
-                vhdm->write_sectors(vhdm, offset, vhdm->format_buffer.sector_count, vhdm->format_buffer.zero_data);
+                truncated += vhdm->write_sectors(vhdm, offset, vhdm->format_buffer.sector_count, vhdm->format_buffer.zero_data);
                 offset += vhdm->format_buffer.sector_count;
         }
-        vhdm->write_sectors(vhdm, offset, remain, vhdm->format_buffer.zero_data);
-        return 0;
+        truncated += vhdm->write_sectors(vhdm, offset, remain, vhdm->format_buffer.zero_data);
+        return truncated;
 }

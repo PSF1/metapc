@@ -140,10 +140,10 @@ void hdd_load_ext(hdd_file_t *hdd, const char *fn, int spt, int hpc, int tracks,
                 }
 
                 // prepare ramdisk buffer to have enough space for whole raw image
-                size_t size = hdd->sectors * 512 + 1;
+                size_t size = (size_t)hdd->sectors * 512 + 1;
                 if (ramdisk_set_size(ramdisk, size) < 0) {
                         ramdisk_free(ramdisk);
-                        pclog("Cannot set ramdisk '%s' size to %d: %s", fn, size, strerror(errno));
+                        pclog("Cannot set ramdisk '%s' size to %llu: %s", fn, (unsigned long long)size, strerror(errno));
                         return;
                 }
 
@@ -193,6 +193,16 @@ void hdd_load(hdd_file_t *hdd, int d, const char *fn) {
         }
 }
 
+/* How many of the nr_sectors from offset on are inside the disk. The guest
+   can ask for any sector, also one before the first (CHS sector 0). */
+static int hdd_sectors_inside(const hdd_file_t *hdd, int offset, int nr_sectors) {
+        if (offset < 0 || offset >= hdd->sectors || nr_sectors <= 0)
+                return 0;
+        if ((hdd->sectors - offset) < nr_sectors)
+                return hdd->sectors - offset;
+        return nr_sectors;
+}
+
 static void hdd_sound_access(hdd_file_t *hdd, int offset) {
         int per_cyl = hdd->spt * hdd->hpc;
 
@@ -218,9 +228,7 @@ void hdd_close(hdd_file_t *hdd) {
 int hdd_read_sectors(hdd_file_t *hdd, int offset, int nr_sectors, void *buffer) {
         hdd_sound_access(hdd, offset);
         if (hdd->img_type == HDD_IMG_HOSTDISK) {
-                int transfer_sectors = nr_sectors;
-                if ((hdd->sectors - offset) < transfer_sectors)
-                        transfer_sectors = hdd->sectors - offset;
+                int transfer_sectors = hdd_sectors_inside(hdd, offset, nr_sectors);
                 if (transfer_sectors > 0 && hostdisk_read((hostdisk_t *)hdd->f, offset, transfer_sectors, buffer))
                         return 1;
                 return nr_sectors != transfer_sectors;
@@ -230,15 +238,17 @@ int hdd_read_sectors(hdd_file_t *hdd, int offset, int nr_sectors, void *buffer) 
         } else if (hdd->img_type == HDD_IMG_RAW ||
                         hdd->img_type == HDD_IMG_RAW_RAM) {
                 off_t addr;
-                int transfer_sectors = nr_sectors;
+                int transfer_sectors = hdd_sectors_inside(hdd, offset, nr_sectors);
 
-                if ((hdd->sectors - offset) < transfer_sectors)
-                        transfer_sectors = hdd->sectors - offset;
+                if (transfer_sectors == 0)
+                        return nr_sectors != 0;
                 addr = (uint64_t)offset * 512;
 
                 if (hdd->img_type == HDD_IMG_RAW) {
                         fseeko64((FILE *)hdd->f, addr, SEEK_SET);
-                        fread(buffer, transfer_sectors * 512, 1, (FILE *)hdd->f);
+                        size_t got = fread(buffer, 1, (size_t)transfer_sectors * 512, (FILE *)hdd->f);
+                        /* A file shorter than the disk: the rest was never written. */
+                        memset((uint8_t *)buffer + got, 0, (size_t)transfer_sectors * 512 - got);
                 } else if (hdd->img_type == HDD_IMG_RAW_RAM) {
                         ramdisk_t *ramdisk = (ramdisk_t *)hdd->f;
                         ramdisk_seek(ramdisk, addr, SEEK_SET);
@@ -257,11 +267,9 @@ int hdd_read_sectors(hdd_file_t *hdd, int offset, int nr_sectors, void *buffer) 
 int hdd_write_sectors(hdd_file_t *hdd, int offset, int nr_sectors, void *buffer) {
         hdd_sound_access(hdd, offset);
         if (hdd->img_type == HDD_IMG_HOSTDISK) {
-                int transfer_sectors = nr_sectors;
+                int transfer_sectors = hdd_sectors_inside(hdd, offset, nr_sectors);
                 if (hdd->read_only)
                         return 1;
-                if ((hdd->sectors - offset) < transfer_sectors)
-                        transfer_sectors = hdd->sectors - offset;
                 if (transfer_sectors > 0 && hostdisk_write((hostdisk_t *)hdd->f, offset, transfer_sectors, buffer))
                         return 1;
                 return nr_sectors != transfer_sectors;
@@ -271,13 +279,13 @@ int hdd_write_sectors(hdd_file_t *hdd, int offset, int nr_sectors, void *buffer)
         } else if (hdd->img_type == HDD_IMG_RAW ||
                         hdd->img_type == HDD_IMG_RAW_RAM) {
                 off_t addr;
-                int transfer_sectors = nr_sectors;
+                int transfer_sectors = hdd_sectors_inside(hdd, offset, nr_sectors);
 
                 if (hdd->read_only)
                         return 1;
 
-                if ((hdd->sectors - offset) < transfer_sectors)
-                        transfer_sectors = hdd->sectors - offset;
+                if (transfer_sectors == 0)
+                        return nr_sectors != 0;
                 addr = (uint64_t)offset * 512;
 
                 if (hdd->img_type == HDD_IMG_RAW) {
@@ -306,7 +314,7 @@ int hdd_format_sectors(hdd_file_t *hdd, int offset, int nr_sectors) {
                 if (hdd->read_only)
                         return 1;
                 for (int c = 0; c < nr_sectors; c++) {
-                        if (offset + c >= hdd->sectors)
+                        if (!hdd_sectors_inside(hdd, offset + c, 1))
                                 return 1;
                         if (hostdisk_write((hostdisk_t *)hdd->f, offset + c, 1, zero_buffer))
                                 return 1;
@@ -320,15 +328,15 @@ int hdd_format_sectors(hdd_file_t *hdd, int offset, int nr_sectors) {
                 off_t addr;
                 int c;
                 uint8_t zero_buffer[512];
-                int transfer_sectors = nr_sectors;
+                int transfer_sectors = hdd_sectors_inside(hdd, offset, nr_sectors);
 
                 if (hdd->read_only)
                         return 1;
 
                 memset(zero_buffer, 0, 512);
 
-                if ((hdd->sectors - offset) < transfer_sectors)
-                        transfer_sectors = hdd->sectors - offset;
+                if (transfer_sectors == 0)
+                        return nr_sectors != 0;
                 addr = (uint64_t)offset * 512;
 
                 if (hdd->img_type == HDD_IMG_RAW) {

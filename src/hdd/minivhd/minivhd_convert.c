@@ -21,6 +21,7 @@ static FILE *mvhd_open_existing_raw_img(const char *utf8_raw_path, MVHDGeom *geo
         }
         if (geom == NULL) {
                 *err = MVHD_ERR_INVALID_GEOM;
+                fclose(raw_img);
                 return NULL;
         }
         mvhd_fseeko64(raw_img, 0, SEEK_END);
@@ -28,6 +29,7 @@ static FILE *mvhd_open_existing_raw_img(const char *utf8_raw_path, MVHDGeom *geo
         MVHDGeom new_geom = mvhd_calculate_geometry(size_bytes);
         if (mvhd_calc_size_bytes(&new_geom) != size_bytes) {
                 *err = MVHD_ERR_CONV_SIZE;
+                fclose(raw_img);
                 return NULL;
         }
         geom->cyl = new_geom.cyl;
@@ -45,9 +47,7 @@ MVHDMeta *mvhd_convert_to_vhd_fixed(const char *utf8_raw_path, const char *utf8_
         }
         uint64_t size_in_bytes = mvhd_calc_size_bytes(&geom);
         MVHDMeta *vhdm = mvhd_create_fixed_raw(utf8_vhd_path, raw_img, size_in_bytes, &geom, err, NULL);
-        if (vhdm == NULL) {
-                return NULL;
-        }
+        fclose(raw_img);
         return vhdm;
 }
 MVHDMeta *mvhd_convert_to_vhd_sparse(const char *utf8_raw_path, const char *utf8_vhd_path, int *err) {
