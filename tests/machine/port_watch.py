@@ -15,7 +15,9 @@ which is not watched. The test watches 2F0h-2F3h and checks the log:
   on the others one 16-bit access, though no device answers it at all (a
   port without a 16-bit handler is written a byte at a time inside MetaPC,
   which must not show);
-- with a log of 5, the first 5 kept and the rest counted as dropped.
+- with a log of 5, the first 5 kept and the rest counted as dropped;
+- with the largest log, full, and all of it asked for at once: each answer
+  is one a client takes, and the calls together give every access.
 
 The loop runs three times so that the recompilers run it compiled, which
 must give the same CS:IP as the interpreter.
@@ -39,12 +41,14 @@ from cplugin_machines import DEFAULT_BIOS, McpClient, XT, AT386, AT486, write_co
 PROG = 0x10000                     # where the program goes (1000:0000)
 PROG_PTR, PROG_GO = 0x7F0, 0x7F4   # the test BIOS runs a program once done (testbios.S)
 LOOPS = 3
+MAX_LOG = 262144                   # MCP_PORTLOG_MAX_SIZE
+MAX_ANSWER = 2 * 1024 * 1024       # bytes of one answer (issue #63)
 
 # The program, and the accesses each round of its loop makes: (IP, direction, port, width, value).
 # None as the value of an IN: whatever the port reads (read_port tells).
 LOOP_START = 0x0003
 PROGRAM_8086 = bytes([
-    0xB9, LOOPS, 0x00,              # 0000 mov cx, LOOPS
+    0xB9, LOOPS, 0x00,              # 0000 mov cx, LOOPS (run_case may write another count)
     0xBA, 0xF0, 0x02,               # 0003 mov dx, 2F0h
     0xB0, 0x11,                     # 0006 mov al, 11h
     0xEE,                           # 0008 out dx, al
@@ -90,6 +94,7 @@ CASES = [
     ("486-builtin", AT486, 0, 10, "builtin", 1, False, True, "486", None),
     ("486-nodynarec", AT486, 0, 10, "builtin", 0, False, True, None, None),
     ("386-small-log", AT386, 0, 3, "387", 1, False, True, None, 5),
+    ("486-full-log", AT486, 0, 10, "builtin", 1, False, True, None, MAX_LOG),
 ]
 
 
@@ -113,7 +118,10 @@ def run_case(exe, bios, work, case):
         client.start()
         client.tool("speed", multiplier="unlimited")
         client.tool("run_for", ms=3000)  # the test BIOS
-        client.tool("write_memory", address=PROG, bytes=program(is386).hex())
+        loops = 0xFFFF if log_size == MAX_LOG else LOOPS
+        code = bytearray(program(is386))
+        code[1:3] = struct.pack("<H", loops)
+        client.tool("write_memory", address=PROG, bytes=code.hex())
         args = {"ports": ["0x2F0-0x2F3"]}
         if log_size:
             args["log_size"] = log_size
@@ -128,8 +136,13 @@ def run_case(exe, bios, work, case):
                 break
         else:
             raise RuntimeError("the program did not return")
-        got = json.loads(client.tool("read_port_log", format="json"))
-        problems += check(got, expected_round(bus8, is386) * LOOPS, reads, log_size)
+        want = expected_round(bus8, is386) * loops
+        if log_size == MAX_LOG:
+            got, found = read_all(client)
+            problems += found
+        else:
+            got = json.loads(client.tool("read_port_log", format="json"))
+        problems += check(got, want, reads, log_size)[:10]
         # The log is empty now, and stays so once nothing is watched.
         client.tool("unwatch_ports")
         again = json.loads(client.tool("read_port_log", format="json"))
@@ -143,6 +156,21 @@ def run_case(exe, bios, work, case):
     if code != 0:
         problems.append(f"MetaPC did not exit cleanly (exit code {code})")
     return problems
+
+
+def read_all(client):
+    """The whole log, asking for all of it in each call: (the answers as one, problems)."""
+    problems, accesses = [], []
+    while True:
+        text = client.tool("read_port_log", max=MAX_LOG, format="json")
+        size = len(json.dumps(text))
+        if size > MAX_ANSWER:
+            problems.append(f"an answer of {size} bytes, more than {MAX_ANSWER}")
+        got = json.loads(text)
+        accesses += got["accesses"]
+        if not got["left"] or not got["accesses"]:
+            got["accesses"] = accesses
+            return got, problems
 
 
 def check(got, want, reads, log_size):

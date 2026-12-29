@@ -364,6 +364,7 @@ forward; nothing of 2E0h, and nothing of the MCP's own `read_port`.
 | `486-builtin` | the same, plugin off | on the built-in dynarec |
 | `486-nodynarec` | the same, "Dynamic recompiler" off | on the plugin's interpreter |
 | `386-small-log` | as `386`, `log_size` 5 | the first 5 kept, the rest counted as dropped |
+| `486-full-log` | 486, a log of 262144, filled | asked for all of it at once, no answer over 2 MB, and the calls together give every access |
 
 ```
 python tests/machine/port_watch.py build/dist/bin/pcem.exe

@@ -144,6 +144,8 @@ void mcp_portlog_record(const mcp_port_access_t *access) {
 
 int mcp_portlog_take(mcp_port_access_t *out, int max, uint64_t *dropped_out) {
         int n = 0;
+        if (max > MCP_PORTLOG_MAX_TAKE)
+                max = MCP_PORTLOG_MAX_TAKE;
         while (n < max && ring_count) {
                 out[n++] = ring[ring_head];
                 ring_head = (ring_head + 1) % ring_size;

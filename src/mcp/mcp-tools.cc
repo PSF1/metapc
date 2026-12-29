@@ -17,6 +17,7 @@
 #endif
 #include <vector>
 
+#include "mcp-portlog-text.h"
 #include "mcp-server.h"
 #include "mcp-ui.h"
 
@@ -1102,6 +1103,8 @@ static Json tool_read_port_log(const Json &args) {
         int64_t max = args["max"].as_int(1000);
         if (max < 1 || max > MCP_PORTLOG_MAX_SIZE)
                 return mcp_error_result(strf("max must be 1 to %d.", MCP_PORTLOG_MAX_SIZE));
+        if (max > MCP_PORTLOG_MAX_TAKE)
+                max = MCP_PORTLOG_MAX_TAKE; /* the rest stay in the log: the answer says how many */
         std::vector<mcp_port_access_t> got((size_t)max);
         mcp_portlog_read_t op;
         memset(&op, 0, sizeof(op));
@@ -1110,48 +1113,8 @@ static Json tool_read_port_log(const Json &args) {
         std::string err = emu_call(mcp_emu_portlog_read, &op);
         if (!err.empty())
                 return mcp_error_result(err);
-        bool smp = false;
-        for (int i = 0; i < op.n; i++)
-                smp = smp || got[i].cpu;
-        if (args["format"].as_string() == "json") {
-                Json list = Json::array();
-                for (int i = 0; i < op.n; i++) {
-                        const mcp_port_access_t &a = got[i];
-                        Json o = Json::object();
-                        o.set("seq", (int64_t)a.seq);
-                        o.set("time_us", a.time_us);
-                        o.set("cpu", (int)a.cpu);
-                        o.set("cs", (int)a.code_seg);
-                        o.set("ip", (int64_t)a.ip);
-                        o.set("dir", a.out ? "out" : "in");
-                        o.set("port", (int)a.port);
-                        o.set("width", (int)a.width);
-                        o.set("value", (int64_t)a.val);
-                        list.push(o);
-                }
-                Json r = Json::object();
-                r.set("accesses", list);
-                r.set("dropped", (int64_t)op.dropped);
-                r.set("left", op.left);
-                r.set("now_us", op.now_us);
-                r.set("watching", std::string(op.watched));
-                return mcp_text_result(r.dump());
-        }
-        std::string out = strf("%d access(es)", op.n);
-        if (op.left)
-                out += strf(", %d more in the log", op.left);
-        if (op.dropped)
-                out += strf(", %llu dropped after the last one kept (the log was full)", (unsigned long long)op.dropped);
-        out += strf(". Emulated time now %.3f us. Watching: %s.\n", op.now_us, op.watched);
-        for (int i = 0; i < op.n; i++) {
-                const mcp_port_access_t &a = got[i];
-                out += strf("#%llu %.3f us ", (unsigned long long)a.seq, a.time_us);
-                if (smp)
-                        out += strf("CPU %d ", a.cpu);
-                out += strf("%04X:%0*X %-3s %04X %2d-bit %0*X\n", a.code_seg, a.ip > 0xffff ? 8 : 4, a.ip, a.out ? "out" : "in", a.port,
-                            a.width, a.width / 4, a.val);
-        }
-        return mcp_text_result(out);
+        return mcp_text_result(mcp_portlog_text(got.data(), op.n, op.dropped, op.left, op.now_us, op.watched,
+                                                args["format"].as_string() == "json"));
 }
 
 static Json tool_read_cmos(const Json &args) {
@@ -1384,7 +1347,8 @@ const McpTool mcp_machine_tools[] = {
          "the instruction, in or out, port, width and value. Also says how many were dropped while the log was full: they "
          "came after the last one kept.",
          "{\"type\":\"object\",\"properties\":{\"max\":{\"type\":\"integer\",\"description\":\"Most accesses to take "
-         "(default 1000); the rest stay for the next call.\"},\"format\":{\"type\":\"string\",\"enum\":[\"text\",\"json\"]}}}",
+         "(default 1000). One call gives 10000 at most, whatever max says; the rest stay for the next call, and the "
+         "answer says how many are left.\"},\"format\":{\"type\":\"string\",\"enum\":[\"text\",\"json\"]}}}",
          tool_read_port_log},
         {"unwatch_ports",
          "Stops recording accesses to ports or ranges (all of them without ports). What the log holds can still be read.",

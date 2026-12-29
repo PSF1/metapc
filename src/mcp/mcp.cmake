@@ -13,6 +13,7 @@ set(PCEM_SRC ${PCEM_SRC}
         mcp/mcp-net.cc
         mcp/mcp-png.c
         mcp/mcp-portlog.c
+        mcp/mcp-portlog-text.cc
         mcp/mcp-server.cc
         mcp/mcp-text.c
         mcp/mcp-tools.cc

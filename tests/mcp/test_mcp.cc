@@ -8,10 +8,12 @@
 #include <string.h>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "mcp-json.h"
 #include "mcp-net.h"
 #include "mcp-portlog.h"
+#include "mcp-portlog-text.h"
 
 static int failures = 0;
 
@@ -243,10 +245,58 @@ static void test_portlog() {
         mcp_portlog_set_size(MCP_PORTLOG_DEFAULT_SIZE);
 }
 
+/* read_port_log on a full log, asking for all of it: no answer is larger than a client takes (issue #63),
+   and each call goes on where the last one stopped. */
+static void test_portlog_answers(bool json) {
+        const size_t most_bytes = 2 * 1024 * 1024;
+        std::vector<mcp_port_access_t> got(MCP_PORTLOG_MAX_SIZE);
+        uint64_t dropped, next = 0;
+        size_t largest = 0;
+        int taken = 0, calls = 0;
+
+        mcp_portlog_set_size(MCP_PORTLOG_MAX_SIZE);
+        mcp_portlog_watch(0xfffc, 0xffff, MCP_PORTLOG_BOTH);
+        for (int i = 0; i < MCP_PORTLOG_MAX_SIZE + 5; i++) {
+                /* The longest values: what an access takes in the answer depends on them. */
+                mcp_port_access_t a = make_access(0xfffc, 32, 1, 0xffffffff);
+                a.code_seg = 0xffff;
+                a.cpu = 1;
+                a.time_us = 86400e6 + i / 3.0;
+                mcp_portlog_record(&a);
+        }
+        while (mcp_portlog_count() && calls < MCP_PORTLOG_MAX_SIZE) {
+                int n = mcp_portlog_take(got.data(), (int)got.size(), &dropped);
+                std::string text = mcp_portlog_text(got.data(), n, dropped, mcp_portlog_count(), 86401e6, describe(), json);
+                std::string line = Json(text).dump(); /* as it travels: a string inside the answer's JSON */
+
+                if (line.size() > largest)
+                        largest = line.size();
+                CHECK(n > 0 && dropped == 5);
+                CHECK(calls == 0 || got[0].seq == next);
+                CHECK(got[n - 1].seq == got[0].seq + n - 1);
+                if (json) {
+                        Json j;
+                        CHECK(Json::parse(text, j));
+                        CHECK(j["accesses"].size() == (size_t)n && j["left"].as_int() == mcp_portlog_count());
+                }
+                next = got[n - 1].seq + 1;
+                taken += n;
+                calls++;
+        }
+        CHECK(taken == MCP_PORTLOG_MAX_SIZE);
+        CHECK(largest <= most_bytes);
+        fprintf(stdout, "read_port_log, %s: %d calls, the largest answer %u bytes\n", json ? "json" : "text", calls,
+                (unsigned)largest);
+        mcp_portlog_unwatch_all();
+        mcp_portlog_set_size(MCP_PORTLOG_DEFAULT_SIZE);
+}
+
 int main() {
         test_json();
         test_http();
         test_portlog();
+        test_portlog_answers(false);
+        test_portlog_answers(true);
         if (failures) {
                 fprintf(stderr, "%d check(s) failed\n", failures);
                 return 1;

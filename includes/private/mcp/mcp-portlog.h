@@ -16,6 +16,9 @@ extern "C" {
 
 #define MCP_PORTLOG_DEFAULT_SIZE 4096
 #define MCP_PORTLOG_MAX_SIZE 262144
+/* The most accesses one take gives: about 1.5 MB of JSON. Tens of MB in one answer end the client's
+   connection. */
+#define MCP_PORTLOG_MAX_TAKE 10000
 
 typedef struct mcp_port_access_t {
         uint64_t seq;   /* counts every access recorded since the log was made, dropped ones too */
@@ -47,9 +50,10 @@ int mcp_portlog_size(void);
 /* Records an access if it touches a watched port. When the log is full the access is dropped (the ones
    recorded first stay) and counted. seq and the dropped count are filled in here. */
 void mcp_portlog_record(const mcp_port_access_t *access);
-/* Takes up to max accesses, the oldest first, into out; returns how many. *dropped gets how many were
-   dropped while the log was full: they all came after the last access in the log. The count starts
-   again from 0 once a take empties the log (the next access recorded comes after them). */
+/* Takes up to max accesses, and never more than MCP_PORTLOG_MAX_TAKE, the oldest first, into out;
+   returns how many. *dropped gets how many were dropped while the log was full: they all came after the
+   last access in the log. The count starts again from 0 once a take empties the log (the next access
+   recorded comes after them). */
 int mcp_portlog_take(mcp_port_access_t *out, int max, uint64_t *dropped);
 /* Accesses in the log, not yet taken. */
 int mcp_portlog_count(void);

@@ -341,6 +341,7 @@ add_executable(test-mcp
         ${CMAKE_SOURCE_DIR}/src/mcp/mcp-json.cc
         ${CMAKE_SOURCE_DIR}/src/mcp/mcp-net.cc
         ${CMAKE_SOURCE_DIR}/src/mcp/mcp-portlog.c
+        ${CMAKE_SOURCE_DIR}/src/mcp/mcp-portlog-text.cc
         mcp/test_mcp.cc
         )
 target_include_directories(test-mcp PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/mcp ${CMAKE_SOURCE_DIR}/src/mcp)

@@ -66,7 +66,7 @@ nothing waits for someone to click OK.
 | `read_memory` / `write_memory` | Physical memory, as the CPU sees it (`0xF0000`, `F0000h` or `F000:FFF0`) |
 | `read_port` / `write_port` | I/O port accesses, as the CPU would make them: 8 bits (`bytes`), or 16 or 32 with `width` (`values`; PCI configuration through 0xCF8/0xCFC needs 32) |
 | `watch_ports` | Starts recording the machine's accesses to ports or ranges (`0x60-0x64`, `3F8h-3FFh`), reads, writes or both; `log_size` accesses kept (default 4096) |
-| `read_port_log` | The accesses recorded since the last call, oldest first: number, emulated time, CS:IP, in or out, port, width, value; how many were dropped while the log was full; `format: json` for a program |
+| `read_port_log` | The accesses recorded since the last call, oldest first: number, emulated time, CS:IP, in or out, port, width, value; how many were dropped while the log was full; up to `max` in a call (default 1000, 10000 at most), and how many are left for the next one; `format: json` for a program |
 | `unwatch_ports` | Stops recording some ports, or all |
 | `read_sound` | The machine's output over the last `ms` (up to 2000) of emulated time, as its sound devices mixed it: 48 kHz stereo 16-bit in base64, and the peaks |
 | `read_cmos` / `write_cmos` | The 128 bytes of CMOS; `fix_checksum` recomputes the AT checksum (0x10-0x2D, at 0x2E) |
