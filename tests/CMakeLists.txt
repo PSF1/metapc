@@ -543,6 +543,15 @@ target_compile_options(test-floppy PRIVATE -fno-common)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/floppy)
 add_test(NAME floppy-controller COMMAND test-floppy ${CMAKE_CURRENT_BINARY_DIR}/floppy)
 
+# The line renderers of the SVGA cards (src/video/vid_svga_render.c): text and
+# every colour depth from known VRAM, compared pixel by pixel.
+add_executable(test-svga-render
+        ${CMAKE_SOURCE_DIR}/src/video/vid_svga_render.c
+        video/test_svga_render.c
+        )
+target_compile_options(test-svga-render PRIVATE -fno-common)
+add_test(NAME svga-render COMMAND test-svga-render)
+
 # Drive sounds (src/sound/sound_drives.c): every hard disk seek the guest
 # makes is heard, also several commands to one cylinder or there and back.
 add_executable(test-drive-sounds
