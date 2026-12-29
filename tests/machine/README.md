@@ -477,3 +477,59 @@ of its emulation thread (2 ms a call on Windows); it now waits for the call
 4 minutes.
 
 GitHub Actions runs it after `tests/mcp/boot_test.py`, on the package.
+
+# Machines that boot from their disks
+
+`boot_disks.py` boots machines from a floppy or a hard disk image and uses
+the disk. `boot-disks.bin` (`boot-disks.S`, assembled by
+`make-boot-disks.sh`) is a boot sector and a small program at the start of an
+image full of known data. It reads the disk through the BIOS (its checksum
+must be the image's), writes a sector and reads it back (the image file must
+have it, and nothing else changed, once the machine stops), asks the BIOS for
+a cylinder that does not exist and the IDE controller itself for the last
+sector and those after it (ERR and "ID not found"), and reads a sector of a
+CD image by ATAPI.
+
+| Machine | Disk |
+|---|---|
+| `360`, `720`, `1200`, `1440`, `2880` | a floppy of that size in the drive made for it |
+| `360-in-1200`, `720-in-1440` | a double density disk in a high density drive |
+| `ide` | an IDE hard disk (615/4/17), and a CD image on the second channel |
+
+They use the free Bochs BIOS and VGA BIOS, so they need no ROM, and GitHub
+Actions runs them on the package. With `--roms`, the boards of `BOARDS` boot
+the same program from an IDE disk on their own BIOS:
+
+```
+python tests/machine/boot_disks.py build/dist/bin/pcem.exe
+python tests/machine/boot_disks.py build/dist/bin/pcem.exe --only 1440 ide
+python tests/machine/boot_disks.py build/dist/bin/pcem.exe --roms ~/.pcem/roms --nvr DIR
+```
+
+`--nvr DIR` has NVRAM files as MetaPC names them (`NAME.BOARD.nvr`); they are
+copied, never written. `award286` only boots with one that its Setup has
+saved. The AMI boards that need that too (`ami386`, `ami386dx`, `ami486`) do
+not: the script loads the BIOS defaults in their Setup and writes them to the
+CMOS.
+
+# The video cards that have no test
+
+The unit tests cover what the SVGA cards share: `test-svga-render` compares
+the lines drawn from known VRAM in text modes and at every colour depth. A
+machine test needs a card that starts, and a card needs its video BIOS: only
+"VGA (free BIOS)" has one that MetaPC may ship. No machine test on GitHub can
+reach the registers, blitters and overlays of the others, whose BIOSes are
+copyrighted:
+
+- ATI: VGA Edge-16, EGA Wonder 800+, VGA Charger, Mach64 GX and VT2
+- Cirrus Logic: AVGA2 / GD5402, GD5428, GD5429, GD5430, GD5434
+- S3: Trio32 and Trio64 (Bahamas 64, 9FX, Phoenix), ViRGE, ViRGE/DX, ViRGE/GX2
+- 3Dfx: Banshee and Voodoo 3 (the Voodoo and Voodoo 2 have no BIOS)
+- Matrox: Millennium and Mystique
+- Trident: TVGA8900D, TVGA9000B, TGUI9400CXi, TGUI9440
+- Tseng: ET4000AX, ET4000/W32p; Oak: OTI-037, OTI-067; Paradise: PVGA1A
+- IBM: EGA and VGA; and the video of the boards that have it built in, which
+  is in the board's own BIOS
+
+The CGA family, MDA and Hercules have no BIOS, but their text needs a dump of
+the card's character ROM.
