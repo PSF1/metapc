@@ -118,7 +118,6 @@ static void pit_dump_and_disable_timer(PIT *pit, int t) {
 static void pit_load(PIT *pit, int t) {
         int l = pit->l[t] ? pit->l[t] : 0x10000;
 
-        pit->newcount[t] = 0;
         pit->disabled[t] = 0;
         //        pclog("pit_load: t=%i l=%x m=%i %016llx\n", t, l, pit->m[t], PITCONST);
         switch (pit->m[t]) {
@@ -155,15 +154,12 @@ static void pit_load(PIT *pit, int t) {
                 //                pclog("pit_load: square wave mode c=%x\n", );
                 break;
         case 4: /*Software triggered stobe*/
-                if (!pit->thit[t] && !pit->initial[t])
-                        pit->newcount[t] = 1;
-                else {
-                        pit->count[t] = l;
-                        if (pit->using_timer[t])
-                                timer_set_delay_u64(&pit->timer[t], (uint64_t)(l * PITCONST));
-                        pit_set_out(pit, t, 0);
-                        pit->thit[t] = 0;
-                }
+                /*A count written while counting replaces the old one at once,
+                  and OUT stays high until the strobe (Intel 8254 datasheet)*/
+                pit->count[t] = l;
+                if (pit->using_timer[t])
+                        timer_set_delay_u64(&pit->timer[t], (uint64_t)(l * PITCONST));
+                pit->thit[t] = 0;
                 pit->enabled[t] = pit->gate[t];
                 break;
         case 5: /*Hardware triggered stobe*/
@@ -290,17 +286,10 @@ static void pit_over(PIT *pit, int t) {
                         pit_set_out(pit, t, 0);
                         pit_set_out(pit, t, 1);
                 }
-                if (pit->newcount[t]) {
-                        pit->newcount[t] = 0;
-                        pit->count[t] += l;
-                        if (pit->using_timer[t])
-                                timer_advance_u64(&pit->timer[t], (uint64_t)(l * PITCONST));
-                } else {
-                        pit->thit[t] = 1;
-                        pit->count[t] += 0xffff;
-                        if (pit->using_timer[t])
-                                timer_advance_u64(&pit->timer[t], (uint64_t)(0xffff * PITCONST));
-                }
+                pit->thit[t] = 1;
+                pit->count[t] += 0xffff;
+                if (pit->using_timer[t])
+                        timer_advance_u64(&pit->timer[t], (uint64_t)(0xffff * PITCONST));
                 break;
         case 5: /*Hardware triggered strove*/
                 if (!pit->thit[t]) {

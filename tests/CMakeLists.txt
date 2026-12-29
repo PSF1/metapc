@@ -624,3 +624,12 @@ add_executable(test-piix-pm
         )
 target_compile_options(test-piix-pm PRIVATE -fno-common)
 add_test(NAME piix4-power-management COMMAND test-piix-pm)
+
+# The 8254 timer (src/models/pit.c) in mode 4, Linux's one-shot clock events.
+add_executable(test-pit
+        ${CMAKE_SOURCE_DIR}/src/models/pit.c
+        ${CMAKE_SOURCE_DIR}/src/timer.c
+        pit/test_pit.c
+        )
+target_compile_options(test-pit PRIVATE -fno-common)
+add_test(NAME pit-mode4 COMMAND test-pit)
