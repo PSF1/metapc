@@ -526,6 +526,23 @@ add_executable(test-ide
 target_compile_options(test-ide PRIVATE -fno-common)
 add_test(NAME ide-hard-disks COMMAND test-ide)
 
+# The floppy controller, the drives and the IMG and FDI images together
+# (src/floppy, src/disc), through the ports as a BIOS uses them.
+add_executable(test-floppy
+        ${CMAKE_SOURCE_DIR}/src/disc/disc.c
+        ${CMAKE_SOURCE_DIR}/src/disc/disc_fdi.c
+        ${CMAKE_SOURCE_DIR}/src/disc/disc_img.c
+        ${CMAKE_SOURCE_DIR}/src/disc/disc_sector.c
+        ${CMAKE_SOURCE_DIR}/src/fdi2raw.c
+        ${CMAKE_SOURCE_DIR}/src/floppy/fdc.c
+        ${CMAKE_SOURCE_DIR}/src/floppy/fdd.c
+        ${CMAKE_SOURCE_DIR}/src/timer.c
+        floppy/test_floppy.c
+        )
+target_compile_options(test-floppy PRIVATE -fno-common)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/floppy)
+add_test(NAME floppy-controller COMMAND test-floppy ${CMAKE_CURRENT_BINARY_DIR}/floppy)
+
 # Drive sounds (src/sound/sound_drives.c): every hard disk seek the guest
 # makes is heard, also several commands to one cylinder or there and back.
 add_executable(test-drive-sounds

@@ -38,6 +38,8 @@ void (*disc_sector_writeback[2])(int drive, int track);
 void pclog(const char *format, ...) {
         (void)format;
 }
+int fdc_get_bitcell_period() { return 0; }
+int fdd_getrpm(int drive) { return 300; }
 int fdd_doublestep_40(int drive) {
         (void)drive;
         return 0;

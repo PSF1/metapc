@@ -77,7 +77,10 @@ void disc_load(int drive, char *fn) {
                 if (!strcasecmp(p, loaders[c].ext) && (size == loaders[c].size || loaders[c].size == -1)) {
                         pclog("Loading as %s\n", p);
                         driveloaders[drive] = c;
+                        drives[drive].poll = NULL;
                         loaders[c].load(drive, fn);
+                        if (!drives[drive].poll) /*The loader refused it*/
+                                break;
                         drive_empty[drive] = 0;
                         disc_changed[drive] = 1;
                         strcpy(discfns[drive], fn);
@@ -170,6 +173,7 @@ void disc_set_rate(int drive, int drvden, int rate) {
                         disc_period = 4;
                         break;
                 }
+                break;
         case 2: /*Double density*/
                 disc_period = 32;
                 break;
@@ -216,10 +220,11 @@ void disc_seek(int drive, int track) {
         //        oldtrack[drive] = track;
 }
 
+/*side is the H of the command, which can be any byte; no disc has a side over 1.*/
 void disc_readsector(int drive, int sector, int track, int side, int density, int sector_size) {
         drive ^= fdd_swap;
 
-        if (drive < 2 && drives[drive].readsector)
+        if (drive < 2 && side < 2 && drives[drive].readsector)
                 drives[drive].readsector(drive, sector, track, side, density, sector_size);
         else
                 disc_notfound = 1000;
@@ -228,7 +233,7 @@ void disc_readsector(int drive, int sector, int track, int side, int density, in
 void disc_writesector(int drive, int sector, int track, int side, int density, int sector_size) {
         drive ^= fdd_swap;
 
-        if (drive < 2 && drives[drive].writesector)
+        if (drive < 2 && side < 2 && drives[drive].writesector)
                 drives[drive].writesector(drive, sector, track, side, density, sector_size);
         else
                 disc_notfound = 1000;

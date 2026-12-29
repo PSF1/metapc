@@ -1,4 +1,5 @@
 #include "ibm.h"
+#include "fdc.h"
 #include "fdd.h"
 #include "disc.h"
 #include "disc_img.h"
@@ -328,10 +329,14 @@ void img_load(int drive, char *fn) {
         drives[drive].readaddress = disc_sector_readaddress;
         drives[drive].hole = img_hole;
         drives[drive].poll = disc_sector_poll;
-        drives[drive].format = disc_sector_format;
+        drives[drive].format = img_format;
         disc_sector_writeback[drive] = img_writeback;
 
         img[drive].bitcell_period_300rpm = 1000000.0 / bit_rate_300 * 2.0;
+        /* The disk has the cylinders of its geometry, and those a bigger file holds. */
+        bpt = img[drive].sectors * img[drive].sector_size * img[drive].sides;
+        if (img[drive].tracks < (size + bpt - 1) / bpt)
+                img[drive].tracks = (size + bpt - 1) / bpt;
         pclog("bit_rate_300=%g\n", bit_rate_300);
         pclog("bitcell_period_300=%g\n", img[drive].bitcell_period_300rpm);
         //        img[drive].bitcell_period_300rpm = disc_get_bitcell_period(img[drive].rate);
@@ -364,17 +369,16 @@ void img_seek(int drive, int track) {
         pclog("Disk seeked to track %i\n", track);
         disc_track[drive] = track;
 
-        if (img[drive].sides == 2) {
-                fseek(img[drive].f, img[drive].offset + track * img[drive].sectors * img[drive].sector_size * 2, SEEK_SET);
-                fread(img[drive].track_data[0], img[drive].sectors * img[drive].sector_size, 1, img[drive].f);
-                fread(img[drive].track_data[1], img[drive].sectors * img[drive].sector_size, 1, img[drive].f);
-        } else {
-                fseek(img[drive].f, img[drive].offset + track * img[drive].sectors * img[drive].sector_size, SEEK_SET);
-                fread(img[drive].track_data[0], img[drive].sectors * img[drive].sector_size, 1, img[drive].f);
-        }
+        /* What the file does not have reads as zeros. */
+        memset(img[drive].track_data, 0, sizeof(img[drive].track_data));
+        fseek(img[drive].f, img[drive].offset + track * img[drive].sectors * img[drive].sector_size * img[drive].sides, SEEK_SET);
+        for (side = 0; side < img[drive].sides; side++)
+                fread(img[drive].track_data[side], 1, img[drive].sectors * img[drive].sector_size, img[drive].f);
 
         disc_sector_reset(drive, 0);
         disc_sector_reset(drive, 1);
+        if (track >= img[drive].tracks)
+                return; /* Past the last cylinder: not formatted. */
 
         int sector, current_pos;
 
@@ -442,9 +446,28 @@ void img_seek(int drive, int track) {
                 }
         }
 }
+/* Formatting the cylinder after the last one adds it to the image, as programs that make disks of 82 cylinders do. */
+void img_format(int drive, int track, int side, int rate, uint8_t fill) {
+        int at = disc_track[drive];
+
+        if (img[drive].f && !img[drive].xdf_type && !writeprot[drive] && at >= img[drive].tracks && side < img[drive].sides &&
+            fdc_get_bitcell_period() == ((int)img[drive].bitcell_period_300rpm * 300) / fdd_getrpm(drive)) {
+                int was = img[drive].tracks;
+                img[drive].tracks = at + 1;
+                /* An image of 41 cylinders or fewer takes two steps for each in a drive of 80: it stays so. */
+                if (was <= 41 && at + 1 > 41)
+                        img[drive].tracks = was;
+                else
+                        img_seek(drive, (at + 1 <= 41 && fdd_doublestep_40(drive)) ? at * 2 : at);
+        }
+        disc_sector_format(drive, track, side, rate, fill);
+}
+
+/* track is the C of the command or, in a format, the steps of the drive: what is written is the cylinder under the heads. */
 void img_writeback(int drive, int track) {
         if (!img[drive].f)
                 return;
+        track = disc_track[drive];
 
         if (img[drive].xdf_type)
                 return; /*Should never happen*/

@@ -41,7 +41,7 @@ typedef struct FDC {
         int perp;
         uint8_t config, pretrk;
         int abort;
-        uint8_t format_dat[256];
+        uint8_t format_dat[256 * 4]; /*C, H, R and N of up to 255 sectors*/
         int format_state;
         int tc;
         int written;
@@ -940,7 +940,7 @@ void fdc_callback() {
                    //                rpclog("Format\n");
                 if (fdc.format_state == 1) {
                         //                        ioc_fiq(IOC_FIQ_DISC_DATA);
-                        fdc.format_state = 2;
+                        fdc.format_state = fdc.params[2] ? 2 : 3; /*No sectors: no data to wait for*/
                         timer_set_delay_u64(&fdc.timer, 8 * TIMER_USEC);
                 } else if (fdc.format_state == 2) {
                         temp = fdc_getdata(fdc.pos == ((fdc.params[2] * 4) - 1));
@@ -964,7 +964,7 @@ void fdc_callback() {
                         fdc.res[5] = fdc.res[6] = 0;
                         fdc.res[7] = fdc.track[fdc.drive];
                         fdc.res[8] = fdc.head;
-                        fdc.res[9] = fdc.format_dat[fdc.pos - 2] + 1;
+                        fdc.res[9] = fdc.pos ? fdc.format_dat[fdc.pos - 2] + 1 : 1;
                         fdc.res[10] = fdc.params[4];
                         paramstogo = 7;
                         fdc.format_state = 0;

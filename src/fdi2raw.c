@@ -104,8 +104,8 @@ static void *fdi_malloc(int size) {
 #endif
 
 #define MAX_SRC_BUFFER 4194304
-#define MAX_DST_BUFFER 40000
-#define MAX_MFM_SYNC_BUFFER 60000
+#define MAX_DST_BUFFER 65536 /* a track of 36 sectors has some 48000 bytes */
+#define MAX_MFM_SYNC_BUFFER (MAX_DST_BUFFER * 4) /* one for each data bit */
 #define MAX_TIMING_BUFFER 400000
 #define MAX_TRACKS 166
 
@@ -136,7 +136,7 @@ struct fdi {
         int write_protect;
         int err;
         uae_u8 header[2048];
-        int track_offsets[MAX_TRACKS];
+        int track_offsets[MAX_TRACKS + 1];
         FILE *file;
         int out;
         int mfmsync_offset;
@@ -1137,7 +1137,7 @@ static void track_atari_st(struct fdi *fdi, int max_sector) {
         for (i = 0; i < max_sector; i++) {
                 byte_mfm_add(fdi, 0x4e);
                 byte_mfm_add(fdi, 0x4e);
-                ibm_sector_header(fdi, 0, 0, fdi->current_track, 1);
+                ibm_sector_header(fdi, 0, 0, i + 1, 1);
                 ibm_data(fdi, p + i * 512, 0, 512);
                 bytes_mfm_add(fdi, 0x4e, gap3);
         }
@@ -1163,7 +1163,7 @@ static void track_pc(struct fdi *fdi, int max_sector) {
         for (i = 0; i < max_sector; i++) {
                 byte_mfm_add(fdi, 0x4e);
                 byte_mfm_add(fdi, 0x4e);
-                ibm_sector_header(fdi, 0, 0, fdi->current_track, 1);
+                ibm_sector_header(fdi, 0, 0, i + 1, 1);
                 ibm_data(fdi, p + i * 512, 0, 512);
                 bytes_mfm_add(fdi, 0x4e, gap3);
         }
@@ -1890,6 +1890,29 @@ int fdi2raw_get_rotation(FDI *fdi) { return fdi->rotation_speed; }
 
 int fdi2raw_get_bit_rate(FDI *fdi) { return fdi->bit_rate; }
 
+/* The rate in kbps of the data of a track, or 0 if its header does not say it */
+int fdi2raw_get_track_rate(FDI *fdi, int track) {
+        int type = fdi->header[152 + track * 2];
+
+        if (type >= 0xe0)
+                return bit_rate_table[type & 0x0f];
+        switch (type) {
+        case 0x01: /* amiga dd */
+        case 0x03: /* atari st, 9 and 10 sectors */
+        case 0x04:
+        case 0x05: /* pc, 8 and 9 sectors */
+        case 0x06:
+                return 250;
+        case 0x02: /* amiga hd */
+        case 0x07: /* pc, 15 and 18 sectors */
+        case 0x08:
+                return 500;
+        case 0x09: /* pc, 36 sectors */
+                return 1000;
+        }
+        return 0;
+}
+
 int fdi2raw_get_type(FDI *fdi) { return fdi->disk_type; }
 
 int fdi2raw_get_write_protect(FDI *fdi) { return fdi->write_protect; }
@@ -2012,13 +2035,11 @@ int fdi2raw_loadtrack(FDI *fdi, uae_u16 *mfmbuf, uae_u16 *tracktiming, int track
         p = fdi->header + 152 + fdi->current_track * 2;
         fdi->track_type = *p++;
         fdi->track_len = *p++;
-        fdi->bit_rate = 0;
         fdi->out = 0;
         fdi->mfmsync_offset = 0;
 
-        if ((fdi->track_type & 0xf0) == 0xf0 || (fdi->track_type & 0xf0) == 0xe0)
-                fdi->bit_rate = bit_rate_table[fdi->track_type & 0x0f];
-        else
+        fdi->bit_rate = fdi2raw_get_track_rate(fdi, track);
+        if (!fdi->bit_rate)
                 fdi->bit_rate = 250;
 
         outlog("track %d: srclen: %d track_type: %02.2X, bitrate: %d\n", fdi->current_track, fdi->track_src_len, fdi->track_type,
@@ -2041,7 +2062,7 @@ int fdi2raw_loadtrack(FDI *fdi, uae_u16 *mfmbuf, uae_u16 *tracktiming, int track
                 zxx(fdi);
                 outlen = -1;
 
-        } else if (fdi->track_type < 0x10) {
+        } else if (fdi->track_type < sizeof(decode_normal_track) / sizeof(decode_normal_track[0])) {
 
                 decode_normal_track[fdi->track_type](fdi);
                 fix_mfm_sync(fdi);

@@ -4,6 +4,7 @@
 #include "disc.h"
 #include "disc_fdi.h"
 #include "fdc.h"
+#include "fdd.h"
 #include "fdi2raw.h"
 
 static struct {
@@ -72,9 +73,13 @@ void fdi_load(int drive, char *fn) {
         if (!fdi[drive].f)
                 return;
         fdi[drive].h = fdi2raw_header(fdi[drive].f);
-        //        if (!fdih[drive]) printf("Failed to load!\n");
-        fdi[drive].lasttrack = fdi2raw_get_last_track(fdi[drive].h);
+        if (!fdi[drive].h || fdi2raw_get_last_head(fdi[drive].h) > 1) {
+                pclog("%s is not a disc image this drive can read\n", fn);
+                fdi_close(drive);
+                return;
+        }
         fdi[drive].sides = fdi2raw_get_last_head(fdi[drive].h) + 1;
+        fdi[drive].lasttrack = fdi2raw_get_last_track(fdi[drive].h) / fdi[drive].sides; /*It counts both sides*/
         //        printf("Last track %i\n",fdilasttrack[drive]);
         drives[drive].seek = fdi_seek;
         drives[drive].readsector = fdi_readsector;
@@ -96,6 +101,32 @@ void fdi_close(int drive) {
         fdi[drive].f = NULL;
 }
 
+/*Decodes one side of a cylinder for one density. What is not formatted, or not at this density, is a turn of nothing.*/
+static void fdi_load_side(int drive, int track, int side, int density) {
+        static const int blank[4] = {50000, 100000, 200000, 400000}; /*Cells in a turn at 300 rpm*/
+        static const int rate_of[4] = {0, 250, 500, 1000};
+        int *len = &fdi[drive].tracklen[side][density], *index = &fdi[drive].trackindex[side][density];
+        int c = 0;
+
+        *len = *index = 0;
+        if (track < fdi[drive].lasttrack && side < fdi[drive].sides) {
+                int t = track * fdi[drive].sides + side;
+                int rate = fdi2raw_get_track_rate(fdi[drive].h, t);
+
+                if (rate == 300) /*250 kbps in a drive that turns at 360 rpm*/
+                        rate = 250;
+                if (rate < 250 || rate == rate_of[density])
+                        c = fdi2raw_loadtrack(fdi[drive].h, (uint16_t *)fdi[drive].track_data[side][density],
+                                              (uint16_t *)fdi_timing, t, len, index, NULL, density);
+        }
+        if (c <= 0 || *len <= 0) {
+                memset(fdi[drive].track_data[side][density], 0, 65536);
+                *len = blank[density];
+        }
+        if (*index <= 0 || *index > *len)
+                *index = *len;
+}
+
 void fdi_seek(int drive, int track) {
         int density;
 
@@ -104,30 +135,21 @@ void fdi_seek(int drive, int track) {
         //        printf("Track start %i\n",track);
         if (track < 0)
                 track = 0;
-        if (track > fdi[drive].lasttrack)
-                track = fdi[drive].lasttrack - 1;
+        if (fdi[drive].lasttrack <= 41 && fdd_doublestep_40(drive))
+                track /= 2;
 
         for (density = 0; density < 4; density++) {
-                int c = fdi2raw_loadtrack(fdi[drive].h, (uint16_t *)fdi[drive].track_data[0][density], (uint16_t *)fdi_timing,
-                                          track * fdi[drive].sides, &fdi[drive].tracklen[0][density],
-                                          &fdi[drive].trackindex[0][density], NULL, density);
-                if (!c)
-                        memset(fdi[drive].track_data[0][density], 0, fdi[drive].tracklen[0][density]);
-
-                if (fdi[drive].sides == 2) {
-                        c = fdi2raw_loadtrack(fdi[drive].h, (uint16_t *)fdi[drive].track_data[1][density], (uint16_t *)fdi_timing,
-                                              (track * fdi[drive].sides) + 1, &fdi[drive].tracklen[1][density],
-                                              &fdi[drive].trackindex[1][density], NULL, density);
-                        if (!c)
-                                memset(fdi[drive].track_data[1][density], 0, fdi[drive].tracklen[1][density]);
-                } else {
-                        memset(fdi[drive].track_data[1][density], 0, 65536);
-                        fdi[drive].tracklen[1][density] = fdi[drive].trackindex[1][density] = 10000;
-                }
+                fdi_load_side(drive, track, 0, density);
+                fdi_load_side(drive, track, 1, density);
         }
 }
 
 void fdi_writeback(int drive, int track) { return; }
+
+static void fdi_set_density(int rate) {
+        static const int density[4] = {2, 1, 1, 3}; /*500, 300, 250 and 1000 kbps*/
+        fdi_density = density[rate & 3];
+}
 
 void fdi_readsector(int drive, int sector, int track, int side, int rate, int sector_size) {
         fdi_revs = 0;
@@ -136,12 +158,7 @@ void fdi_readsector(int drive, int sector, int track, int side, int rate, int se
         fdi_side = side;
         fdi_n = sector_size;
         fdi_drive = drive;
-        if (rate == 2)
-                fdi_density = 1;
-        if (rate == 0)
-                fdi_density = 2;
-        if (rate == 3)
-                fdi_density = 3;
+        fdi_set_density(rate);
 
         //        pclog("FDI Read sector %i %i %i %i %i\n",drive,side,track,sector, fdi_density);
         //        if (pollbytesleft)
@@ -160,12 +177,7 @@ void fdi_writesector(int drive, int sector, int track, int side, int rate, int s
         fdi_side = side;
         fdi_n = sector_size;
         fdi_drive = drive;
-        if (rate == 2)
-                fdi_density = 1;
-        if (rate == 0)
-                fdi_density = 2;
-        if (rate == 3)
-                fdi_density = 3;
+        fdi_set_density(rate);
         //        pclog("Write sector %i %i %i %i\n",drive,side,track,sector);
 
         fdi_inread = 0;
@@ -179,12 +191,7 @@ void fdi_readaddress(int drive, int track, int side, int rate) {
         fdi_track = track;
         fdi_side = side;
         fdi_drive = drive;
-        if (rate == 2)
-                fdi_density = 1;
-        if (rate == 0)
-                fdi_density = 2;
-        if (rate == 3)
-                fdi_density = 3;
+        fdi_set_density(rate);
         //        pclog("Read address %i %i %i %i %i %p\n",drive,side,track, rate, fdi_density, &fdi_inreadaddr);
 
         fdi_inread = 0;
@@ -198,12 +205,7 @@ void fdi_format(int drive, int track, int side, int rate, uint8_t fill) {
         fdi_track = track;
         fdi_side = side;
         fdi_drive = drive;
-        if (rate == 2)
-                fdi_density = 1;
-        if (rate == 0)
-                fdi_density = 2;
-        if (rate == 3)
-                fdi_density = 3;
+        fdi_set_density(rate);
         //        pclog("Format %i %i %i\n",drive,side,track);
 
         fdi_inread = 0;

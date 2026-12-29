@@ -1,3 +1,4 @@
+#include <string.h>
 #include "ibm.h"
 #include "disc.h"
 #include "disc_sector.h"
@@ -47,7 +48,12 @@ static int index_count;
 
 static int disc_sector_status;
 
-void disc_sector_reset(int drive, int side) { disc_sector_count[drive][side] = 0; }
+/*A side with no sectors is not formatted: nothing of the track before may be found on it.*/
+void disc_sector_reset(int drive, int side) {
+        disc_sector_count[drive][side] = 0;
+        memset(&disc_sector_data[drive][side][0], 0, sizeof(sector_t));
+        disc_sector_data[drive][side][0].n = 2;
+}
 
 void disc_sector_add(int drive, int side, uint8_t c, uint8_t h, uint8_t r, uint8_t n, int rate, uint8_t *data) {
         sector_t *s = &disc_sector_data[drive][side][disc_sector_count[drive][side]];
@@ -216,6 +222,11 @@ void disc_sector_poll() {
                     fdd_can_read_medium(disc_sector_drive ^ fdd_swap))
                         disc_sector_status = FDC_STATUS_NOT_FOUND; /*Disc readable, assume address marker found*/
 
+                if (index_count > 1) {
+                        fdc_notfound(disc_sector_status);
+                        disc_sector_state = STATE_IDLE;
+                        break;
+                }
                 if (cur_byte || !index_count || fdc_get_bitcell_period() != get_bitcell_period() || disc_intersector_delay) {
                         advance_byte();
                         break;
@@ -320,8 +331,7 @@ void disc_sector_poll() {
                     fdd_can_read_medium(disc_sector_drive ^ fdd_swap))
                         disc_sector_status = FDC_STATUS_NOT_FOUND; /*Disc readable, assume address marker found*/
 
-                if (index_count) {
-                        //                        pclog("Find next sector hit end of track\n");
+                if (index_count > 1) { /*A whole turn, wherever the disc was*/
                         fdc_notfound(disc_sector_status);
                         disc_sector_state = STATE_IDLE;
                         break;
@@ -342,6 +352,11 @@ void disc_sector_poll() {
                         fdc_writeprotect();
                         disc_sector_state = STATE_IDLE;
                         return;
+                }
+                if (index_count > 1) { /*Only discs of the controller's rate can be formatted*/
+                        fdc_notfound(FDC_STATUS_NOT_FOUND);
+                        disc_sector_state = STATE_IDLE;
+                        break;
                 }
                 if (!index_count || fdc_get_bitcell_period() != get_bitcell_period() || disc_intersector_delay) {
                         advance_byte();
