@@ -56,6 +56,14 @@ quite:
   it, so its output stayed low and programs that drive the speaker with port
   61h bit 1 alone (the gate, bit 0, off) were silent: the ZX Spectrum
   emulators of the time, for example.
+- The diskette services find the data rate of the disk (READ ID at each rate
+  of the drive) and set it in port 3F7h, with two steps a cylinder for a 40
+  track disk in a 1.2 MB drive. The original BIOS never sets the rate,
+  because Bochs's controller reads any disk at any rate: on MetaPC only 1.2
+  and 1.44 MB disks were read.
+- The ATA driver waits for the drive to finish a write before it looks at the
+  status. The original BIOS found it still busy and said that the write had
+  failed.
 
 The BIOS has no SETUP: like in Bochs, it reads the drive types, the memory
 size and the boot order from the CMOS (0x10 diskette types, 0x12 hard disk

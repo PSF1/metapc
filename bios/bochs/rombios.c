@@ -27,7 +27,11 @@
 //  diskette operation does not leave it busy. POST programs PIT counter 2
 //  as a square wave too, as a BIOS that beeps leaves it: its output is then
 //  high while the gate (port 61h bit 0) is off, so a program that drives
-//  the speaker with port 61h bit 1 alone is heard.
+//  the speaker with port 61h bit 1 alone is heard. The diskette services find
+//  the data rate of the disk (floppy_find_rate) and set it in port 3F7h, with
+//  two steps a cylinder for a 40 track disk in a 1.2 MB drive; Bochs's own
+//  controller reads any disk at any rate. The ATA driver waits for the drive
+//  to end a write too, before it looks at the status.
 
 // ROM BIOS for use with Bochs/Plex86/QEMU emulation environment
 
@@ -903,6 +907,8 @@ static void           determine_floppy_media();
 static bx_bool        floppy_drive_exists();
 static bx_bool        floppy_drive_recal();
 static void           floppy_seek();
+static bx_bool        floppy_probe_rate();
+static Bit8u          floppy_find_rate();
 static bx_bool        floppy_media_known();
 static bx_bool        floppy_media_sense();
 static bx_bool        set_enable_a20();
@@ -3210,7 +3216,7 @@ ASM_END
     current++;
     write_word_DS(&EbdaData->ata.trsfsectors,current);
     count--;
-    if(ioflag == 0) await_ide(NOT_BSY, iobase1, IDE_TIMEOUT);
+    await_ide(NOT_BSY, iobase1, IDE_TIMEOUT);
     status = inb(iobase1 + ATA_CB_STAT);
     if(ioflag == 0)
     {
@@ -7160,6 +7166,9 @@ void floppy_prepare_controller(drive)
   dor |= drive;
   outb(PORT_FD_DOR, dor);
 
+  // the data rate of the disk in that drive
+  outb(0x03f7, read_byte_DS(0x0090 + drive) >> 6);
+
   // reset the disk motor timeout value of INT 08
   write_byte_DS(0x40, BX_FLOPPY_ON_CNT);
 
@@ -7216,6 +7225,97 @@ floppy_media_known(drive)
   return(1);
 }
 
+// Is there a sector header at this data rate? (READ ID)
+// 1 = yes, 0 = no, 2 = the drive does not answer
+  bx_bool
+floppy_probe_rate(drive, rate)
+  Bit16u drive;
+  Bit16u rate;
+{
+  Bit8u  val8, st0;
+
+  //
+  // DS has been set to 0x40 before call
+  //
+
+  write_byte_DS(0x0090 + drive, rate << 6);
+  floppy_prepare_controller(drive);
+
+  outb(PORT_FD_DATA, 0x4a);  // 4a: Read ID (MFM)
+  outb(PORT_FD_DATA, drive); // HD DR1 DR2
+
+ASM_START
+  sti
+ASM_END
+
+  // wait on 40:3e bit 7 to become 1, for half a second: some two turns
+  do {
+    val8 = read_byte_DS(0x0040);
+    if (val8 < BX_FLOPPY_ON_CNT - 9) {
+      floppy_reset_controller();
+ASM_START
+      cli
+ASM_END
+      return(2);
+    }
+    val8 = (read_byte_DS(0x003e) & 0x80);
+  } while ( val8 == 0 );
+
+  val8 = 0; // separate asm from while() loop
+ASM_START
+  cli
+ASM_END
+
+  val8 = read_byte_DS(0x003e);
+  val8 &= 0x7f;
+  write_byte_DS(0x003e, val8);
+
+  st0 = inb(PORT_FD_DATA);
+  while ((inb(PORT_FD_STATUS) & 0xc0) == 0xc0)
+    val8 = inb(PORT_FD_DATA);
+
+  if ((st0 & 0xc0) != 0)
+    return(0);
+  return(1);
+}
+
+// The media state (40:90) of the disk in the drive, at cylinder 0: that of
+// the first rate of the drive at which it can be read
+  Bit8u
+floppy_find_rate(drive, drive_type)
+  Bit16u drive;
+  Bit8u drive_type;
+{
+  Bit8u  found;
+
+  // 7-6: the rate, 5: two steps a cylinder, 4: known
+  switch (drive_type) {
+    case 2:    // 1.2 MB 5.25" drive
+      found = floppy_probe_rate(drive, 1); // 300 kbps
+      if (found == 1)
+        return(0x74);
+      return(0x15);
+    case 4:    // 1.44 MB 3.5" drive
+      found = floppy_probe_rate(drive, 2); // 250 kbps
+      if (found == 1)
+        return(0x97);
+      return(0x17);
+    case 5:    // 2.88 MB 3.5" drive
+      found = floppy_probe_rate(drive, 0); // 500 kbps
+      if (found == 1)
+        return(0x17);
+      if (found == 0) {
+        found = floppy_probe_rate(drive, 2); // 250 kbps
+        if (found == 1)
+          return(0x97);
+      }
+      return(0xd7);
+    case 1:    // 360K 5.25" drive
+      return(0x93);
+  }
+  return(0x97); // 720K 3.5", and the extended types 160K, 180K and 320K
+}
+
   bx_bool
 floppy_media_sense(drive)
   Bit16u drive;
@@ -7270,40 +7370,14 @@ floppy_media_sense(drive)
   else
     drive_type &= 0x0f;
 
-  // Changed if-else to switch
-  switch(drive_type) {
-    case 1:    // 360K 5.25" drive
-    case 2:    // 1.2 MB 5.25" drive
-      config_data = 0x00; // 0000 0000
-      /* 1.2 MB 5.25" drive: media_state - need double stepping??? (bit 5) */
-      media_state = 0x25; // 0010 0101
-      retval = 1;
-      break;
-    case 3:    // 720K 3.5" drive
-      /* config_data - 0000 0000 ??? */
-    case 4:    // 1.44 MB 3.5" drive
-      config_data = 0x00; // 0000 0000
-      media_state = 0x17; // 0001 0111
-      retval = 1;
-      break;
-    case 5:    // 2.88 MB 3.5" drive
-      config_data = 0xCC; // 1100 1100
-      media_state = 0xD7; // 1101 0111
-      retval = 1;
-      break;
-    /* Extended floppy size uses special cmos setting */
-    case 6:    // 160k 5.25" drive
-    case 7:    // 180k 5.25" drive
-    case 8:    // 320k 5.25" drive
-      config_data = 0x00; // 0000 0000
-      media_state = 0x27; // 0010 0111
-      retval = 1;
-      break;
-    default:   // not recognized
-      config_data = 0x00; // 0000 0000
-      media_state = 0x00; // 0000 0000
-      retval = 0;
-      break;
+  if ((drive_type == 0) || (drive_type > 8)) {
+    config_data = 0x00;
+    media_state = 0x00;
+    retval = 0;
+  } else {
+    media_state = floppy_find_rate(drive, drive_type);
+    config_data = (media_state & 0xc0) | ((media_state >> 4) & 0x0c);
+    retval = 1;
   }
 
   if (drive == 0)
@@ -7380,7 +7454,10 @@ floppy_seek(drive, head, track)
   // send Seek command (3 bytes) to controller
   outb(PORT_FD_DATA, 0x0f); // 0f: Seek
   outb(PORT_FD_DATA, (head << 2) | drive); // HD DR1 DR2
-  outb(PORT_FD_DATA, track);
+  if (read_byte_DS(0x0090 + drive) & 0x20)
+    outb(PORT_FD_DATA, track << 1); // two steps a cylinder
+  else
+    outb(PORT_FD_DATA, track);
 
   // turn on interrupts
 ASM_START
@@ -7669,23 +7746,21 @@ BX_DEBUG_INT13_FL("floppy f00\n");
       memcpyb(0x0040, 0x0042, get_SS(), return_status, 7);
 
       if ( (return_status[0] & 0xc0) != 0 ) {
-        if (ah == 0x02) {
+        // it may be another disk: the next call looks at it again
+        write_byte_DS(0x0090 + drive, read_byte_DS(0x0090 + drive) & 0xef);
+        if ( (ah == 0x02) || ((return_status[1] & 0x02) == 0) ) {
           SET_AH(0x20);
           set_diskette_ret_status(0x20);
           SET_AL(0); // no sectors read
           SET_CF(); // error occurred
           return;
         } else {  // if (ah == 0x03)
-          if ( (return_status[1] & 0x02) != 0 ) {
-            // diskette not writable.
-            // AH=status code=0x03 (tried to write on write-protected disk)
-            // AL=number of sectors written=0
-            AX = 0x0300;
-            SET_CF();
-            return;
-          } else {
-            BX_PANIC("int13_diskette_function: write error\n");
-          }
+          // diskette not writable.
+          // AH=status code=0x03 (tried to write on write-protected disk)
+          // AL=number of sectors written=0
+          AX = 0x0300;
+          SET_CF();
+          return;
         }
       }
 
