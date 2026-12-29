@@ -180,6 +180,8 @@ static void ide_identify(IDE *ide) {
         else
                 ide->buffer[1] = hdc[cur_ide[ide->board]].tracks; /* Cylinders */
         ide->buffer[3] = hdc[cur_ide[ide->board]].hpc;            /* Heads */
+        ide->buffer[4] = hdc[cur_ide[ide->board]].spt * 512;      /* Bytes per track */
+        ide->buffer[5] = 512;                                     /* Bytes per sector: the Bochs BIOS uses it */
         ide->buffer[6] = hdc[cur_ide[ide->board]].spt;            /* Sectors */
 
         ide_padstr((char *)(ide->buffer + 10), "", 20);       /* Serial Number */

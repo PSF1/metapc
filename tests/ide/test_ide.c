@@ -390,6 +390,7 @@ int main(int argc, char **argv) {
                 for (i = 0; i < 256; i++)
                         id[i] = readidew(0);
                 CHECK(id[1] == CYL && id[3] == HEADS && id[6] == SPT, "identify: geometry %i/%i/%i", id[1], id[3], id[6]);
+                CHECK(id[4] == SPT * 512 && id[5] == 512, "identify: %i bytes per track, %i per sector", id[4], id[5]);
                 CHECK((id[60] | id[61] << 16) == TOTAL, "identify: %i sectors", id[60] | id[61] << 16);
         }
 
