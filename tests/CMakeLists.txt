@@ -389,6 +389,37 @@ add_executable(test-cue-files
 target_include_directories(test-cue-files PRIVATE ${CMAKE_SOURCE_DIR}/includes/private/wx-ui)
 add_test(NAME cue-files COMMAND test-cue-files)
 
+# Machine files (*.metapc), clones and a machine's own files
+# (src/wx-ui/machine-archive.cc): exported, imported, damaged, cancelled.
+# As version v1.5.0, so that there are newer and older ones.
+if(PCEM_DISPLAY_ENGINE STREQUAL "wxWidgets")
+        add_executable(test-machine-archive
+                ${CMAKE_SOURCE_DIR}/src/wx-ui/machine-archive.cc
+                ${CMAKE_SOURCE_DIR}/src/wx-ui/cue-files.cc
+                ${CMAKE_SOURCE_DIR}/src/wx-ui/release-check.cc
+                ${CMAKE_SOURCE_DIR}/src/mcp/mcp-json.cc
+                ${CMAKE_SOURCE_DIR}/src/plugin-api/paths.c
+                ${CMAKE_SOURCE_DIR}/src/plugin-api/config.c
+                ${CMAKE_SOURCE_DIR}/src/plugin-api/fs-utils.c
+                machinefile/test_machine_archive.cc
+                )
+        target_include_directories(test-machine-archive PRIVATE
+                ${CMAKE_SOURCE_DIR}/includes/private
+                ${CMAKE_SOURCE_DIR}/includes/private/wx-ui
+                ${CMAKE_SOURCE_DIR}/includes/private/mcp
+                ${CMAKE_SOURCE_DIR}/includes/private/cdrom
+                ${CMAKE_SOURCE_DIR}/includes/private/ide
+                ${CMAKE_SOURCE_DIR}/includes/private/plugin-api
+                ${CMAKE_SOURCE_DIR}/includes/public
+                )
+        target_compile_definitions(test-machine-archive PRIVATE pcem_plugin_api_EXPORTS)
+        target_compile_options(test-machine-archive PRIVATE -UPCEM_VERSION_STRING "-DPCEM_VERSION_STRING=\"v1.5.0\"")
+        target_link_libraries(test-machine-archive PRIVATE ${wxWidgets_LIBRARIES} ${SDL2_LIBRARIES})
+        file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/ma)
+        add_test(NAME machine-files COMMAND test-machine-archive ${CMAKE_CURRENT_BINARY_DIR}/ma)
+        set_tests_properties(machine-files PROPERTIES TIMEOUT 120)
+endif()
+
 # The cassette recorder (src/devices/tape_deck.c): TAP, TZX and WAV images
 # decode to the pulses the ZX Spectrum ROM reads, and the deck plays, stops
 # at the end and at TZX stop marks, winds and counts.

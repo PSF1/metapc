@@ -144,6 +144,23 @@ A recording selector set to another input records none of the tape:
 `sb16-select-mic` (SB16 3Dh/3Eh on the microphone, the tape on line in) and
 `sbpro-select-cd` (SB Pro 0Ch on the CD).
 
+## Missing ROMs
+
+`missing_roms.py` starts a machine whose BIOS is not there, one whose video
+card's BIOS is not there, and one that lacks both: MetaPC must say which one is
+missing, start with another motherboard or video card for that session, leave
+the machine's configuration as it was and exit with 0. With no ROM at all it
+must say so and exit. The question that a user
+answers (start it with the other one or not) is not shown to an MCP client, so
+the answer "Do not start" is not tested.
+
+```
+python tests/machine/missing_roms.py build/dist/bin/pcem.exe
+python tests/machine/missing_roms.py build/dist/bin/pcem.exe --work DIR
+```
+
+GitHub Actions runs it after `machine_paths.py`, on the package.
+
 ## The CD drive on the cards' CD connectors
 
 The cd-* cases put a CD image the test makes in the machine's CD drive (an
