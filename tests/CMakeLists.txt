@@ -150,6 +150,7 @@ add_executable(test-386
         cpu386/test_stubs.c
         cpu386/test_gen.c
         cpu386/test_pmode.c
+        cpu386/test_models.c
         cpu386/test_386.c
         )
 target_include_directories(test-386 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu386)
@@ -208,6 +209,9 @@ add_test(NAME cpu386-c-interpreter-call-stack COMMAND test-386 check call-stack 
 # Protected mode: segments, gates, interrupts, task switches (test_pmode.c)
 add_test(NAME cpu386-c-dynarec-pmode COMMAND test-386 check pmode --core dynarec)
 add_test(NAME cpu386-c-interpreter-pmode COMMAND test-386 check pmode --core interp)
+# Every CPU model: its signature, CPUID and the instructions it has (test_models.c)
+add_test(NAME cpu386-c-dynarec-models COMMAND test-386 check models --core dynarec)
+add_test(NAME cpu386-c-interpreter-models COMMAND test-386 check models --core interp)
 # The CPU plugins of the 386 to the P6 (plugins/cpu/386, 486, cyrix, winchip,
 # pentium, k6, p6), all built on the dynarec plugin (plugins/cpu/dynarec, a
 # copy of the C dynarec with its x86-64 and arm64 backends): each runs the

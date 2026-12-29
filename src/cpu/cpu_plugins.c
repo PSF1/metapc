@@ -116,6 +116,10 @@ CPU *cpu_table_get(const char *table) {
         return t ? t->cpus : NULL;
 }
 
+const char *cpu_table_name(int index) {
+        return (index >= 0 && index < (int)(sizeof(tables) / sizeof(tables[0]))) ? tables[index].name : NULL;
+}
+
 int cpu_table_add(const char *table, const CPU *model, const char **error) {
         cpu_table_t *t = find_table(table);
         CPU *cpus;

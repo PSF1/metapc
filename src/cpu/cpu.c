@@ -285,6 +285,7 @@ void cpu_set() {
         timing_misaligned = 0;
         cpu_cyrix_alignment = 0;
         cpu_CR4_mask = 0;
+        cpu_features = 0; /*those of the model set before are not this one's*/
 
         switch (cpu_s->cpu_type) {
         case CPU_8088:
@@ -599,7 +600,7 @@ void cpu_set() {
                 timing_bt = 3 - 1; /*branch taken*/
                 timing_bnt = 1;    /*branch not taken*/
                 cpu_features = CPU_FEATURE_RDTSC | CPU_FEATURE_MMX | CPU_FEATURE_MSR | CPU_FEATURE_CR4;
-                msr.fcr = (1 << 8) | (1 << 16);
+                msr.fcr = (1 << 8) | (1 << 9) | (1 << 16); /*EMMX is 1 after a reset*/
                 cpu_CR4_mask = CR4_TSD | CR4_DE | CR4_MCE | CR4_PCE;
                 /*unknown*/
                 timing_int_rm = 26;
@@ -768,7 +769,6 @@ void cpu_set() {
                 timing_jmp_pm_gate = 14;
                 timing_misaligned = 2;
                 cpu_cyrix_alignment = 1;
-                cpu_features = CPU_FEATURE_RDTSC;
                 msr.fcr = (1 << 8) | (1 << 9) | (1 << 12) | (1 << 16) | (1 << 19) | (1 << 21);
                 codegen_timing_set(&codegen_timing_686);
                 CPUID = 0; /*Disabled on powerup by default*/
@@ -805,7 +805,6 @@ void cpu_set() {
                 timing_jmp_pm_gate = 14;
                 timing_misaligned = 2;
                 cpu_cyrix_alignment = 1;
-                cpu_features = CPU_FEATURE_RDTSC;
                 msr.fcr = (1 << 8) | (1 << 9) | (1 << 12) | (1 << 16) | (1 << 19) | (1 << 21);
                 codegen_timing_set(&codegen_timing_686);
                 ccr4 = 0x80;
@@ -1219,7 +1218,7 @@ void cpu_CPUID() {
                         }
                         break;
                 case 1:
-                        EAX = 0x580;
+                        EAX = models[model]->cpu[cpu_manufacturer].cpus[cpu].cpuid_model;
                         EBX = ECX = 0;
                         EDX = CPUID_FPU | CPUID_TSC | CPUID_MSR;
                         if (cpu_has_feature(CPU_FEATURE_CX8))
@@ -1231,7 +1230,7 @@ void cpu_CPUID() {
                         EAX = 0x80000005;
                         break;
                 case 0x80000001:
-                        EAX = 0x580;
+                        EAX = models[model]->cpu[cpu_manufacturer].cpus[cpu].cpuid_model;
                         EDX = CPUID_FPU | CPUID_TSC | CPUID_MSR;
                         if (cpu_has_feature(CPU_FEATURE_CX8))
                                 EDX |= CPUID_CMPXCHG8B;

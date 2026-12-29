@@ -860,7 +860,7 @@ static int call_stack(exec_fn_t exec, int slice) {
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core CORE] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|pmode [--core CORE]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|pmode|models [--core CORE]\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "CORE is dynarec (the default), interp, c or c-interp: c runs the C plugin in\n"
@@ -928,6 +928,8 @@ int main(int argc, char **argv) {
                 return call_stack(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "pmode"))
                 return test_pmode(exec);
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "models"))
+                return test_models(exec);
         test_boot(entry_of(argv[2]));
 
         if (!strcmp(argv[1], "bench")) {

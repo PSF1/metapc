@@ -30,6 +30,8 @@ int cpu_type_base(int type);
   "cpus_" prefix ("8088", "K6_SS7", ...), or NULL. The array ends with an
   entry whose cpu_type is -1.*/
 CPU *cpu_table_get(const char *table);
+/*The name of each table, from index 0; NULL past the last one.*/
+const char *cpu_table_name(int index);
 
 /*Add a model at the end of a CPU table. Every machine that offers the table
   offers the new model too. Machine configurations store the position of the
