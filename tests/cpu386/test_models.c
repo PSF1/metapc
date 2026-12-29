@@ -1,9 +1,11 @@
 /*
-  Every CPU model from the 386 up, as software sees it: the signature in DX
-  after a reset, whether EFLAGS.ID can be changed and CPUID runs, what CPUID
-  says, and whether the instructions it announces run and those it does not
-  are invalid (#UD). One real mode program asks everything; the #UD handler
-  notes it and goes on at the address in SI.
+  Every CPU model of every table, as software sees it. From the 386 up: the
+  signature in DX after a reset, whether EFLAGS.ID can be changed and CPUID
+  runs, what CPUID says, and whether the instructions it announces run and
+  those it does not are invalid (#UD). One real mode program asks everything;
+  the #UD handler notes it and goes on at the address in SI. The 286 has a
+  program of its own, and of the 8088 and 8086 (whose core is not in this
+  test) only their setup is checked.
 
   Copyright (C) 2026 Pedro A. Pelaez
   Licensed under the GNU General Public License, version 2 (see COPYING).
@@ -288,6 +290,85 @@ static void model_test(const char *table, CPU *c, const char *fpu_name, void (*e
         registers_test(table, c);
 }
 
+/* What every CPU before the 386 is set up as. After a Pentium II, that has it all */
+static void setup_before_386(const char *table, CPU *c, const char *fpu_name) {
+        char spec[96];
+
+        test_machine_init("Slot1_100MHz:Pentium II/233", "builtin");
+        snprintf(spec, sizeof(spec), "%s:%s", table, c->name);
+        test_machine_init(spec, fpu_name);
+        check(table, c, "386", is386, 0);
+        check(table, c, "486", is486, 0);
+        check(table, c, "Cyrix", cpu_iscyrix, 0);
+        check(table, c, "a 16-bit bus", cpu_16bitbus, c->cpu_type == CPU_286);
+        check(table, c, "features", cpu_features, 0);
+        check(table, c, "CR4's bits", cpu_CR4_mask, 0);
+        check(table, c, "CPUID", CPUID, 0);
+        check(table, c, "an FPU", hasfpu, fpu_type != FPU_NONE);
+}
+
+/* The 286: 16-bit code only. result() is a word, from BP (invalid) or AX */
+static int store16(int reg) {
+        uint8_t code[] = {0x2e, 0x89, 0x06 | (reg << 3), 0, 0};
+
+        code[3] = (RESULTS + results * 4) & 0xff;
+        code[4] = (RESULTS + results * 4) >> 8;
+        bytes(code, sizeof(code));
+        return results++;
+}
+static int invalid16(uint8_t op) {
+        uint32_t next = pos + 3 + 2 + 3;
+        uint8_t code[] = {0xbe, next & 0xff, next >> 8, /* movw $next, %si */
+                          0x31, 0xed,                   /* xorw %bp, %bp */
+                          0x0f, op, 0xc0};
+
+        bytes(code, sizeof(code));
+        return store16(5);
+}
+static void model_286_test(const char *table, CPU *c, void (*exec)(int cycs)) {
+        static const uint8_t handler[] = {0xbd, 1, 0,       /* movw $1, %bp */
+                                          0xbc, 0x00, 0xe0, /* movw $0xe000, %sp */
+                                          0xff, 0xe6};      /* jmp *%si */
+        static const uint8_t newer[] = {0x20, 0x31, 0x32, 0xa2, 0xb6, 0xc0, 0xc8}; /* MOV CR0, RDTSC, RDMSR, CPUID,
+                                                                                      MOVZX, XADD, BSWAP */
+        int flags, status, fpu, ud[sizeof(newer)];
+        unsigned n;
+
+        test_boot_real();
+        pos = 0x100;
+        results = 0;
+        memset(&ram[SEG + RESULTS], 0, 0x100);
+        ram[6 * 4] = HANDLER & 0xff;
+        ram[6 * 4 + 1] = HANDLER >> 8;
+        ram[6 * 4 + 2] = TEST_RM_CS & 0xff;
+        ram[6 * 4 + 3] = TEST_RM_CS >> 8;
+        memcpy(&ram[SEG + HANDLER], handler, sizeof(handler));
+        /* The way every program tells a 286 from a 386: in real mode the flags' high bits stay 0 */
+        CODE(0xb8, 0x00, 0xf0, 0x50, 0x9d, 0x9c, 0x58); /* movw $0xf000, %ax; pushw %ax; popfw; pushfw; popw %ax */
+        flags = store16(0);
+        CODE(0x0f, 0x01, 0xe0); /* smsw %ax */
+        status = store16(0);
+        for (n = 0; n < sizeof(newer); n++)
+                ud[n] = invalid16(newer[n]);
+        CODE(0xb8, 0x5a, 0x5a, 0xdb, 0xe3, 0xdf, 0xe0); /* movw $0x5a5a, %ax; fninit; fnstsw %ax */
+        fpu = store16(0);
+        CODE(0xeb, 0xfe);
+        timer_target = (uint32_t)tsc + 40000;
+        cycles = 0;
+        exec(40000);
+        if (check(table, c, "where the program ended", cpu_state.pc, pos - 2))
+                return;
+        check(table, c, "the flags' high bits in real mode", result(flags) & 0xf000, 0);
+        check(table, c, "MSW.PE", result(status) & 1, 0);
+        for (n = 0; n < sizeof(newer); n++) {
+                char what[40];
+
+                snprintf(what, sizeof(what), "0F %02X is invalid", newer[n]);
+                check(table, c, what, result(ud[n]), 1);
+        }
+        check(table, c, "the FPU answers", result(fpu) == 0, fpu_type != FPU_NONE);
+}
+
 int test_models(void (*exec)(int cycs)) {
         const char *name;
         int t, m, f, models_run = 0;
@@ -296,10 +377,17 @@ int test_models(void (*exec)(int cycs)) {
                 CPU *table = cpu_table_get(name);
 
                 for (m = 0; table[m].cpu_type != -1; m++) {
-                        if (table[m].cpu_type < CPU_386SX)
-                                continue;
-                        for (f = 0; table[m].fpus[f].name; f++)
-                                model_test(name, &table[m], table[m].fpus[f].internal_name, exec);
+                        for (f = 0; table[m].fpus[f].name; f++) {
+                                const char *fpu_name = table[m].fpus[f].internal_name;
+
+                                if (table[m].cpu_type >= CPU_386SX) {
+                                        model_test(name, &table[m], fpu_name, exec);
+                                        continue;
+                                }
+                                setup_before_386(name, &table[m], fpu_name);
+                                if (table[m].cpu_type == CPU_286)
+                                        model_286_test(name, &table[m], exec);
+                        }
                         models_run++;
                 }
         }
