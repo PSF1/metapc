@@ -615,3 +615,12 @@ if(NOT WIN32)
         target_link_libraries(test-smp-lock PRIVATE Threads::Threads)
 endif()
 add_test(NAME smp-locks COMMAND test-smp-lock)
+
+# The PIIX4's power management registers (src/models/piix_pm.c): GPEN and
+# PMEN are two registers.
+add_executable(test-piix-pm
+        ${CMAKE_SOURCE_DIR}/src/models/piix_pm.c
+        piix/test_piix_pm.c
+        )
+target_compile_options(test-piix-pm PRIVATE -fno-common)
+add_test(NAME piix4-power-management COMMAND test-piix-pm)

@@ -80,10 +80,10 @@ static void piix_pm_write(uint16_t port, uint8_t val, void *p) {
                 break;
 
         case 0x0e:
-                piix->pm.pmen = (piix->pm.pmen & ~0xff) | (val & 0x01);
+                piix->pm.gpen = (piix->pm.gpen & ~0xff) | (val & 0x01);
                 break;
         case 0x0f:
-                piix->pm.pmen = (piix->pm.pmen & ~0xff00) | ((val & 0x0f) << 8);
+                piix->pm.gpen = (piix->pm.gpen & ~0xff00) | ((val & 0x0f) << 8);
                 break;
 
         case 0x10:
@@ -192,7 +192,7 @@ static uint8_t piix_pm_read(uint16_t port, void *p) {
 
         case 0x0e:
         case 0x0f:
-                ret = piix->pm.pmen >> ((port & 1) * 8);
+                ret = piix->pm.gpen >> ((port & 1) * 8);
                 break;
 
         case 0x10:
