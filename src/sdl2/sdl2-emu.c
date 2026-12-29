@@ -589,6 +589,10 @@ int stop_emulation() {
         endblit();
         SDL_DestroyMutex(ghMutex);
 
+        /* While the memory is still mapped: it reads what the CPU sees, through the guest's page
+           tables if paging is on. */
+        dumpregs();
+
         /* Empty the mapping list first; see resetpchard(). */
         mem_mapping_clear();
         device_close_all();

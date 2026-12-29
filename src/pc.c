@@ -729,7 +729,6 @@ void closepc() {
         //        while (1) runpc();
         disc_close(0);
         disc_close(1);
-        dumpregs();
         closevideo();
         lpt_devices_close();
         mouse_emu_close();

@@ -573,8 +573,10 @@ void dumpregs() {
                 fclose(f);*/
         pclog("Dumping rram.dmp\n");
         f = dofopen(logs_path, "rram.dmp", "wb");
-        for (c = 0; c < 0x1000000; c++)
+        for (c = 0; c < 0x1000000; c++) {
+                cpu_state.abrt = 0; /*a page that is not present does not hide the next ones*/
                 putc(readmemb(c), f);
+        }
         fclose(f);
         /*        f=dofopen(logs_path, "rram2.dmp","wb");
                 for (c=0;c<0x100000;c++) putc(readmemb(c+0xbff00000),f);

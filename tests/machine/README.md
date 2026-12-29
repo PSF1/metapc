@@ -382,9 +382,11 @@ MetaPC must exit with 0, and soon (8 s at most).
 |---|---|
 | `start` | 20 stops as soon as the machine answers, from 0 to 180 ms later, while its window may still be being made |
 | `dialogs` | a stop with a dialog open: the question of closing the machine, the custom resolution, a new disc image |
+| `paging` | a stop with the guest's paging on; in a build that is not Release, `rram.dmp` must follow its page tables |
 
 Before, on Windows, the first waited 10 s and could end with a corrupted heap
-(exit code C0000374h), and the second always did.
+(exit code C0000374h), and the second always did. The third crashed (C0000005h) in the builds that are not
+Release: they wrote the dump with the memory already unmapped.
 
 ```
 python tests/machine/stop_machine.py build/dist/bin/pcem.exe
