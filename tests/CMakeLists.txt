@@ -149,6 +149,7 @@ add_executable(test-386
         ${TEST386_BACKEND}
         cpu386/test_stubs.c
         cpu386/test_gen.c
+        cpu386/test_pmode.c
         cpu386/test_386.c
         )
 target_include_directories(test-386 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu386)
@@ -204,6 +205,9 @@ add_test(NAME cpu386-c-interpreter-prefix-chain COMMAND test-386 check prefix-ch
 # The C functions called from translated code get an aligned stack
 add_test(NAME cpu386-c-dynarec-call-stack COMMAND test-386 check call-stack --core dynarec)
 add_test(NAME cpu386-c-interpreter-call-stack COMMAND test-386 check call-stack --core interp)
+# Protected mode: segments, gates, interrupts, task switches (test_pmode.c)
+add_test(NAME cpu386-c-dynarec-pmode COMMAND test-386 check pmode --core dynarec)
+add_test(NAME cpu386-c-interpreter-pmode COMMAND test-386 check pmode --core interp)
 # The CPU plugins of the 386 to the P6 (plugins/cpu/386, 486, cyrix, winchip,
 # pentium, k6, p6), all built on the dynarec plugin (plugins/cpu/dynarec, a
 # copy of the C dynarec with its x86-64 and arm64 backends): each runs the
@@ -233,6 +237,10 @@ if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
                 COMMAND test-386 check call-stack --core c --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-interp-prefix-chain
                 COMMAND test-386 check prefix-chain --core c-interp --cplugin ${K6_PLUGIN})
+        add_test(NAME cpu386-c-plugin-k6-pmode
+                COMMAND test-386 check pmode --core c --cplugin ${K6_PLUGIN})
+        add_test(NAME cpu386-c-plugin-k6-interp-pmode
+                COMMAND test-386 check pmode --core c-interp --cplugin ${K6_PLUGIN})
         # plugin|TABLE:MODEL|FPU, one model of each CPU type (also tools/cdiff-families.sh's list)
         file(STRINGS ${CMAKE_SOURCE_DIR}/tools/cdiff-cpus.txt CPU_PLUGIN_MODELS REGEX "^[^#]")
         foreach(entry ${CPU_PLUGIN_MODELS})

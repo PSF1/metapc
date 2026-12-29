@@ -297,7 +297,7 @@ extern int optype;
 #define IRET 3
 #define OPTYPE_INT 4
 
-enum { ABRT_NONE = 0, ABRT_GEN, ABRT_TS = 0xA, ABRT_NP = 0xB, ABRT_SS = 0xC, ABRT_GPF = 0xD, ABRT_PF = 0xE };
+enum { ABRT_NONE = 0, ABRT_GEN, ABRT_DF = 0x8, ABRT_TS = 0xA, ABRT_NP = 0xB, ABRT_SS = 0xC, ABRT_GPF = 0xD, ABRT_PF = 0xE };
 
 #define ABRT_MASK 0x7f
 /*An 'expected' exception is one that would be expected to occur on every execution
@@ -333,6 +333,7 @@ void x86illegal();
 
 void x86seg_reset();
 void x86gpf(char *s, uint16_t error);
+void x86np(char *s, uint16_t error);
 void x86gpf_expected(char *s, uint16_t error);
 
 void resetx86();
@@ -347,7 +348,7 @@ void exec386_dynarec(int cycs);
 void pmodeint(int num, int soft);
 int loadseg(uint16_t seg, x86seg *s);
 void loadcs(uint16_t seg);
-void loadcscall(uint16_t seg, uint32_t old_pc);
+void pmodecall(uint16_t seg, uint32_t new_pc, uint32_t old_pc, int is32);
 void loadcsjmp(uint16_t seg, uint32_t old_pc);
 void pmoderetf(int is32, uint16_t off);
 void pmodeiret(int is32);

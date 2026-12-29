@@ -3,10 +3,6 @@
 static int opINT3(uint32_t fetchdat) {
         int cycles_old = cycles;
         UNUSED(cycles_old);
-        if ((cr0 & 1) && (cpu_state.eflags & VM_FLAG) && (IOPL != 3)) {
-                x86gpf(NULL, 0);
-                return 1;
-        }
         x86_int_sw(3);
         CLOCK_CYCLES((is486) ? 44 : 59);
         PREFETCH_RUN(cycles_old - cycles, 1, -1, 0, 0, 0, 0, 0);
@@ -16,10 +12,6 @@ static int opINT3(uint32_t fetchdat) {
 static int opINT1(uint32_t fetchdat) {
         int cycles_old = cycles;
         UNUSED(cycles_old);
-        if ((cr0 & 1) && (cpu_state.eflags & VM_FLAG) && (IOPL != 3)) {
-                x86gpf(NULL, 0);
-                return 1;
-        }
         x86_int_sw(1);
         CLOCK_CYCLES((is486) ? 44 : 59);
         PREFETCH_RUN(cycles_old - cycles, 1, -1, 0, 0, 0, 0, 0);
@@ -102,12 +94,7 @@ static int opINTO(uint32_t fetchdat) {
         int cycles_old = cycles;
         UNUSED(cycles_old);
 
-        if ((cr0 & 1) && (cpu_state.eflags & VM_FLAG) && (IOPL != 3)) {
-                x86gpf(NULL, 0);
-                return 1;
-        }
         if (VF_SET()) {
-                cpu_state.oldpc = cpu_state.pc;
                 x86_int_sw(4);
                 PREFETCH_RUN(cycles_old - cycles, 1, -1, 0, 0, 0, 0, 0);
                 return 1;

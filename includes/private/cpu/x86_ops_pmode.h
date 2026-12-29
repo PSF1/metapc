@@ -87,6 +87,8 @@ static int opARPL_a32(uint32_t fetchdat) {
                         valid = 0;                                                                                               \
                 if ((desc & 0x1f00) == 0xa00)                                                                                    \
                         valid = 0;                                                                                               \
+                if ((desc & 0x1600) == 0x600) /*Interrupt or trap gate, or invalid*/                                             \
+                        valid = 0;                                                                                               \
                 if ((desc & 0x1f00) == 0xd00)                                                                                    \
                         valid = 0;                                                                                               \
                 if ((desc & 0x1c00) < 0x1c00) /*Exclude conforming code segments*/                                               \
@@ -141,6 +143,8 @@ opLAR(w_a16, fetch_ea_16, 0, 0) opLAR(w_a32, fetch_ea_32, 0, 1) opLAR(l_a16, fet
                 if ((desc & 0x1400) == 0x400)                                                                                    \
                         valid = 0; /*Interrupt or trap or call gate*/                                                            \
                 if ((desc & 0x1f00) == 0x000)                                                                                    \
+                        valid = 0; /*Invalid*/                                                                                   \
+                if ((desc & 0x1f00) == 0x800)                                                                                    \
                         valid = 0; /*Invalid*/                                                                                   \
                 if ((desc & 0x1f00) == 0xa00)                                                                                    \
                         valid = 0;             /*Invalid*/                                                                       \
@@ -206,6 +210,18 @@ opLAR(w_a16, fetch_ea_16, 0, 0) opLAR(w_a32, fetch_ea_32, 0, 1) opLAR(l_a16, fet
                 sel = geteaw();
                 if (cpu_state.abrt)
                         return 1;
+                if (!(sel & ~3)) { /*None: every selector of the LDT is past its limit*/
+                        ldt.limit = ldt.limit_raw = 0;
+                        ldt.base = 0;
+                        ldt.access = ldt.access2 = 0;
+                        ldt.seg = sel;
+                        CLOCK_CYCLES(20);
+                        break;
+                }
+                if ((sel & 4) || (uint32_t)(sel & ~7) >= gdt.limit) {
+                        x86gpf(NULL, sel & ~3);
+                        return 1;
+                }
                 addr = (sel & ~7) + gdt.base;
                 limit = readmemw(0, addr) + ((readmemb(0, addr + 6) & 0xf) << 16);
                 base = (readmemw(0, addr + 2)) | (readmemb(0, addr + 4) << 16) | (readmemb(0, addr + 7) << 24);
@@ -214,6 +230,14 @@ opLAR(w_a16, fetch_ea_16, 0, 0) opLAR(w_a32, fetch_ea_32, 0, 1) opLAR(l_a16, fet
                 granularity = readmemb(0, addr + 6) & 0x80;
                 if (cpu_state.abrt)
                         return 1;
+                if ((access & 0x1f) != 2) {
+                        x86gpf(NULL, sel & ~3);
+                        return 1;
+                }
+                if (!(access & 0x80)) {
+                        x86np(NULL, sel & ~3);
+                        return 1;
+                }
                 ldt.limit = limit;
                 ldt.limit_raw = limit;
                 ldt.access = access;
@@ -238,6 +262,10 @@ opLAR(w_a16, fetch_ea_16, 0, 0) opLAR(w_a32, fetch_ea_32, 0, 1) opLAR(l_a16, fet
                 sel = geteaw();
                 if (cpu_state.abrt)
                         return 1;
+                if (!(sel & ~3) || (sel & 4) || (uint32_t)(sel & ~7) >= gdt.limit) {
+                        x86gpf(NULL, sel & ~3);
+                        return 1;
+                }
                 addr = (sel & ~7) + gdt.base;
                 limit = readmemw(0, addr) + ((readmemb(0, addr + 6) & 0xf) << 16);
                 base = (readmemw(0, addr + 2)) | (readmemb(0, addr + 4) << 16) | (readmemb(0, addr + 7) << 24);
@@ -246,6 +274,14 @@ opLAR(w_a16, fetch_ea_16, 0, 0) opLAR(w_a32, fetch_ea_32, 0, 1) opLAR(l_a16, fet
                 granularity = readmemb(0, addr + 6) & 0x80;
                 if (cpu_state.abrt)
                         return 1;
+                if ((access & 0x17) != 1) {
+                        x86gpf(NULL, sel & ~3);
+                        return 1;
+                }
+                if (!(access & 0x80)) {
+                        x86np(NULL, sel & ~3);
+                        return 1;
+                }
                 access |= 2;
                 writememb(0, addr + 5, access);
                 if (cpu_state.abrt)

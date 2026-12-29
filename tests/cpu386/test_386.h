@@ -45,6 +45,8 @@ extern int (*test_irq_refuse)(void);
    crash of the core, as a signal is) */
 extern void (*test_fatal_hook)(void);
 
+/* Protected mode, against Intel's manuals (test_pmode.c) */
+int test_pmode(void (*exec)(int cycs));
 
 /* The port accesses since test_io_reset(), as a hash (test_stubs.c) */
 uint64_t test_io_hash(void);

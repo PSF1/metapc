@@ -28,8 +28,9 @@ extern int is486;
 #define breaknullsegs 0
 
 
-void taskswitch286(uint16_t seg, uint16_t *segdat, int is32);
-void taskswitch386(uint16_t seg, uint16_t *segdat);
+static void taskswitch(uint16_t seg, uint16_t *segdat, int ext);
+void PUSHW(uint16_t v);
+void PUSHL(uint32_t v);
 
 /*NOT PRESENT is INT 0B
   GPF is INT 0D*/
@@ -70,24 +71,62 @@ void x86seg_reset() {
         seg_reset(&cpu_state.seg_ss);
 }
 
+/*What a far transfer changes before it can still fail (a page fault on the
+  new stack): the exception handler must find the CPU as the instruction
+  found it.*/
+typedef struct seg_state_t {
+        x86seg seg_cs, seg_ss, seg_ds, seg_es, seg_fs, seg_gs;
+        uint32_t esp, use32_, pc;
+        uint16_t flags, eflags, status;
+        int stack32_, oldcpl_;
+} seg_state_t;
+
+static void seg_state_save(seg_state_t *st) {
+        st->seg_cs = cpu_state.seg_cs;
+        st->seg_ss = cpu_state.seg_ss;
+        st->seg_ds = cpu_state.seg_ds;
+        st->seg_es = cpu_state.seg_es;
+        st->seg_fs = cpu_state.seg_fs;
+        st->seg_gs = cpu_state.seg_gs;
+        st->esp = ESP;
+        st->pc = cpu_state.pc;
+        st->flags = cpu_state.flags;
+        st->eflags = cpu_state.eflags;
+        st->status = cpu_cur_status;
+        st->use32_ = use32;
+        st->stack32_ = stack32;
+        st->oldcpl_ = oldcpl;
+}
+
+static void seg_state_restore(const seg_state_t *st) {
+        cpu_state.seg_cs = st->seg_cs;
+        cpu_state.seg_ss = st->seg_ss;
+        cpu_state.seg_ds = st->seg_ds;
+        cpu_state.seg_es = st->seg_es;
+        cpu_state.seg_fs = st->seg_fs;
+        cpu_state.seg_gs = st->seg_gs;
+        ESP = st->esp;
+        cpu_state.pc = st->pc;
+        cpu_state.flags = st->flags;
+        cpu_state.eflags = st->eflags;
+        cpu_cur_status = st->status;
+        use32 = st->use32_;
+        stack32 = st->stack32_;
+        cpl_override = 0;
+        /*Pages of the supervisor may have been cached meanwhile*/
+        if (st->oldcpl_ == 3 && oldcpl != 3)
+                flushmmucache_cr3();
+        oldcpl = st->oldcpl_;
+}
+
+/*Raise the exception x86_abrt, with the error code abrt_error. An exception
+  while it is raised is raised in its place, or is a double fault, or after a
+  double fault resets the CPU: cpu_state.abrt is 0 when this returns.*/
 void x86_doabrt(int x86_abrt) {
-        //        ingpf = 1;
         cpu_state.pc = cpu_state.oldpc;
         cpu_state.seg_cs.access = oldcpl << 5;
-        //        pclog("x86_doabrt - %02X %08X  %04X:%08X  %i\n", x86_abrt, abrt_error, CS, pc, ins);
 
-        /*        if (CS == 0x3433 && pc == 0x000006B0)
-                {
-                        pclog("Quit it\n");
-                        dumpregs();
-                        exit(-1);
-                }*/
-        //        pclog("GPF! - error %04X  %04X(%08X):%08X %02X %02X  %i  %04X %i
-        //        %i\n",error,CS,cs,pc,opcode,opcode2,ins,flags&I_FLAG,IOPL, dtimes);
-
-        if (msw & 1)
-                pmodeint(x86_abrt, 0);
-        else {
+        if (!(msw & 1)) {
                 uint32_t addr = (x86_abrt << 2) + idt.base;
                 if (stack32) {
                         writememw(ss, ESP - 2, cpu_state.flags);
@@ -108,25 +147,46 @@ void x86_doabrt(int x86_abrt) {
                 return;
         }
 
-        if (cpu_state.abrt || x86_was_reset)
-                return;
+        while (1) {
+                uint16_t error = abrt_error;
+                uint16_t old_tr = tr.seg;
+                seg_state_t st;
+                int second;
 
-        if (intgatesize == 16) {
-                if (stack32) {
-                        writememw(ss, ESP - 2, abrt_error);
-                        ESP -= 2;
-                } else {
-                        writememw(ss, ((SP - 2) & 0xFFFF), abrt_error);
-                        SP -= 2;
+                seg_state_save(&st);
+                pmodeint(x86_abrt, 0);
+                if (x86_was_reset)
+                        return;
+                if (!cpu_state.abrt) {
+                        cpl_override = 1;
+                        if (intgatesize == 16)
+                                PUSHW(error);
+                        else
+                                PUSHL(error);
+                        cpl_override = 0;
+                        if (!cpu_state.abrt)
+                                return;
+                        /*in a new task the exception is the new task's*/
+                        if (tr.seg == old_tr)
+                                seg_state_restore(&st);
                 }
-        } else {
-                if (stack32) {
-                        writememl(ss, ESP - 4, abrt_error);
-                        ESP -= 4;
-                } else {
-                        writememl(ss, ((SP - 4) & 0xFFFF), abrt_error);
-                        SP -= 4;
+
+                second = cpu_state.abrt & ABRT_MASK;
+                cpu_state.abrt = 0;
+                if (x86_abrt == ABRT_DF) {
+                        pclog("Triple fault - reset\n");
+                        softresetx86();
+                        cpu_set_edx();
+                        return;
                 }
+                /*All the exceptions with an error code are contributory but the
+                  page fault, which is raised after them as usual*/
+                if (second != ABRT_PF || x86_abrt == ABRT_PF) {
+                        pclog("Double fault %i\n", ins);
+                        x86_abrt = ABRT_DF;
+                        abrt_error = 0;
+                } else
+                        x86_abrt = second;
         }
 }
 void x86gpf(char *s, uint16_t error) {
@@ -209,6 +269,24 @@ static void do_seg_load(x86seg *s, uint16_t *segdat) {
         }
 }
 
+/*Load CS with the descriptor segdat, at addr, to run at the ring cpl*/
+static void do_cs_load(uint16_t seg, uint16_t *segdat, uint32_t addr, int cpl) {
+        do_seg_load(&cpu_state.seg_cs, segdat);
+        /*Conforming code runs at the caller's ring, not at its DPL*/
+        cpu_state.seg_cs.access = (cpu_state.seg_cs.access & ~(3 << 5)) | (cpl << 5);
+        CS = (seg & ~3) | cpl;
+        if (CPL == 3 && oldcpl != 3)
+                flushmmucache_cr3();
+        oldcpl = CPL;
+        set_use32(segdat[3] & 0x40);
+
+#ifdef CS_ACCESSED
+        cpl_override = 1;
+        writememw(0, addr + 4, segdat[2] | 0x100); /*Set accessed bit*/
+        cpl_override = 0;
+#endif
+}
+
 static void do_seg_v86_init(x86seg *s) {
         s->access = (3 << 5) | 2;
         s->access2 = 0;
@@ -275,13 +353,13 @@ int loadseg(uint16_t seg, x86seg *s) {
                 if (!(seg & ~3)) {
                         if (s == &cpu_state.seg_ss) {
                                 pclog("SS selector = NULL!\n");
-                                x86ss(NULL, 0);
+                                x86gpf(NULL, 0);
                                 return 1;
                                 //                                dumpregs();
                                 //                                exit(-1);
                         }
                         //                        if (s->base!=-1) pclog("NEW! ");
-                        s->seg = 0;
+                        s->seg = seg;
                         s->access = 0;
                         s->base = -1;
                         if (s == &cpu_state.seg_ds)
@@ -491,7 +569,7 @@ void loadcs(uint16_t seg) {
                         pclog("Code seg - %04X - %04X %04X %04X %04X\n", seg, segdat[0], segdat[1], segdat[2], segdat[3]);
                 //                if (!(segdat[2]&0x8000)) x86abort("Code segment not present!\n");
                 //                if (output) pclog("Segdat2 %04X\n",segdat[2]);
-                if (segdat[2] & 0x1000) /*Normal code segment*/
+                if ((segdat[2] & 0x1800) == 0x1800) /*Normal code segment*/
                 {
                         if (!(segdat[2] & 0x400)) /*Not conforming*/
                         {
@@ -513,21 +591,7 @@ void loadcs(uint16_t seg) {
                                 x86np("Load CS not present", seg & 0xfffc);
                                 return;
                         }
-                        set_use32(segdat[3] & 0x40);
-                        CS = (seg & ~3) | CPL;
-                        do_seg_load(&cpu_state.seg_cs, segdat);
-                        use32 = (segdat[3] & 0x40) ? 0x300 : 0;
-                        if (CPL == 3 && oldcpl != 3)
-                                flushmmucache_cr3();
-                        oldcpl = CPL;
-
-#ifdef CS_ACCESSED
-                        cpl_override = 1;
-                        writememw(0, addr + 4, segdat[2] | 0x100); /*Set accessed bit*/
-                        cpl_override = 0;
-#endif
-                        //                        if (output) pclog("Load CS %08X\n",_cs.base);
-                        //                        CS=(CS&0xFFFC)|((_cs.access>>5)&3);
+                        do_cs_load(seg, segdat, addr, CPL);
                 } else /*System segment*/
                 {
                         if (!(segdat[2] & 0x8000)) {
@@ -559,6 +623,56 @@ void loadcs(uint16_t seg) {
                         flushmmucache_cr3();
                 oldcpl = CPL;
         }
+}
+
+/*Read the descriptor of the TSS seg, which must be in the GDT, available
+  (busy, for the IRET to it) and present. bad raises the exception for one
+  that is not a TSS; ext is the EXT bit of the error codes.*/
+static int read_tss(uint16_t seg, uint16_t *segdat, int busy, void (*bad)(char *s, uint16_t error), int ext) {
+        uint32_t addr = seg & ~7;
+
+        if ((seg & 4) || !addr || addr >= gdt.limit) {
+                pclog("Bad TSS selector %04X %04X\n", seg, gdt.limit);
+                bad(NULL, (seg & ~3) | ext);
+                return 1;
+        }
+        addr += gdt.base;
+        cpl_override = 1;
+        segdat[0] = readmemw(0, addr);
+        segdat[1] = readmemw(0, addr + 2);
+        segdat[2] = readmemw(0, addr + 4);
+        segdat[3] = readmemw(0, addr + 6);
+        cpl_override = 0;
+        if (cpu_state.abrt)
+                return 1;
+        if ((segdat[2] & 0x1700) != (busy ? 0x300 : 0x100)) {
+                pclog("%04X is not a TSS, or its busy bit is wrong %04X\n", seg, segdat[2]);
+                bad(NULL, (seg & ~3) | ext);
+                return 1;
+        }
+        if (!(segdat[2] & 0x8000)) {
+                x86np("TSS not present\n", (seg & ~3) | ext);
+                return 1;
+        }
+        return 0;
+}
+
+/*JMP or CALL (optype) to a TSS or a task gate, whose descriptor is segdat*/
+static void task_transfer(uint16_t seg, uint16_t *segdat) {
+        if (DPL < CPL || DPL < (seg & 3)) {
+                x86gpf(NULL, seg & ~3);
+                return;
+        }
+        if ((segdat[2] & 0x1F00) == 0x500) {
+                if (!(segdat[2] & 0x8000)) {
+                        x86np("Task gate not present\n", seg & 0xfffc);
+                        return;
+                }
+                seg = segdat[1];
+        }
+        if (read_tss(seg, segdat, 0, x86gpf, 0))
+                return;
+        taskswitch(seg, segdat, 0);
 }
 
 void loadcsjmp(uint16_t seg, uint32_t old_pc) {
@@ -601,7 +715,7 @@ void loadcsjmp(uint16_t seg, uint32_t old_pc) {
                         return;
                 if (output)
                         pclog("%04X %04X %04X %04X\n", segdat[0], segdat[1], segdat[2], segdat[3]);
-                if (segdat[2] & 0x1000) /*Normal code segment*/
+                if ((segdat[2] & 0x1800) == 0x1800) /*Normal code segment*/
                 {
                         //                        pclog("Normal CS\n");
                         if (!(segdat[2] & 0x400)) /*Not conforming*/
@@ -623,40 +737,12 @@ void loadcsjmp(uint16_t seg, uint32_t old_pc) {
                                 x86np("Load CS JMP not present\n", seg & 0xfffc);
                                 return;
                         }
-                        set_use32(segdat[3] & 0x40);
-
-#ifdef CS_ACCESSED
-                        cpl_override = 1;
-                        writememw(0, addr + 4, segdat[2] | 0x100); /*Set accessed bit*/
-                        cpl_override = 0;
-#endif
-
-                        CS = (seg & ~3) | CPL;
-                        segdat[2] = (segdat[2] & ~(3 << (5 + 8))) | (CPL << (5 + 8));
-
-                        do_seg_load(&cpu_state.seg_cs, segdat);
-                        if (CPL == 3 && oldcpl != 3)
-                                flushmmucache_cr3();
-                        oldcpl = CPL;
-                        /*                        if (segdat[3]&0x40)
-                                                {
-                                                        use32=0x300;
-                                                        cpu_cur_status |= CPU_STATUS_USE32;
-                                                }
-                                                else
-                                                {
-                                                        use32=0;
-                                                        cpu_cur_status &= ~CPU_STATUS_USE32;
-                                                }*/
+                        do_cs_load(seg, segdat, addr, CPL);
                         cycles -= timing_jmp_pm;
                 } else /*System segment*/
                 {
                         //                        pclog("System CS\n");
-                        if (!(segdat[2] & 0x8000)) {
-                                x86np("Load CS JMP system selector not present\n", seg & 0xfffc);
-                                return;
-                        }
-                        type = segdat[2] & 0xF00;
+                        type = segdat[2] & 0x1F00;
                         newpc = segdat[0];
                         if (type & 0x800)
                                 newpc |= segdat[3] << 16;
@@ -666,7 +752,6 @@ void loadcsjmp(uint16_t seg, uint32_t old_pc) {
                                 //                                pclog("Call gate\n");
                                 cgate32 = (type & 0x800);
                                 cgate16 = !cgate32;
-                                cpu_state.oldpc = cpu_state.pc;
                                 if ((DPL < CPL) || (DPL < (seg & 3))) {
                                         x86gpf(NULL, seg & ~3);
                                         return;
@@ -709,7 +794,14 @@ void loadcsjmp(uint16_t seg, uint32_t old_pc) {
                                 if (cpu_state.abrt)
                                         return;
 
-                                if (DPL > CPL) {
+                                if ((segdat[2] & 0x1800) != 0x1800) {
+                                        pclog("JMP Call gate bad segment type\n");
+                                        x86gpf(NULL, seg2 & ~3);
+                                        return;
+                                }
+                                /*A JMP never changes CPL: to a more privileged ring
+                                  only conforming code will do*/
+                                if (DPL > CPL || (DPL < CPL && !(segdat[2] & 0x400))) {
                                         x86gpf(NULL, seg2 & ~3);
                                         return;
                                 }
@@ -717,65 +809,25 @@ void loadcsjmp(uint16_t seg, uint32_t old_pc) {
                                         x86np("Load CS JMP from call gate not present\n", seg2 & 0xfffc);
                                         return;
                                 }
-
-                                switch (segdat[2] & 0x1F00) {
-                                case 0x1800:
-                                case 0x1900:
-                                case 0x1A00:
-                                case 0x1B00: /*Non-conforming code*/
-                                        if (DPL > CPL) {
-                                                pclog("Call gate DPL > CPL");
-                                                x86gpf(NULL, seg2 & ~3);
-                                                return;
-                                        }
-                                case 0x1C00:
-                                case 0x1D00:
-                                case 0x1E00:
-                                case 0x1F00: /*Conforming*/
-                                        CS = seg2;
-                                        do_seg_load(&cpu_state.seg_cs, segdat);
-                                        if (CPL == 3 && oldcpl != 3)
-                                                flushmmucache_cr3();
-                                        oldcpl = CPL;
-                                        set_use32(segdat[3] & 0x40);
-                                        cpu_state.pc = newpc;
-
-#ifdef CS_ACCESSED
-                                        cpl_override = 1;
-                                        writememw(0, addr + 4, segdat[2] | 0x100); /*Set accessed bit*/
-                                        cpl_override = 0;
-#endif
-                                        break;
-
-                                default:
-                                        pclog("JMP Call gate bad segment type\n");
-                                        x86gpf(NULL, seg2 & ~3);
-                                        return;
-                                }
+                                do_cs_load(seg2, segdat, addr, CPL);
+                                cpu_state.pc = newpc;
                                 cycles -= timing_jmp_pm_gate;
                                 break;
 
-                        case 0x100: /*286 Task gate*/
-                        case 0x900: /*386 Task gate*/
-                                    //                                pclog("Task gate\n");
+                        case 0x100: /*286 TSS*/
+                        case 0x500: /*Task gate*/
+                        case 0x900: /*386 TSS*/
                                 cpu_state.pc = old_pc;
                                 optype = JMP;
-                                cpl_override = 1;
-                                taskswitch286(seg, segdat, segdat[2] & 0x800);
-                                cpu_state.flags &= ~NT_FLAG;
-                                cpl_override = 0;
-                                //                                case 0xB00: /*386 Busy task gate*/
-                                //                                if (optype==JMP) pclog("Task switch!\n");
-                                //                                taskswitch386(seg,segdat);
+                                task_transfer(seg, segdat);
+                                optype = 0;
                                 return;
 
                         default:
                                 pclog("Bad JMP CS %02X %i special descriptor %03X %04X\n", 0 /*rmdat*/, optype, segdat[2] & 0xF00,
                                       seg);
-                                x86gpf(NULL, 0);
+                                x86gpf(NULL, seg & ~3);
                                 return;
-                                //                                dumpregs();
-                                //                                exit(-1);
                         }
                 }
                 //                pclog("CS = %04X base=%06X limit=%04X access=%02X  %04X\n",CS,cs,_cs.limit,_cs.access,addr);
@@ -858,7 +910,13 @@ uint32_t POPL() {
         return templ;
 }
 
-void loadcscall(uint16_t seg, uint32_t old_pc) {
+/*The stack of a ring is past the end of the TSS*/
+static int stack_past_tss(int ring) {
+        return (tr.access & 8) ? (uint32_t)(4 + ring * 8 + 5) > tr.limit : (uint32_t)(2 + ring * 4 + 3) > tr.limit;
+}
+
+/*Returns 1 if it switched tasks, when there is no return address to push*/
+static int call_cs(uint16_t seg, uint32_t old_pc) {
         uint16_t seg2;
         uint16_t segdat[4], segdat2[4], newss;
         uint32_t addr, oldssbase = ss, oaddr;
@@ -877,7 +935,7 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                 if (!(seg & ~3)) {
                         pclog("Trying to load CS with NULL selector! lcscall\n");
                         x86gpf(NULL, 0);
-                        return;
+                        return 0;
                         //                        dumpregs();
                         //                        exit(-1);
                 }
@@ -886,14 +944,14 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                         if (addr >= ldt.limit) {
                                 pclog("Bigger than LDT limit %04X %04X CSC\n", seg, gdt.limit);
                                 x86gpf(NULL, seg & ~3);
-                                return;
+                                return 0;
                         }
                         addr += ldt.base;
                 } else {
                         if (addr >= gdt.limit) {
                                 pclog("Bigger than GDT limit %04X %04X CSC\n", seg, gdt.limit);
                                 x86gpf(NULL, seg & ~3);
-                                return;
+                                return 0;
                         }
                         addr += gdt.base;
                 }
@@ -904,7 +962,7 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                 segdat[3] = readmemw(0, addr + 6);
                 cpl_override = 0;
                 if (cpu_state.abrt)
-                        return;
+                        return 0;
                 type = segdat[2] & 0xF00;
                 newpc = segdat[0];
                 if (type & 0x800)
@@ -912,68 +970,40 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
 
                 if (csout)
                         pclog("Code seg call - %04X - %04X %04X %04X\n", seg, segdat[0], segdat[1], segdat[2]);
-                if (segdat[2] & 0x1000) {
+                if ((segdat[2] & 0x1800) == 0x1800) {
                         if (!(segdat[2] & 0x400)) /*Not conforming*/
                         {
                                 if ((seg & 3) > CPL) {
                                         if (csout)
                                                 pclog("Not conforming, RPL > CPL\n");
                                         x86gpf(NULL, seg & ~3);
-                                        return;
+                                        return 0;
                                 }
                                 if (CPL != DPL) {
                                         if (csout)
                                                 pclog("Not conforming, CPL != DPL (%i %i)\n", CPL, DPL);
                                         x86gpf(NULL, seg & ~3);
-                                        return;
+                                        return 0;
                                 }
                         }
                         if (CPL < DPL) {
                                 if (csout)
                                         pclog("CPL < DPL\n");
                                 x86gpf(NULL, seg & ~3);
-                                return;
+                                return 0;
                         }
                         if (!(segdat[2] & 0x8000)) {
                                 if (csout)
                                         pclog("Not present\n");
                                 x86np("Load CS call not present", seg & 0xfffc);
-                                return;
+                                return 0;
                         }
-                        set_use32(segdat[3] & 0x40);
-
-#ifdef CS_ACCESSED
-                        cpl_override = 1;
-                        writememw(0, addr + 4, segdat[2] | 0x100); /*Set accessed bit*/
-                        cpl_override = 0;
-#endif
-
-                        /*Conforming segments don't change CPL, so preserve existing CPL*/
-                        if (segdat[2] & 0x400) {
-                                seg = (seg & ~3) | CPL;
-                                segdat[2] = (segdat[2] & ~(3 << (5 + 8))) | (CPL << (5 + 8));
-                        } else /*On non-conforming segments, set RPL = CPL*/
-                                seg = (seg & ~3) | CPL;
-                        CS = seg;
-                        do_seg_load(&cpu_state.seg_cs, segdat);
-                        if (CPL == 3 && oldcpl != 3)
-                                flushmmucache_cr3();
-                        oldcpl = CPL;
-                        /*                        if (segdat[3]&0x40)
-                                                {
-                                                        use32=0x300;
-                                                        cpu_cur_status |= CPU_STATUS_USE32;
-                                                }
-                                                else
-                                                {
-                                                        use32=0;
-                                                        cpu_cur_status &= ~CPU_STATUS_USE32;
-                                                }*/
+                        do_cs_load(seg, segdat, addr, CPL);
                         if (csout)
                                 pclog("Complete\n");
                         cycles -= timing_call_pm;
                 } else {
-                        type = segdat[2] & 0xF00;
+                        type = segdat[2] & 0x1F00;
                         if (csout)
                                 pclog("Type %03X\n", type);
                         switch (type) {
@@ -986,13 +1016,13 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                 count = segdat[2] & 31;
                                 if ((DPL < CPL) || (DPL < (seg & 3))) {
                                         x86gpf(NULL, seg & ~3);
-                                        return;
+                                        return 0;
                                 }
                                 if (!(segdat[2] & 0x8000)) {
                                         if (output)
                                                 pclog("Call gate not present %04X\n", seg);
                                         x86np("Call gate not present\n", seg & 0xfffc);
-                                        return;
+                                        return 0;
                                 }
                                 seg2 = segdat[1];
 
@@ -1002,7 +1032,7 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                 if (!(seg2 & ~3)) {
                                         pclog("Trying to load CS with NULL selector! lcscallcg\n");
                                         x86gpf(NULL, 0);
-                                        return;
+                                        return 0;
                                         //                                        dumpregs();
                                         //                                       exit(-1);
                                 }
@@ -1011,14 +1041,14 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                         if (addr >= ldt.limit) {
                                                 pclog("Bigger than LDT limit %04X %04X CSC\n", seg2, gdt.limit);
                                                 x86gpf(NULL, seg2 & ~3);
-                                                return;
+                                                return 0;
                                         }
                                         addr += ldt.base;
                                 } else {
                                         if (addr >= gdt.limit) {
                                                 pclog("Bigger than GDT limit %04X %04X CSC\n", seg2, gdt.limit);
                                                 x86gpf(NULL, seg2 & ~3);
-                                                return;
+                                                return 0;
                                         }
                                         addr += gdt.base;
                                 }
@@ -1029,20 +1059,20 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                 segdat[3] = readmemw(0, addr + 6);
                                 cpl_override = 0;
                                 if (cpu_state.abrt)
-                                        return;
+                                        return 0;
 
                                 if (output)
                                         pclog("Code seg2 call - %04X - %04X %04X %04X\n", seg2, segdat[0], segdat[1], segdat[2]);
 
-                                if (DPL > CPL) {
+                                if (DPL > CPL || (segdat[2] & 0x1800) != 0x1800) {
                                         x86gpf(NULL, seg2 & ~3);
-                                        return;
+                                        return 0;
                                 }
                                 if (!(segdat[2] & 0x8000)) {
                                         if (output)
                                                 pclog("Call gate CS not present %04X\n", seg2);
                                         x86np("Call gate CS not present", seg2 & 0xfffc);
-                                        return;
+                                        return 0;
                                 }
 
                                 switch (segdat[2] & 0x1F00) {
@@ -1051,12 +1081,17 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                 case 0x1A00:
                                 case 0x1B00: /*Non-conforming code*/
                                         if (DPL < CPL) {
-                                                uint16_t oldcs = CS;
+                                                int old_stack32 = stack32;
                                                 oaddr = addr;
                                                 /*Load new stack*/
                                                 old_ss = SS;
                                                 oldsp = oldsp2 = ESP;
                                                 cpl_override = 1;
+                                                if (stack_past_tss(DPL)) {
+                                                        cpl_override = 0;
+                                                        x86ts(NULL, tr.seg & ~3);
+                                                        return 0;
+                                                }
                                                 if (tr.access & 8) {
                                                         addr = 4 + tr.base + (DPL * 8);
                                                         newss = readmemw(0, addr + 4);
@@ -1068,29 +1103,29 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                 }
                                                 cpl_override = 0;
                                                 if (cpu_state.abrt)
-                                                        return;
+                                                        return 0;
                                                 if (output)
                                                         pclog("New stack %04X:%08X\n", newss, newsp);
                                                 if (!(newss & ~3)) {
                                                         pclog("Call gate loading null SS\n");
                                                         x86ts(NULL, newss & ~3);
-                                                        return;
+                                                        return 0;
                                                 }
                                                 addr = newss & ~7;
                                                 if (newss & 4) {
                                                         if (addr >= ldt.limit) {
-                                                                x86abort("Bigger than LDT limit %04X %08X %04X CSC SS\n", newss,
+                                                                pclog("Bigger than LDT limit %04X %08X %04X CSC SS\n", newss,
                                                                          addr, ldt.limit);
                                                                 x86ts(NULL, newss & ~3);
-                                                                return;
+                                                                return 0;
                                                         }
                                                         addr += ldt.base;
                                                 } else {
                                                         if (addr >= gdt.limit) {
-                                                                x86abort("Bigger than GDT limit %04X %04X CSC\n", newss,
+                                                                pclog("Bigger than GDT limit %04X %04X CSC\n", newss,
                                                                          gdt.limit);
                                                                 x86ts(NULL, newss & ~3);
-                                                                return;
+                                                                return 0;
                                                         }
                                                         addr += gdt.base;
                                                 }
@@ -1103,7 +1138,7 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                 segdat2[3] = readmemw(0, addr + 6);
                                                 cpl_override = 0;
                                                 if (cpu_state.abrt)
-                                                        return;
+                                                        return 0;
                                                 if (output)
                                                         pclog("Read stack seg done!\n");
                                                 if (((newss & 3) != DPL) || (DPL2 != DPL)) {
@@ -1113,17 +1148,17 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                         //                                                        dumpregs();
                                                         //                                                        exit(-1);
                                                         x86ts(NULL, newss & ~3);
-                                                        return;
+                                                        return 0;
                                                 }
                                                 if ((segdat2[2] & 0x1A00) != 0x1200) {
                                                         pclog("Call gate loading SS wrong type\n");
                                                         x86ts(NULL, newss & ~3);
-                                                        return;
+                                                        return 0;
                                                 }
                                                 if (!(segdat2[2] & 0x8000)) {
                                                         pclog("Call gate loading SS not present\n");
                                                         x86ss("Call gate loading SS not present\n", newss & 0xfffc);
-                                                        return;
+                                                        return 0;
                                                 }
                                                 if (!stack32)
                                                         oldsp &= 0xFFFF;
@@ -1145,22 +1180,8 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                 cpl_override = 0;
 #endif
 
-                                                CS = (seg2 & ~3) | DPL;
-                                                do_seg_load(&cpu_state.seg_cs, segdat);
-                                                if (CPL == 3 && oldcpl != 3)
-                                                        flushmmucache_cr3();
-                                                oldcpl = CPL;
-                                                set_use32(segdat[3] & 0x40);
+                                                do_cs_load(seg2, segdat, oaddr, DPL);
                                                 cpu_state.pc = newpc;
-
-                                                if (output)
-                                                        pclog("Set access 2\n");
-
-#ifdef CS_ACCESSED
-                                                cpl_override = 1;
-                                                writememw(0, oaddr + 4, segdat[2] | 0x100); /*Set accessed bit*/
-                                                cpl_override = 0;
-#endif
 
                                                 if (output)
                                                         pclog("Type %04X\n", type);
@@ -1169,10 +1190,7 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                         PUSHL(oldsp2);
                                                         if (cpu_state.abrt) {
                                                                 pclog("ABRT PUSHL\n");
-                                                                SS = old_ss;
-                                                                ESP = oldsp2;
-                                                                CS = oldcs;
-                                                                return;
+                                                                return 0;
                                                         }
                                                         //                                                        if (output)
                                                         //                                                        pclog("Stack now
@@ -1180,17 +1198,17 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                         if (count) {
                                                                 while (count) {
                                                                         count--;
-                                                                        PUSHL(readmeml(oldssbase, oldsp + (count * 4)));
+                                                                        PUSHL(readmeml(oldssbase,
+                                                                                       old_stack32 ? oldsp + (count * 4)
+                                                                                                   : ((oldsp + (count * 4)) &
+                                                                                                      0xFFFF)));
                                                                         if (cpu_state.abrt) {
                                                                                 pclog("ABRT COPYL\n");
-                                                                                SS = old_ss;
-                                                                                ESP = oldsp2;
-                                                                                CS = oldcs;
-                                                                                return;
+                                                                                return 0;
                                                                         }
                                                                 }
                                                         }
-                                                        //                                                                x86abort("Call
+                                                        //                                                                pclog("Call
                                                         //                                                                gate
                                                         //                                                                with
                                                         //                                                                count
@@ -1204,10 +1222,7 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                         PUSHW(oldsp2);
                                                         if (cpu_state.abrt) {
                                                                 pclog("ABRT PUSHW\n");
-                                                                SS = old_ss;
-                                                                ESP = oldsp2;
-                                                                CS = oldcs;
-                                                                return;
+                                                                return 0;
                                                         }
                                                         if (output)
                                                                 pclog("Write SP to %04X:%04X\n", SS, SP);
@@ -1222,17 +1237,16 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                                         if (count) {
                                                                 while (count) {
                                                                         count--;
-                                                                        tempw = readmemw(oldssbase,
-                                                                                         (oldsp & 0xFFFF) + (count * 2));
+                                                                        tempw = readmemw(
+                                                                                oldssbase,
+                                                                                old_stack32 ? oldsp + (count * 2)
+                                                                                            : ((oldsp + (count * 2)) & 0xFFFF));
                                                                         if (output)
                                                                                 pclog("PUSH %04X\n", tempw);
                                                                         PUSHW(tempw);
                                                                         if (cpu_state.abrt) {
                                                                                 pclog("ABRT COPYW\n");
-                                                                                SS = old_ss;
-                                                                                ESP = oldsp2;
-                                                                                CS = oldcs;
-                                                                                return;
+                                                                                return 0;
                                                                         }
                                                                 }
                                                         }
@@ -1249,48 +1263,35 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                                         } else if (DPL > CPL) {
                                                 pclog("Call gate DPL > CPL");
                                                 x86gpf(NULL, seg2 & ~3);
-                                                return;
+                                                return 0;
                                         }
                                 case 0x1C00:
                                 case 0x1D00:
                                 case 0x1E00:
                                 case 0x1F00: /*Conforming*/
-                                        CS = (seg2 & ~3) | CPL;
-                                        do_seg_load(&cpu_state.seg_cs, segdat);
-                                        if (CPL == 3 && oldcpl != 3)
-                                                flushmmucache_cr3();
-                                        oldcpl = CPL;
-                                        set_use32(segdat[3] & 0x40);
+                                        do_cs_load(seg2, segdat, addr, CPL);
                                         cpu_state.pc = newpc;
-
-#ifdef CS_ACCESSED
-                                        cpl_override = 1;
-                                        writememw(0, addr + 4, segdat[2] | 0x100); /*Set accessed bit*/
-                                        cpl_override = 0;
-#endif
                                         cycles -= timing_call_pm_gate;
                                         break;
 
                                 default:
                                         pclog("Call gate bad segment type\n");
                                         x86gpf(NULL, seg2 & ~3);
-                                        return;
+                                        return 0;
                                 }
                                 break;
 
-                        case 0x100: /*286 Task gate*/
-                        case 0x900: /*386 Task gate*/
-                                    //                                pclog("Task gate\n");
+                        case 0x100: /*286 TSS*/
+                        case 0x500: /*Task gate*/
+                        case 0x900: /*386 TSS*/
                                 cpu_state.pc = old_pc;
-                                cpl_override = 1;
-                                taskswitch286(seg, segdat, segdat[2] & 0x800);
-                                cpl_override = 0;
-                                break;
+                                task_transfer(seg, segdat);
+                                return 1;
 
                         default:
                                 pclog("Bad CALL special descriptor %03X\n", segdat[2] & 0xF00);
                                 x86gpf(NULL, seg & ~3);
-                                return;
+                                return 0;
                                 //                                dumpregs();
                                 //                                exit(-1);
                         }
@@ -1312,9 +1313,42 @@ void loadcscall(uint16_t seg, uint32_t old_pc) {
                         flushmmucache_cr3();
                 oldcpl = CPL;
         }
+        return 0;
 }
 
-void pmoderetf(int is32, uint16_t off) {
+/*A far CALL with CR0.PE set: to old_cs:old_pc it returns, with operands of
+  32 bits or 16. A CALL that fails leaves the CPU as it was.*/
+void pmodecall(uint16_t seg, uint32_t new_pc, uint32_t old_pc, int is32) {
+        uint16_t old_cs = CS;
+        seg_state_t st;
+        int switched;
+
+        seg_state_save(&st);
+        cpu_state.pc = new_pc;
+        optype = CALL;
+        cgate16 = cgate32 = 0;
+        switched = call_cs(seg, old_pc);
+        optype = 0;
+        if (switched) /*what failed in the new task stays there*/
+                return;
+        if (!cpu_state.abrt) {
+                if (cgate32 || (is32 && !cgate16)) {
+                        PUSHL(old_cs);
+                        if (!cpu_state.abrt)
+                                PUSHL(old_pc);
+                } else {
+                        PUSHW(old_cs);
+                        if (!cpu_state.abrt)
+                                PUSHW(old_pc);
+                }
+        }
+        if (cpu_state.abrt) {
+                cgate16 = cgate32 = 0;
+                seg_state_restore(&st);
+        }
+}
+
+static void retf_cs(int is32, uint16_t off) {
         uint32_t newpc;
         uint32_t newsp;
         uint32_t addr, oaddr;
@@ -1568,7 +1602,7 @@ void pmoderetf(int is32, uint16_t off) {
                 if (!(segdat2[2] & 0x8000)) {
                         pclog("RETF loading SS not present\n");
                         ESP = oldsp;
-                        x86np("RETF loading SS not present\n", newss & 0xfffc);
+                        x86ss("RETF loading SS not present\n", newss & 0xfffc);
                         return;
                 }
                 if (DPL2 != (seg & 3)) {
@@ -1620,6 +1654,14 @@ void pmoderetf(int is32, uint16_t off) {
         }
 }
 
+void pmoderetf(int is32, uint16_t off) {
+        uint32_t oldsp = ESP;
+
+        retf_cs(is32, off);
+        if (cpu_state.abrt)
+                ESP = oldsp;
+}
+
 void pmodeint(int num, int soft) {
         uint16_t segdat[4], segdat2[4], segdat3[4];
         uint32_t addr, oaddr;
@@ -1629,35 +1671,16 @@ void pmodeint(int num, int soft) {
         uint32_t newsp;
         uint16_t seg = 0;
         int new_cpl;
+        int ext = soft ? 0 : 1; /*EXT, in the error codes: not raised by an INT instruction*/
+        seg_state_t st;
 
         //        if (!num) pclog("Pmode int 0 at %04X(%06X):%08X\n",CS,cs,pc);
         //        pclog("Pmode int %02X %i %04X:%08X %04X:%08X %i\n",num,soft,CS,pc, SS, ESP, abrt);
-        if (cpu_state.eflags & VM_FLAG && IOPL != 3 && soft) {
-                if (output)
-                        pclog("V86 banned int\n");
-                pclog("V86 banned int!\n");
-                x86gpf(NULL, 0);
-                return;
-                //                dumpregs();
-                //                exit(-1);
-        }
+        /*V86 mode: the INT instruction has checked IOPL (INT3 and INTO do not)*/
         addr = (num << 3);
         if (addr >= idt.limit) {
-                if (num == 8) {
-                        /*Triple fault - reset!*/
-                        pclog("Triple fault!\n");
-                        //                        output=1;
-                        softresetx86();
-                        cpu_set_edx();
-                } else if (num == 0xD) {
-                        pclog("Double fault!\n");
-                        pmodeint(8, 0);
-                } else {
-                        pclog("INT out of range\n");
-                        x86gpf(NULL, (num * 8) + 2 + (soft) ? 0 : 1);
-                }
-                if (output)
-                        pclog("addr >= IDT.limit\n");
+                pclog("INT %02X out of range\n", num);
+                x86gpf(NULL, (num * 8) + 2 + ext);
                 return;
         }
         addr += idt.base;
@@ -1679,14 +1702,14 @@ void pmodeint(int num, int soft) {
                 //                pclog("No seg\n");
                 if (cpu_state.eflags &
                     VM_FLAG) /*This fires on all V86 interrupts in EMM386. Mark as expected to prevent code churn*/
-                        x86gpf_expected(NULL, (num * 8) + 2);
+                        x86gpf_expected(NULL, (num * 8) + 2 + ext);
                 else
-                        x86gpf(NULL, (num * 8) + 2);
+                        x86gpf(NULL, (num * 8) + 2 + ext);
                 return;
         }
         if (DPL < CPL && soft) {
                 // pclog("INT : DPL<CPL  %04X:%08X  %i %i %04X\n",CS,pc,DPL,CPL,segdat[2]);
-                x86gpf(NULL, (num * 8) + 2);
+                x86gpf(NULL, (num * 8) + 2 + ext);
                 return;
         }
         type = segdat[2] & 0x1F00;
@@ -1700,25 +1723,24 @@ void pmodeint(int num, int soft) {
                 //                        if (output) pclog("Int gate %04X %i oldpc %04X pc %04X\n",type,intgatesize,oldpc,pc);
                 if (!(segdat[2] & 0x8000)) {
                         pclog("Int gate not present\n");
-                        x86np("Int gate not present\n", (num << 3) | 2);
+                        x86np("Int gate not present\n", (num << 3) | 2 | ext);
                         return;
                 }
                 seg = segdat[1];
-                new_cpl = seg & 3;
                 //                        pclog("Interrupt gate : %04X:%04X%04X\n",seg,segdat[3],segdat[0]);
 
                 addr = seg & ~7;
                 if (seg & 4) {
                         if (addr >= ldt.limit) {
                                 pclog("Bigger than LDT limit %04X %04X INT\n", seg, gdt.limit);
-                                x86gpf(NULL, seg & ~3);
+                                x86gpf(NULL, (seg & ~3) | ext);
                                 return;
                         }
                         addr += ldt.base;
                 } else {
                         if (addr >= gdt.limit) {
                                 pclog("Bigger than GDT limit %04X %04X INT %i\n", seg, gdt.limit, ins);
-                                x86gpf(NULL, seg & ~3);
+                                x86gpf(NULL, (seg & ~3) | ext);
                                 return;
                         }
                         addr += gdt.base;
@@ -1741,9 +1763,15 @@ void pmodeint(int num, int soft) {
 
                 if (DPL2 > CPL) {
                         pclog("INT to higher level 2\n");
-                        x86gpf(NULL, seg & ~3);
+                        x86gpf(NULL, (seg & ~3) | ext);
                         return;
                 }
+                if ((segdat2[2] & 0x1800) == 0x1800 && (cpu_state.eflags & VM_FLAG) && (DPL2 || (segdat2[2] & 0x400))) {
+                        pclog("V86 calling int gate, not to ring 0\n");
+                        x86gpf(NULL, (seg & ~3) | ext);
+                        return;
+                }
+                seg_state_save(&st);
                 // pclog("Type %04X\n",segdat2[2]);
                 switch (segdat2[2] & 0x1F00) {
                 case 0x1800:
@@ -1753,18 +1781,18 @@ void pmodeint(int num, int soft) {
                         if (DPL2 < CPL) {
                                 if (!(segdat2[2] & 0x8000)) {
                                         pclog("Int gate CS not present\n");
-                                        x86np("Int gate CS not present\n", segdat[1] & 0xfffc);
-                                        return;
-                                }
-                                if ((cpu_state.eflags & VM_FLAG) && DPL2) {
-                                        pclog("V86 calling int gate, DPL != 0\n");
-                                        x86gpf(NULL, segdat[1] & 0xFFFC);
+                                        x86np("Int gate CS not present\n", (segdat[1] & 0xfffc) | ext);
                                         return;
                                 }
                                 /*Load new stack*/
                                 old_ss = SS;
                                 oldsp = ESP;
                                 cpl_override = 1;
+                                if (stack_past_tss(DPL2)) {
+                                        cpl_override = 0;
+                                        x86ts(NULL, (tr.seg & ~3) | ext);
+                                        return;
+                                }
                                 if (tr.access & 8) {
                                         addr = 4 + tr.base + (DPL2 * 8);
                                         newss = readmemw(0, addr + 4);
@@ -1775,23 +1803,25 @@ void pmodeint(int num, int soft) {
                                         newsp = readmemw(0, addr);
                                 }
                                 cpl_override = 0;
+                                if (cpu_state.abrt)
+                                        return;
                                 if (!(newss & ~3)) {
                                         pclog("Int gate loading null SS\n");
-                                        x86ss(NULL, newss & ~3);
+                                        x86ts(NULL, (newss & ~3) | ext);
                                         return;
                                 }
                                 addr = newss & ~7;
                                 if (newss & 4) {
                                         if (addr >= ldt.limit) {
                                                 pclog("Bigger than LDT limit %04X %04X PMODEINT SS\n", newss, gdt.limit);
-                                                x86ss(NULL, newss & ~3);
+                                                x86ts(NULL, (newss & ~3) | ext);
                                                 return;
                                         }
                                         addr += ldt.base;
                                 } else {
                                         if (addr >= gdt.limit) {
                                                 pclog("Bigger than GDT limit %04X %04X CSC\n", newss, gdt.limit);
-                                                x86ss(NULL, newss & ~3);
+                                                x86ts(NULL, (newss & ~3) | ext);
                                                 return;
                                         }
                                         addr += gdt.base;
@@ -1806,17 +1836,17 @@ void pmodeint(int num, int soft) {
                                         return;
                                 if (((newss & 3) != DPL2) || (DPL3 != DPL2)) {
                                         pclog("Int gate loading SS with wrong permissions\n");
-                                        x86ss(NULL, newss & ~3);
+                                        x86ts(NULL, (newss & ~3) | ext);
                                         return;
                                 }
                                 if ((segdat3[2] & 0x1A00) != 0x1200) {
                                         pclog("Int gate loading SS wrong type\n");
-                                        x86ss(NULL, newss & ~3);
+                                        x86ts(NULL, (newss & ~3) | ext);
                                         return;
                                 }
                                 if (!(segdat3[2] & 0x8000)) {
                                         pclog("Int gate loading SS not present\n");
-                                        x86np("Int gate loading SS not present\n", newss & 0xfffc);
+                                        x86ss("Int gate loading SS not present\n", (newss & 0xfffc) | ext);
                                         return;
                                 }
                                 SS = newss;
@@ -1836,6 +1866,8 @@ void pmodeint(int num, int soft) {
                                 if (output)
                                         pclog("New stack %04X:%08X\n", SS, ESP);
                                 cpl_override = 1;
+                                oldcpl = new_cpl = DPL2;
+                                cpu_state.seg_cs.access = DPL2 << 5; /*the pushes are the new ring's*/
                                 if (type >= 0x800) {
                                         //                                                if (output) pclog("Push 32
                                         //                                                %i\n",eflags&VM_FLAG);
@@ -1845,11 +1877,12 @@ void pmodeint(int num, int soft) {
                                                 PUSHL(DS);
                                                 PUSHL(ES);
                                                 if (cpu_state.abrt)
-                                                        return;
+                                                        goto push_failed;
                                                 loadseg(0, &cpu_state.seg_ds);
                                                 loadseg(0, &cpu_state.seg_es);
                                                 loadseg(0, &cpu_state.seg_fs);
                                                 loadseg(0, &cpu_state.seg_gs);
+                                                cpl_override = 1; /*loadseg() clears it*/
                                         }
                                         PUSHL(old_ss);
                                         PUSHL(oldsp);
@@ -1859,7 +1892,7 @@ void pmodeint(int num, int soft) {
                                         //                                                if (soft) pclog("Pushl PC %08X\n", pc);
                                         PUSHL(cpu_state.pc);
                                         if (cpu_state.abrt)
-                                                return;
+                                                goto push_failed;
                                         //                                                if (output) pclog("32Stack
                                         //                                                %04X:%08X\n",SS,ESP);
                                 } else {
@@ -1872,18 +1905,17 @@ void pmodeint(int num, int soft) {
                                         //                                                if (soft) pclog("Pushw pc %04X\n", pc);
                                         PUSHW(cpu_state.pc);
                                         if (cpu_state.abrt)
-                                                return;
+                                                goto push_failed;
                                         //                                                if (output) pclog("16Stack
                                         //                                                %04X:%08X\n",SS,ESP);
                                 }
                                 cpl_override = 0;
-                                cpu_state.seg_cs.access = 0;
                                 cycles -= timing_int_pm_outer - timing_int_pm;
                                 //                                        pclog("Non-confirming int gate, CS = %04X\n");
                                 break;
                         } else if (DPL2 != CPL) {
                                 pclog("Non-conforming int gate DPL != CPL\n");
-                                x86gpf(NULL, seg & ~3);
+                                x86gpf(NULL, (seg & ~3) | ext);
                                 return;
                         }
                 case 0x1C00:
@@ -1892,12 +1924,7 @@ void pmodeint(int num, int soft) {
                 case 0x1F00: /*Conforming*/
                         if (!(segdat2[2] & 0x8000)) {
                                 pclog("Int gate CS not present\n");
-                                x86np("Int gate CS not present\n", segdat[1] & 0xfffc);
-                                return;
-                        }
-                        if ((cpu_state.eflags & VM_FLAG) && DPL2 < CPL) {
-                                pclog("Int gate V86 mode DPL2<CPL\n");
-                                x86gpf(NULL, seg & ~3);
+                                x86np("Int gate CS not present\n", (segdat[1] & 0xfffc) | ext);
                                 return;
                         }
                         //                                if (!stack_changed && ssegs) restore_stack();
@@ -1908,7 +1935,7 @@ void pmodeint(int num, int soft) {
                                 //                                        if (soft) pclog("Pushlc PC %08X\n", pc);
                                 PUSHL(cpu_state.pc);
                                 if (cpu_state.abrt)
-                                        return;
+                                        goto push_failed;
                         } else {
                                 PUSHW(cpu_state.flags);
                                 //                                        if (soft) pclog("Pushwc CS %04X\n", CS);
@@ -1916,35 +1943,22 @@ void pmodeint(int num, int soft) {
                                 //                                        if (soft) pclog("Pushwc PC %04X\n", pc);
                                 PUSHW(cpu_state.pc);
                                 if (cpu_state.abrt)
-                                        return;
+                                        goto push_failed;
                         }
                         new_cpl = CS & 3;
                         break;
                 default:
                         pclog("Int gate CS not code segment - %04X %04X %04X %04X\n", segdat2[0], segdat2[1], segdat2[2],
                               segdat2[3]);
-                        x86gpf(NULL, seg & ~3);
+                        x86gpf(NULL, (seg & ~3) | ext);
                         return;
                 }
-                do_seg_load(&cpu_state.seg_cs, segdat2);
-                CS = (seg & ~3) | new_cpl;
-                cpu_state.seg_cs.access = (cpu_state.seg_cs.access & ~(3 << 5)) | (new_cpl << 5);
+                do_cs_load(seg, segdat2, oaddr, new_cpl);
                 //                pclog("New CS = %04X\n",CS);
-                if (CPL == 3 && oldcpl != 3)
-                        flushmmucache_cr3();
-                oldcpl = CPL;
                 if (type > 0x800)
                         cpu_state.pc = segdat[0] | (segdat[3] << 16);
                 else
                         cpu_state.pc = segdat[0];
-                set_use32(segdat2[3] & 0x40);
-                //                pclog("Int gate done!\n");
-
-#ifdef CS_ACCESSED
-                cpl_override = 1;
-                writememw(0, oaddr + 4, segdat2[2] | 0x100); /*Set accessed bit*/
-                cpl_override = 0;
-#endif
 
                 cpu_state.eflags &= ~VM_FLAG;
                 cpu_cur_status &= ~CPU_STATUS_V86;
@@ -1958,55 +1972,36 @@ void pmodeint(int num, int soft) {
                 break;
 
         case 0x500: /*Task gate*/
-                    //                pclog("Task gate\n");
-                seg = segdat[1];
-                addr = seg & ~7;
-                if (seg & 4) {
-                        if (addr >= ldt.limit) {
-                                pclog("Bigger than LDT limit %04X %04X INT\n", seg, gdt.limit);
-                                x86gpf(NULL, seg & ~3);
-                                return;
-                        }
-                        addr += ldt.base;
-                } else {
-                        if (addr >= gdt.limit) {
-                                pclog("Bigger than GDT limit %04X %04X INT %i\n", seg, gdt.limit, ins);
-                                x86gpf(NULL, seg & ~3);
-                                return;
-                        }
-                        addr += gdt.base;
-                }
-                cpl_override = 1;
-                segdat2[0] = readmemw(0, addr);
-                segdat2[1] = readmemw(0, addr + 2);
-                segdat2[2] = readmemw(0, addr + 4);
-                segdat2[3] = readmemw(0, addr + 6);
-                cpl_override = 0;
-                if (cpu_state.abrt)
-                        return;
-                if (!(segdat2[2] & 0x8000)) {
+                if (!(segdat[2] & 0x8000)) {
                         pclog("Int task gate not present\n");
-                        x86np("Int task gate not present\n", segdat[1] & 0xfffc);
+                        x86np("Int task gate not present\n", (num << 3) | 2 | ext);
                         return;
                 }
+                seg = segdat[1];
+                if (read_tss(seg, segdat2, 0, x86gpf, ext))
+                        return;
                 optype = OPTYPE_INT;
-                cpl_override = 1;
-                taskswitch286(seg, segdat2, segdat2[2] & 0x800);
-                cpl_override = 0;
+                taskswitch(seg, segdat2, ext);
+                optype = 0;
                 break;
 
         default:
                 pclog("Bad int gate type %04X   %04X %04X %04X %04X\n", segdat[2] & 0x1F00, segdat[0], segdat[1], segdat[2],
                       segdat[3]);
-                x86gpf(NULL, seg & ~3);
+                x86gpf(NULL, (num * 8) + 2 + ext);
                 return;
         }
+        return;
+
+push_failed:
+        seg_state_restore(&st);
 }
 
 void pmodeiret(int is32) {
         uint32_t newsp;
         uint16_t newss;
         uint32_t tempflags, flagmask;
+        uint16_t eflagmask;
         uint32_t newpc;
         uint16_t segdat[4], segdat2[4];
         uint16_t segs[4];
@@ -2024,14 +2019,18 @@ void pmodeiret(int is32) {
                         newpc = POPL();
                         seg = POPL();
                         tempflags = POPL();
-                        if (cpu_state.abrt)
+                        if (cpu_state.abrt) {
+                                ESP = oldsp;
                                 return;
+                        }
                 } else {
                         newpc = POPW();
                         seg = POPW();
                         tempflags = POPW();
-                        if (cpu_state.abrt)
+                        if (cpu_state.abrt) {
+                                ESP = oldsp;
                                 return;
+                        }
                 }
                 cpu_state.pc = newpc;
                 cpu_state.seg_cs.base = seg << 4;
@@ -2050,32 +2049,20 @@ void pmodeiret(int is32) {
 
         if (cpu_state.flags & NT_FLAG) {
                 //                pclog("NT IRET\n");
-                seg = readmemw(tr.base, 0);
-                addr = seg & ~7;
-                if (seg & 4) {
-                        pclog("TS LDT %04X %04X IRET\n", seg, gdt.limit);
-                        x86ts(NULL, seg & ~3);
-                        return;
-                } else {
-                        if (addr >= gdt.limit) {
-                                pclog("TS Bigger than GDT limit %04X %04X IRET\n", seg, gdt.limit);
-                                x86ts(NULL, seg & ~3);
-                                return;
-                        }
-                        addr += gdt.base;
-                }
                 cpl_override = 1;
-                segdat[0] = readmemw(0, addr);
-                segdat[1] = readmemw(0, addr + 2);
-                segdat[2] = readmemw(0, addr + 4);
-                segdat[3] = readmemw(0, addr + 6);
-                taskswitch286(seg, segdat, segdat[2] & 0x800);
+                seg = readmemw(tr.base, 0);
                 cpl_override = 0;
+                if (cpu_state.abrt || read_tss(seg, segdat, 1, x86ts, 0))
+                        return;
+                taskswitch(seg, segdat, 0);
                 return;
         }
         flagmask = 0xFFFF;
-        if (CPL)
+        eflagmask = 0xFFFF & ~VM_FLAG; /*V86 mode comes back below, and only at ring 0*/
+        if (CPL) {
                 flagmask &= ~0x3000;
+                eflagmask &= ~(VIF_FLAG | VIP_FLAG);
+        }
         if (IOPL < CPL)
                 flagmask &= ~0x200;
         //        if (output) pclog("IRET %i %i %04X %i\n",CPL,IOPL,flagmask,is32);
@@ -2089,7 +2076,7 @@ void pmodeiret(int is32) {
                         return;
                 }
                 //                if (output) pclog("IRETD pop %08X %08X %08X\n",newpc,seg,tempflags);
-                if (is386 && ((tempflags >> 16) & VM_FLAG)) {
+                if (is386 && !CPL && ((tempflags >> 16) & VM_FLAG)) {
                         //                        pclog("IRETD to V86\n");
 
                         newsp = POPL();
@@ -2342,7 +2329,7 @@ void pmodeiret(int is32) {
                 if (!(segdat2[2] & 0x8000)) {
                         pclog("IRET loading SS not present\n");
                         ESP = oldsp;
-                        x86np("IRET loading SS not present\n", newss & 0xfffc);
+                        x86ss("IRET loading SS not present\n", newss & 0xfffc);
                         return;
                 }
                 SS = newss;
@@ -2383,466 +2370,238 @@ void pmodeiret(int is32) {
         cpu_state.pc = newpc;
         cpu_state.flags = (cpu_state.flags & ~flagmask) | (tempflags & flagmask & 0xFFD5) | 2;
         if (is32)
-                cpu_state.eflags = tempflags >> 16;
+                cpu_state.eflags = (cpu_state.eflags & ~eflagmask) | ((tempflags >> 16) & eflagmask);
         //        pclog("done\n");
 }
 
-void taskswitch286(uint16_t seg, uint16_t *segdat, int is32) {
-        uint32_t base;
-        uint32_t limit;
-        uint32_t templ;
-        uint16_t tempw;
+/*Load a data segment, or SS, of a new task: what is wrong with its descriptor
+  is an invalid TSS (#TS), not a #GP.*/
+static void load_task_seg(uint16_t seg, x86seg *s, int ext) {
+        if (cpu_state.abrt)
+                return;
+        loadseg(seg, s);
+        if ((cpu_state.abrt & ABRT_MASK) == ABRT_GPF)
+                x86ts(NULL, (seg & ~3) | ext);
+        else if (cpu_state.abrt && (cpu_state.abrt & ABRT_MASK) != ABRT_PF)
+                abrt_error |= ext;
+}
 
-        uint32_t new_cr3 = 0;
-        uint16_t new_es, new_cs, new_ss, new_ds, new_fs, new_gs;
-        uint16_t new_ldt;
+/*Load the LDT of a new task; returns 1 if it cannot be*/
+static int load_task_ldt(uint16_t seg, int ext) {
+        uint16_t segdat[4];
+        uint32_t addr = seg & ~7;
 
-        uint32_t new_eax, new_ebx, new_ecx, new_edx, new_esp, new_ebp, new_esi, new_edi, new_pc, new_flags;
+        ldt.seg = seg;
+        ldt.base = 0;
+        ldt.limit = 0;
+        if (!(seg & ~3)) /*none: every selector of the LDT is past its limit*/
+                return 0;
+        if ((seg & 4) || addr >= gdt.limit) {
+                x86ts(NULL, (seg & ~3) | ext);
+                return 1;
+        }
+        addr += gdt.base;
+        cpl_override = 1;
+        segdat[0] = readmemw(0, addr);
+        segdat[1] = readmemw(0, addr + 2);
+        segdat[2] = readmemw(0, addr + 4);
+        segdat[3] = readmemw(0, addr + 6);
+        cpl_override = 0;
+        if (cpu_state.abrt)
+                return 1;
+        if ((segdat[2] & 0x9F00) != 0x8200) {
+                pclog("TS LDT %04X is not a present LDT %04X\n", seg, segdat[2]);
+                x86ts(NULL, (seg & ~3) | ext);
+                return 1;
+        }
+        do_seg_load(&ldt, segdat);
+        return 0;
+}
 
-        uint32_t addr;
+/*Load CS of a new task (not a V86 one); returns 1 if it cannot be*/
+static int load_task_cs(uint16_t seg, int ext) {
+        uint16_t segdat[4];
+        uint32_t addr = seg & ~7;
 
-        uint16_t segdat2[4];
+        if (!(seg & ~3)) {
+                pclog("TS loading null CS\n");
+                x86ts(NULL, ext);
+                return 1;
+        }
+        if (addr >= ((seg & 4) ? ldt.limit : gdt.limit)) {
+                pclog("TS CS %04X past its table\n", seg);
+                x86ts(NULL, (seg & ~3) | ext);
+                return 1;
+        }
+        addr += (seg & 4) ? ldt.base : gdt.base;
+        cpl_override = 1;
+        segdat[0] = readmemw(0, addr);
+        segdat[1] = readmemw(0, addr + 2);
+        segdat[2] = readmemw(0, addr + 4);
+        segdat[3] = readmemw(0, addr + 6);
+        cpl_override = 0;
+        if (cpu_state.abrt)
+                return 1;
+        if ((segdat[2] & 0x1800) != 0x1800 || ((segdat[2] & 0x400) ? (seg & 3) < DPL : (seg & 3) != DPL)) {
+                pclog("TS CS %04X not code, or of another ring %04X\n", seg, segdat[2]);
+                x86ts(NULL, (seg & ~3) | ext);
+                return 1;
+        }
+        if (!(segdat[2] & 0x8000)) {
+                x86np("TS loading CS not present\n", (seg & ~3) | ext);
+                return 1;
+        }
+        do_cs_load(seg, segdat, addr, seg & 3);
+        return 0;
+}
 
-        // output=3;
+/*Set or clear the busy bit of the TSS seg*/
+static void set_tss_busy(uint16_t seg, int busy) {
+        uint32_t addr = gdt.base + (seg & ~7) + 4;
+        uint16_t access = readmemw(0, addr);
+
+        if (!cpu_state.abrt)
+                writememw(0, addr, busy ? (access | 0x200) : (access & ~0x200));
+}
+
+/*Switch to the task of the TSS seg, whose descriptor (checked by read_tss())
+  is segdat, for a JMP, CALL, interrupt or IRET (optype). ext is the EXT bit
+  of the error codes. Until the new task's state is in the registers an
+  exception is the old task's, and then the new one's.*/
+static void taskswitch(uint16_t seg, uint16_t *segdat, int ext) {
+        static const int seg_offset32[6] = {0x48, 0x4C, 0x50, 0x54, 0x58, 0x5C}; /*ES, CS, SS, DS, FS, GS*/
+        x86seg *const segs[6] = {&cpu_state.seg_es, &cpu_state.seg_cs, &cpu_state.seg_ss,
+                                 &cpu_state.seg_ds, &cpu_state.seg_fs, &cpu_state.seg_gs};
+        const int is32 = segdat[2] & 0x800;
+        const int link = (optype == CALL || optype == OPTYPE_INT);
+        uint32_t base, limit;
+        uint32_t new_regs[8], new_cr3 = 0, new_pc, new_flags, old_flags;
+        uint16_t new_segs[6], new_ldt;
+        int c;
+
         base = segdat[1] | ((segdat[2] & 0xFF) << 16);
         limit = segdat[0];
         if (is386) {
                 base |= (segdat[3] >> 8) << 24;
                 limit |= (segdat[3] & 0xF) << 16;
+                if (segdat[3] & 0x80)
+                        limit = (limit << 12) | 0xFFF;
         }
-        //        pclog("286 Task switch! %04X:%04X\n",CS,pc);
-        ///        pclog("TSS %04X base %08X limit %04X old TSS %04X %08X %i\n",seg,base,limit,tr.seg,tr.base,ins);
-        // /       pclog("%04X %04X %04X %04X\n",segdat[0],segdat[1],segdat[2],segdat[3]);
+        if (limit < (is32 ? 103 : 43)) {
+                pclog("TSS %04X limit %X too low\n", seg, limit);
+                x86ts(NULL, (seg & ~3) | ext);
+                return;
+        }
+
+        cpu_386_flags_rebuild();
+        old_flags = cpu_state.flags | (cpu_state.eflags << 16);
+        if (optype == IRET)
+                old_flags &= ~NT_FLAG;
+
+        /*The old task's state, in its own TSS's format. The other fields (CR3,
+          the LDT, the stacks) the CPU only reads.*/
+        cpl_override = 1;
+        if (tr.access & 8) {
+                writememl(tr.base, 0x20, cpu_state.pc);
+                writememl(tr.base, 0x24, old_flags);
+                for (c = 0; c < 8; c++)
+                        writememl(tr.base, 0x28 + c * 4, cpu_state.regs[c].l);
+                for (c = 0; c < 6; c++)
+                        writememl(tr.base, seg_offset32[c], segs[c]->seg);
+        } else {
+                writememw(tr.base, 0x0E, cpu_state.pc);
+                writememw(tr.base, 0x10, old_flags);
+                for (c = 0; c < 8; c++)
+                        writememw(tr.base, 0x12 + c * 2, cpu_state.regs[c].w);
+                for (c = 0; c < 4; c++)
+                        writememw(tr.base, 0x22 + c * 2, segs[c]->seg);
+        }
 
         if (is32) {
-                //                if (output) pclog("32-bit TSS\n");
-                if (limit < 103) {
-                        pclog("32-bit TSS %04X limit less than 103.\n", seg);
-                        x86ts(NULL, seg);
-                        return;
-                }
-
-                if (optype == JMP || optype == CALL || optype == OPTYPE_INT) {
-                        if (tr.seg & 4)
-                                tempw = readmemw(ldt.base, (seg & ~7) + 4);
-                        else
-                                tempw = readmemw(gdt.base, (seg & ~7) + 4);
-                        if (cpu_state.abrt)
-                                return;
-                        tempw |= 0x200;
-                        if (tr.seg & 4)
-                                writememw(ldt.base, (seg & ~7) + 4, tempw);
-                        else
-                                writememw(gdt.base, (seg & ~7) + 4, tempw);
-                }
-                if (cpu_state.abrt)
-                        return;
-
-                if (optype == IRET)
-                        cpu_state.flags &= ~NT_FLAG;
-
-                //                if (output) pclog("Write PC %08X %08X\n",tr.base,pc);
-                cpu_386_flags_rebuild();
-                writememl(tr.base, 0x1C, cr3);
-                writememl(tr.base, 0x20, cpu_state.pc);
-                writememl(tr.base, 0x24, cpu_state.flags | (cpu_state.eflags << 16));
-
-                writememl(tr.base, 0x28, EAX);
-                writememl(tr.base, 0x2C, ECX);
-                writememl(tr.base, 0x30, EDX);
-                writememl(tr.base, 0x34, EBX);
-                writememl(tr.base, 0x38, ESP);
-                writememl(tr.base, 0x3C, EBP);
-                writememl(tr.base, 0x40, ESI);
-                writememl(tr.base, 0x44, EDI);
-
-                writememl(tr.base, 0x48, ES);
-                //                if (output) pclog("Write CS %04X to %08X\n",CS,tr.base+0x4C);
-                writememl(tr.base, 0x4C, CS);
-                writememl(tr.base, 0x50, SS);
-                writememl(tr.base, 0x54, DS);
-                writememl(tr.base, 0x58, FS);
-                writememl(tr.base, 0x5C, GS);
-
-                if (optype == JMP || optype == IRET) {
-                        if (tr.seg & 4)
-                                tempw = readmemw(ldt.base, (tr.seg & ~7) + 4);
-                        else
-                                tempw = readmemw(gdt.base, (tr.seg & ~7) + 4);
-                        if (cpu_state.abrt)
-                                return;
-                        tempw &= ~0x200;
-                        if (tr.seg & 4)
-                                writememw(ldt.base, (tr.seg & ~7) + 4, tempw);
-                        else
-                                writememw(gdt.base, (tr.seg & ~7) + 4, tempw);
-                }
-                if (cpu_state.abrt)
-                        return;
-
-                if (optype == OPTYPE_INT || optype == CALL) {
-                        writememl(base, 0, tr.seg);
-                        if (cpu_state.abrt)
-                                return;
-                }
-
                 new_cr3 = readmeml(base, 0x1C);
                 new_pc = readmeml(base, 0x20);
                 new_flags = readmeml(base, 0x24);
-                if (optype == OPTYPE_INT || optype == CALL)
-                        new_flags |= NT_FLAG;
-
-                new_eax = readmeml(base, 0x28);
-                new_ecx = readmeml(base, 0x2C);
-                new_edx = readmeml(base, 0x30);
-                new_ebx = readmeml(base, 0x34);
-                new_esp = readmeml(base, 0x38);
-                new_ebp = readmeml(base, 0x3C);
-                new_esi = readmeml(base, 0x40);
-                new_edi = readmeml(base, 0x44);
-
-                new_es = readmemw(base, 0x48);
-                //                if (output) pclog("Read CS from %08X\n",base+0x4C);
-                new_cs = readmemw(base, 0x4C);
-                new_ss = readmemw(base, 0x50);
-                new_ds = readmemw(base, 0x54);
-                new_fs = readmemw(base, 0x58);
-                new_gs = readmemw(base, 0x5C);
+                for (c = 0; c < 8; c++)
+                        new_regs[c] = readmeml(base, 0x28 + c * 4);
+                for (c = 0; c < 6; c++)
+                        new_segs[c] = readmemw(base, seg_offset32[c]);
                 new_ldt = readmemw(base, 0x60);
-
-                cr0 |= 8;
-
-                cr3 = new_cr3;
-                //                pclog("TS New CR3 %08X\n",cr3);
-                flushmmucache();
-
-                cpu_state.pc = new_pc;
-                //                if (output) pclog("New pc %08X\n",new_pc);
-                cpu_state.flags = new_flags;
-                cpu_state.eflags = new_flags >> 16;
-                cpu_386_flags_extract();
-
-                //                if (output) pclog("Load LDT %04X\n",new_ldt);
-                ldt.seg = new_ldt;
-                templ = (ldt.seg & ~7) + gdt.base;
-                //                if (output) pclog("Load from %08X %08X\n",templ,gdt.base);
-                ldt.limit = readmemw(0, templ);
-                if (readmemb(0, templ + 6) & 0x80) {
-                        ldt.limit <<= 12;
-                        ldt.limit |= 0xFFF;
-                }
-                ldt.base = (readmemw(0, templ + 2)) | (readmemb(0, templ + 4) << 16) | (readmemb(0, templ + 7) << 24);
-                //                if (output) pclog("Limit %04X Base %08X\n",ldt.limit,ldt.base);
-
-                if (cpu_state.eflags & VM_FLAG) {
-                        loadcs(new_cs);
-                        set_use32(0);
-                        cpu_cur_status |= CPU_STATUS_V86;
-                } else {
-                        if (!(new_cs & ~3)) {
-                                pclog("TS loading null CS\n");
-                                x86ts(NULL, 0);
-                                return;
-                        }
-                        addr = new_cs & ~7;
-                        if (new_cs & 4) {
-                                if (addr >= ldt.limit) {
-                                        pclog("Bigger than LDT limit %04X %04X %04X TS\n", new_cs, ldt.limit, addr);
-                                        x86ts(NULL, new_cs & ~3);
-                                        return;
-                                }
-                                addr += ldt.base;
-                        } else {
-                                if (addr >= gdt.limit) {
-                                        pclog("Bigger than GDT limit %04X %04X TS\n", new_cs, gdt.limit);
-                                        x86ts(NULL, new_cs & ~3);
-                                        return;
-                                }
-                                addr += gdt.base;
-                        }
-                        segdat2[0] = readmemw(0, addr);
-                        segdat2[1] = readmemw(0, addr + 2);
-                        segdat2[2] = readmemw(0, addr + 4);
-                        segdat2[3] = readmemw(0, addr + 6);
-                        if (!(segdat2[2] & 0x8000)) {
-                                pclog("TS loading CS not present\n");
-                                x86np("TS loading CS not present\n", new_cs & 0xfffc);
-                                return;
-                        }
-                        switch (segdat2[2] & 0x1F00) {
-                        case 0x1800:
-                        case 0x1900:
-                        case 0x1A00:
-                        case 0x1B00: /*Non-conforming*/
-                                if ((new_cs & 3) != DPL2) {
-                                        pclog("TS load CS non-conforming RPL != DPL");
-                                        x86ts(NULL, new_cs & ~3);
-                                        return;
-                                }
-                                break;
-                        case 0x1C00:
-                        case 0x1D00:
-                        case 0x1E00:
-                        case 0x1F00: /*Conforming*/
-                                if ((new_cs & 3) < DPL2) {
-                                        pclog("TS load CS non-conforming RPL < DPL");
-                                        x86ts(NULL, new_cs & ~3);
-                                        return;
-                                }
-                                break;
-                        default:
-                                pclog("TS load CS not code segment\n");
-                                x86ts(NULL, new_cs & ~3);
-                                return;
-                        }
-
-                        //                if (output) pclog("new_cs %04X\n",new_cs);
-                        CS = new_cs;
-                        do_seg_load(&cpu_state.seg_cs, segdat2);
-                        if (CPL == 3 && oldcpl != 3)
-                                flushmmucache_cr3();
-                        oldcpl = CPL;
-                        set_use32(segdat2[3] & 0x40);
-                        cpu_cur_status &= ~CPU_STATUS_V86;
-                }
-
-                EAX = new_eax;
-                ECX = new_ecx;
-                EDX = new_edx;
-                EBX = new_ebx;
-                ESP = new_esp;
-                EBP = new_ebp;
-                ESI = new_esi;
-                EDI = new_edi;
-
-                if (output)
-                        pclog("Load ES %04X\n", new_es);
-                loadseg(new_es, &cpu_state.seg_es);
-                if (output)
-                        pclog("Load SS %04X\n", new_ss);
-                loadseg(new_ss, &cpu_state.seg_ss);
-                if (output)
-                        pclog("Load DS %04X\n", new_ds);
-                loadseg(new_ds, &cpu_state.seg_ds);
-                if (output)
-                        pclog("Load FS %04X\n", new_fs);
-                loadseg(new_fs, &cpu_state.seg_fs);
-                if (output)
-                        pclog("Load GS %04X\n", new_gs);
-                loadseg(new_gs, &cpu_state.seg_gs);
-
-                if (output)
-                        pclog("Resuming at %04X:%08X\n", CS, cpu_state.pc);
         } else {
-                //                pclog("16-bit TSS\n");
-                //                resetx86();
-                if (limit < 43) {
-                        pclog("16-bit TSS %04X limit less than 43.\n", seg);
-                        x86ts(NULL, seg);
-                        return;
-                }
-
-                if (optype == JMP || optype == CALL || optype == OPTYPE_INT) {
-                        if (tr.seg & 4)
-                                tempw = readmemw(ldt.base, (seg & ~7) + 4);
-                        else
-                                tempw = readmemw(gdt.base, (seg & ~7) + 4);
-                        if (cpu_state.abrt)
-                                return;
-                        tempw |= 0x200;
-                        if (tr.seg & 4)
-                                writememw(ldt.base, (seg & ~7) + 4, tempw);
-                        else
-                                writememw(gdt.base, (seg & ~7) + 4, tempw);
-                }
-                if (cpu_state.abrt)
-                        return;
-
-                if (optype == IRET)
-                        cpu_state.flags &= ~NT_FLAG;
-
-                //                if (output) pclog("Write PC %08X %08X\n",tr.base,pc);
-                cpu_386_flags_rebuild();
-                writememw(tr.base, 0x0E, cpu_state.pc);
-                writememw(tr.base, 0x10, cpu_state.flags);
-
-                writememw(tr.base, 0x12, AX);
-                writememw(tr.base, 0x14, CX);
-                writememw(tr.base, 0x16, DX);
-                writememw(tr.base, 0x18, BX);
-                writememw(tr.base, 0x1A, SP);
-                writememw(tr.base, 0x1C, BP);
-                writememw(tr.base, 0x1E, SI);
-                writememw(tr.base, 0x20, DI);
-
-                writememw(tr.base, 0x22, ES);
-                //                if (output) pclog("Write CS %04X to %08X\n",CS,tr.base+0x4C);
-                writememw(tr.base, 0x24, CS);
-                writememw(tr.base, 0x26, SS);
-                writememw(tr.base, 0x28, DS);
-
-                if (optype == JMP || optype == IRET) {
-                        if (tr.seg & 4)
-                                tempw = readmemw(ldt.base, (tr.seg & ~7) + 4);
-                        else
-                                tempw = readmemw(gdt.base, (tr.seg & ~7) + 4);
-                        if (cpu_state.abrt)
-                                return;
-                        tempw &= ~0x200;
-                        if (tr.seg & 4)
-                                writememw(ldt.base, (tr.seg & ~7) + 4, tempw);
-                        else
-                                writememw(gdt.base, (tr.seg & ~7) + 4, tempw);
-                }
-                if (cpu_state.abrt)
-                        return;
-
-                if (optype == OPTYPE_INT || optype == CALL) {
-                        writememw(base, 0, tr.seg);
-                        if (cpu_state.abrt)
-                                return;
-                }
-
                 new_pc = readmemw(base, 0x0E);
                 new_flags = readmemw(base, 0x10);
-                if (optype == OPTYPE_INT || optype == CALL)
-                        new_flags |= NT_FLAG;
-
-                new_eax = readmemw(base, 0x12);
-                new_ecx = readmemw(base, 0x14);
-                new_edx = readmemw(base, 0x16);
-                new_ebx = readmemw(base, 0x18);
-                new_esp = readmemw(base, 0x1A);
-                new_ebp = readmemw(base, 0x1C);
-                new_esi = readmemw(base, 0x1E);
-                new_edi = readmemw(base, 0x20);
-
-                new_es = readmemw(base, 0x22);
-                //                if (output) pclog("Read CS from %08X\n",base+0x4C);
-                new_cs = readmemw(base, 0x24);
-                new_ss = readmemw(base, 0x26);
-                new_ds = readmemw(base, 0x28);
+                for (c = 0; c < 8; c++)
+                        new_regs[c] = readmemw(base, 0x12 + c * 2) | 0xFFFF0000;
+                for (c = 0; c < 4; c++)
+                        new_segs[c] = readmemw(base, 0x22 + c * 2);
+                new_segs[4] = new_segs[5] = 0;
                 new_ldt = readmemw(base, 0x2A);
-
-                msw |= 8;
-
-                cpu_state.pc = new_pc;
-                //                if (output) pclog("New pc %08X\n",new_pc);
-                cpu_state.flags = new_flags;
-                cpu_386_flags_extract();
-
-                //                if (output) pclog("Load LDT %04X\n",new_ldt);
-                ldt.seg = new_ldt;
-                templ = (ldt.seg & ~7) + gdt.base;
-                //                if (output) pclog("Load from %08X %08X\n",templ,gdt.base);
-                ldt.limit = readmemw(0, templ);
-                ldt.base = (readmemw(0, templ + 2)) | (readmemb(0, templ + 4) << 16);
-                if (is386) {
-                        if (readmemb(0, templ + 6) & 0x80) {
-                                ldt.limit <<= 12;
-                                ldt.limit |= 0xFFF;
-                        }
-                        ldt.base |= (readmemb(0, templ + 7) << 24);
-                }
-                //                if (output) pclog("Limit %04X Base %08X\n",ldt.limit,ldt.base);
-
-                if (!(new_cs & ~3)) {
-                        pclog("TS loading null CS\n");
-                        x86ts(NULL, 0);
-                        return;
-                }
-                addr = new_cs & ~7;
-                if (new_cs & 4) {
-                        if (addr >= ldt.limit) {
-                                pclog("Bigger than LDT limit %04X %04X %04X TS\n", new_cs, ldt.limit, addr);
-                                x86ts(NULL, new_cs & ~3);
-                                return;
-                        }
-                        addr += ldt.base;
-                } else {
-                        if (addr >= gdt.limit) {
-                                pclog("Bigger than GDT limit %04X %04X TS\n", new_cs, gdt.limit);
-                                x86ts(NULL, new_cs & ~3);
-                                return;
-                        }
-                        addr += gdt.base;
-                }
-                segdat2[0] = readmemw(0, addr);
-                segdat2[1] = readmemw(0, addr + 2);
-                segdat2[2] = readmemw(0, addr + 4);
-                segdat2[3] = readmemw(0, addr + 6);
-                if (!(segdat2[2] & 0x8000)) {
-                        pclog("TS loading CS not present\n");
-                        x86np("TS loading CS not present\n", new_cs & 0xfffc);
-                        return;
-                }
-                switch (segdat2[2] & 0x1F00) {
-                case 0x1800:
-                case 0x1900:
-                case 0x1A00:
-                case 0x1B00: /*Non-conforming*/
-                        if ((new_cs & 3) != DPL2) {
-                                pclog("TS load CS non-conforming RPL != DPL");
-                                x86ts(NULL, new_cs & ~3);
-                                return;
-                        }
-                        break;
-                case 0x1C00:
-                case 0x1D00:
-                case 0x1E00:
-                case 0x1F00: /*Conforming*/
-                        if ((new_cs & 3) < DPL2) {
-                                pclog("TS load CS non-conforming RPL < DPL");
-                                x86ts(NULL, new_cs & ~3);
-                                return;
-                        }
-                        break;
-                default:
-                        pclog("TS load CS not code segment\n");
-                        x86ts(NULL, new_cs & ~3);
-                        return;
-                }
-
-                //                if (output) pclog("new_cs %04X\n",new_cs);
-                CS = new_cs;
-                do_seg_load(&cpu_state.seg_cs, segdat2);
-                if (CPL == 3 && oldcpl != 3)
-                        flushmmucache_cr3();
-                oldcpl = CPL;
-                set_use32(0);
-
-                EAX = new_eax | 0xFFFF0000;
-                ECX = new_ecx | 0xFFFF0000;
-                EDX = new_edx | 0xFFFF0000;
-                EBX = new_ebx | 0xFFFF0000;
-                ESP = new_esp | 0xFFFF0000;
-                EBP = new_ebp | 0xFFFF0000;
-                ESI = new_esi | 0xFFFF0000;
-                EDI = new_edi | 0xFFFF0000;
-
-                if (output)
-                        pclog("Load ES %04X\n", new_es);
-                loadseg(new_es, &cpu_state.seg_es);
-                if (output)
-                        pclog("Load SS %04X\n", new_ss);
-                loadseg(new_ss, &cpu_state.seg_ss);
-                if (output)
-                        pclog("Load DS %04X\n", new_ds);
-                loadseg(new_ds, &cpu_state.seg_ds);
-                if (is386) {
-                        loadseg(0, &cpu_state.seg_fs);
-                        loadseg(0, &cpu_state.seg_gs);
-                }
-
-                if (output)
-                        pclog("Resuming at %04X:%08X\n", CS, cpu_state.pc);
-                // exit(-1);
         }
 
+        if (!cpu_state.abrt && !link)
+                set_tss_busy(tr.seg, 0);
+        if (!cpu_state.abrt && optype != IRET)
+                set_tss_busy(seg, 1);
+        if (!cpu_state.abrt && link)
+                writememw(base, 0, tr.seg);
+        cpl_override = 0;
+        if (cpu_state.abrt)
+                return;
+
+        /*The new task from here on*/
+        if (link)
+                new_flags |= NT_FLAG;
+        cr0 |= 8;
         tr.seg = seg;
         tr.base = base;
         tr.limit = limit;
-        tr.access = segdat[2] >> 8;
+        tr.access = (segdat[2] >> 8) | 2;
+        intgatesize = is32 ? 32 : 16; /*of the error code, for an exception*/
+        if (is32 && (cr0 >> 31)) {
+                cr3 = new_cr3;
+                flushmmucache();
+        }
+        cpu_state.pc = cpu_state.oldpc = new_pc;
+        cpu_state.flags = (new_flags & 0xFFD5) | 2;
+        cpu_state.eflags = is32 ? (new_flags >> 16) : (cpu_state.eflags & ~VM_FLAG);
+        cpu_386_flags_extract();
+        for (c = 0; c < 8; c++)
+                cpu_state.regs[c].l = new_regs[c];
+        /*The selectors are all there, not valid until each is loaded*/
+        for (c = 0; c < 6; c++) {
+                segs[c]->seg = new_segs[c];
+                if (c != 1) {
+                        segs[c]->base = -1;
+                        segs[c]->access = 0;
+                }
+        }
+        cpu_cur_status |= CPU_STATUS_NOTFLATDS | CPU_STATUS_NOTFLATSS;
+
+        if (load_task_ldt(new_ldt, ext))
+                return;
+
+        if (cpu_state.eflags & VM_FLAG) {
+                cpu_cur_status |= CPU_STATUS_V86;
+                loadcs(new_segs[1]);
+                set_use32(0);
+                for (c = 0; c < 6; c++) {
+                        if (c != 1) {
+                                loadseg(new_segs[c], segs[c]);
+                                do_seg_v86_init(segs[c]);
+                        }
+                }
+                cpu_cur_status |= CPU_STATUS_NOTFLATDS | CPU_STATUS_NOTFLATSS;
+                return;
+        }
+        cpu_cur_status &= ~CPU_STATUS_V86;
+        if (load_task_cs(new_segs[1], ext))
+                return;
+        load_task_seg(new_segs[2], &cpu_state.seg_ss, ext);
+        load_task_seg(new_segs[3], &cpu_state.seg_ds, ext);
+        load_task_seg(new_segs[0], &cpu_state.seg_es, ext);
+        if (is386) {
+                load_task_seg(new_segs[4], &cpu_state.seg_fs, ext);
+                load_task_seg(new_segs[5], &cpu_state.seg_gs, ext);
+        }
 }
 
 void sysenter(void) {
