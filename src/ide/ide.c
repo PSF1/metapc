@@ -74,6 +74,8 @@ typedef struct IDE {
         uint8_t sector_buffer[256 * 512];
         int do_initial_read;
         int sector_pos;
+        int sectors_read;  /* how many sectors of the command are in sector_buffer */
+        uint8_t read_error; /* why there are no more, if the command asked for more */
         hdd_file_t hdd_file;
         atapi_device_t atapi;
 } IDE;
@@ -224,6 +226,51 @@ static off_t ide_get_sector(IDE *ide) {
         }
 }
 
+/*
+ * How many of the count sectors from the one in the registers on the disk has.
+ * 0 if it does not have the first
+ */
+static int ide_sectors_available(IDE *ide, int count) {
+        if (!ide->lba && (ide->sector < 1 || ide->sector > ide->hdd_file.spt || ide->head >= ide->hdd_file.hpc))
+                return 0;
+        return hdd_sectors_available(&ide->hdd_file, ide_get_sector(ide), count);
+}
+
+/*
+ * Read all the sectors of the command into sector_buffer, up to the first
+ * that the disk does not have or that cannot be read
+ */
+static void ide_read_sectors(IDE *ide) {
+        int count = ide->secount ? ide->secount : 256;
+        int available = ide_sectors_available(ide, count);
+        int first = ide_get_sector(ide);
+
+        ide->sector_pos = 0;
+        ide->sectors_read = available;
+        ide->read_error = IDNF_ERR;
+        if (available && hdd_read_sectors(&ide->hdd_file, first, available, ide->sector_buffer)) {
+                /* Which one is it? */
+                int c;
+                for (c = 0; c < available; c++)
+                        if (hdd_read_sectors(&ide->hdd_file, first + c, 1, &ide->sector_buffer[c * 512])) {
+                                ide->sectors_read = c;
+                                ide->read_error = UNC_ERR;
+                                break;
+                        }
+        }
+}
+
+/*
+ * Write the sector in buffer. Return 0, or the error to report
+ */
+static uint8_t ide_write_sector(IDE *ide) {
+        if (!ide_sectors_available(ide, 1))
+                return IDNF_ERR;
+        if (hdd_write_sectors(&ide->hdd_file, ide_get_sector(ide), 1, ide->buffer))
+                return ABRT_ERR;
+        return 0;
+}
+
 /**
  * Move to the next sector using CHS addressing
  */
@@ -310,6 +357,8 @@ void writeidew(int ide_board, uint16_t val) {
         if (ide->command == WIN_PACKETCMD) {
                 atapi_data_write(&ide->atapi, val);
         } else {
+                if (!(ide->atastat & DRQ_STAT))
+                        return; /* The drive wants no data, as in the rest of a block after an error */
                 ide->buffer[ide->pos >> 1] = val;
                 ide->pos += 2;
 
@@ -736,9 +785,10 @@ uint16_t readidew(int ide_board) {
         } else {
                 temp = ide->buffer[ide->pos >> 1];
                 ide->pos += 2;
-                if (ide->pos >= 512 && ide->command) {
-                        //                        pclog("Over! packlen %i %i\n",ide->packlen,ide->pos);
+                if (ide->pos >= 512)
                         ide->pos = 0;
+                if (!ide->pos && ide->command) {
+                        //                        pclog("Over! packlen %i %i\n",ide->packlen,ide->pos);
                         ide->atastat = READY_STAT | DSC_STAT;
                         if (ide->command == WIN_READ || ide->command == WIN_READ_NORETRY || ide->command == WIN_READ_MULTIPLE) {
                                 ide->secount = (ide->secount - 1) & 0xff;
@@ -773,6 +823,7 @@ void callbackide(int ide_board) {
         IDE *ide = &ide_drives[cur_ide[ide_board]];
         IDE *ide_other = &ide_drives[cur_ide[ide_board] ^ 1];
         atapi_device_t *atapi_dev = &ide->atapi;
+        uint8_t error;
 
         ext_ide = ide;
         //        return;
@@ -848,9 +899,11 @@ void callbackide(int ide_board) {
                 }
                 if (ide->do_initial_read) {
                         ide->do_initial_read = 0;
-                        ide->sector_pos = 0;
-                        hdd_read_sectors(&ide->hdd_file, ide_get_sector(ide), ide->secount ? ide->secount : 256,
-                                         ide->sector_buffer);
+                        ide_read_sectors(ide);
+                }
+                if (ide->sector_pos >= ide->sectors_read) {
+                        error = ide->read_error;
+                        goto sector_error;
                 }
                 memcpy(ide->buffer, &ide->sector_buffer[ide->sector_pos * 512], 512);
                 ide->sector_pos++;
@@ -875,9 +928,11 @@ void callbackide(int ide_board) {
                 }
                 if (ide->do_initial_read) {
                         ide->do_initial_read = 0;
-                        ide->sector_pos = 0;
-                        hdd_read_sectors(&ide->hdd_file, ide_get_sector(ide), ide->secount ? ide->secount : 256,
-                                         ide->sector_buffer);
+                        ide_read_sectors(ide);
+                }
+                if (ide->sector_pos >= ide->sectors_read) {
+                        error = ide->read_error;
+                        goto sector_error;
                 }
                 ide->pos = 0;
 
@@ -910,9 +965,11 @@ void callbackide(int ide_board) {
                 }
                 if (ide->do_initial_read) {
                         ide->do_initial_read = 0;
-                        ide->sector_pos = 0;
-                        hdd_read_sectors(&ide->hdd_file, ide_get_sector(ide), ide->secount ? ide->secount : 256,
-                                         ide->sector_buffer);
+                        ide_read_sectors(ide);
+                }
+                if (ide->sector_pos >= ide->sectors_read) {
+                        error = ide->read_error;
+                        goto sector_error;
                 }
                 memcpy(ide->buffer, &ide->sector_buffer[ide->sector_pos * 512], 512);
                 ide->sector_pos++;
@@ -935,7 +992,9 @@ void callbackide(int ide_board) {
                 if (IDE_DRIVE_IS_CDROM(ide)) {
                         goto abort_cmd;
                 }
-                hdd_write_sectors(&ide->hdd_file, ide_get_sector(ide), 1, ide->buffer);
+                error = ide_write_sector(ide);
+                if (error)
+                        goto sector_error;
                 ide_irq_raise(ide);
                 ide->secount = (ide->secount - 1) & 0xff;
                 if (ide->secount) {
@@ -958,7 +1017,9 @@ void callbackide(int ide_board) {
                                 timer_set_delay_u64(&ide_timer[ide_board], 6 * IDE_TIME); /*DMA not performed, try again later*/
                         else {
                                 /*DMA successful*/
-                                hdd_write_sectors(&ide->hdd_file, ide_get_sector(ide), 1, ide->buffer);
+                                error = ide_write_sector(ide);
+                                if (error)
+                                        goto sector_error;
 
                                 ide->atastat = DRQ_STAT | READY_STAT | DSC_STAT;
 
@@ -980,7 +1041,9 @@ void callbackide(int ide_board) {
                 if (IDE_DRIVE_IS_CDROM(ide)) {
                         goto abort_cmd;
                 }
-                hdd_write_sectors(&ide->hdd_file, ide_get_sector(ide), 1, ide->buffer);
+                error = ide_write_sector(ide);
+                if (error)
+                        goto sector_error;
                 ide->blockcount++;
                 if (ide->blockcount >= ide->blocksize || ide->secount == 1) {
                         ide->blockcount = 0;
@@ -1002,6 +1065,17 @@ void callbackide(int ide_board) {
                 if (IDE_DRIVE_IS_CDROM(ide)) {
                         goto abort_cmd;
                 }
+                {
+                        int count = ide->secount ? ide->secount : 256;
+                        int available = ide_sectors_available(ide, count);
+                        if (available < count) {
+                                ide->secount = (count - available) & 0xff;
+                                while (available--)
+                                        ide_next_sector(ide);
+                                error = IDNF_ERR;
+                                goto sector_error;
+                        }
+                }
                 ide->pos = 0;
                 ide->atastat = READY_STAT | DSC_STAT;
                 //                pclog("Read verify callback %i %i %i offset %08X %i
@@ -1014,6 +1088,10 @@ void callbackide(int ide_board) {
         case WIN_FORMAT:
                 if (IDE_DRIVE_IS_CDROM(ide)) {
                         goto abort_cmd;
+                }
+                if (!ide_sectors_available(ide, 1)) {
+                        error = IDNF_ERR;
+                        goto sector_error;
                 }
                 hdd_format_sectors(&ide->hdd_file, ide_get_sector(ide), ide->secount);
                 ide->atastat = READY_STAT | DSC_STAT;
@@ -1124,6 +1202,19 @@ abort_cmd:
         ide->command = 0;
         ide->atastat = READY_STAT | ERR_STAT | DSC_STAT;
         ide->error = ABRT_ERR;
+        ide->pos = 0;
+        ide_irq_raise(ide);
+        return;
+
+sector_error: /* The command ends at the sector in the registers */
+        if (ide->lba) {
+                ide->sector = ide->lba_addr & 0xff;
+                ide->cylinder = (ide->lba_addr >> 8) & 0xffff;
+                ide->head = (ide->lba_addr >> 24) & 0xf;
+        }
+        ide->command = 0;
+        ide->atastat = READY_STAT | ERR_STAT | DSC_STAT;
+        ide->error = error;
         ide->pos = 0;
         ide_irq_raise(ide);
 }

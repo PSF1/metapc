@@ -203,6 +203,17 @@ static int hdd_sectors_inside(const hdd_file_t *hdd, int offset, int nr_sectors)
         return nr_sectors;
 }
 
+int hdd_sectors_available(hdd_file_t *hdd, int offset, int nr_sectors) {
+        if (hdd->img_type == HDD_IMG_VHD) {
+                /* The size of a VHD can be over its geometry. */
+                uint64_t total = mvhd_get_current_size((MVHDMeta *)hdd->f) / 512;
+                if (offset < 0 || (uint64_t)offset >= total || nr_sectors <= 0)
+                        return 0;
+                return (total - offset) < (uint64_t)nr_sectors ? (int)(total - offset) : nr_sectors;
+        }
+        return hdd_sectors_inside(hdd, offset, nr_sectors);
+}
+
 static void hdd_sound_access(hdd_file_t *hdd, int offset) {
         int per_cyl = hdd->spt * hdd->hpc;
 

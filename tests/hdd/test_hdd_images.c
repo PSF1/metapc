@@ -155,6 +155,14 @@ static void outside(const char *path, const char *what) {
         hdd_close(&hdd);
         size = file_size(path);
 
+        open_image(&hdd, path);
+        for (i = 0; i < (int)(sizeof(starts) / sizeof(starts[0])); i++)
+                CHECK(hdd_sectors_available(&hdd, starts[i], 2) == 0, "%s: it has a sector %i", what, starts[i]);
+        CHECK(hdd_sectors_available(&hdd, 0, 256) == 256 && hdd_sectors_available(&hdd, TOTAL - 1, 1) == 1 &&
+                      hdd_sectors_available(&hdd, TOTAL - 3, 256) == 3 && hdd_sectors_available(&hdd, 5, 0) == 0,
+              "%s: wrong count of the sectors there are", what);
+        hdd_close(&hdd);
+
         for (i = 0; i < (int)(sizeof(starts) / sizeof(starts[0])); i++) {
                 open_image(&hdd, path);
                 memset(buf, 0xcc, sizeof(buf));

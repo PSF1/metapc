@@ -55,6 +55,8 @@ extern device_t ide_device;
 /* Bits of 'error' */
 #define ABRT_ERR 0x04 /* Command aborted */
 #define MCR_ERR 0x08  /* Media change request */
+#define IDNF_ERR 0x10 /* ID not found: the disk has no such sector */
+#define UNC_ERR 0x40  /* Uncorrectable data */
 
 #define FEATURE_SET_TRANSFER_MODE 0x03
 #define FEATURE_ENABLE_IRQ_OVERLAPPED 0x5d

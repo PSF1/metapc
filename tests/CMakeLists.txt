@@ -517,6 +517,15 @@ target_compile_options(test-hdd-images PRIVATE -fno-common)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/hdd-images)
 add_test(NAME hard-disk-images COMMAND test-hdd-images ${CMAKE_CURRENT_BINARY_DIR}/hdd-images)
 
+# IDE hard disks (src/ide/ide.c): the error for sectors the disk does not
+# have or the host cannot read, by PIO, multiple and DMA, LBA and CHS.
+add_executable(test-ide
+        ${CMAKE_SOURCE_DIR}/src/ide/ide.c
+        ide/test_ide.c
+        )
+target_compile_options(test-ide PRIVATE -fno-common)
+add_test(NAME ide-hard-disks COMMAND test-ide)
+
 # Drive sounds (src/sound/sound_drives.c): every hard disk seek the guest
 # makes is heard, also several commands to one cylinder or there and back.
 add_executable(test-drive-sounds
