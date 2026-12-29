@@ -40,6 +40,7 @@ cpu_ctx_t cpu_ctxs[CPU_CTX_MAX]; /* the CPU's variables (cpu_ctx.h): tsc */
 int cpu_busspeed = 66666666;
 uint64_t xt_cpu_multi;
 PPI ppi;
+int nmi;
 int nmi_auto_clear;
 int speakon;
 int ppispeakon;
