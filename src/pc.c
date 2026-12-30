@@ -863,6 +863,7 @@ void loadconfig(char *fn) {
         cpu_waitstates = config_get_int(CFG_MACHINE, NULL, "cpu_waitstates", 0);
         for (c = 0; c < BOARD_PART_KINDS; c++)
                 board_part_set(c, config_get_string(CFG_MACHINE, NULL, (char *)board_part_config_key(c), ""));
+        board_parts_check();
 
         p = (char *)config_get_string(CFG_MACHINE, NULL, "gfxcard", "");
         if (p)

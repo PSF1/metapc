@@ -71,3 +71,20 @@ const char *board_part_current(int kind) {
 
         return p ? p->internal_name : "";
 }
+
+void board_parts_check() {
+        const char *m = model_get_internal_name();
+        int kind, c;
+
+        for (kind = 0; kind < BOARD_PART_KINDS; kind++) {
+                const char *chosen = board_part_chosen[kind];
+                int found = !chosen[0];
+
+                for (c = 0; c < board_part_count(m, kind); c++)
+                        if (!strcmp(board_part_get(m, kind, c)->internal_name, chosen))
+                                found = 1;
+                if (!found)
+                        pclog("%s = %s in the configuration: the board %s cannot have that chip here, it runs with its own\n",
+                              board_part_config_key(kind), chosen, m);
+        }
+}

@@ -568,7 +568,10 @@ TrwCheck trw_check_board(const TrwBoard &board, int forced) {
                                                 : "Its Super I/O (" + join(superio) +
                                                           ") differs from the emulated board's, so the BIOS may not find "
                                                           "the floppy, serial or parallel ports.");
-                }
+                } else if (!superio.empty())
+                        check.warnings.push_back("Its Super I/O (" + join(superio) +
+                                                 ") is not emulated: the floppy, serial and parallel ports stay at their "
+                                                 "standard addresses, whatever the BIOS sets them to.");
                 if (base->note)
                         check.warnings.push_back(base->note);
         }

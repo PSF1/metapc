@@ -23,5 +23,7 @@ void board_part_set(int kind, const char *internal_name);
 const char *board_part_config_key(int kind);
 /*The chip of a kind the current model runs with: the chosen one if the model offers it, else its own.*/
 const char *board_part_current(int kind);
+/*Say in the log if the configuration names a chip the current model cannot have: it runs with its own.*/
+void board_parts_check();
 
 #endif /* _BOARD_PARTS_H_ */

@@ -462,6 +462,28 @@ if(PCEM_DISPLAY_ENGINE STREQUAL "wxWidgets")
         file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/ma)
         add_test(NAME machine-files COMMAND test-machine-archive ${CMAKE_CURRENT_BINARY_DIR}/ma)
         set_tests_properties(machine-files PROPERTIES TIMEOUT 120)
+
+        # What the motherboard search (src/wx-ui/wx-trw.cc) says of a board's
+        # Super I/O chip, on boards made in the test: nothing is downloaded.
+        add_executable(test-trw-check
+                ${CMAKE_SOURCE_DIR}/src/wx-ui/wx-trw.cc
+                ${CMAKE_SOURCE_DIR}/src/wx-ui/board-layout.cc
+                ${CMAKE_SOURCE_DIR}/src/models/board_io.c
+                ${CMAKE_SOURCE_DIR}/src/models/board_parts.c
+                ${CMAKE_SOURCE_DIR}/src/plugin-api/paths.c
+                ${CMAKE_SOURCE_DIR}/src/plugin-api/config.c
+                ${CMAKE_SOURCE_DIR}/src/plugin-api/fs-utils.c
+                trw/test_trw_check.cc
+                )
+        target_include_directories(test-trw-check PRIVATE
+                ${CMAKE_SOURCE_DIR}/includes/private/wx-ui
+                ${CMAKE_SOURCE_DIR}/includes/private/plugin-api
+                ${CMAKE_SOURCE_DIR}/includes/public
+                )
+        target_compile_definitions(test-trw-check PRIVATE pcem_plugin_api_EXPORTS)
+        target_compile_options(test-trw-check PRIVATE -UPCEM_VERSION_STRING "-DPCEM_VERSION_STRING=\"vNext\"")
+        target_link_libraries(test-trw-check PRIVATE ${wxWidgets_LIBRARIES} ${SDL2_LIBRARIES})
+        add_test(NAME motherboard-search COMMAND test-trw-check)
 endif()
 
 # The cassette recorder (src/devices/tape_deck.c): TAP, TZX and WAV images
@@ -653,6 +675,15 @@ add_executable(test-board-io
         )
 target_compile_options(test-board-io PRIVATE -fno-common)
 add_test(NAME board-ports COMMAND test-board-io)
+
+# The chips a board can have in place of its own (src/models/board_parts.c),
+# and the log's warning when a configuration names one it cannot have.
+add_executable(test-board-parts
+        ${CMAKE_SOURCE_DIR}/src/models/board_parts.c
+        boardparts/test_board_parts.c
+        )
+target_compile_options(test-board-parts PRIVATE -fno-common)
+add_test(NAME board-parts COMMAND test-board-parts)
 
 # AGP (src/bus/agp.c, src/bus/pci.c): the bus behind the PCI-to-AGP bridge
 # of the i440BX and the VIA MVP3 (src/models/i440bx.c, mvp3.c), the
