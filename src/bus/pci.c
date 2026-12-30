@@ -102,9 +102,10 @@ void pci_type2_write(uint16_t port, uint8_t val, void *priv) {
         //        pclog("pci_type2_write: port=%04x val=%02x %08x:%08x\n", port, val, cs, pc);
         if (port == 0xcf8) {
                 pci_func = (val >> 1) & 7;
+                /* A key written while the registers are open leaves them open. */
                 if (!pci_key && (val & 0xf0))
                         io_sethandler(0xc000, 0x1000, pci_type2_read, NULL, NULL, pci_type2_write, NULL, NULL, NULL);
-                else
+                else if (pci_key && !(val & 0xf0))
                         io_removehandler(0xc000, 0x1000, pci_type2_read, NULL, NULL, pci_type2_write, NULL, NULL, NULL);
                 pci_key = val & 0xf0;
         } else if (port == 0xcfa) {
@@ -194,6 +195,7 @@ void pci_init(int type) {
         int c;
 
         PCI = 1;
+        pci_key = pci_func = pci_bus = 0; /* closed: the machine's start took the handlers out */
 
         if (type == PCI_CONFIG_TYPE_1) {
                 io_sethandler(0x0cf8, 0x0001, NULL, NULL, pci_cf8_read, NULL, NULL, pci_cf8_write, NULL);

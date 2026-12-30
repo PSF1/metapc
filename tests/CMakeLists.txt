@@ -703,6 +703,18 @@ add_executable(test-agp
 target_compile_options(test-agp PRIVATE -fno-common)
 add_test(NAME agp COMMAND test-agp)
 
+# PCI configuration mechanism 2 (src/bus/pci.c), of the i430LX boards: the
+# devices' registers opened and closed through port CF8h.
+add_executable(test-pci
+        ${CMAKE_SOURCE_DIR}/src/bus/pci.c
+        ${CMAKE_SOURCE_DIR}/src/io.c
+        ${CMAKE_SOURCE_DIR}/src/cpu/smp_lock.c
+        ${CMAKE_SOURCE_DIR}/src/post_card.c
+        pci/test_pci.c
+        )
+target_compile_options(test-pci PRIVATE -fno-common)
+add_test(NAME pci-mechanism-2 COMMAND test-pci)
+
 # The POST card (src/post_card.c): the codes written to port 80h, the BIOS
 # found in the ROM and what its codes mean, on the free BIOSes MetaPC ships.
 add_executable(test-post-card
