@@ -5,6 +5,9 @@
 #include "lpt.h"
 #include "serial.h"
 #include "pc87307.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 typedef struct pc87307_t {
         int cur_reg;
@@ -139,6 +142,10 @@ uint8_t pc87307_read(uint16_t port, void *p) {
 }
 
 void pc87307_init(uint16_t base) {
+#ifdef PCEM_TINYCC
+        if (c_chipset_start("pc87307")) /*plugins/chipset/pc87307, at 2Eh as on the board with the chip*/
+                return;
+#endif
         memset(&pc87307_global, 0, sizeof(pc87307_t));
 
         pc87307_global.superio_cfg1 = 0x04;

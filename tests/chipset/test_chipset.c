@@ -36,6 +36,7 @@
                     plugins/chipset/fdc37c669 against
                     src/models/fdc37c669.c, configured at 3F0h and 370h
           pc87306   plugins/chipset/pc87306 against src/models/pc87306.c
+          pc87307   plugins/chipset/pc87307 against src/models/pc87307.c
           um8881f   plugins/chipset/um866x against src/models/um8881f.c: PCI
                     configuration space accesses in place of ports
           compaq    plugins/chipset/compaq against src/models/compaq.c: reads and
@@ -602,6 +603,13 @@ static const uint8_t pc87306_indexes[] = {0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x
 static const uint16_t pc87306_data[] = {0x2f, 0x78, 0x79, 0x74, 0x75, 0x3e8, 0x3e9};
 static const uint8_t pc87306_values[] = {0x0f, 0x07, 0x0b, 0x0d, 0x0e, 0x1e, 0x1d, 0xfa, 0x10, 0x98,
                                          0x30, 0x20, 0x01, 0x02, 0x4f, 0xcf, 0x6a, 0xee, 0x3c, 0x00};
+/*The PC87307: Plug and Play registers of the logical device chosen in 07h,
+  among them the floppy controller (3), the ports (4 to 6) and the ones that
+  are not there (9 to 15).*/
+static const uint8_t pc87307_indexes[] = {0x07, 0x07, 0x07, 0x07, 0x30, 0x30, 0x60, 0x61, 0x70, 0x74, 0x20, 0x21, 0x22, 0x31, 0xff};
+static const uint16_t pc87307_data[] = {0x2f};
+static const uint8_t pc87307_values[] = {0x03, 0x04, 0x05, 0x06, 0x03, 0x04, 0x05, 0x06, 0x01, 0x01, 0x00, 0x02,
+                                         0x07, 0x08, 0x09, 0x0f, 0xf8, 0x78, 0xe8, 0x16};
 /*The registers of a PCI chipset's cards a program mostly writes to.*/
 static const uint8_t um8881f_indexes[] = {0x00, 0x03, 0x04, 0x05, 0x40, 0x53, 0x54, 0x54, 0x55, 0x55, 0x55, 0x56, 0xff};
 static const int um8881f_cards[] = {16, 18};
@@ -699,6 +707,8 @@ static const chipset_t chipsets[] = {
          LIST(fdc37c669_370_data), 0, NULL, 0, 0, LIST(fdc37c669_values), NULL, 0, LIST(fdc37c669_370_prologue)},
         {"pc87306", "pc87306", {"pc87306"}, pc87306_c_start, 0x2e, LIST(pc87306_indexes), LIST(pc87306_data), 0, NULL, 0, 0,
          LIST(pc87306_values)},
+        {"pc87307", "pc87307", {"pc87307"}, pc87307_c_start, 0x2e, LIST(pc87307_indexes), LIST(pc87307_data), 0, NULL, 0, 0,
+         LIST(pc87307_values)},
         {"um8881f", "um866x", {"um8881f"}, um8881f_c_start, 0, LIST(um8881f_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0,
          LIST(um8881f_cards)},
         {"i430fx", "i430fx", {"i430fx"}, i430fx_c_start, 0, LIST(i430fx_indexes), NULL, 0, 0, i430fx_reset, 0, 0, NULL, 0,
@@ -1382,7 +1392,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|pc87307|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"

@@ -296,6 +296,40 @@ def pc87306_check(m, problems):
         problems.append(f"PC87306: the floppy controller's status is {off:02X}h off and {on:02X}h on")
 
 
+def pc87307_check(m, problems):
+    """The Super I/O moves serial port 1 (logical device 6) to 2E8h and back and
+    the parallel port (4) to 278h and back, turns the floppy controller (3)
+    off and on, and has no logical device 9."""
+    def move(dev, addr, irq):
+        for r, v in [(0x30, 0), (0x60, addr >> 8), (0x61, addr & 0xFF), (0x70, irq), (0x30, 1)]:
+            m.ldn_write(0x2E, 0x2F, dev, r, v)
+
+    def scratch(p, v, there, what):
+        m.out(p, v)
+        if (m.inp(p) == v) != there:
+            problems.append(f"PC87307: {what}, but {p:X}h {'does not keep' if there else 'keeps'} {v:02X}h")
+    m.ldn_write(0x2E, 0x2F, 5, 0x30, 0)
+    move(6, 0x2E8, 3)
+    scratch(0x2EF, 0x5A, True, "serial port 1 moved to 2E8h")
+    scratch(0x3FF, 0xA5, False, "serial port 1 moved to 2E8h")
+    move(6, 0x3F8, 4)
+    scratch(0x3FF, 0x3C, True, "serial port 1 back at 3F8h")
+    move(4, 0x278, 5)
+    scratch(0x278, 0x69, True, "the parallel port moved to 278h")
+    scratch(0x378, 0x96, False, "the parallel port moved to 278h")
+    move(4, 0x378, 7)
+    scratch(0x378, 0x5A, True, "the parallel port back at 378h")
+    m.ldn_write(0x2E, 0x2F, 3, 0x30, 0)
+    off = m.inp(0x3F4)
+    m.ldn_write(0x2E, 0x2F, 3, 0x30, 1)
+    on = m.inp(0x3F4)
+    if off != 0xFF or on == 0xFF:
+        problems.append(f"PC87307: the floppy controller's status is {off:02X}h off and {on:02X}h on")
+    m.ldn_write(0x2E, 0x2F, 9, 0x30, 1)
+    if m.ldn_read(0x2E, 0x2F, 9, 0x30) != 0xFF:
+        problems.append("PC87307: logical device 9 has a register 30h")
+
+
 # ---- The boards ----
 # CPU: (table, index) in the board's CPU tables; the first model of each kind
 
@@ -382,6 +416,21 @@ case("pc87306", "zappa", (0, 0), 16384, ["pc87306"], "pc87306",
      steps=[[(PC87306_FAR, far), (PC87306_PNP0, pnp0)] for far in (0x10, 0x15, 0x4e, 0x98, 0xda) for pnp0 in (0, 0x20, 0x30)],
      others={"i430fx": "i430fx"})
 
+# PC87307: the prologue gives the serial and parallel ports their addresses
+# and turns every device on, as a BIOS does.
+def pc87307_prologue():
+    out = []
+    for dev, addr, irq in [(3, 0x3F0, 6), (4, 0x378, 7), (5, 0x2F8, 3), (6, 0x3F8, 4)]:
+        for r, v in [(0x07, dev), (0x60, addr >> 8), (0x61, addr & 0xFF), (0x70, irq), (0x30, 1)]:
+            out += [(0x2E, r), (0x2F, v)]
+    return out
+
+
+case("pc87307", "vs440fx", (0, 0), 16384, ["pc87307"], "pc87307",
+     idx(0x2e, 0x2f, [0x20, 0x21, 0x22])
+     + [("ldn", 0x2e, 0x2f, d, r) for d in (3, 4, 5, 6, 9) for r in (0x30, 0x60, 0x61, 0x70, 0x74)],
+     prologue=pc87307_prologue(), check=pc87307_check, sense=UART_FDC)
+
 # The free Bochs BIOS on the OPTi 495 board, to its prompt
 BOCHS_CASES = ["ami386dx-bochs"]
 
@@ -436,6 +485,15 @@ class Machine:
         self.out(0x279, reg)
         return self.inp(0x3E3)
 
+    # a register of a logical device, chosen in register 07h
+    def ldn_write(self, ip, dp, dev, reg, v):
+        self.idx_write(ip, dp, 0x07, dev)
+        self.idx_write(ip, dp, reg, v)
+
+    def ldn_read(self, ip, dp, dev, reg):
+        self.idx_write(ip, dp, 0x07, dev)
+        return self.idx_read(ip, dp, reg)
+
     # a register of a walk
     def reg_read(self, r):
         if r[0] == "idx":
@@ -444,6 +502,8 @@ class Machine:
             return self.inp(r[1], r[2])
         if r[0] == "pci":
             return self.pci_read(*r[1:])
+        if r[0] == "ldn":
+            return self.ldn_read(*r[1:])
         return self.pnp_read(r[1], r[2])
 
     def reg_write(self, r, v):
@@ -454,6 +514,8 @@ class Machine:
             self.out(r[1], v if r[2] == 8 else v | v << 8, r[2])
         elif r[0] == "pci":
             self.pci_write(*r[1:], v)
+        elif r[0] == "ldn":
+            self.ldn_write(*r[1:], v)
         else:
             self.pnp_write(r[1], r[2], v)
 
@@ -477,6 +539,8 @@ def reg_name(r):
         return f"port {r[1]:X}h"
     if r[0] == "pci":
         return f"PCI {r[1]}:{r[2]}.{r[3]} {r[4]:02X}h"
+    if r[0] == "ldn":
+        return f"{r[1]:X}h device {r[3]} [{r[4]:02X}h]"
     return f"PnP device {r[1]} {r[2]:02X}h"
 
 
