@@ -193,7 +193,7 @@ static void aip_write(uint16_t addr, uint8_t val, void *p) {
                         }
                         break;
                 case AIP_SBCFG2:
-                        aip.regs[AIP_SACFG2] = (val & 0x01d) | (aip.regs[AIP_SACFG2] & 0x02);
+                        aip.regs[AIP_SBCFG2] = (val & 0x01d) | (aip.regs[AIP_SBCFG2] & 0x02);
                         break;
                 case AIP_IDECFG:
                         aip.regs[AIP_IDECFG] = val & 0x07;

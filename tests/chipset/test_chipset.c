@@ -67,6 +67,11 @@
         W83977TF (src/models/w83977tf.c) 0 to 10; the registers of the others
         up to 15, which a program can also choose, read FFh.
 
+    test-chipset 82091aa-serial2
+        Register 41h of the 82091AA (src/models/82091aa.c), the second of
+        serial port 2, keeps what is written to it and leaves register 31h,
+        that of serial port 1, alone.
+
     test-chipset banks [--plugin DIR] [-v]
         The DRAM banks of the OPTi 82C802G plugin (register 24h): for
         several amounts of RAM, sizes the memory as the IBM PS/ValuePoint
@@ -113,6 +118,7 @@
 #include "pc87307.h"
 #include "w83877tf.h"
 #include "w83977tf.h"
+#include "82091aa.h"
 #include "um8881f.h"
 #include "pci.h"
 #include "compaq.h"
@@ -533,6 +539,10 @@ static void w83877tf_c_start(void) {
 static void w83977tf_c_start(void) {
         c_chipset_enabled = 0;
         w83977tf_init(0x3f0, 0x87);
+}
+static void i82091aa_c_start(void) {
+        c_chipset_enabled = 0;
+        aip_82091aa_init(0x22);
 }
 static void i430fx_c_start(void) {
         c_chipset_enabled = 0;
@@ -1174,6 +1184,35 @@ static int logical_devices(const char *name, uint16_t index, int last) {
         return failed;
 }
 
+/* ---- The second register of each serial port of the 82091AA ---- */
+
+static int i82091aa_serial2(void) {
+        /*bit 1 is read only, and set*/
+        static const uint8_t writes[][2] = {{0x31, 0x04}, {0x41, 0x11}};
+        static const uint8_t wants[][2] = {{0x31, 0x06}, {0x41, 0x13}};
+        int c, failed = 0;
+
+        io_init();
+        i82091aa_c_start();
+        for (c = 0; c < 2; c++) {
+                outb(0x22, writes[c][0]);
+                outb(0x23, writes[c][1]);
+        }
+        for (c = 0; c < 2; c++) {
+                int got;
+
+                outb(0x22, wants[c][0]);
+                got = inb(0x23);
+                if (got != wants[c][1]) {
+                        fprintf(stdout, "register %02X: %02X, expected %02X\n", wants[c][0], got, wants[c][1]);
+                        failed = 1;
+                }
+        }
+        if (!failed)
+                fprintf(stdout, "82091AA: registers 31h and 41h keep each its own value, as expected\n");
+        return failed;
+}
+
 /* ---- DRAM banks of the OPTi 82C802G ---- */
 
 #define MB 0x100000u
@@ -1430,6 +1469,8 @@ int main(int argc, char **argv) {
                 outb(0x3f0, 0x87);
                 return logical_devices("W83977TF", 0x3f0, 10);
         }
+        if (argc >= 2 && !strcmp(argv[1], "82091aa-serial2"))
+                return i82091aa_serial2();
         if (argc >= 2 && !strcmp(argv[1], "port92")) {
                 snprintf(path, sizeof(path), "%s/opti802g", TEST_C_PLUGIN_DIR);
                 if (load(plugin ? plugin : path))
@@ -1458,6 +1499,7 @@ int main(int argc, char **argv) {
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"
+                        "       test-chipset 82091aa-serial2\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");
         return 1;
