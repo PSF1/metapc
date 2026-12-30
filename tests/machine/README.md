@@ -455,6 +455,8 @@ read on the plugin must be what the built-in code gives (the machine's
 | `opti802g` | OPTi 82C802G board | OPTi 82C802G (`opti802g`) | no built-in code: shadow RAM, write protection, scratch registers, A20 checked outright |
 | `i430fx` | Intel Advanced/ZP | i430FX (`i430fx`) | PCI; PAM shadow checked outright |
 | `um8669f` | Shuttle HOT-557 | UM8669F (`um866x`) | Plug and Play: serial port 1 moved to 2E8h and back |
+| `fdc37c669` | FIC VA-503+ | FDC37C669 (`fdc37c669`) | at 3F0h: serial port 1 moved to 2E8h and back, floppy controller off and on |
+| `fdc37c669_370` | Tyan S1564D | FDC37C669 (`fdc37c669`) | the same, at 370h |
 | `ami386dx-bochs` | AMI 386DX clone | OPTi 82C495 | the free Bochs BIOS to "No bootable device", on both |
 
 The UM8881F (also in `um866x`) is on no board yet, so it has no case here;

@@ -64,7 +64,8 @@ enum {
         F(mem_mapping_set_addr) F(mem_mapping_set_exec) D(ram_mid_mapping) D(ram)                                               \
         /*The board's devices*/                                                                                                  \
         F(fdc_add) F(fdc_remove) F(serial1_set) F(serial2_set) F(serial1_remove) F(serial2_remove) F(lpt1_init) F(lpt1_remove)   \
-        F(lpt2_remove) F(ide_pri_enable) F(ide_pri_disable)                                                                      \
+        F(lpt2_remove) F(ide_pri_enable) F(ide_pri_disable) F(fdc_update_enh_mode) F(fdc_update_densel_force)                    \
+        F(fdc_update_rwc)                                                                                                        \
         /*PCI*/                                                                                                                  \
         F(pci_add_specific) D(smram_enable) D(smram_disable)                                                                     \
         /*Memory of the board's own*/                                                                                            \

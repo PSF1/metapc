@@ -111,6 +111,9 @@ void io_removehandler(uint16_t base, int size, uint8_t (*inb)(uint16_t addr, voi
    them to plugins); a CPU test has none. */
 void fdc_add() {}
 void fdc_remove() {}
+void fdc_update_enh_mode(int enh_mode) {}
+void fdc_update_densel_force(int densel_force) {}
+void fdc_update_rwc(int drive, int rwc) {}
 void ide_pri_enable() {}
 void ide_pri_disable() {}
 void lpt1_init(uint16_t port) {}

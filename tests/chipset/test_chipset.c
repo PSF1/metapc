@@ -32,6 +32,9 @@
           wd76c10   plugins/chipset/wd76c10 against src/models/wd76c10.c (16-bit
                     registers, each at its own port: byte and word accesses)
           um8669f   plugins/chipset/um866x against src/models/um8669f.c
+          fdc37c669, fdc37c669_370
+                    plugins/chipset/fdc37c669 against
+                    src/models/fdc37c669.c, configured at 3F0h and 370h
           um8881f   plugins/chipset/um866x against src/models/um8881f.c: PCI
                     configuration space accesses in place of ports
           compaq    plugins/chipset/compaq against src/models/compaq.c: reads and
@@ -93,6 +96,7 @@
 #include "vl82c480.h"
 #include "wd76c10.h"
 #include "um8669f.h"
+#include "fdc37c669.h"
 #include "um8881f.h"
 #include "pci.h"
 #include "compaq.h"
@@ -177,7 +181,10 @@ enum {
         EV_WRITE_LOOKUP,
         EV_RAM_WRITE,
         EV_MAPPING_ENABLE,
-        EV_NONTURBO
+        EV_NONTURBO,
+        EV_FDC_ENH_MODE,
+        EV_FDC_DENSEL,
+        EV_FDC_RWC
 };
 static const char *const event_names[] = {"read",
                                           "mem_set_mem_state",
@@ -202,7 +209,10 @@ static const char *const event_names[] = {"read",
                                           "addwritelookup",
                                           "mem_write_ram*_page",
                                           "mem_mapping_enable",
-                                          "cpu_set_nonturbo_divider"};
+                                          "cpu_set_nonturbo_divider",
+                                          "fdc_update_enh_mode",
+                                          "fdc_update_densel_force",
+                                          "fdc_update_rwc"};
 
 typedef struct event_t {
         int kind;
@@ -388,6 +398,9 @@ void mem_remap_top_384k() { event(EV_REMAP_TOP, 384, 0, 0); }
   and off.*/
 void fdc_add() { event(EV_FDC, 1, 0, 0); }
 void fdc_remove() { event(EV_FDC, 0, 0, 0); }
+void fdc_update_enh_mode(int enh_mode) { event(EV_FDC_ENH_MODE, enh_mode, 0, 0); }
+void fdc_update_densel_force(int densel_force) { event(EV_FDC_DENSEL, densel_force, 0, 0); }
+void fdc_update_rwc(int drive, int rwc) { event(EV_FDC_RWC, drive, rwc, 0); }
 void serial1_set(uint16_t addr, int irq) { event(EV_SERIAL_SET, 1, addr, irq); }
 void serial2_set(uint16_t addr, int irq) { event(EV_SERIAL_SET, 2, addr, irq); }
 void serial1_remove() { event(EV_SERIAL_REMOVE, 1, 0, 0); }
@@ -474,6 +487,14 @@ static void um8669f_c_start(void) {
         c_chipset_enabled = 0;
         um8669f_init();
 }
+static void fdc37c669_c_start(void) {
+        c_chipset_enabled = 0;
+        fdc37c669_init();
+}
+static void fdc37c669_370_c_start(void) {
+        c_chipset_enabled = 0;
+        fdc37c669_init_at(0x370);
+}
 static void i430fx_c_start(void) {
         c_chipset_enabled = 0;
         i430fx_init();
@@ -543,6 +564,21 @@ static const uint8_t um8669f_indexes[] = {0xaa, 0xaa, 0xaa, 0xaa, 0x55, 0xc1, 0x
 static const uint16_t um8669f_data[] = {0xa79, 0x109, 0x279, 0x279, 0x3e3, 0x109};
 static const uint8_t um8669f_values[] = {0x80, 0xff, 0x07, 0x30, 0x60, 0x61, 0x70, 0x74, 0x00, 0x01,
                                          0x02, 0x03, 0x05, 0x03, 0xf8, 0x78, 0x04, 0x06};
+/*The FDC37C669: 55h twice enters configuration mode, AAh leaves it (register
+  AAh of the readback too); 01h makes registers 00h-0Fh read-only when a
+  value without bit 7 is written, so it comes up less than the others. The
+  values are often addresses, IRQs and the bits that power the devices.*/
+static const uint8_t fdc37c669_indexes[] = {0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0xaa, 0x00, 0x00, 0x01, 0x02, 0x02,
+                                            0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0b, 0x0c, 0x0d,
+                                            0x0e, 0x0f, 0x10, 0x11, 0x12, 0x1e, 0x1f, 0x20, 0x20, 0x21, 0x22, 0x23,
+                                            0x23, 0x24, 0x24, 0x25, 0x25, 0x26, 0x27, 0x28, 0x28, 0x29, 0x2a, 0xff};
+static const uint16_t fdc37c669_data[] = {0x3f1};
+static const uint16_t fdc37c669_370_data[] = {0x371};
+static const uint8_t fdc37c669_values[] = {0xfc, 0xfe, 0xbe, 0xfa, 0xba, 0xde, 0x9e, 0xef, 0x3c, 0x3f,
+                                           0x43, 0x34, 0x88, 0x9c, 0x8c, 0x80, 0x08, 0x28, 0x01, 0x00};
+/*In configuration mode.*/
+static const uint16_t fdc37c669_prologue[] = {0x3f0, 0x55, 0x3f0, 0x55};
+static const uint16_t fdc37c669_370_prologue[] = {0x370, 0x55, 0x370, 0x55};
 /*The registers of a PCI chipset's cards a program mostly writes to.*/
 static const uint8_t um8881f_indexes[] = {0x00, 0x03, 0x04, 0x05, 0x40, 0x53, 0x54, 0x54, 0x55, 0x55, 0x55, 0x56, 0xff};
 static const int um8881f_cards[] = {16, 18};
@@ -634,6 +670,10 @@ static const chipset_t chipsets[] = {
         {"wd76c10", "wd76c10", {"wd76c10"}, wd76c10_c_start, 0x2072, LIST(wd76c10_indexes), LIST(wd76c10_data), 1},
         {"um8669f", "um866x", {"um8669f"}, um8669f_c_start, 0x108, LIST(um8669f_indexes), LIST(um8669f_data), 0, NULL, 0, 0,
          LIST(um8669f_values), NULL, 0, LIST(um8669f_prologue)},
+        {"fdc37c669", "fdc37c669", {"fdc37c669"}, fdc37c669_c_start, 0x3f0, LIST(fdc37c669_indexes), LIST(fdc37c669_data), 0,
+         NULL, 0, 0, LIST(fdc37c669_values), NULL, 0, LIST(fdc37c669_prologue)},
+        {"fdc37c669_370", "fdc37c669", {"fdc37c669_370"}, fdc37c669_370_c_start, 0x370, LIST(fdc37c669_indexes),
+         LIST(fdc37c669_370_data), 0, NULL, 0, 0, LIST(fdc37c669_values), NULL, 0, LIST(fdc37c669_370_prologue)},
         {"um8881f", "um866x", {"um8881f"}, um8881f_c_start, 0, LIST(um8881f_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0,
          LIST(um8881f_cards)},
         {"i430fx", "i430fx", {"i430fx"}, i430fx_c_start, 0, LIST(i430fx_indexes), NULL, 0, 0, i430fx_reset, 0, 0, NULL, 0,
@@ -1287,7 +1327,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");

@@ -34,6 +34,9 @@
 #include "lpt.h"
 #include "serial.h"
 #include "fdc37c669.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 typedef struct fdc37c669_t {
         int tries;     /* 55h writes seen on the way into configuration mode */
@@ -235,6 +238,11 @@ static uint8_t fdc37c669_read(uint16_t port, void *p) {
 void fdc37c669_init_at(uint16_t config_port) {
         fdc37c669_t *dev = &fdc37c669_global;
 
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/fdc37c669, which tells the port by the name*/
+        if (c_chipset_start(config_port == 0x370 ? "fdc37c669_370" : "fdc37c669"))
+                return;
+#endif
         memset(dev, 0, sizeof(fdc37c669_t));
 
         /*Power-on values; every device is off until the BIOS gives it an address.*/

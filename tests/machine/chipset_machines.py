@@ -77,17 +77,19 @@ def pci(dev, regs, bus=0, func=0):
 # steps: settings of several registers at once ([(register, value)...]), as a
 # BIOS makes them, each looked at as a walk's value is;
 # preboot: port writes before the BIOS runs; prologue: port writes before the walk
-# (unlocking); extra_probes: addresses of
+# (unlocking); config: more lines of the machine's configuration (a board's
+# Super I/O chip); extra_probes: addresses of
 # the chipset's own; sense: ports read at each step; check: a function with
 # checks of its own.
 CASES = []
 
 
 def case(name, board, cpu, mem, chipsets, plugin, walk, gfx="cga", builtin=True, prologue=(), extra_probes=(),
-         check=None, bus24=False, sense=(), preboot=(), steps=()):
+         check=None, bus24=False, sense=(), preboot=(), steps=(), config=None):
     CASES.append(dict(name=name, board=board, cpu=cpu, mem=mem, chipsets=chipsets, plugin=plugin, walk=walk,
                       gfx=gfx, builtin=builtin, prologue=list(prologue), extra_probes=list(extra_probes),
-                      check=check, bus24=bus24, sense=list(sense), preboot=list(preboot), steps=list(steps)))
+                      check=check, bus24=bus24, sense=list(sense), preboot=list(preboot), steps=list(steps),
+                      config=config or {}))
 
 
 # Ports read at each step where the chipset moves the board's serial ports
@@ -225,6 +227,40 @@ def um8669f_check(m, problems):
     m.out(0x108, 0x55)
 
 
+def fdc37c669_check(port):
+    """The Super I/O configured at port moves serial port 1 to 2E8h and back,
+    turns the floppy controller on, and takes nothing once AAh is written."""
+    def check(m, problems):
+        def reg(r, v):
+            m.idx_write(port, port + 1, r, v)
+
+        def scratch(p, v, there, what):
+            m.out(p, v)
+            if (m.inp(p) == v) != there:
+                problems.append(f"FDC37C669: {what}, but {p:X}h {'does not keep' if there else 'keeps'} {v:02X}h")
+        m.out(port, 0xAA)
+        m.out(port, 0x55)
+        m.out(port, 0x55)
+        reg(0x25, 0x00)
+        reg(0x28, 0x33)
+        reg(0x24, 0xBA)
+        scratch(0x2EF, 0x5A, True, "serial port 1 moved to 2E8h")
+        scratch(0x3FF, 0xA5, False, "serial port 1 moved to 2E8h")
+        reg(0x28, 0x43)
+        reg(0x24, 0xFE)
+        scratch(0x3FF, 0x3C, True, "serial port 1 back at 3F8h")
+        reg(0x20, 0x00)
+        off = m.inp(0x3F4)
+        reg(0x20, 0xFC)
+        on = m.inp(0x3F4)
+        if off != 0xFF or on == 0xFF:
+            problems.append(f"FDC37C669: the floppy controller's status is {off:02X}h off and {on:02X}h on")
+        m.out(port, 0xAA)
+        reg(0x24, 0x00)
+        scratch(0x3FF, 0xC3, True, "out of configuration mode, serial port 1 turned off")
+    return check
+
+
 # ---- The boards ----
 # CPU: (table, index) in the board's CPU tables; the first model of each kind
 
@@ -283,6 +319,24 @@ case("i430fx", "zappa", (0, 0), 16384, ["i430fx"], "i430fx",
 case("um8669f", "430vx", (0, 0), 16384, ["um8669f"], "um866x",
      [("pnp", d, r) for d in (0, 1, 2, 3) for r in (0x30, 0x60, 0x61, 0x70)],
      prologue=[(0x108, 0xaa), (0x108, 0xc1), (0x109, 0x80)], check=um8669f_check, sense=UART_FDC)
+
+# FDC37C669: 01h last, as a value without bit 7 makes 00h-0Fh read-only until
+# a reset. The steps give two devices their addresses and IRQs, as a BIOS does.
+FDC37C669_REGS = [0x20, 0x23, 0x24, 0x25, 0x28, 0x00, 0x02, 0x03, 0x04, 0x05, 0x0b, 0x0d, 0x0e, 0x1e, 0x01]
+
+
+def fdc37c669_case(name, board, port, chipset, config=None):
+    def r(i):
+        return ("idx", port, port + 1, i)
+    case(name, board, (0, 0), 16384, [chipset], "fdc37c669",
+         [r(i) for i in FDC37C669_REGS],
+         prologue=[(port, 0x55), (port, 0x55), (port, 0x20), (port + 1, 0xfc), (port, 0x24), (port + 1, 0xfe),
+                   (port, 0x25), (port + 1, 0xbe), (port, 0x28), (port + 1, 0x43), (port, 0x23), (port + 1, 0xde)],
+         check=fdc37c669_check(port), sense=UART_FDC, config=config)
+
+
+fdc37c669_case("fdc37c669", "fic_va503p", 0x3f0, "fdc37c669", {"board_superio": "fdc37c669"})
+fdc37c669_case("fdc37c669_370", "s1564d", 0x370, "fdc37c669_370")
 
 # The free Bochs BIOS on the OPTi 495 board, to its prompt
 BOCHS_CASES = ["ami386dx-bochs"]
@@ -445,7 +499,8 @@ def write_config(path, c, bios, gfx=None):
     table, cpu = c["cpu"]
     keys = {"model": c["board"], "cpu_manufacturer": table, "cpu": cpu, "fpu": "none", "cpu_use_dynarec": 0,
             "gfxcard": gfx or c["gfx"], "sndcard": "none", "mem_size": c["mem"], "hdd_controller": "none",
-            "drive_sounds": 0, "disc_a": "", "disc_b": "", "custom_bios": bios, "custom_bios_model": c["board"]}
+            "drive_sounds": 0, "disc_a": "", "disc_b": "", "custom_bios": bios, "custom_bios_model": c["board"],
+            **c["config"]}
     with open(path, "w") as f:
         for k, v in keys.items():
             f.write(f"{k} = {v}\n")
