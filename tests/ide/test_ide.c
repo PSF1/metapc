@@ -155,7 +155,7 @@ static int dma_write(int channel, uint8_t *d, int size, void *p) {
 static void dma_irq(int channel, void *p) { dma_irqs++; }
 
 /* Lets the drive work until it is not busy. */
-static int wait(void) {
+static int wait_ready(void) {
         int i;
         for (i = 0; i < 2000 && (readide(0, 0x3f6) & BUSY_STAT); i++) {
                 ide_timer[0].enabled = 0;
@@ -193,10 +193,10 @@ static int transfer(int mode, int write, int count) {
         irqs = 0;
         writeide(0, 0x1f7, write ? write_cmd[mode] : read_cmd[mode]);
         if (mode == DMA) {
-                wait();
+                wait_ready();
                 return dma_sectors;
         }
-        while ((wait() & (DRQ_STAT | ERR_STAT)) == DRQ_STAT && n < count) {
+        while ((wait_ready() & (DRQ_STAT | ERR_STAT)) == DRQ_STAT && n < count) {
                 for (i = 0; i < 128; i++) {
                         if (write)
                                 writeidel(0, data[n][i]);
@@ -205,7 +205,7 @@ static int transfer(int mode, int write, int count) {
                 }
                 n++;
         }
-        wait();
+        wait_ready();
         return n;
 }
 
@@ -278,7 +278,7 @@ static void simple(const char *what, uint8_t cmd, uint8_t error, int from, int z
         if (cmd == 0x50)
                 for (i = 0; i < 128; i++)
                         writeidel(0, 0);
-        wait();
+        wait_ready();
         if (error)
                 check_error(what, error);
         else
@@ -306,7 +306,7 @@ int main(int argc, char **argv) {
         fresh_disk();
         set_lba(0, 8);
         writeide(0, 0x1f7, 0xc6); /* blocks of 8 for the multiple commands */
-        wait();
+        wait_ready();
         check_ok("set multiple mode");
 
         for (mode = PIO; mode <= DMA; mode++)
@@ -385,7 +385,7 @@ int main(int argc, char **argv) {
                 fresh_disk();
                 set_lba(0, 1);
                 writeide(0, 0x1f7, 0xec);
-                wait();
+                wait_ready();
                 check_ok(what);
                 for (i = 0; i < 256; i++)
                         id[i] = readidew(0);
