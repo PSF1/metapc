@@ -73,6 +73,10 @@
         serial port 2, keeps what is written to it and leaves register 31h,
         that of serial port 1, alone.
 
+    test-chipset 82091aa-lpt2
+        The 82091AA has one parallel port: setting it takes out the second
+        one a machine starts with, at 278h.
+
     test-chipset banks [--plugin DIR] [-v]
         The DRAM banks of the OPTi 82C802G plugin (register 24h): for
         several amounts of RAM, sizes the memory as the IBM PS/ValuePoint
@@ -1220,6 +1224,27 @@ static int i82091aa_serial2(void) {
         return failed;
 }
 
+/* ---- The only parallel port of the 82091AA ---- */
+
+static int i82091aa_lpt2(void) {
+        int c;
+
+        recording = 0;
+        event_count[recording] = 0;
+        io_init();
+        i82091aa_c_start();
+        outb(0x22, 0x20);
+        outb(0x23, 0x01); /*on, at 378h*/
+        for (c = 0; c < event_count[recording]; c++) {
+                if (events[recording][c].kind == EV_LPT_REMOVE && events[recording][c].a == 2) {
+                        fprintf(stdout, "82091AA: the machine's second parallel port is taken out, as expected\n");
+                        return 0;
+                }
+        }
+        fprintf(stdout, "82091AA: the parallel port is set, and the machine's second one stays\n");
+        return 1;
+}
+
 /* ---- DRAM banks of the OPTi 82C802G ---- */
 
 #define MB 0x100000u
@@ -1478,6 +1503,8 @@ int main(int argc, char **argv) {
         }
         if (argc >= 2 && !strcmp(argv[1], "82091aa-serial2"))
                 return i82091aa_serial2();
+        if (argc >= 2 && !strcmp(argv[1], "82091aa-lpt2"))
+                return i82091aa_lpt2();
         if (argc >= 2 && !strcmp(argv[1], "port92")) {
                 snprintf(path, sizeof(path), "%s/opti802g", TEST_C_PLUGIN_DIR);
                 if (load(plugin ? plugin : path))
@@ -1507,6 +1534,7 @@ int main(int argc, char **argv) {
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"
                         "       test-chipset 82091aa-serial2\n"
+                        "       test-chipset 82091aa-lpt2\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");
         return 1;

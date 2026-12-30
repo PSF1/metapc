@@ -126,6 +126,7 @@ static void aip_write(uint16_t addr, uint8_t val, void *p) {
                 case AIP_PCFG1:
                         aip.regs[AIP_PCFG1] = val & 0xef;
                         lpt1_remove();
+                        lpt2_remove(); /*the chip has one parallel port*/
                         if (aip.regs[AIP_PCFG1] & PCFG1_PP_ENA) {
                                 switch (aip.regs[AIP_PCFG1] & PCFG1_PP_ADDR) {
                                 case PCFG1_PP_ADDR_378:

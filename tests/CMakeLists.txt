@@ -356,6 +356,7 @@ if(PCEM_TINYCC)
         add_test(NAME chipset-pc87307-devices COMMAND test-chipset pc87307-devices)
         add_test(NAME chipset-w83977tf-devices COMMAND test-chipset w83977tf-devices)
         add_test(NAME chipset-82091aa-serial2 COMMAND test-chipset 82091aa-serial2)
+        add_test(NAME chipset-82091aa-lpt2 COMMAND test-chipset 82091aa-lpt2)
         add_test(NAME chipset-opti802g-banks COMMAND test-chipset banks)
         foreach(plugin bad-name future-api old-api)
                 add_test(NAME c-chipset-plugin-api-${plugin}

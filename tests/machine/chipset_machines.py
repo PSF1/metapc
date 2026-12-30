@@ -411,6 +411,7 @@ def i82091aa_check(m, problems):
     scratch(0x378, 0x96, False, "the parallel port moved to 278h")
     reg(0x20, 0x01)
     scratch(0x378, 0x5A, True, "the parallel port back at 378h")
+    scratch(0x278, 0x96, False, "the only parallel port back at 378h")
     reg(0x10, 0x00)
     off = m.inp(0x3F4)
     reg(0x10, 0x01)
