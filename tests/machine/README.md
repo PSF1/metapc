@@ -457,6 +457,7 @@ read on the plugin must be what the built-in code gives (the machine's
 | `um8669f` | Shuttle HOT-557 | UM8669F (`um866x`) | Plug and Play: serial port 1 moved to 2E8h and back |
 | `fdc37c669` | FIC VA-503+ | FDC37C669 (`fdc37c669`) | at 3F0h: serial port 1 moved to 2E8h and back, floppy controller off and on |
 | `fdc37c669_370` | Tyan S1564D | FDC37C669 (`fdc37c669`) | the same, at 370h |
+| `pc87306` | Intel Advanced/ZP | PC87306 (`pc87306`) | serial port 1, the parallel port and general purpose port 1 moved and back, floppy controller off and on |
 | `ami386dx-bochs` | AMI 386DX clone | OPTi 82C495 | the free Bochs BIOS to "No bootable device", on both |
 
 The UM8881F (also in `um866x`) is on no board yet, so it has no case here;

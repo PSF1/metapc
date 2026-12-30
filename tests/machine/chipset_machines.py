@@ -78,18 +78,19 @@ def pci(dev, regs, bus=0, func=0):
 # BIOS makes them, each looked at as a walk's value is;
 # preboot: port writes before the BIOS runs; prologue: port writes before the walk
 # (unlocking); config: more lines of the machine's configuration (a board's
-# Super I/O chip); extra_probes: addresses of
+# Super I/O chip); others: the board's other chips on a plugin of their own,
+# in both runs (chipset: plugin); extra_probes: addresses of
 # the chipset's own; sense: ports read at each step; check: a function with
 # checks of its own.
 CASES = []
 
 
 def case(name, board, cpu, mem, chipsets, plugin, walk, gfx="cga", builtin=True, prologue=(), extra_probes=(),
-         check=None, bus24=False, sense=(), preboot=(), steps=(), config=None):
+         check=None, bus24=False, sense=(), preboot=(), steps=(), config=None, others=None):
     CASES.append(dict(name=name, board=board, cpu=cpu, mem=mem, chipsets=chipsets, plugin=plugin, walk=walk,
                       gfx=gfx, builtin=builtin, prologue=list(prologue), extra_probes=list(extra_probes),
                       check=check, bus24=bus24, sense=list(sense), preboot=list(preboot), steps=list(steps),
-                      config=config or {}))
+                      config=config or {}, others=others or {}))
 
 
 # Ports read at each step where the chipset moves the board's serial ports
@@ -261,6 +262,40 @@ def fdc37c669_check(port):
     return check
 
 
+def pc87306_check(m, problems):
+    """The Super I/O moves serial port 1 to 2E8h and back, the parallel port to
+    278h and back and general purpose port 1 to 74h and back, and turns the
+    floppy controller off and on."""
+    def reg(r, v):
+        m.idx_write(0x2E, 0x2F, r, v)
+
+    def scratch(p, v, there, what):
+        m.out(p, v)
+        if (m.inp(p) == v) != there:
+            problems.append(f"PC87306: {what}, but {p:X}h {'does not keep' if there else 'keeps'} {v:02X}h")
+    reg(0x1B, 0x00)
+    reg(0x00, 0x0F)
+    reg(0x01, 0x9A)
+    scratch(0x2EF, 0x5A, True, "serial port 1 moved to 2E8h")
+    scratch(0x3FF, 0xA5, False, "serial port 1 moved to 2E8h")
+    scratch(0x278, 0x69, True, "the parallel port moved to 278h")
+    scratch(0x378, 0x96, False, "the parallel port moved to 278h")
+    reg(0x01, 0x10)
+    scratch(0x3FF, 0x3C, True, "serial port 1 back at 3F8h")
+    scratch(0x378, 0x5A, True, "the parallel port back at 378h")
+    reg(0x0F, 0x74 >> 2)
+    scratch(0x74, 0xA6, True, "general purpose port 1 moved to 74h")
+    scratch(0x78, 0x59, False, "general purpose port 1 moved to 74h")
+    reg(0x0F, 0x78 >> 2)
+    scratch(0x78, 0x35, True, "general purpose port 1 back at 78h")
+    reg(0x00, 0x07)
+    off = m.inp(0x3F4)
+    reg(0x00, 0x0F)
+    on = m.inp(0x3F4)
+    if off != 0xFF or on == 0xFF:
+        problems.append(f"PC87306: the floppy controller's status is {off:02X}h off and {on:02X}h on")
+
+
 # ---- The boards ----
 # CPU: (table, index) in the board's CPU tables; the first model of each kind
 
@@ -315,7 +350,7 @@ case("opti802g", "opti802g", (0, 0), 8192, ["opti802g"], "opti802g",
      builtin=False, check=opti802g_check)
 case("i430fx", "zappa", (0, 0), 16384, ["i430fx"], "i430fx",
      pci(0, [0x04, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
-             0x64, 0x65, 0x72]), check=i430fx_check)
+             0x64, 0x65, 0x72]), check=i430fx_check, others={"pc87306": "pc87306"})
 case("um8669f", "430vx", (0, 0), 16384, ["um8669f"], "um866x",
      [("pnp", d, r) for d in (0, 1, 2, 3) for r in (0x30, 0x60, 0x61, 0x70)],
      prologue=[(0x108, 0xaa), (0x108, 0xc1), (0x109, 0x80)], check=um8669f_check, sense=UART_FDC)
@@ -337,6 +372,15 @@ def fdc37c669_case(name, board, port, chipset, config=None):
 
 fdc37c669_case("fdc37c669", "fic_va503p", 0x3f0, "fdc37c669", {"board_superio": "fdc37c669"})
 fdc37c669_case("fdc37c669_370", "s1564d", 0x370, "fdc37c669_370")
+
+# PC87306: the walk with every device on; the steps, each place of the parallel
+# port and the serial ports.
+PC87306_FER, PC87306_FAR, PC87306_PNP0 = idx(0x2e, 0x2f, [0x00, 0x01, 0x1b])
+case("pc87306", "zappa", (0, 0), 16384, ["pc87306"], "pc87306",
+     idx(0x2e, 0x2f, [0x00, 0x01, 0x02, 0x08, 0x0f, 0x12, 0x1b, 0x1c]),
+     prologue=[(0x2e, 0x00), (0x2f, 0x0f)], check=pc87306_check, sense=UART_FDC + [0x3BE, 0x74, 0x78, 0x79],
+     steps=[[(PC87306_FAR, far), (PC87306_PNP0, pnp0)] for far in (0x10, 0x15, 0x4e, 0x98, 0xda) for pnp0 in (0, 0x20, 0x30)],
+     others={"i430fx": "i430fx"})
 
 # The free Bochs BIOS on the OPTi 495 board, to its prompt
 BOCHS_CASES = ["ami386dx-bochs"]
@@ -516,6 +560,7 @@ def chipset_log(data, name):
 def check_log(problems, data, run, c, on_plugin):
     lines, path = chipset_log(data, run)
     want = [f"Chipset {ch} set up by C plugin {c['plugin']}" for ch in c["chipsets"]] if on_plugin else []
+    want += [f"Chipset {ch} set up by C plugin {plugin}" for ch, plugin in c["others"].items()]
     got = [l for l in lines if "set up by C plugin" in l]
     if sorted(set(got)) != sorted(want):
         problems.append(f"the log says {got or 'no chipset plugin ran'}, want {want or 'none'} (see {path})")

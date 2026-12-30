@@ -5,6 +5,9 @@
 #include "serial.h"
 
 #include "pc87306.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 typedef struct pc87306_t {
         int first_read;
@@ -186,6 +189,10 @@ static void pc87306_write(uint16_t port, uint8_t val, void *p) {
 }
 
 void pc87306_init(uint16_t port) {
+#ifdef PCEM_TINYCC
+        if (c_chipset_start("pc87306")) /*plugins/chipset/pc87306, at 2Eh as on every board with the chip*/
+                return;
+#endif
         memset(&pc87306_global, 0, sizeof(pc87306_t));
 
         pc87306_global.first_read = 1;

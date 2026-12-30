@@ -35,6 +35,7 @@
           fdc37c669, fdc37c669_370
                     plugins/chipset/fdc37c669 against
                     src/models/fdc37c669.c, configured at 3F0h and 370h
+          pc87306   plugins/chipset/pc87306 against src/models/pc87306.c
           um8881f   plugins/chipset/um866x against src/models/um8881f.c: PCI
                     configuration space accesses in place of ports
           compaq    plugins/chipset/compaq against src/models/compaq.c: reads and
@@ -97,6 +98,7 @@
 #include "wd76c10.h"
 #include "um8669f.h"
 #include "fdc37c669.h"
+#include "pc87306.h"
 #include "um8881f.h"
 #include "pci.h"
 #include "compaq.h"
@@ -495,6 +497,10 @@ static void fdc37c669_370_c_start(void) {
         c_chipset_enabled = 0;
         fdc37c669_init_at(0x370);
 }
+static void pc87306_c_start(void) {
+        c_chipset_enabled = 0;
+        pc87306_init(0x2e);
+}
 static void i430fx_c_start(void) {
         c_chipset_enabled = 0;
         i430fx_init();
@@ -579,6 +585,14 @@ static const uint8_t fdc37c669_values[] = {0xfc, 0xfe, 0xbe, 0xfa, 0xba, 0xde, 0
 /*In configuration mode.*/
 static const uint16_t fdc37c669_prologue[] = {0x3f0, 0x55, 0x3f0, 0x55};
 static const uint16_t fdc37c669_370_prologue[] = {0x370, 0x55, 0x370, 0x55};
+/*The PC87306: the function enable, address and Plug and Play registers move
+  the devices, 0Fh the general purpose ports: the programs read the places
+  the values below put them at (78h, 74h, 3E8h).*/
+static const uint8_t pc87306_indexes[] = {0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x1b, 0x1b,
+                                          0x0f, 0x0f, 0x08, 0x12, 0x02, 0x20, 0x2f};
+static const uint16_t pc87306_data[] = {0x2f, 0x78, 0x79, 0x74, 0x75, 0x3e8, 0x3e9};
+static const uint8_t pc87306_values[] = {0x0f, 0x07, 0x0b, 0x0d, 0x0e, 0x1e, 0x1d, 0xfa, 0x10, 0x98,
+                                         0x30, 0x20, 0x01, 0x02, 0x4f, 0xcf, 0x6a, 0xee, 0x3c, 0x00};
 /*The registers of a PCI chipset's cards a program mostly writes to.*/
 static const uint8_t um8881f_indexes[] = {0x00, 0x03, 0x04, 0x05, 0x40, 0x53, 0x54, 0x54, 0x55, 0x55, 0x55, 0x56, 0xff};
 static const int um8881f_cards[] = {16, 18};
@@ -674,6 +688,8 @@ static const chipset_t chipsets[] = {
          NULL, 0, 0, LIST(fdc37c669_values), NULL, 0, LIST(fdc37c669_prologue)},
         {"fdc37c669_370", "fdc37c669", {"fdc37c669_370"}, fdc37c669_370_c_start, 0x370, LIST(fdc37c669_indexes),
          LIST(fdc37c669_370_data), 0, NULL, 0, 0, LIST(fdc37c669_values), NULL, 0, LIST(fdc37c669_370_prologue)},
+        {"pc87306", "pc87306", {"pc87306"}, pc87306_c_start, 0x2e, LIST(pc87306_indexes), LIST(pc87306_data), 0, NULL, 0, 0,
+         LIST(pc87306_values)},
         {"um8881f", "um866x", {"um8881f"}, um8881f_c_start, 0, LIST(um8881f_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0,
          LIST(um8881f_cards)},
         {"i430fx", "i430fx", {"i430fx"}, i430fx_c_start, 0, LIST(i430fx_indexes), NULL, 0, 0, i430fx_reset, 0, 0, NULL, 0,
@@ -1327,7 +1343,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");
