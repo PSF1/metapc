@@ -74,9 +74,14 @@ def checksum(data):
     return s
 
 
+def random_bytes(rnd, n):
+    """rnd.randbytes(n), which Python 3.8 (Ubuntu 20.04) does not have"""
+    return rnd.getrandbits(n * 8).to_bytes(n, "little")
+
+
 def make_disk(path, cyls, heads, spt, read_cyls, hard, cd, seed, boot_sig=True):
     rnd = random.Random(seed)
-    image = bytearray(rnd.randbytes(cyls * heads * spt * 512))
+    image = bytearray(random_bytes(rnd, cyls * heads * spt * 512))
     with open(PROGRAM, "rb") as f:
         program = bytearray(f.read())
     total = cyls * heads * spt
@@ -94,7 +99,7 @@ def make_disk(path, cyls, heads, spt, read_cyls, hard, cd, seed, boot_sig=True):
 
 
 def make_cd(path):
-    data = random.Random(7).randbytes(2048)
+    data = random_bytes(random.Random(7), 2048)
     with open(path, "wb") as f:
         f.truncate(2048 * (CD_LBA + 500))
         f.seek(16 * 2048)
