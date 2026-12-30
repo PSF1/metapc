@@ -321,6 +321,7 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/w83877tf.c
                 ${CMAKE_SOURCE_DIR}/src/models/w83977tf.c
                 ${CMAKE_SOURCE_DIR}/src/models/82091aa.c
+                ${CMAKE_SOURCE_DIR}/src/devices/f82c710_upc.c
                 ${CMAKE_SOURCE_DIR}/src/models/compaq.c
                 ${CMAKE_SOURCE_DIR}/src/models/i430fx.c
                 ${CMAKE_SOURCE_DIR}/src/models/scat.c
@@ -357,6 +358,7 @@ if(PCEM_TINYCC)
         add_test(NAME chipset-w83977tf-devices COMMAND test-chipset w83977tf-devices)
         add_test(NAME chipset-82091aa-serial2 COMMAND test-chipset 82091aa-serial2)
         add_test(NAME chipset-82091aa-lpt2 COMMAND test-chipset 82091aa-lpt2)
+        add_test(NAME chipset-f82c710-mouse COMMAND test-chipset f82c710-mouse)
         add_test(NAME chipset-opti802g-banks COMMAND test-chipset banks)
         foreach(plugin bad-name future-api old-api)
                 add_test(NAME c-chipset-plugin-api-${plugin}

@@ -77,6 +77,11 @@
         The 82091AA has one parallel port: setting it takes out the second
         one a machine starts with, at 278h.
 
+    test-chipset f82c710-mouse
+        The PS/2 mouse port of the F82C710 (src/devices/f82c710_upc.c): a
+        program that writes its address again, the same or another, sends
+        each command to the mouse once.
+
     test-chipset banks [--plugin DIR] [-v]
         The DRAM banks of the OPTi 82C802G plugin (register 24h): for
         several amounts of RAM, sizes the memory as the IBM PS/ValuePoint
@@ -124,6 +129,8 @@
 #include "w83877tf.h"
 #include "w83977tf.h"
 #include "82091aa.h"
+#include "f82c710_upc.h"
+#include "keyboard_at.h"
 #include "um8881f.h"
 #include "pci.h"
 #include "compaq.h"
@@ -212,7 +219,12 @@ enum {
         EV_FDC_ENH_MODE,
         EV_FDC_DENSEL,
         EV_FDC_RWC,
-        EV_FDC_3F1
+        EV_FDC_3F1,
+        EV_IDE_SEC,
+        EV_SERIAL_FIFO,
+        EV_PICINT,
+        EV_TIMER,
+        EV_MOUSE_WRITE
 };
 static const char *const event_names[] = {"read",
                                           "mem_set_mem_state",
@@ -241,7 +253,12 @@ static const char *const event_names[] = {"read",
                                           "fdc_update_enh_mode",
                                           "fdc_update_densel_force",
                                           "fdc_update_rwc",
-                                          "fdc_3f1_enable"};
+                                          "fdc_3f1_enable",
+                                          "ide_sec_disable",
+                                          "serial1_set_has_fifo",
+                                          "picint",
+                                          "timer_enable",
+                                          "write to the mouse"};
 
 typedef struct event_t {
         int kind;
@@ -440,6 +457,35 @@ void lpt1_remove() { event(EV_LPT_REMOVE, 1, 0, 0); }
 void lpt2_remove() { event(EV_LPT_REMOVE, 2, 0, 0); }
 void ide_pri_enable() { event(EV_IDE_PRI, 1, 0, 0); }
 void ide_pri_disable() { event(EV_IDE_PRI, 0, 0, 0); }
+void ide_sec_disable() { event(EV_IDE_SEC, 0, 0, 0); }
+void serial1_set_has_fifo(int has_fifo) { event(EV_SERIAL_FIFO, has_fifo, 0, 0); }
+void picint(uint16_t num) { event(EV_PICINT, num, 0, 0); }
+
+/*The machine's settings of the chip's device (F82C710: its IRQs).*/
+static int serial_irq = 4;
+int device_get_config_int(char *s) { return !strcmp(s, "serial_irq") ? serial_irq : 7; }
+
+/*The last timer added; a program that uses it runs its callback itself.*/
+uint64_t TIMER_USEC = 1ull << 32;
+static pc_timer_t *added_timer;
+void timer_add(pc_timer_t *timer, void (*callback)(void *p), void *p, int start_timer) {
+        memset(timer, 0, sizeof(pc_timer_t));
+        timer->callback = callback;
+        timer->p = p;
+        timer->enabled = start_timer;
+        added_timer = timer;
+}
+void timer_enable(pc_timer_t *timer) {
+        timer->enabled = 1;
+        event(EV_TIMER, timer->ts_integer, timer->ts_frac, 0);
+}
+
+/*What the PS/2 mouse sends (keyboard_at.c, mouse_ps2.c), and what it is
+  sent.*/
+uint8_t mouse_queue[16];
+int mouse_queue_start, mouse_queue_end;
+int mouse_scan;
+static void mouse_standin(uint8_t val, void *p) { event(EV_MOUSE_WRITE, val, p == &mouse_queue, 0); }
 
 /*PCI configuration space (pci.c): the functions a chipset gives for its
   cards, which the programs of a PCI chipset call.*/
@@ -548,6 +594,10 @@ static void w83977tf_c_start(void) {
 static void i82091aa_c_start(void) {
         c_chipset_enabled = 0;
         aip_82091aa_init(0x22);
+}
+static void f82c710_c_start(void) {
+        c_chipset_enabled = 0;
+        f82c710_upc_device.init();
 }
 static void i430fx_c_start(void) {
         c_chipset_enabled = 0;
@@ -748,7 +798,8 @@ typedef struct chipset_t {
         int mem_size_count;
 } chipset_t;
 
-#define LIST(a) a, (int)sizeof(a) / (int)sizeof(a[0])
+#define LEN(a) (sizeof(a) / sizeof(a[0]))
+#define LIST(a) a, (int)LEN(a)
 
 static const chipset_t chipsets[] = {
         {"opti495", "opti495", {"opti495"}, opti495_c_start, 0x22, LIST(opti495_indexes), LIST(opti495_data), 0},
@@ -1245,6 +1296,44 @@ static int i82091aa_lpt2(void) {
         return 1;
 }
 
+/* ---- The mouse port of the F82C710 ---- */
+
+/*Port writes that open its configuration registers at 390h and 391h.*/
+static const uint16_t f82c710_prologue[] = {0x2fa, 0x55, 0x3fa, 0xaa, 0x3fa, 0x36, 0x3fa, 0xe4, 0x2fa, 0x1b};
+
+static int f82c710_mouse(void) {
+        /*the addresses written to register 0Dh, one after another*/
+        static const uint8_t addrs[] = {0x90, 0x90, 0x94, 0x90};
+        int c, d, failed = 0;
+
+        recording = 0;
+        io_init();
+        f82c710_c_start();
+        upc_set_mouse(mouse_standin, mouse_queue);
+        for (c = 0; c < (int)LEN(f82c710_prologue); c += 2)
+                outb(f82c710_prologue[c], f82c710_prologue[c + 1]);
+        for (c = 0; c < (int)sizeof(addrs); c++) {
+                uint16_t data = addrs[c] * 4;
+                int count = 0;
+
+                outb(0x390, 0x0d);
+                outb(0x391, addrs[c]);
+                outb(data + 1, 0x80); /*on*/
+                event_count[recording] = 0;
+                outb(data, 0xf4);
+                for (d = 0; d < event_count[recording]; d++)
+                        count += events[recording][d].kind == EV_MOUSE_WRITE;
+                if (count != 1) {
+                        fprintf(stdout, "mouse port set at %03X (write %d of its address): a command reached the mouse %d times\n",
+                                data, c + 1, count);
+                        failed = 1;
+                }
+        }
+        if (!failed)
+                fprintf(stdout, "F82C710: each command reaches the mouse once, as expected\n");
+        return failed;
+}
+
 /* ---- DRAM banks of the OPTi 82C802G ---- */
 
 #define MB 0x100000u
@@ -1505,6 +1594,8 @@ int main(int argc, char **argv) {
                 return i82091aa_serial2();
         if (argc >= 2 && !strcmp(argv[1], "82091aa-lpt2"))
                 return i82091aa_lpt2();
+        if (argc >= 2 && !strcmp(argv[1], "f82c710-mouse"))
+                return f82c710_mouse();
         if (argc >= 2 && !strcmp(argv[1], "port92")) {
                 snprintf(path, sizeof(path), "%s/opti802g", TEST_C_PLUGIN_DIR);
                 if (load(plugin ? plugin : path))
@@ -1535,6 +1626,7 @@ int main(int argc, char **argv) {
                         "       test-chipset w83977tf-devices\n"
                         "       test-chipset 82091aa-serial2\n"
                         "       test-chipset 82091aa-lpt2\n"
+                        "       test-chipset f82c710-mouse\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");
         return 1;

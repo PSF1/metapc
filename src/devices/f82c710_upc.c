@@ -161,6 +161,8 @@ void upc_update_config(upc_t *upc) {
                 break;
 
         case 13:
+                /*Out of its address so far: a port set twice would send each command to the mouse twice.*/
+                upc_mouse_disable(upc);
                 if (upc->regs[13] != 0) {
                         upc->mdata_addr = upc->regs[13] * 4;
                         upc->mstat_addr = upc->mdata_addr + 1;
@@ -168,7 +170,6 @@ void upc_update_config(upc_t *upc) {
                         upc_mouse_enable(upc);
                 } else {
                         pclog("UPC: PS/2 mouse port disabled\n");
-                        upc_mouse_disable(upc);
                 }
 
         case 14:
