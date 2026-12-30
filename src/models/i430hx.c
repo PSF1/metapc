@@ -6,6 +6,9 @@
 #include "pci.h"
 
 #include "i430hx.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static uint8_t card_i430hx[256];
 
@@ -151,6 +154,11 @@ static void i430hx_smram_disable(void) {
 }
 
 void i430hx_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/i430hx*/
+        if (c_chipset_start("i430hx"))
+                return;
+#endif
         pci_add_specific(0, i430hx_read, i430hx_write, NULL);
 
         memset(card_i430hx, 0, 256);
@@ -179,5 +187,10 @@ void i430hx_init() {
 }
 
 void i430hx_reset() {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/i430hx, when the chipset runs on it*/
+        if (c_chipset_reset("i430hx"))
+                return;
+#endif
         i430hx_write(0, 0x59, 0xf, NULL); /*Should reset all PCI devices, but just set PAM0 to point to ROM for now*/
 }

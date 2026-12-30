@@ -193,20 +193,23 @@ def opti802g_check(m, problems):
     m.out(0x92, old92 & 0xFE)
 
 
-def i430fx_check(m, problems):
-    def pam0(v):
-        return lambda: m.pci_write(0, 0, 0, 0x59, v)
-    old = m.pci_read(0, 0, 0, 0x59)
-    # PAM0 bits 5-4: F0000h-FFFFFh, 2 = writes to the RAM, 1 = reads from it
-    bios_shadow_copy(m, problems, "i430FX PAM0", pam0((old & 0x0F) | 0x20), pam0((old & 0x0F) | 0x10))
-    m.pci_write(0, 0, 0, 0x59, old)
-    # PAM1 bits 1-0: C0000h-C3FFFh
-    old5a = m.pci_read(0, 0, 0, 0x5A)
-    m.pci_write(0, 0, 0, 0x5A, (old5a & 0xF0) | 0x03)
-    ram_window(m, problems, "i430FX PAM1=x3h, C0000h RAM", 0xC0010, True)
-    m.pci_write(0, 0, 0, 0x5A, old5a & 0xF0)
-    ram_window(m, problems, "i430FX PAM1=x0h, C0000h not RAM", 0xC0010, False)
-    m.pci_write(0, 0, 0, 0x5A, old5a)
+def triton_check(name):
+    """An i430FX or i430HX."""
+    def check(m, problems):
+        def pam0(v):
+            return lambda: m.pci_write(0, 0, 0, 0x59, v)
+        old = m.pci_read(0, 0, 0, 0x59)
+        # PAM0 bits 5-4: F0000h-FFFFFh, 2 = writes to the RAM, 1 = reads from it
+        bios_shadow_copy(m, problems, f"{name} PAM0", pam0((old & 0x0F) | 0x20), pam0((old & 0x0F) | 0x10))
+        m.pci_write(0, 0, 0, 0x59, old)
+        # PAM1 bits 1-0: C0000h-C3FFFh
+        old5a = m.pci_read(0, 0, 0, 0x5A)
+        m.pci_write(0, 0, 0, 0x5A, (old5a & 0xF0) | 0x03)
+        ram_window(m, problems, f"{name} PAM1=x3h, C0000h RAM", 0xC0010, True)
+        m.pci_write(0, 0, 0, 0x5A, old5a & 0xF0)
+        ram_window(m, problems, f"{name} PAM1=x0h, C0000h not RAM", 0xC0010, False)
+        m.pci_write(0, 0, 0, 0x5A, old5a)
+    return check
 
 
 def i430lx_check(m, problems):
@@ -600,7 +603,13 @@ case("opti802g", "opti802g", (0, 0), 8192, ["opti802g"], "opti802g",
      builtin=False, check=opti802g_check)
 case("i430fx", "zappa", (0, 0), 16384, ["i430fx"], "i430fx",
      pci(0, [0x04, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
-             0x64, 0x65, 0x72]), check=i430fx_check, others={"pc87306": "pc87306"})
+             0x64, 0x65, 0x72]), check=triton_check("i430FX"), others={"pc87306": "pc87306"})
+I430HX_REGS = [0x04, 0x07, 0x0d, 0x4f, 0x50, 0x51, 0x52, 0x56, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x63, 0x64,
+               0x67, 0x68, 0x72]
+for name, board, superio in [("i430hx", "p55t2p4", {"w83877f": "w83877"}),
+                             ("i430hx-s1564d", "s1564d", {"fdc37c669_370": "fdc37c669"})]:
+    case(name, board, (0, 0), 16384, ["i430hx"], "i430hx", pci(0, I430HX_REGS), check=triton_check("i430HX"),
+         extra_probes=[0xA0010, 0xA8010], others=superio)
 # i430LX: 72h last, as its bit 3 locks it until a reset (the check opens the
 # SMRAM after one).
 I430LX_REGS = [0x04, 0x05, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
@@ -617,18 +626,18 @@ case("um8669f", "430vx", (0, 0), 16384, ["um8669f"], "um866x",
 FDC37C669_REGS = [0x20, 0x23, 0x24, 0x25, 0x28, 0x00, 0x02, 0x03, 0x04, 0x05, 0x0b, 0x0d, 0x0e, 0x1e, 0x01]
 
 
-def fdc37c669_case(name, board, port, chipset, config=None):
+def fdc37c669_case(name, board, port, chipset, config=None, others=None):
     def r(i):
         return ("idx", port, port + 1, i)
     case(name, board, (0, 0), 16384, [chipset], "fdc37c669",
          [r(i) for i in FDC37C669_REGS],
          prologue=[(port, 0x55), (port, 0x55), (port, 0x20), (port + 1, 0xfc), (port, 0x24), (port + 1, 0xfe),
                    (port, 0x25), (port + 1, 0xbe), (port, 0x28), (port + 1, 0x43), (port, 0x23), (port + 1, 0xde)],
-         check=fdc37c669_check(port), sense=UART_FDC, config=config)
+         check=fdc37c669_check(port), sense=UART_FDC, config=config, others=others)
 
 
 fdc37c669_case("fdc37c669", "fic_va503p", 0x3f0, "fdc37c669", {"board_superio": "fdc37c669"})
-fdc37c669_case("fdc37c669_370", "s1564d", 0x370, "fdc37c669_370")
+fdc37c669_case("fdc37c669_370", "s1564d", 0x370, "fdc37c669_370", others={"i430hx": "i430hx"})
 
 # FDC37C665: the steps, each place of the parallel port and of the serial ports,
 # with each pair of addresses for COM3 and COM4.
@@ -675,15 +684,16 @@ logical_devices_case("fdc37c932fr", "p55va", 0x3f0, [(0x3f0, 0x55), (0x3f0, 0x55
 # W83877F (3F0h, opened with 87h twice) and W83877TF (250h, opened with 89h).
 # Register 16h moves the configuration ports away from the walk, so only the
 # check writes it.
-def w83877_case(name, board, chip_id, unlock, index, data, elsewhere):
+def w83877_case(name, board, chip_id, unlock, index, data, elsewhere, others=None):
     case(name, board, (0, 0), 16384, [name], "w83877",
          idx(index, data, [0x20, 0x23, 0x24, 0x25, 0x28, 0x03, 0x09, 0x0b, 0x0c, 0x0d, 0x26, 0x27, 0x29]),
          prologue=unlock + [w for r, v in [(0x20, 0xfc), (0x23, 0xde), (0x24, 0xfe), (0x25, 0xbe), (0x28, 0x43)]
                             for w in [(index, r), (data, v)]],
-         check=w83877_check(chip_id, unlock, index, data, elsewhere), sense=UART_FDC)
+         check=w83877_check(chip_id, unlock, index, data, elsewhere), sense=UART_FDC, others=others)
 
 
-w83877_case("w83877f", "p55t2p4", 0x0A, [(0x3f0, 0x87), (0x3f0, 0x87)], 0x3f0, 0x3f1, (0x251, 0x252, 0x04, 0x05))
+w83877_case("w83877f", "p55t2p4", 0x0A, [(0x3f0, 0x87), (0x3f0, 0x87)], 0x3f0, 0x3f1, (0x251, 0x252, 0x04, 0x05),
+            others={"i430hx": "i430hx"})
 w83877_case("w83877tf", "fic_va503p", 0x0C, [(0x250, 0x89)], 0x251, 0x252, (0x3f0, 0x3f1, 0x05, 0x04))
 
 # 82091AA: the walk with every device on; the steps, each place of the serial

@@ -113,8 +113,8 @@
                                       chipset name resets it without the
                                       machine starting again (the ALi M1429
                                       on every reset of the PC, also right
-                                      after a start; the i430FX when the
-                                      PIIX resets the PCI bus): put the
+                                      after a start; the i430FX and i430HX
+                                      when the PIIX resets the PCI bus): put the
                                       chipset in its state after a reset
                                       (optional)
 
@@ -401,7 +401,7 @@ static int add_types(c_plugin_t *p) {
   with no C code of its own (opti802g) is asked for by the hardware MetaPC
   has for boards with it (model.c), which does not start without the
   plugin.*/
-static const char *const chipset_names[] = {"opti495", "opti802g", "acc2036", "acc2168", "acc3221", "ali1429", "cs8230", "neat", "sl82c460", "vl82c480", "wd76c10", "um8669f", "um8881f", "fdc37c669", "fdc37c669_370", "fdc37c665", "fdc37c932fr", "pc87306", "pc87307", "w83877f", "w83877tf", "w83977tf", "i82091aa", "f82c710", "compaq", "i430fx", "i430lx", "scat", "scatsx", "headland", NULL};
+static const char *const chipset_names[] = {"opti495", "opti802g", "acc2036", "acc2168", "acc3221", "ali1429", "cs8230", "neat", "sl82c460", "vl82c480", "wd76c10", "um8669f", "um8881f", "fdc37c669", "fdc37c669_370", "fdc37c665", "fdc37c932fr", "pc87306", "pc87307", "w83877f", "w83877tf", "w83977tf", "i82091aa", "f82c710", "compaq", "i430fx", "i430lx", "i430hx", "scat", "scatsx", "headland", NULL};
 
 static c_plugin_t *chipset_plugin(const char *name);
 
