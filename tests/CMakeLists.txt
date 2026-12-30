@@ -278,7 +278,8 @@ endif()
 # plugin (plugins/chipset/pc87306) against src/models/pc87306.c and the
 # PC87307 plugin (plugins/chipset/pc87307) against src/models/pc87307.c; the W83877
 # plugin (plugins/chipset/w83877) against src/models/w83877tf.c; the W83977TF
-# plugin (plugins/chipset/w83977tf) against src/models/w83977tf.c; the Compaq
+# plugin (plugins/chipset/w83977tf) against src/models/w83977tf.c; the 82091AA
+# plugin (plugins/chipset/i82091aa) against src/models/82091aa.c; the Compaq
 # Deskpro 386 plugin (plugins/chipset/compaq)
 # against src/models/compaq.c (memory handlers); the i430FX plugin
 # (plugins/chipset/i430fx) against src/models/i430fx.c (PCI, SMRAM); the SCAT
@@ -348,7 +349,7 @@ if(PCEM_TINYCC)
         endif()
         add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
-        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 pc87306 pc87307 w83877f w83877tf w83977tf um8881f compaq i430fx scat scatsx headland)
+        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 pc87306 pc87307 w83877f w83877tf w83977tf i82091aa um8881f compaq i430fx scat scatsx headland)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)

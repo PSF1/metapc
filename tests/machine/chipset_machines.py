@@ -389,6 +389,41 @@ def w83877_check(chip_id, unlock, index, data, elsewhere):
     return check
 
 
+def i82091aa_check(m, problems):
+    """The Super I/O moves serial port 1 to 2E8h and back and the parallel port
+    to 278h and back, turns the floppy controller off and on, and keeps the
+    second register of each serial port apart."""
+    def reg(r, v):
+        m.idx_write(0x22, 0x23, r, v)
+
+    def scratch(p, v, there, what):
+        m.out(p, v)
+        if (m.inp(p) == v) != there:
+            problems.append(f"82091AA: {what}, but {p:X}h {'does not keep' if there else 'keeps'} {v:02X}h")
+    reg(0x40, 0x00)
+    reg(0x30, 0x0B)
+    scratch(0x2EF, 0x5A, True, "serial port 1 moved to 2E8h")
+    scratch(0x3FF, 0xA5, False, "serial port 1 moved to 2E8h")
+    reg(0x30, 0x11)
+    scratch(0x3FF, 0x3C, True, "serial port 1 back at 3F8h")
+    reg(0x20, 0x03)
+    scratch(0x278, 0x69, True, "the parallel port moved to 278h")
+    scratch(0x378, 0x96, False, "the parallel port moved to 278h")
+    reg(0x20, 0x01)
+    scratch(0x378, 0x5A, True, "the parallel port back at 378h")
+    reg(0x10, 0x00)
+    off = m.inp(0x3F4)
+    reg(0x10, 0x01)
+    on = m.inp(0x3F4)
+    if off != 0xFF or on == 0xFF:
+        problems.append(f"82091AA: the floppy controller's status is {off:02X}h off and {on:02X}h on")
+    reg(0x31, 0x04)
+    reg(0x41, 0x11)
+    got = m.idx_read(0x22, 0x23, 0x31), m.idx_read(0x22, 0x23, 0x41)
+    if got != (0x06, 0x13):
+        problems.append(f"82091AA: registers 31h and 41h read {got[0]:02X}h and {got[1]:02X}h, not 06h and 13h")
+
+
 # ---- The boards ----
 # CPU: (table, index) in the board's CPU tables; the first model of each kind
 
@@ -507,6 +542,15 @@ def w83877_case(name, board, chip_id, unlock, index, data, elsewhere):
 
 w83877_case("w83877f", "p55t2p4", 0x0A, [(0x3f0, 0x87), (0x3f0, 0x87)], 0x3f0, 0x3f1, (0x251, 0x252, 0x04, 0x05))
 w83877_case("w83877tf", "fic_va503p", 0x0C, [(0x250, 0x89)], 0x251, 0x252, (0x3f0, 0x3f1, 0x05, 0x04))
+
+# 82091AA: the walk with every device on; the steps, each place of the serial
+# ports and the parallel port.
+AIP_PP, AIP_SA, AIP_SB = idx(0x22, 0x23, [0x20, 0x30, 0x40])
+case("i82091aa", "pb520r", (0, 0), 16384, ["i82091aa"], "i82091aa",
+     idx(0x22, 0x23, [0x00, 0x01, 0x02, 0x03, 0x10, 0x11, 0x20, 0x21, 0x30, 0x31, 0x40, 0x41, 0x50]),
+     prologue=[w for r, v in [(0x10, 0x01), (0x20, 0x01), (0x30, 0x11), (0x40, 0x03)] for w in [(0x22, r), (0x23, v)]],
+     steps=[[(AIP_PP, 1 | (n % 4) << 1), (AIP_SA, 0x11 | n << 1), (AIP_SB, 0x01 | (n ^ 1) << 1)] for n in range(8)],
+     check=i82091aa_check, sense=UART_FDC + [0x227, 0x22F, 0x23F, 0x33F, 0x3BE])
 
 # The free Bochs BIOS on the OPTi 495 board, to its prompt
 BOCHS_CASES = ["ami386dx-bochs"]

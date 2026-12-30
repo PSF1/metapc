@@ -40,6 +40,7 @@ The plugins:
 | [`plugins/chipset/pc87307`](../plugins/chipset/pc87307/README.md) | the National PC87307 Super I/O (Intel VS440FX): a copy of MetaPC's C code |
 | [`plugins/chipset/w83877`](../plugins/chipset/w83877/README.md) | the Winbond W83877F (ASUS P/I-P55T2P4, P/I-P55TVP4) and W83877TF (FIC VA-503+) Super I/O: a copy of MetaPC's C code |
 | [`plugins/chipset/w83977tf`](../plugins/chipset/w83977tf/README.md) | the Winbond W83977TF Super I/O (Gigabyte GA-686BX): a copy of MetaPC's C code |
+| [`plugins/chipset/i82091aa`](../plugins/chipset/i82091aa/README.md) | the Intel 82091AA Super I/O (Packard Bell PB520R): a copy of MetaPC's C code |
 | [`plugins/chipset/compaq`](../plugins/chipset/compaq/README.md) | the memory remapping of the Compaq Deskpro 386: a copy of MetaPC's C code |
 | [`plugins/chipset/i430fx`](../plugins/chipset/i430fx/README.md) | the Intel 430FX chipset (Intel Advanced/EV, Advanced/ZP, Packard Bell PB570, Itautec Infoway Multimidia): a copy of MetaPC's C code |
 | [`plugins/chipset/scat`](../plugins/chipset/scat/README.md) | the C&T SCAT and SCATsx chipsets (Award 286, GW-286CT, Hyundai Super-286TR, Samsung SPC-4200P/4216P/4620P, Goldstar GDC-212M, KMX-C-02): a copy of MetaPC's C code |
@@ -562,6 +563,7 @@ tests/test-chipset diff pc87306 500
 tests/test-chipset diff pc87307 500
 tests/test-chipset diff w83877f 500                           # also w83877tf: configured at 250h
 tests/test-chipset diff w83977tf 500
+tests/test-chipset diff i82091aa 500
 tests/test-chipset diff um8881f 500                           # PCI configuration space
 tests/test-chipset diff compaq 500                            # memory handlers
 tests/test-chipset diff i430fx 500                            # PCI, PCI bus resets, SMRAM

@@ -4,6 +4,9 @@
 #include "io.h"
 #include "lpt.h"
 #include "serial.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 #define AIP_AIPID 0x00
 #define AIP_AIPREV 0x01
@@ -203,6 +206,10 @@ static void aip_write(uint16_t addr, uint8_t val, void *p) {
 }
 
 void aip_82091aa_init(uint16_t base) {
+#ifdef PCEM_TINYCC
+        if (c_chipset_start("i82091aa")) /*plugins/chipset/i82091aa, at 22h as on the board with the chip*/
+                return;
+#endif
         io_sethandler(base, 0x0002, aip_read, NULL, NULL, aip_write, NULL, NULL, NULL);
 
         memset(&aip.regs, 0xff, sizeof(aip.regs));

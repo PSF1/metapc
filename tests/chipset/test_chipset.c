@@ -41,6 +41,7 @@
                     plugins/chipset/w83877 against src/models/w83877tf.c:
                     the W83877F configured at 3F0h, the W83877TF at 250h
           w83977tf  plugins/chipset/w83977tf against src/models/w83977tf.c
+          i82091aa  plugins/chipset/i82091aa against src/models/82091aa.c
           um8881f   plugins/chipset/um866x against src/models/um8881f.c: PCI
                     configuration space accesses in place of ports
           compaq    plugins/chipset/compaq against src/models/compaq.c: reads and
@@ -666,6 +667,11 @@ static const uint16_t w83977tf_data[] = {0x3f1};
 static const uint8_t w83977tf_values[] = {0x00, 0x01, 0x02, 0x03, 0x00, 0x01, 0x02, 0x03, 0x01, 0x05, 0x09, 0x0a,
                                           0x0b, 0x0f, 0xf8, 0x78, 0xe8, 0x16};
 static const uint16_t w83977tf_prologue[] = {0x3f0, 0x87, 0x3f0, 0x87};
+/*The 82091AA: each device has its own registers, with its address, IRQ and
+  whether it is on in the first.*/
+static const uint8_t i82091aa_indexes[] = {0x02, 0x03, 0x10, 0x10, 0x11, 0x20, 0x20, 0x20, 0x21, 0x30, 0x30, 0x30,
+                                           0x31, 0x40, 0x40, 0x40, 0x41, 0x50, 0x00, 0x01, 0x04, 0x42, 0xff};
+static const uint16_t i82091aa_data[] = {0x23};
 /*The registers of a PCI chipset's cards a program mostly writes to.*/
 static const uint8_t um8881f_indexes[] = {0x00, 0x03, 0x04, 0x05, 0x40, 0x53, 0x54, 0x54, 0x55, 0x55, 0x55, 0x56, 0xff};
 static const int um8881f_cards[] = {16, 18};
@@ -771,6 +777,7 @@ static const chipset_t chipsets[] = {
          0, LIST(w83877_values), NULL, 0, LIST(w83877tf_prologue)},
         {"w83977tf", "w83977tf", {"w83977tf"}, w83977tf_c_start, 0x3f0, LIST(w83977tf_indexes), LIST(w83977tf_data), 0, NULL,
          0, 0, LIST(w83977tf_values), NULL, 0, LIST(w83977tf_prologue)},
+        {"i82091aa", "i82091aa", {"i82091aa"}, i82091aa_c_start, 0x22, LIST(i82091aa_indexes), LIST(i82091aa_data), 0},
         {"um8881f", "um866x", {"um8881f"}, um8881f_c_start, 0, LIST(um8881f_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0,
          LIST(um8881f_cards)},
         {"i430fx", "i430fx", {"i430fx"}, i430fx_c_start, 0, LIST(i430fx_indexes), NULL, 0, 0, i430fx_reset, 0, 0, NULL, 0,
@@ -1495,7 +1502,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|pc87307|w83877f|w83877tf|w83977tf|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"
