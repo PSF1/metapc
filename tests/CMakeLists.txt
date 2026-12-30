@@ -313,6 +313,7 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/um8881f.c
                 ${CMAKE_SOURCE_DIR}/src/models/fdc37c669.c
                 ${CMAKE_SOURCE_DIR}/src/models/pc87306.c
+                ${CMAKE_SOURCE_DIR}/src/models/pc87307.c
                 ${CMAKE_SOURCE_DIR}/src/models/compaq.c
                 ${CMAKE_SOURCE_DIR}/src/models/i430fx.c
                 ${CMAKE_SOURCE_DIR}/src/models/scat.c
@@ -345,6 +346,7 @@ if(PCEM_TINYCC)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)
+        add_test(NAME chipset-pc87307-devices COMMAND test-chipset pc87307-devices)
         add_test(NAME chipset-opti802g-banks COMMAND test-chipset banks)
         foreach(plugin bad-name future-api old-api)
                 add_test(NAME c-chipset-plugin-api-${plugin}

@@ -56,6 +56,10 @@
         The port 92h of the OPTi 82C802G plugin: the A20 gate and the CPU
         reset (86Box's code for it is not part of the test).
 
+    test-chipset pc87307-devices
+        The PC87307 (src/models/pc87307.c) has logical devices 0 to 8; the
+        registers of 9 to 15, which a program can also choose, read FFh.
+
     test-chipset banks [--plugin DIR] [-v]
         The DRAM banks of the OPTi 82C802G plugin (register 24h): for
         several amounts of RAM, sizes the memory as the IBM PS/ValuePoint
@@ -99,6 +103,7 @@
 #include "um8669f.h"
 #include "fdc37c669.h"
 #include "pc87306.h"
+#include "pc87307.h"
 #include "um8881f.h"
 #include "pci.h"
 #include "compaq.h"
@@ -500,6 +505,10 @@ static void fdc37c669_370_c_start(void) {
 static void pc87306_c_start(void) {
         c_chipset_enabled = 0;
         pc87306_init(0x2e);
+}
+static void pc87307_c_start(void) {
+        c_chipset_enabled = 0;
+        pc87307_init(0x2e);
 }
 static void i430fx_c_start(void) {
         c_chipset_enabled = 0;
@@ -1075,6 +1084,34 @@ static int port92(void) {
         return fails != 0;
 }
 
+/* ---- Logical devices the PC87307 does not have ---- */
+
+static int pc87307_devices(void) {
+        static const uint8_t regs[] = {0x30, 0x60, 0x61, 0x70, 0x74};
+        int dev, c, failed = 0;
+
+        io_init();
+        pc87307_c_start();
+        for (dev = 0; dev < 16; dev++) {
+                outb(0x2e, 0x07);
+                outb(0x2f, dev);
+                for (c = 0; c < (int)sizeof(regs); c++) {
+                        int want = (dev <= 8) ? 0x5a : 0xff, got;
+
+                        outb(0x2e, regs[c]);
+                        outb(0x2f, 0x5a);
+                        got = inb(0x2f);
+                        if (got != want) {
+                                fprintf(stdout, "logical device %d, register %02X: %02X, expected %02X\n", dev, regs[c], got, want);
+                                failed = 1;
+                        }
+                }
+        }
+        if (!failed)
+                fprintf(stdout, "PC87307: devices 0 to 8 keep their registers, 9 to 15 read FFh, as expected\n");
+        return failed;
+}
+
 /* ---- DRAM banks of the OPTi 82C802G ---- */
 
 #define MB 0x100000u
@@ -1319,6 +1356,8 @@ int main(int argc, char **argv) {
                         return 1;
                 return banks();
         }
+        if (argc >= 2 && !strcmp(argv[1], "pc87307-devices"))
+                return pc87307_devices();
         if (argc >= 2 && !strcmp(argv[1], "port92")) {
                 snprintf(path, sizeof(path), "%s/opti802g", TEST_C_PLUGIN_DIR);
                 if (load(plugin ? plugin : path))
@@ -1345,6 +1384,7 @@ int main(int argc, char **argv) {
         }
         fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
+                        "       test-chipset pc87307-devices\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");
         return 1;

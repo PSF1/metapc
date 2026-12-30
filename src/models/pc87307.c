@@ -110,6 +110,10 @@ uint8_t pc87307_read(uint16_t port, void *p) {
 
         //        pclog("Read pc87307 %02x\n", pc87307->cur_reg);
 
+        /*Logical devices 9 to 15 can be chosen, but are not there.*/
+        if (pc87307->cur_reg >= REG_ENABLE && pc87307->cur_device > DEV_POWER)
+                return 0xff;
+
         switch (pc87307->cur_reg) {
         case REG_DEVICE:
                 return pc87307->cur_device;
