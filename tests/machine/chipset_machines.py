@@ -194,7 +194,7 @@ def opti802g_check(m, problems):
 
 
 def triton_check(name):
-    """An i430FX, i430HX, i430VX or i440FX."""
+    """An i430FX, i430HX, i430VX, i440FX or i440BX."""
     def check(m, problems):
         def pam0(v):
             return lambda: m.pci_write(0, 0, 0, 0x59, v)
@@ -210,6 +210,19 @@ def triton_check(name):
         ram_window(m, problems, f"{name} PAM1=x0h, C0000h not RAM", 0xC0010, False)
         m.pci_write(0, 0, 0, 0x5A, old5a)
     return check
+
+
+def i440bx_check(m, problems):
+    triton_check("i440BX")(m, problems)
+    # PMCR (7Ah) bit 1 turns the AGP side off: another device ID, no bridge
+    old = m.pci_read(0, 0, 0, 0x7A)
+    for val, device, bridge in [(old | 0x02, 0x92, 0xFF), (old & ~0x02, 0x90, 0x86)]:
+        m.pci_write(0, 0, 0, 0x7A, val)
+        got = m.pci_read(0, 0, 0, 0x02), m.pci_read(0, 1, 0, 0x00)
+        if got != (device, bridge):
+            problems.append(f"i440BX 7Ah={val:02X}h: device ID {got[0]:02X}h, bridge {got[1]:02X}h, "
+                            f"not {device:02X}h, {bridge:02X}h")
+    m.pci_write(0, 0, 0, 0x7A, old)
 
 
 def i430lx_check(m, problems):
@@ -620,6 +633,14 @@ I440FX_REGS = [0x04, 0x07, 0x0d, 0x4f, 0x50, 0x51, 0x53, 0x57, 0x58, 0x59, 0x5a,
                0x67, 0x71, 0x93, 0x72]
 case("i440fx", "vs440fx", (0, 0), 16384, ["i440fx"], "i440fx", pci(0, I440FX_REGS), check=triton_check("i440FX"),
      extra_probes=[0xA0010, 0xA8010], others={"pc87307": "pc87307"})
+# i440BX: the host bridge with its AGP registers, then the PCI-to-AGP bridge
+# (device 1). 7Ah, which turns the AGP side off, is left to i440bx_check.
+I440BX_REGS = [0x04, 0x07, 0x0d, 0x12, 0x13, 0x4f, 0x50, 0x51, 0x53, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60,
+               0x67, 0x73, 0xa4, 0xa8, 0xa9, 0xb0, 0xb4, 0xb8, 0xb9, 0xba, 0xbb, 0x72]
+I440BX_BRIDGE_REGS = [0x00, 0x02, 0x04, 0x0e, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26,
+                      0x27, 0x3e]
+case("i440bx", "ga686bx", (0, 0), 16384, ["i440bx"], "i440bx", pci(0, I440BX_REGS) + pci(1, I440BX_BRIDGE_REGS),
+     check=i440bx_check, extra_probes=[0xA0010, 0xA8010], others={"w83977tf": "w83977tf"})
 # i430LX: 72h last, as its bit 3 locks it until a reset (the check opens the
 # SMRAM after one).
 I430LX_REGS = [0x04, 0x05, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
@@ -687,7 +708,7 @@ def logical_devices_case(name, board, index, unlock, chip_regs, fdc, lpt, com1, 
 logical_devices_case("pc87307", "vs440fx", 0x2e, [], [0x20, 0x21, 0x22], fdc=3, lpt=4, com1=6, com2=5, absent=9,
                      others={"i440fx": "i440fx"})
 logical_devices_case("w83977tf", "ga686bx", 0x3f0, [(0x3f0, 0x87), (0x3f0, 0x87)], [0x20, 0x21],
-                     fdc=0, lpt=1, com1=2, com2=3, absent=11)
+                     fdc=0, lpt=1, com1=2, com2=3, absent=11, others={"i440bx": "i440bx"})
 
 # Register 22h also turns its devices on.
 logical_devices_case("fdc37c932fr", "p55va", 0x3f0, [(0x3f0, 0x55), (0x3f0, 0x55), (0x3f0, 0x22), (0x3f1, 0x39)],

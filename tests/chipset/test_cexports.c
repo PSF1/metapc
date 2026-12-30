@@ -27,6 +27,7 @@
 #include "ide.h"
 #include "lpt.h"
 #include "pci.h"
+#include "agp.h"
 #include "serial.h"
 #include "device.h"
 #include "f82c710_upc.h"
@@ -76,6 +77,7 @@ enum {
         D(TIMER_USEC) D(mouse_queue) D(mouse_queue_start) D(mouse_queue_end) D(mouse_scan) F(upc_mouse_send)                     \
         /*PCI*/                                                                                                                  \
         F(pci_add_specific) D(smram_enable) D(smram_disable) F(resetx86) F(keyboard_at_reset) F(ide_reset_devices)               \
+        F(pci_set_agp_bus) F(agp_gart_init) F(agp_gart_set_aperture) F(agp_gart_set_table)                                       \
         /*Memory of the board's own*/                                                                                            \
         F(mem_mapping_add) F(addreadlookup) F(addwritelookup) D(mem_logical_addr) F(mem_write_ramb_page)                         \
         F(mem_write_ramw_page) F(mem_write_raml_page) D(pages)                                                                   \

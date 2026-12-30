@@ -9,6 +9,9 @@
 
 #include "agp.h"
 #include "i440bx.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static uint8_t card_i440bx[256];
 /* Device 1: the PCI-to-AGP bridge (82443BX). */
@@ -281,6 +284,11 @@ static void i440bx_smram_disable(void) {
 }
 
 void i440bx_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/i440bx*/
+        if (c_chipset_start("i440bx"))
+                return;
+#endif
         pci_add_specific(0, i440bx_read, i440bx_write, NULL);
 
         memset(card_i440bx, 0, 256);
@@ -334,6 +342,11 @@ void i440bx_init() {
 }
 
 void i440bx_reset() {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/i440bx, when the chipset runs on it*/
+        if (c_chipset_reset("i440bx"))
+                return;
+#endif
         i440bx_write(0, 0x59, 0xf, NULL); /*Should reset all PCI devices, but just set PAM0 to point to ROM for now*/
         i440bx_write(0, 0x5a, 0x0, NULL);
         i440bx_write(0, 0x5b, 0x0, NULL);

@@ -50,6 +50,7 @@ The plugins:
 | [`plugins/chipset/i430hx`](../plugins/chipset/i430hx/README.md) | the Intel 430HX chipset (ASUS P/I-P55T2P4, Tyan S1564D): a copy of MetaPC's C code |
 | [`plugins/chipset/i430vx`](../plugins/chipset/i430vx/README.md) | the Intel 430VX chipset (Shuttle HOT-557, Epox P55-VA, ASUS P/I-P55TVP4): a copy of MetaPC's C code |
 | [`plugins/chipset/i440fx`](../plugins/chipset/i440fx/README.md) | the Intel 440FX chipset (Intel VS440FX): a copy of MetaPC's C code |
+| [`plugins/chipset/i440bx`](../plugins/chipset/i440bx/README.md) | the Intel 440BX chipset, with its AGP bridge (Gigabyte GA-686BX): a copy of MetaPC's C code |
 | [`plugins/chipset/scat`](../plugins/chipset/scat/README.md) | the C&T SCAT and SCATsx chipsets (Award 286, GW-286CT, Hyundai Super-286TR, Samsung SPC-4200P/4216P/4620P, Goldstar GDC-212M, KMX-C-02): a copy of MetaPC's C code |
 | [`plugins/chipset/headland`](../plugins/chipset/headland/README.md) | the Headland HT18 chipset (Trigem 286M, Arche AMA-932J, AMI 386SX): a copy of MetaPC's C code |
 
@@ -255,7 +256,7 @@ A chipset plugin defines:
 |---|---|
 | `int metapc_chipset_start(const char *name)` | The machine starts or is reset with chipset `name`, where the chipset's C code would set it up. All the ports of the machine before have been taken out: set the chipset's ports (`io_sethandler()`) and put it in its state after a reset. Non-zero if it cannot. Required. |
 | `int metapc_chipset_init(void)` | Called once the plugin is loaded. Non-zero refuses the plugin. |
-| `void metapc_chipset_reset(const char *name)` | The PC was reset where the C code of chipset `name` resets it without starting the machine again: put it in its state after a reset. Only the ALi M1429 (`ali1429_reset()`, on every reset of the PC, also right after a start) and the i430FX, i430HX, i430VX and i440FX (`i430fx_reset()`, `i430hx_reset()`, `i430vx_reset()`, `i440fx_reset()`, when the PIIX resets the PCI bus) have such a reset. Optional. |
+| `void metapc_chipset_reset(const char *name)` | The PC was reset where the C code of chipset `name` resets it without starting the machine again: put it in its state after a reset. Only the ALi M1429 (`ali1429_reset()`, on every reset of the PC, also right after a start) and the i430FX, i430HX, i430VX, i440FX and i440BX (`i430fx_reset()`, `i430hx_reset()`, `i430vx_reset()`, `i440fx_reset()`, `i440bx_reset()`, when the PIIX resets the PCI bus) have such a reset. Optional. |
 
 The plugin is compiled the first time a machine with one of its chipsets
 starts. If it does not compile, or `metapc_chipset_start()` fails, it is
@@ -311,6 +312,10 @@ defines everything else itself.
   read and write its cards' configuration space with `pci_add_specific()`,
   and what it does when the CPU enters and leaves System Management Mode
   with `smram_enable` and `smram_disable` (cleared when the machine starts).
+  One with an AGP slot tells the bus behind its bridge its number with
+  `pci_set_agp_bus()`, and sets the graphics aperture and its table with
+  `agp_gart_init()`, `agp_gart_set_aperture()` and `agp_gart_set_table()`
+  ([`agp.h`](../includes/private/bus/agp.h)).
   A chipset with a reset port of its own resets the PC with `resetx86()`,
   `keyboard_at_reset()` and `ide_reset_devices()`, or the CPU alone with
   `softresetx86()`.
@@ -545,7 +550,7 @@ compares everything the chipset does: each value read, each memory state it
 sets, each change to the caches, the A20 gate and CPU resets of port 92h, the
 memory remapping, and the board's devices it turns on and off (floppy, IDE,
 serial and parallel ports). The OPTi 82C495, ACC, ALi M1429, CS8230,
-NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq, i430FX, i430LX, i430HX, i430VX, i440FX, SCAT and Headland plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
+NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq, i430FX, i430LX, i430HX, i430VX, i440FX, i440BX, SCAT and Headland plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
 as on that board, where they share their ports; the ALi M1429's programs
 also reset the PC without starting the machine again, and half of them run
 with a Cyrix CPU; the CS8230's run with several amounts of RAM, as it maps
@@ -581,6 +586,7 @@ tests/test-chipset diff um8881f 500                           # PCI configuratio
 tests/test-chipset diff compaq 500                            # memory handlers
 tests/test-chipset diff i430fx 500                            # PCI, PCI bus resets, SMRAM
 tests/test-chipset diff i430hx 500                            # also i430vx, i440fx
+tests/test-chipset diff i440bx 500                            # also its AGP bridge and aperture
 tests/test-chipset diff i430lx 500                            # PCI, its reset port, SMRAM
 tests/test-chipset diff scat 500                              # also scatsx, headland: ports and RAM mappings
 tests/test-chipset diff opti802g 500                          # the plugin against 86Box's C code

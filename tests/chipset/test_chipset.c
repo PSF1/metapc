@@ -66,6 +66,9 @@
                     same
           i440fx    plugins/chipset/i440fx against src/models/i440fx.c: the
                     same
+          i440bx    plugins/chipset/i440bx against src/models/i440bx.c: the
+                    same, with its PCI-to-AGP bridge (card 1): the AGP bus's
+                    number, the graphics aperture and its table
           scat      plugins/chipset/scat against src/models/scat.c (the SCAT),
           scatsx    and the SCATsx; besides the ports, the programs read
                     and write through the RAM mappings the chipset has on
@@ -104,8 +107,8 @@
         first 06h written resets the PC.
 
     test-chipset pam-start
-        The PAM registers of the i430LX, i430FX, i430HX, i430VX and i440FX when
-        the machine starts: the first 22h written to each (reads from the ROM, writes to the
+        The PAM registers of the i430LX, i430FX, i430HX, i430VX, i440FX and
+        i440BX when the machine starts: the first 22h written to each (reads from the ROM, writes to the
         RAM, as a BIOS copies itself) sets both of its areas.
 
     test-chipset banks [--plugin DIR] [-v]
@@ -167,6 +170,8 @@
 #include "i430lx.h"
 #include "i430vx.h"
 #include "i440fx.h"
+#include "i440bx.h"
+#include "agp.h"
 #include "scat.h"
 #include "headland.h"
 #include "x86.h"
@@ -261,7 +266,11 @@ enum {
         EV_PICINT,
         EV_TIMER,
         EV_MOUSE_WRITE,
-        EV_HARD_RESET
+        EV_HARD_RESET,
+        EV_GART_INIT,
+        EV_GART_APERTURE,
+        EV_GART_TABLE,
+        EV_AGP_BUS
 };
 static const char *const event_names[] = {"read",
                                           "mem_set_mem_state",
@@ -299,7 +308,11 @@ static const char *const event_names[] = {"read",
                                           "picint",
                                           "timer_enable",
                                           "write to the mouse",
-                                          "hard reset (1 CPU, 2 keyboard controller, 3 IDE drives)"};
+                                          "hard reset (1 CPU, 2 keyboard controller, 3 IDE drives)",
+                                          "agp_gart_init",
+                                          "agp_gart_set_aperture",
+                                          "agp_gart_set_table",
+                                          "pci_set_agp_bus"};
 
 typedef struct event_t {
         int kind;
@@ -551,6 +564,13 @@ void pci_add_specific(int card, uint8_t (*read)(int func, int addr, void *priv),
         }
 }
 
+/*The AGP side of a chipset (agp.c, pci.c): the bus behind its bridge, the
+  aperture and its table.*/
+void pci_set_agp_bus(int secondary) { event(EV_AGP_BUS, secondary, 0, 0); }
+void agp_gart_init(uint32_t valid_mask) { event(EV_GART_INIT, valid_mask, 0, 0); }
+void agp_gart_set_aperture(uint32_t base, uint32_t size, int open) { event(EV_GART_APERTURE, base, size, open != 0); }
+void agp_gart_set_table(uint32_t base) { event(EV_GART_TABLE, base, 0, 0); }
+
 /*What the chipset does when the CPU enters and leaves System Management
   Mode (i430FX); the programs of a PCI chipset call them now and then.*/
 void (*smram_enable)(void);
@@ -675,6 +695,10 @@ static void i430vx_c_start(void) {
 static void i440fx_c_start(void) {
         c_chipset_enabled = 0;
         i440fx_init();
+}
+static void i440bx_c_start(void) {
+        c_chipset_enabled = 0;
+        i440bx_init();
 }
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
@@ -837,6 +861,16 @@ static const uint8_t i430vx_indexes[] = {0x00, 0x04, 0x05, 0x06, 0x07, 0x07, 0x0
 static const uint8_t i440fx_indexes[] = {0x00, 0x04, 0x05, 0x06, 0x07, 0x07, 0x08, 0x0c, 0x0d, 0x0e, 0x10, 0x4e, 0x4f,
                                          0x50, 0x51, 0x53, 0x57, 0x58, 0x59, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
                                          0x5f, 0x60, 0x71, 0x72, 0x72, 0x72, 0x72, 0x72, 0x73, 0x93, 0xff};
+/*The i440BX: the registers of the host bridge (card 0), its AGP ones among
+  them, and of the PCI-to-AGP bridge (card 1); a program takes a card and a
+  register apart, so the list has both.*/
+static const uint8_t i440bx_indexes[] = {0x00, 0x02, 0x04, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0c, 0x0d, 0x0e, 0x10, 0x11, 0x12,
+                                         0x12, 0x13, 0x13, 0x18, 0x19, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x20, 0x21, 0x22,
+                                         0x23, 0x24, 0x25, 0x26, 0x27, 0x34, 0x3e, 0x4e, 0x4f, 0x50, 0x51, 0x59, 0x59, 0x5a,
+                                         0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x5f, 0x60, 0x67, 0x72, 0x72, 0x72, 0x72, 0x72, 0x73,
+                                         0x7a, 0xa0, 0xa3, 0xa4, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xb0, 0xb4, 0xb4, 0xb8, 0xb9,
+                                         0xba, 0xbb, 0xff};
+static const int i440bx_cards[] = {0, 1};
 static const uint8_t i430hx_indexes[] = {0x00, 0x04, 0x05, 0x06, 0x07, 0x07, 0x08, 0x0c, 0x0d, 0x0e, 0x10, 0x4e, 0x4f,
                                          0x50, 0x51, 0x52, 0x56, 0x59, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
                                          0x5f, 0x60, 0x68, 0x72, 0x72, 0x72, 0x72, 0x72, 0x73, 0xff};
@@ -969,6 +1003,8 @@ static const chipset_t chipsets[] = {
          LIST(i430fx_cards)},
         {"i440fx", "i440fx", {"i440fx"}, i440fx_c_start, 0, LIST(i440fx_indexes), NULL, 0, 0, i440fx_reset, 0, 0, NULL, 0,
          LIST(i430fx_cards)},
+        {"i440bx", "i440bx", {"i440bx"}, i440bx_c_start, 0, LIST(i440bx_indexes), NULL, 0, 0, i440bx_reset, 0, 0, NULL, 0,
+         LIST(i440bx_cards)},
         {"i430lx", "i430lx", {"i430lx"}, i430lx_c_start, 0, LIST(i430fx_indexes), LIST(i430lx_data), 1,
          .values = i430lx_values, .value_count = LEN(i430lx_values), .pci_cards = i430fx_cards, .pci_card_count = 1},
         {"compaq", "compaq", {"compaq"}, compaq_c_start, 0, NULL, 0, NULL, 0, 0, NULL, 0, 0, NULL, 0, NULL, 0, NULL, 0, 1},
@@ -1606,7 +1642,7 @@ static int pam_start(void) {
                 const char *name;
                 void (*start)(void);
         } chips[] = {{"i430LX", i430lx_c_start}, {"i430FX", i430fx_c_start}, {"i430HX", i430hx_c_start},
-                     {"i430VX", i430vx_c_start}, {"i440FX", i440fx_c_start}};
+                     {"i430VX", i430vx_c_start}, {"i440FX", i440fx_c_start}, {"i440BX", i440bx_c_start}};
         int c, reg, area, d, failed = 0;
 
         recording = 0;
@@ -1925,7 +1961,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"

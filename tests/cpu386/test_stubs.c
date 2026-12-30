@@ -140,6 +140,10 @@ void serial1_remove() {}
 void serial2_remove() {}
 void pci_add_specific(int card, uint8_t (*read)(int func, int addr, void *priv),
                       void (*write)(int func, int addr, uint8_t val, void *priv), void *priv) {}
+void pci_set_agp_bus(int secondary) {}
+void agp_gart_init(uint32_t valid_mask) {}
+void agp_gart_set_aperture(uint32_t base, uint32_t size, int open) {}
+void agp_gart_set_table(uint32_t base) {}
 
 /* The interrupt a test raised (test_irq_vector, with pic_intpending set),
    which the core takes by calling picinterrupt(): unless test_irq_refuse()

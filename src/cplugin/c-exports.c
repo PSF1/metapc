@@ -37,6 +37,7 @@
 #include "ide.h"
 #include "lpt.h"
 #include "pci.h"
+#include "agp.h"
 #include "serial.h"
 #include "device.h"
 #include "f82c710_upc.h"

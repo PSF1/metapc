@@ -235,6 +235,12 @@ C_PLUGIN_FUNC(mem_write_ramw_page)
 C_PLUGIN_FUNC(mem_write_raml_page)
 /* the PCI configuration space of the chipset's cards (pci.h) */
 C_PLUGIN_FUNC(pci_add_specific)
+/* the AGP side of a chipset: the number of the bus behind its PCI-to-AGP
+   bridge (pci.h), the graphics aperture and its remapping table (agp.h) */
+C_PLUGIN_FUNC(pci_set_agp_bus)
+C_PLUGIN_FUNC(agp_gart_init)
+C_PLUGIN_FUNC(agp_gart_set_aperture)
+C_PLUGIN_FUNC(agp_gart_set_table)
 /* what the chipset does when the CPU enters and leaves System Management
    Mode (mem.h): MetaPC calls them if set; they are cleared when the machine
    starts */
