@@ -69,6 +69,8 @@
           i440bx    plugins/chipset/i440bx against src/models/i440bx.c: the
                     same, with its PCI-to-AGP bridge (card 1): the AGP bus's
                     number, the graphics aperture and its table
+          mvp3      plugins/chipset/mvp3 against src/models/mvp3.c: the VIA
+                    Apollo MVP3, the same way; it has no reset of the PCI bus
           scat      plugins/chipset/scat against src/models/scat.c (the SCAT),
           scatsx    and the SCATsx; besides the ports, the programs read
                     and write through the RAM mappings the chipset has on
@@ -171,6 +173,7 @@
 #include "i430vx.h"
 #include "i440fx.h"
 #include "i440bx.h"
+#include "mvp3.h"
 #include "agp.h"
 #include "scat.h"
 #include "headland.h"
@@ -700,6 +703,10 @@ static void i440bx_c_start(void) {
         c_chipset_enabled = 0;
         i440bx_init();
 }
+static void mvp3_c_start(void) {
+        c_chipset_enabled = 0;
+        mvp3_init();
+}
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
         scat_init();
@@ -871,6 +878,14 @@ static const uint8_t i440bx_indexes[] = {0x00, 0x02, 0x04, 0x04, 0x05, 0x06, 0x0
                                          0x7a, 0xa0, 0xa3, 0xa4, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xb0, 0xb4, 0xb4, 0xb8, 0xb9,
                                          0xba, 0xbb, 0xff};
 static const int i440bx_cards[] = {0, 1};
+/*The MVP3: those of its host bridge (card 0; 61h-63h the shadow RAM and the
+  SMRAM, 84h and 88h-8Bh the aperture) and of its bridge (card 1), and the
+  ends of the ranges that are read-only.*/
+static const uint8_t mvp3_indexes[] = {0x00, 0x03, 0x04, 0x04, 0x05, 0x06, 0x07, 0x07, 0x08, 0x0c, 0x0d, 0x0e, 0x11, 0x12, 0x12,
+                                       0x13, 0x13, 0x14, 0x17, 0x18, 0x19, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21,
+                                       0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x3d, 0x3e, 0x42, 0x43, 0x4f, 0x50, 0x61, 0x61,
+                                       0x62, 0x62, 0x63, 0x63, 0x63, 0x63, 0x63, 0x64, 0x78, 0x79, 0x7d, 0x7e, 0x84, 0x84, 0x85,
+                                       0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0xa4, 0xa7, 0xa8, 0xac, 0xad, 0xfc, 0xfd, 0xff};
 static const uint8_t i430hx_indexes[] = {0x00, 0x04, 0x05, 0x06, 0x07, 0x07, 0x08, 0x0c, 0x0d, 0x0e, 0x10, 0x4e, 0x4f,
                                          0x50, 0x51, 0x52, 0x56, 0x59, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
                                          0x5f, 0x60, 0x68, 0x72, 0x72, 0x72, 0x72, 0x72, 0x73, 0xff};
@@ -1005,6 +1020,7 @@ static const chipset_t chipsets[] = {
          LIST(i430fx_cards)},
         {"i440bx", "i440bx", {"i440bx"}, i440bx_c_start, 0, LIST(i440bx_indexes), NULL, 0, 0, i440bx_reset, 0, 0, NULL, 0,
          LIST(i440bx_cards)},
+        {"mvp3", "mvp3", {"mvp3"}, mvp3_c_start, 0, LIST(mvp3_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0, LIST(i440bx_cards)},
         {"i430lx", "i430lx", {"i430lx"}, i430lx_c_start, 0, LIST(i430fx_indexes), LIST(i430lx_data), 1,
          .values = i430lx_values, .value_count = LEN(i430lx_values), .pci_cards = i430fx_cards, .pci_card_count = 1},
         {"compaq", "compaq", {"compaq"}, compaq_c_start, 0, NULL, 0, NULL, 0, 0, NULL, 0, 0, NULL, 0, NULL, 0, NULL, 0, 1},
@@ -1309,6 +1325,7 @@ static void run_pci_program(const chipset_t *chip, int seed, int on_plugin) {
         port92_events = chip->port92;
         mem_a20_alt = 0;
         cpu_iscyrix = 0;
+        cpu_cur_status = 0;
         mem_size = 4096;
         rng = 0x9e3779b9u ^ (uint32_t)(seed * 2654435761u);
         if (!rng)
@@ -1335,11 +1352,15 @@ static void run_pci_program(const chipset_t *chip, int seed, int on_plugin) {
                 } else if (r < 95) {
                         event(EV_READ, (card << 16) | (func << 8) | addr, pci_read(card, func, addr), 0);
                 } else if (r < 97 && smram_enable && smram_disable) {
-                        /*the CPU enters or leaves System Management Mode*/
-                        if (v & 8)
+                        /*the CPU enters or leaves System Management Mode, which some
+                          chipsets look at (MVP3)*/
+                        if (v & 8) {
                                 smram_enable();
-                        else
+                                cpu_cur_status |= CPU_STATUS_SMM;
+                        } else {
+                                cpu_cur_status &= ~CPU_STATUS_SMM;
                                 smram_disable();
+                        }
                 } else if (r < 99 || (v & 3)) {
                         /*the same register written twice*/
                         if (pci_write_fn[card]) {
@@ -1961,7 +1982,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3 COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"

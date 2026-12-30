@@ -7,6 +7,9 @@
 
 #include "agp.h"
 #include "mvp3.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static struct {
         uint8_t host_bridge_regs[256];
@@ -201,6 +204,11 @@ static void mvp3_smram_disable(void) {
 }
 
 void mvp3_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/mvp3*/
+        if (c_chipset_start("mvp3"))
+                return;
+#endif
         pci_add_specific(0, mvp3_read, mvp3_write, NULL);
         pci_add_specific(1, mvp3_bridge_read, mvp3_bridge_write, NULL);
 

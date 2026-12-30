@@ -225,6 +225,27 @@ def i440bx_check(m, problems):
     m.pci_write(0, 0, 0, 0x7A, old)
 
 
+def mvp3_check(m, problems):
+    def reg(r, v):
+        return lambda: m.pci_write(0, 0, 0, r, v)
+    # 63h bits 5-4: F0000h-FFFFFh, 1 = writes to the RAM, 2 = reads from it
+    old = m.pci_read(0, 0, 0, 0x63)
+    bios_shadow_copy(m, problems, "MVP3 63h", reg(0x63, (old & 0xCF) | 0x10), reg(0x63, (old & 0xCF) | 0x20))
+    # 63h bits 1-0: 1 = the SMRAM at A0000h open
+    reg(0x63, (old & 0xFC) | 0x01)()
+    ram_window(m, problems, "MVP3 63h=x1h, A0000h RAM", 0xA0010, True)
+    reg(0x63, old & 0xFC)()
+    ram_window(m, problems, "MVP3 63h=x0h, A0000h not RAM", 0xA0010, False)
+    reg(0x63, old)()
+    # 61h bits 1-0: C0000h-C3FFFh
+    old = m.pci_read(0, 0, 0, 0x61)
+    reg(0x61, old | 0x03)()
+    ram_window(m, problems, "MVP3 61h=x3h, C0000h RAM", 0xC0010, True)
+    reg(0x61, old & 0xFC)()
+    ram_window(m, problems, "MVP3 61h=x0h, C0000h not RAM", 0xC0010, False)
+    reg(0x61, old)()
+
+
 def i430lx_check(m, problems):
     def reg(r, v):
         return lambda: m.pci2_write(0, 0, r, v)
@@ -641,6 +662,13 @@ I440BX_BRIDGE_REGS = [0x00, 0x02, 0x04, 0x0e, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d
                       0x27, 0x3e]
 case("i440bx", "ga686bx", (0, 0), 16384, ["i440bx"], "i440bx", pci(0, I440BX_REGS) + pci(1, I440BX_BRIDGE_REGS),
      check=i440bx_check, extra_probes=[0xA0010, 0xA8010], others={"w83977tf": "w83977tf"})
+# MVP3: the host bridge with its AGP registers, then the PCI-to-AGP bridge.
+MVP3_REGS = [0x04, 0x07, 0x0d, 0x12, 0x13, 0x50, 0x58, 0x5a, 0x5f, 0x60, 0x61, 0x62, 0x64, 0x68, 0x6b, 0x70, 0x78, 0x7e, 0x84,
+             0x88, 0x89, 0x8a, 0x8b, 0xa4, 0xa8, 0xac, 0xfd, 0x63]
+MVP3_BRIDGE_REGS = [0x00, 0x02, 0x04, 0x07, 0x0e, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26,
+                    0x27, 0x3e, 0x40, 0x42]
+case("mvp3", "fic_va503p", (0, 0), 16384, ["mvp3"], "mvp3", pci(0, MVP3_REGS) + pci(1, MVP3_BRIDGE_REGS),
+     check=mvp3_check, extra_probes=[0xA0010, 0xA8010], others={"w83877tf": "w83877"})
 # i430LX: 72h last, as its bit 3 locks it until a reset (the check opens the
 # SMRAM after one).
 I430LX_REGS = [0x04, 0x05, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
@@ -668,7 +696,8 @@ def fdc37c669_case(name, board, port, chipset, config=None, others=None):
          check=fdc37c669_check(port), sense=UART_FDC, config=config, others=others)
 
 
-fdc37c669_case("fdc37c669", "fic_va503p", 0x3f0, "fdc37c669", {"board_superio": "fdc37c669"})
+fdc37c669_case("fdc37c669", "fic_va503p", 0x3f0, "fdc37c669", {"board_superio": "fdc37c669"},
+               others={"mvp3": "mvp3"})
 fdc37c669_case("fdc37c669_370", "s1564d", 0x370, "fdc37c669_370", others={"i430hx": "i430hx"})
 
 # FDC37C665: the steps, each place of the parallel port and of the serial ports,
@@ -727,7 +756,8 @@ def w83877_case(name, board, chip_id, unlock, index, data, elsewhere, others=Non
 
 w83877_case("w83877f", "p55t2p4", 0x0A, [(0x3f0, 0x87), (0x3f0, 0x87)], 0x3f0, 0x3f1, (0x251, 0x252, 0x04, 0x05),
             others={"i430hx": "i430hx"})
-w83877_case("w83877tf", "fic_va503p", 0x0C, [(0x250, 0x89)], 0x251, 0x252, (0x3f0, 0x3f1, 0x05, 0x04))
+w83877_case("w83877tf", "fic_va503p", 0x0C, [(0x250, 0x89)], 0x251, 0x252, (0x3f0, 0x3f1, 0x05, 0x04),
+            others={"mvp3": "mvp3"})
 
 # 82091AA: the walk with every device on; the steps, each place of the serial
 # ports and the parallel port.

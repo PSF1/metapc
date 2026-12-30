@@ -458,6 +458,7 @@ read on the plugin must be what the built-in code gives (the machine's
 | `i430vx`, `i430vx-p55va`, `i430vx-p55tvp4` | Shuttle HOT-557, Epox P55-VA, ASUS P/I-P55TVP4 | i430VX (`i430vx`) | PCI; PAM shadow checked outright |
 | `i440fx` | Intel VS440FX | i440FX (`i440fx`) | PCI; PAM shadow checked outright |
 | `i440bx` | Gigabyte GA-686BX | i440BX (`i440bx`) | PCI, the AGP bridge too; PAM shadow and the AGP side turned off and on checked outright |
+| `mvp3` | FIC VA-503+ | Apollo MVP3 (`mvp3`) | PCI, the AGP bridge too; shadow RAM and SMRAM checked outright |
 | `i430lx`, `i430lx-pb520r` | Intel Premiere/PCI, Packard Bell PB520R | i430LX (`i430lx`) | PCI (mechanism 2); PAM shadow, SMRAM and its lock, a hard reset through CF9h |
 | `um8669f` | Shuttle HOT-557 | UM8669F (`um866x`) | Plug and Play: serial port 1 moved to 2E8h and back |
 | `fdc37c669` | FIC VA-503+ | FDC37C669 (`fdc37c669`) | at 3F0h: serial port 1 moved to 2E8h and back, floppy controller off and on |

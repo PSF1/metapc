@@ -51,6 +51,7 @@ The plugins:
 | [`plugins/chipset/i430vx`](../plugins/chipset/i430vx/README.md) | the Intel 430VX chipset (Shuttle HOT-557, Epox P55-VA, ASUS P/I-P55TVP4): a copy of MetaPC's C code |
 | [`plugins/chipset/i440fx`](../plugins/chipset/i440fx/README.md) | the Intel 440FX chipset (Intel VS440FX): a copy of MetaPC's C code |
 | [`plugins/chipset/i440bx`](../plugins/chipset/i440bx/README.md) | the Intel 440BX chipset, with its AGP bridge (Gigabyte GA-686BX): a copy of MetaPC's C code |
+| [`plugins/chipset/mvp3`](../plugins/chipset/mvp3/README.md) | the VIA Apollo MVP3 chipset, with its AGP bridge (FIC VA-503+): a copy of MetaPC's C code |
 | [`plugins/chipset/scat`](../plugins/chipset/scat/README.md) | the C&T SCAT and SCATsx chipsets (Award 286, GW-286CT, Hyundai Super-286TR, Samsung SPC-4200P/4216P/4620P, Goldstar GDC-212M, KMX-C-02): a copy of MetaPC's C code |
 | [`plugins/chipset/headland`](../plugins/chipset/headland/README.md) | the Headland HT18 chipset (Trigem 286M, Arche AMA-932J, AMI 386SX): a copy of MetaPC's C code |
 
@@ -550,7 +551,7 @@ compares everything the chipset does: each value read, each memory state it
 sets, each change to the caches, the A20 gate and CPU resets of port 92h, the
 memory remapping, and the board's devices it turns on and off (floppy, IDE,
 serial and parallel ports). The OPTi 82C495, ACC, ALi M1429, CS8230,
-NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq, i430FX, i430LX, i430HX, i430VX, i440FX, i440BX, SCAT and Headland plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
+NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq, i430FX, i430LX, i430HX, i430VX, i440FX, i440BX, MVP3, SCAT and Headland plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
 as on that board, where they share their ports; the ALi M1429's programs
 also reset the PC without starting the machine again, and half of them run
 with a Cyrix CPU; the CS8230's run with several amounts of RAM, as it maps
@@ -586,7 +587,7 @@ tests/test-chipset diff um8881f 500                           # PCI configuratio
 tests/test-chipset diff compaq 500                            # memory handlers
 tests/test-chipset diff i430fx 500                            # PCI, PCI bus resets, SMRAM
 tests/test-chipset diff i430hx 500                            # also i430vx, i440fx
-tests/test-chipset diff i440bx 500                            # also its AGP bridge and aperture
+tests/test-chipset diff i440bx 500                            # also mvp3: their AGP bridge and aperture too
 tests/test-chipset diff i430lx 500                            # PCI, its reset port, SMRAM
 tests/test-chipset diff scat 500                              # also scatsx, headland: ports and RAM mappings
 tests/test-chipset diff opti802g 500                          # the plugin against 86Box's C code
