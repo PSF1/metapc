@@ -194,7 +194,7 @@ def opti802g_check(m, problems):
 
 
 def triton_check(name):
-    """An i430FX, i430HX or i430VX."""
+    """An i430FX, i430HX, i430VX or i440FX."""
     def check(m, problems):
         def pam0(v):
             return lambda: m.pci_write(0, 0, 0, 0x59, v)
@@ -616,6 +616,10 @@ for name, board, superio in [("i430vx", "430vx", {"um8669f": "um866x"}), ("i430v
                              ("i430vx-p55tvp4", "p55tvp4", {"w83877f": "w83877"})]:
     case(name, board, (0, 0), 16384, ["i430vx"], "i430vx", pci(0, I430VX_REGS), check=triton_check("i430VX"),
          extra_probes=[0xA0010, 0xA8010], others=superio)
+I440FX_REGS = [0x04, 0x07, 0x0d, 0x4f, 0x50, 0x51, 0x53, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x64,
+               0x67, 0x71, 0x93, 0x72]
+case("i440fx", "vs440fx", (0, 0), 16384, ["i440fx"], "i440fx", pci(0, I440FX_REGS), check=triton_check("i440FX"),
+     extra_probes=[0xA0010, 0xA8010], others={"pc87307": "pc87307"})
 # i430LX: 72h last, as its bit 3 locks it until a reset (the check opens the
 # SMRAM after one).
 I430LX_REGS = [0x04, 0x05, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
@@ -680,7 +684,8 @@ def logical_devices_case(name, board, index, unlock, chip_regs, fdc, lpt, com1, 
          check=logical_devices_check(name.upper(), index, unlock, fdc, lpt, com1, com2, absent))
 
 
-logical_devices_case("pc87307", "vs440fx", 0x2e, [], [0x20, 0x21, 0x22], fdc=3, lpt=4, com1=6, com2=5, absent=9)
+logical_devices_case("pc87307", "vs440fx", 0x2e, [], [0x20, 0x21, 0x22], fdc=3, lpt=4, com1=6, com2=5, absent=9,
+                     others={"i440fx": "i440fx"})
 logical_devices_case("w83977tf", "ga686bx", 0x3f0, [(0x3f0, 0x87), (0x3f0, 0x87)], [0x20, 0x21],
                      fdc=0, lpt=1, com1=2, com2=3, absent=11)
 

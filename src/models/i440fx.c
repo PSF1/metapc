@@ -8,6 +8,9 @@
 #include "x86.h"
 
 #include "i440fx.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static uint8_t card_i440fx[256];
 
@@ -151,6 +154,11 @@ static void i440fx_smram_disable(void) {
 }
 
 void i440fx_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/i440fx*/
+        if (c_chipset_start("i440fx"))
+                return;
+#endif
         pci_add_specific(0, i440fx_read, i440fx_write, NULL);
 
         memset(card_i440fx, 0, 256);
@@ -179,5 +187,10 @@ void i440fx_init() {
 }
 
 void i440fx_reset() {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/i440fx, when the chipset runs on it*/
+        if (c_chipset_reset("i440fx"))
+                return;
+#endif
         i440fx_write(0, 0x59, 0xf, NULL); /*Should reset all PCI devices, but just set PAM0 to point to ROM for now*/
 }
