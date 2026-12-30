@@ -42,6 +42,9 @@
                     the W83877F configured at 3F0h, the W83877TF at 250h
           w83977tf  plugins/chipset/w83977tf against src/models/w83977tf.c
           i82091aa  plugins/chipset/i82091aa against src/models/82091aa.c
+          f82c710   plugins/chipset/f82c710 against
+                    src/devices/f82c710_upc.c: ports, and its PS/2 mouse port
+                    with a mouse that sends bytes and the timer that polls it
           um8881f   plugins/chipset/um866x against src/models/um8881f.c: PCI
                     configuration space accesses in place of ports
           compaq    plugins/chipset/compaq against src/models/compaq.c: reads and
@@ -726,6 +729,15 @@ static const uint16_t w83977tf_prologue[] = {0x3f0, 0x87, 0x3f0, 0x87};
 static const uint8_t i82091aa_indexes[] = {0x02, 0x03, 0x10, 0x10, 0x11, 0x20, 0x20, 0x20, 0x21, 0x30, 0x30, 0x30,
                                            0x31, 0x40, 0x40, 0x40, 0x41, 0x50, 0x00, 0x01, 0x04, 0x42, 0xff};
 static const uint16_t i82091aa_data[] = {0x23};
+/*The F82C710: which devices are on (00h, 0Ch), their addresses (04h, 06h, and
+  0Dh for the mouse port, which the values put at 240h and 250h), and 0Fh,
+  which closes the registers.*/
+static const uint8_t f82c710_indexes[] = {0x00, 0x00, 0x00, 0x04, 0x04, 0x06, 0x06, 0x0c, 0x0c, 0x0d, 0x0d, 0x0d,
+                                          0x01, 0x02, 0x03, 0x05, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0e, 0x0f};
+static const uint16_t f82c710_data[] = {0x391, 0x240, 0x241, 0x241, 0x250, 0x251, 0x2fa, 0x3fa};
+static const uint8_t f82c710_values[] = {0x90, 0x90, 0x94, 0x80, 0xd0, 0x88, 0x0c, 0x04, 0x08, 0xa0,
+                                         0x20, 0xe0, 0xfe, 0xde, 0x9e, 0x00};
+static const int f82c710_romsets[] = {ROM_PC5086, ROM_HYUNDAI_SUPER286TR};
 /*The registers of a PCI chipset's cards a program mostly writes to.*/
 static const uint8_t um8881f_indexes[] = {0x00, 0x03, 0x04, 0x05, 0x40, 0x53, 0x54, 0x54, 0x55, 0x55, 0x55, 0x56, 0xff};
 static const int um8881f_cards[] = {16, 18};
@@ -796,6 +808,9 @@ typedef struct chipset_t {
           ram_sizes[]).*/
         const int *mem_sizes;
         int mem_size_count;
+        /*The F82C710: its programs also open its registers now and then,
+          have the mouse send bytes and run the timer that polls it.*/
+        int upc;
 } chipset_t;
 
 #define LEN(a) (sizeof(a) / sizeof(a[0]))
@@ -833,6 +848,8 @@ static const chipset_t chipsets[] = {
         {"w83977tf", "w83977tf", {"w83977tf"}, w83977tf_c_start, 0x3f0, LIST(w83977tf_indexes), LIST(w83977tf_data), 0, NULL,
          0, 0, LIST(w83977tf_values), NULL, 0, LIST(w83977tf_prologue)},
         {"i82091aa", "i82091aa", {"i82091aa"}, i82091aa_c_start, 0x22, LIST(i82091aa_indexes), LIST(i82091aa_data), 0},
+        {"f82c710", "f82c710", {"f82c710"}, f82c710_c_start, 0x390, LIST(f82c710_indexes), LIST(f82c710_data), 0,
+         .values = f82c710_values, .value_count = LEN(f82c710_values), .romsets = f82c710_romsets, .romset_count = 2, .upc = 1},
         {"um8881f", "um866x", {"um8881f"}, um8881f_c_start, 0, LIST(um8881f_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0,
          LIST(um8881f_cards)},
         {"i430fx", "i430fx", {"i430fx"}, i430fx_c_start, 0, LIST(i430fx_indexes), NULL, 0, 0, i430fx_reset, 0, 0, NULL, 0,
@@ -868,6 +885,50 @@ static uint32_t next_rand(void) {
         return rng;
 }
 
+/*The port writes that open the registers of the F82C710 at 390h and 391h.*/
+static const uint16_t f82c710_prologue[] = {0x2fa, 0x55, 0x3fa, 0xaa, 0x3fa, 0x36, 0x3fa, 0xe4, 0x2fa, 0x1b};
+
+/*What only a program of the F82C710 does.*/
+static void upc_step(uint32_t v, uint32_t w) {
+        int c;
+
+        switch ((v >> 8) % 6) {
+        case 0:
+        case 1: /*open the registers, one time in eight with a wrong byte, or at 270h*/
+                for (c = 0; c < (int)LEN(f82c710_prologue); c += 2) {
+                        uint8_t val = f82c710_prologue[c + 1];
+
+                        if (!(w & 7) && (int)((w >> 8) % 5) == c / 2)
+                                val ^= 1 << ((w >> 16) & 7);
+                        if ((w & 7) == 1 && c >= 6)
+                                val = (c == 6) ? 0x9c : 0x63;
+                        outb(f82c710_prologue[c], val);
+                }
+                break;
+        case 2: /*the mouse sends up to four bytes*/
+                for (c = 0; c < 4 && ((mouse_queue_end + 1) & 0xf) != mouse_queue_start; c++) {
+                        mouse_queue[mouse_queue_end] = w >> (c * 8);
+                        mouse_queue_end = (mouse_queue_end + 1) & 0xf;
+                }
+                break;
+        case 3: /*turn the mouse port on at 240h, as a driver does*/
+                outb(0x390, 0x0d);
+                outb(0x391, 0x90);
+                outb(0x241, (w & 1) ? 0x90 : 0x80);
+                break;
+        default: /*a millisecond goes by*/
+                if (added_timer && added_timer->enabled) {
+                        added_timer->enabled = 0;
+                        added_timer->callback(added_timer->p);
+                }
+                event(EV_READ, 0x241, inb(0x241), 0);
+                event(EV_READ, 0x240, inb(0x240), 0);
+                event(EV_READ, 0x001, inb(0x001), 0); /*a mouse port at address 0 is off, not there*/
+                break;
+        }
+        event(EV_READ, 0x50000000, (mouse_queue_start << 8) | mouse_queue_end, mouse_scan);
+}
+
 /*Start the chipset as a machine start does: every port handler is taken
   out first.*/
 static void start(const chipset_t *chip, int on_plugin) {
@@ -889,6 +950,8 @@ static void start(const chipset_t *chip, int on_plugin) {
                 }
         } else
                 chip->c_start();
+        if (chip->upc)
+                upc_set_mouse(mouse_standin, mouse_queue); /*mouse_ps2_init(), after the board's devices*/
         if (chip->reset)
                 chip->reset(); /*pc_reset(), after the machine's own start*/
 }
@@ -975,6 +1038,9 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
                 rng = 1;
         if (chip->ram_mappings)
                 fill_ram(mem_size << 10);
+        serial_irq = (seed & 1) ? 3 : 4;
+        mouse_queue_start = mouse_queue_end = mouse_scan = 0;
+        added_timer = NULL;
         start(chip, on_plugin);
         for (c = 0; c + 1 < chip->prologue_count; c += 2)
                 outb(chip->prologue[c], chip->prologue[c + 1]);
@@ -984,6 +1050,8 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
 
                 if (chip->ram_mappings && (v >> 28) < 6) {
                         mapping_access(v, next_rand());
+                } else if (chip->upc && (v >> 28) < 4) {
+                        upc_step(v, next_rand());
                 } else if (r < 30) {
                         outb(chip->index_port, (v & 0x300) ? chip->indexes[(v & 0xff) % chip->index_count] : (v & 0xff));
                 } else if (r < 60) {
@@ -1013,6 +1081,8 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
                         start(chip, on_plugin); /*a reset (one in 400 accesses: it clears all 65536 ports)*/
                 }
         }
+        if (chip->upc)
+                upc_step(0, 2); /*open*/
         /*the state at the end: every register, through every data port*/
         for (c = 0; c < 0x100; c++) {
                 int d;
@@ -1297,9 +1367,6 @@ static int i82091aa_lpt2(void) {
 }
 
 /* ---- The mouse port of the F82C710 ---- */
-
-/*Port writes that open its configuration registers at 390h and 391h.*/
-static const uint16_t f82c710_prologue[] = {0x2fa, 0x55, 0x3fa, 0xaa, 0x3fa, 0x36, 0x3fa, 0xe4, 0x2fa, 0x1b};
 
 static int f82c710_mouse(void) {
         /*the addresses written to register 0Dh, one after another*/
@@ -1620,7 +1687,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"

@@ -425,6 +425,60 @@ def i82091aa_check(m, problems):
         problems.append(f"82091AA: registers 31h and 41h read {got[0]:02X}h and {got[1]:02X}h, not 06h and 13h")
 
 
+F82C710_OPEN = [(0x2FA, 0x55), (0x3FA, 0xAA), (0x3FA, 0x36), (0x3FA, 0xE4), (0x2FA, 0x1B)]
+
+
+def f82c710_check(mouse):
+    """The Super I/O, its registers open at 390h, moves serial port 1 to 2E8h and
+    back and the parallel port to 378h and 278h, turns the floppy controller
+    off and on, and takes nothing once closed. mouse: the board's PS/2 mouse
+    is on it, and answers a command."""
+    def check(m, problems):
+        def reg(r, v):
+            m.idx_write(0x390, 0x391, r, v)
+
+        def scratch(p, v, there, what):
+            m.out(p, v)
+            if (m.inp(p) == v) != there:
+                problems.append(f"F82C710: {what}, but {p:X}h {'does not keep' if there else 'keeps'} {v:02X}h")
+        reg(0x0F, 0x00)
+        for p, v in F82C710_OPEN:
+            m.out(p, v)
+        reg(0x04, 0x2E8 >> 2)
+        reg(0x06, 0x378 >> 2)
+        reg(0x00, 0x0C)
+        scratch(0x2EF, 0x5A, True, "serial port 1 moved to 2E8h")
+        scratch(0x3FF, 0xA5, False, "serial port 1 moved to 2E8h")
+        scratch(0x378, 0x69, True, "the parallel port moved to 378h")
+        reg(0x04, 0x3F8 >> 2)
+        reg(0x06, 0x278 >> 2)
+        reg(0x00, 0x0C)
+        scratch(0x3FF, 0x3C, True, "serial port 1 back at 3F8h")
+        scratch(0x278, 0x96, True, "the parallel port moved to 278h")
+        scratch(0x378, 0x5A, False, "the parallel port moved to 278h")
+        reg(0x0C, 0x00)
+        off = m.inp(0x3F4)
+        reg(0x0C, 0xA0)
+        on = m.inp(0x3F4)
+        if off != 0xFF or on == 0xFF:
+            problems.append(f"F82C710: the floppy controller's status is {off:02X}h off and {on:02X}h on")
+        reg(0x0D, 0x240 >> 2)
+        m.out(0x241, 0x80)
+        if m.inp(0x241) != 0x85:
+            problems.append(f"F82C710: the mouse port's status is {m.inp(0x241):02X}h, not 85h")
+        if mouse:
+            m.out(0x240, 0xE6) # scaling 1:1, which the mouse acknowledges
+            m.c.tool("run_for", ms=20)
+            status, data = m.inp(0x241), m.inp(0x240)
+            if not status & 0x02 or data != 0xFA:
+                problems.append(f"F82C710: the mouse answers {data:02X}h with status {status:02X}h, not FAh")
+        reg(0x0D, 0x00)
+        reg(0x0F, 0x00)
+        if m.idx_read(0x390, 0x391, 0x04) != 0xFF:
+            problems.append("F82C710: its registers closed, but register 04h still reads")
+    return check
+
+
 # ---- The boards ----
 # CPU: (table, index) in the board's CPU tables; the first model of each kind
 
@@ -552,6 +606,22 @@ case("i82091aa", "pb520r", (0, 0), 16384, ["i82091aa"], "i82091aa",
      prologue=[w for r, v in [(0x10, 0x01), (0x20, 0x01), (0x30, 0x11), (0x40, 0x03)] for w in [(0x22, r), (0x23, v)]],
      steps=[[(AIP_PP, 1 | (n % 4) << 1), (AIP_SA, 0x11 | n << 1), (AIP_SB, 0x01 | (n ^ 1) << 1)] for n in range(8)],
      check=i82091aa_check, sense=UART_FDC + [0x227, 0x22F, 0x23F, 0x33F, 0x3BE])
+
+# F82C710: a register 0 written last (steps) gives the serial and parallel ports
+# the addresses of 04h and 06h.
+F82C710_ON, F82C710_COM, F82C710_LPT = idx(0x390, 0x391, [0x00, 0x04, 0x06])
+
+
+def f82c710_case(name, board, mem, mouse=False, config=None, **more):
+    case(name, board, (0, 0), mem, ["f82c710"], "f82c710", idx(0x390, 0x391, range(0x0F)),
+         prologue=F82C710_OPEN, check=f82c710_check(mouse), sense=UART_FDC + [0x240, 0x241], config=config,
+         steps=[[(F82C710_COM, com), (F82C710_LPT, lpt), (F82C710_ON, on)]
+                for com, lpt in [(0xBE, 0xDE), (0xBA, 0x9E), (0xFA, 0xEF)] for on in (0x0C, 0x04, 0x08)], **more)
+
+
+f82c710_case("f82c710-pc5086", "pc5086", 640, mouse=True, config={"mouse": "2-button mouse (PS/2)"})
+f82c710_case("f82c710-super286tr", "super286tr", 4096, others={"scat": "scat"}, bus24=True,
+             preboot=[(0x22, 0x4d), (0x23, 0x07)])
 
 # The free Bochs BIOS on the OPTi 495 board, to its prompt
 BOCHS_CASES = ["ami386dx-bochs"]

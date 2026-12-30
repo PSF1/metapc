@@ -27,6 +27,11 @@
 #include "lpt.h"
 #include "pci.h"
 #include "serial.h"
+#include "device.h"
+#include "f82c710_upc.h"
+#include "keyboard_at.h"
+#include "pic.h"
+#include "timer.h"
 
 #include "c-exports-table.h"
 
@@ -66,6 +71,8 @@ enum {
         F(fdc_add) F(fdc_remove) F(serial1_set) F(serial2_set) F(serial1_remove) F(serial2_remove) F(lpt1_init) F(lpt1_remove)   \
         F(lpt2_remove) F(ide_pri_enable) F(ide_pri_disable) F(fdc_update_enh_mode) F(fdc_update_densel_force)                    \
         F(fdc_update_rwc) F(fdc_3f1_enable)                                                                                      \
+        F(ide_sec_disable) F(serial1_set_has_fifo) F(picint) F(device_get_config_int) F(timer_add) F(timer_enable)               \
+        D(TIMER_USEC) D(mouse_queue) D(mouse_queue_start) D(mouse_queue_end) D(mouse_scan) F(upc_mouse_send)                     \
         /*PCI*/                                                                                                                  \
         F(pci_add_specific) D(smram_enable) D(smram_disable)                                                                     \
         /*Memory of the board's own*/                                                                                            \

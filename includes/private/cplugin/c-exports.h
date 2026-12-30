@@ -199,13 +199,27 @@ C_PLUGIN_FUNC(fdc_update_rwc)
 C_PLUGIN_FUNC(fdc_3f1_enable)
 C_PLUGIN_FUNC(ide_pri_enable)
 C_PLUGIN_FUNC(ide_pri_disable)
+C_PLUGIN_FUNC(ide_sec_disable)
 C_PLUGIN_FUNC(lpt1_init)
 C_PLUGIN_FUNC(lpt1_remove)
 C_PLUGIN_FUNC(lpt2_remove)
 C_PLUGIN_FUNC(serial1_set)
 C_PLUGIN_FUNC(serial2_set)
 C_PLUGIN_FUNC(serial1_remove)
+C_PLUGIN_FUNC(serial1_set_has_fifo)
 C_PLUGIN_FUNC(serial2_remove)
+/* a chip that is one of the machine's devices: its settings (device.h), a
+   timer of its own (timer.h), and the PS/2 mouse on it (f82c710_upc.h,
+   keyboard_at.h: the bytes the mouse sends) */
+C_PLUGIN_FUNC(device_get_config_int)
+C_PLUGIN_FUNC(timer_add)
+C_PLUGIN_FUNC(timer_enable)
+C_PLUGIN_DATA(TIMER_USEC)
+C_PLUGIN_DATA(mouse_queue)
+C_PLUGIN_DATA(mouse_queue_start)
+C_PLUGIN_DATA(mouse_queue_end)
+C_PLUGIN_DATA(mouse_scan)
+C_PLUGIN_FUNC(upc_mouse_send)
 /* memory of the board's own, with handlers of the chipset's
    (mem_mapping_add()), which note the pages they reach as RAM accesses do
    (addreadlookup() above, addwritelookup(), mem_logical_addr) and write the

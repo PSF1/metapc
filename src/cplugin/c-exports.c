@@ -37,6 +37,9 @@
 #include "lpt.h"
 #include "pci.h"
 #include "serial.h"
+#include "device.h"
+#include "f82c710_upc.h"
+#include "keyboard_at.h"
 
 #include "c-exports-table.h"
 

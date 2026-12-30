@@ -115,6 +115,15 @@ void fdc_update_enh_mode(int enh_mode) {}
 void fdc_update_densel_force(int densel_force) {}
 void fdc_update_rwc(int drive, int rwc) {}
 void fdc_3f1_enable(int enable) {}
+void ide_sec_disable() {}
+void serial1_set_has_fifo(int has_fifo) {}
+int device_get_config_int(char *s) { return 0; }
+void timer_add(pc_timer_t *timer, void (*callback)(void *p), void *p, int start_timer) {}
+void timer_enable(pc_timer_t *timer) {}
+uint64_t TIMER_USEC;
+uint8_t mouse_queue[16];
+int mouse_queue_start, mouse_queue_end, mouse_scan;
+void upc_mouse_send(uint8_t val) {}
 void ide_pri_enable() {}
 void ide_pri_disable() {}
 void lpt1_init(uint16_t port) {}

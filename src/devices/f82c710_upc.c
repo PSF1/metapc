@@ -39,6 +39,10 @@
 #include "x86.h"
 #include "keyboard_at.h"
 #include "pic.h"
+#include "f82c710_upc.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 #define UPC_MOUSE_DEV_IDLE 0x01   /* bit 0, Device Idle */
 #define UPC_MOUSE_RX_FULL 0x02    /* bit 1, Device Char received */
@@ -270,6 +274,15 @@ void upc_config_write(uint16_t port, uint8_t val, void *priv) {
 static void *upc_init() {
         pclog("UPC INIT\n");
 
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/f82c710. The mouse connects to this file in any case
+          (upc_set_mouse()), and the plugin sends to it through
+          upc_mouse_send().*/
+        memset(&upc, 0, sizeof(upc));
+        if (c_chipset_start("f82c710"))
+                return &upc;
+#endif
+
         /* Disable all peripherals. upc_update_config will enable configured peripherals */
         serial1_remove();
         serial2_remove();
@@ -395,8 +408,7 @@ void upc_mouse_write(uint16_t port, uint8_t val, void *priv) {
         if (port == upc->mdata_addr) {
                 if ((upc->mouse_status & UPC_MOUSE_TX_IDLE) && (upc->mouse_status & UPC_MOUSE_ENABLE)) {
                         upc->mouse_data = val;
-                        if (upc->mouse_write)
-                                upc->mouse_write(val, upc->mouse_p);
+                        upc_mouse_send(val);
                 }
         }
 }
@@ -412,6 +424,11 @@ void upc_mouse_enable(upc_t *upc) {
 void upc_set_mouse(void (*mouse_write)(uint8_t val, void *p), void *p) {
         upc.mouse_write = mouse_write;
         upc.mouse_p = p;
+}
+
+void upc_mouse_send(uint8_t val) {
+        if (upc.mouse_write)
+                upc.mouse_write(val, upc.mouse_p);
 }
 
 void upc_mouse_poll(void *priv) {
