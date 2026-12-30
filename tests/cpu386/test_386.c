@@ -87,7 +87,7 @@ static uint32_t entry_of(const char *workload) {
    configuration ("none" picks the CPU's first, its built-in one if it has
    one). */
 void test_machine_init(const char *cpu_spec, const char *fpu) {
-        static int mem_ready;
+        static int mem_ready, codegen_ready;
         const char *colon = strchr(cpu_spec, ':');
         CPU *table = cpus_K6_SS7;
 
@@ -117,7 +117,11 @@ void test_machine_init(const char *cpu_spec, const char *fpu) {
            with "none", built in for the K6-2 */
         fpu_type = fpu_get_type(model, cpu_manufacturer, cpu, fpu);
         cpu_set();
-        codegen_init();
+        /* once, as the emulator does: it allocates the code cache (120 MB) and never frees it */
+        if (!codegen_ready) {
+                codegen_init();
+                codegen_ready = 1;
+        }
 }
 
 void test_boot(uint32_t entry) {

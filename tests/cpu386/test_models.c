@@ -16,6 +16,7 @@
 #include "ibm.h"
 #include "cpu.h"
 #include "x86.h"
+#include "codegen.h"
 #include "mem.h"
 #include "timer.h"
 #include "cpu_plugins.h"
@@ -370,6 +371,7 @@ static void model_286_test(const char *table, CPU *c, void (*exec)(int cycs)) {
 }
 
 int test_models(void (*exec)(int cycs)) {
+        const codeblock_t *cache = codeblock;
         const char *name;
         int t, m, f, models_run = 0;
 
@@ -390,6 +392,11 @@ int test_models(void (*exec)(int cycs)) {
                         }
                         models_run++;
                 }
+        }
+        /* A code cache for every model is 50 GB in all: more than a PC may have */
+        if (codeblock != cache) {
+                printf("the code cache was allocated again\n");
+                failures++;
         }
         if (failures || !models_run) {
                 printf("%d checks failed, %d models\n", failures, models_run);
