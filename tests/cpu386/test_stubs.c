@@ -114,6 +114,7 @@ void fdc_remove() {}
 void fdc_update_enh_mode(int enh_mode) {}
 void fdc_update_densel_force(int densel_force) {}
 void fdc_update_rwc(int drive, int rwc) {}
+void fdc_3f1_enable(int enable) {}
 void ide_pri_enable() {}
 void ide_pri_disable() {}
 void lpt1_init(uint16_t port) {}

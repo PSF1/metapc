@@ -276,7 +276,8 @@ endif()
 # configuration space); the FDC37C669 plugin (plugins/chipset/fdc37c669) against
 # src/models/fdc37c669.c, at both of its configuration ports; the PC87306
 # plugin (plugins/chipset/pc87306) against src/models/pc87306.c and the
-# PC87307 plugin (plugins/chipset/pc87307) against src/models/pc87307.c; the Compaq
+# PC87307 plugin (plugins/chipset/pc87307) against src/models/pc87307.c; the W83877
+# plugin (plugins/chipset/w83877) against src/models/w83877tf.c; the Compaq
 # Deskpro 386 plugin (plugins/chipset/compaq)
 # against src/models/compaq.c (memory handlers); the i430FX plugin
 # (plugins/chipset/i430fx) against src/models/i430fx.c (PCI, SMRAM); the SCAT
@@ -315,6 +316,7 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/fdc37c669.c
                 ${CMAKE_SOURCE_DIR}/src/models/pc87306.c
                 ${CMAKE_SOURCE_DIR}/src/models/pc87307.c
+                ${CMAKE_SOURCE_DIR}/src/models/w83877tf.c
                 ${CMAKE_SOURCE_DIR}/src/models/compaq.c
                 ${CMAKE_SOURCE_DIR}/src/models/i430fx.c
                 ${CMAKE_SOURCE_DIR}/src/models/scat.c
@@ -343,7 +345,7 @@ if(PCEM_TINYCC)
         endif()
         add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
-        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 pc87306 pc87307 um8881f compaq i430fx scat scatsx headland)
+        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 pc87306 pc87307 w83877f w83877tf um8881f compaq i430fx scat scatsx headland)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)

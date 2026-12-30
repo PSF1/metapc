@@ -330,6 +330,58 @@ def pc87307_check(m, problems):
         problems.append("PC87307: logical device 9 has a register 30h")
 
 
+def w83877_check(chip_id, unlock, index, data, elsewhere):
+    """The Super I/O moves serial port 1 to 2E8h and back and the parallel port
+    to 278h and back, turns the floppy controller off and on, and moves its
+    configuration ports to their other place and back (register 16h).
+    unlock: the port writes that open its registers; elsewhere: the index and
+    data ports of the other place, and register 16h there and here."""
+    def check(m, problems):
+        def reg(r, v):
+            m.idx_write(index, data, r, v)
+
+        def scratch(p, v, there, what):
+            m.out(p, v)
+            if (m.inp(p) == v) != there:
+                problems.append(f"W83877: {what}, but {p:X}h {'does not keep' if there else 'keeps'} {v:02X}h")
+
+        def ident(ip, dp, what):
+            got = m.idx_read(ip, dp, 0x09)
+            if got != chip_id:
+                problems.append(f"W83877: {what}, but the ID at {ip:X}h/{dp:X}h reads {got:02X}h, not {chip_id:02X}h")
+        for p, v in unlock:
+            m.out(p, v)
+        ident(index, data, "registers open")
+        reg(0x25, 0x00)
+        reg(0x28, 0x33)
+        reg(0x24, 0xBA)
+        scratch(0x2EF, 0x5A, True, "serial port 1 moved to 2E8h")
+        scratch(0x3FF, 0xA5, False, "serial port 1 moved to 2E8h")
+        reg(0x28, 0x43)
+        reg(0x24, 0xFE)
+        scratch(0x3FF, 0x3C, True, "serial port 1 back at 3F8h")
+        reg(0x23, 0x278 >> 2)
+        scratch(0x278, 0x69, True, "the parallel port moved to 278h")
+        scratch(0x378, 0x96, False, "the parallel port moved to 278h")
+        reg(0x23, 0x378 >> 2)
+        scratch(0x378, 0x5A, True, "the parallel port back at 378h")
+        reg(0x20, 0xFC)
+        on = m.inp(0x3F4)
+        reg(0x20, 0x00)
+        off = m.inp(0x3F4)
+        if off != 0xFF or on == 0xFF:
+            problems.append(f"W83877: the floppy controller's status is {off:02X}h off and {on:02X}h on")
+        ip, dp, there, here = elsewhere
+        reg(0x16, there)
+        ident(ip, dp, "configuration ports moved")
+        if m.inp(data) != 0xFF:
+            problems.append(f"W83877: configuration ports moved, but {data:X}h still answers")
+        m.idx_write(ip, dp, 0x16, here)
+        ident(index, data, "configuration ports back")
+        reg(0x20, 0xFC)
+    return check
+
+
 # ---- The boards ----
 # CPU: (table, index) in the board's CPU tables; the first model of each kind
 
@@ -430,6 +482,20 @@ case("pc87307", "vs440fx", (0, 0), 16384, ["pc87307"], "pc87307",
      idx(0x2e, 0x2f, [0x20, 0x21, 0x22])
      + [("ldn", 0x2e, 0x2f, d, r) for d in (3, 4, 5, 6, 9) for r in (0x30, 0x60, 0x61, 0x70, 0x74)],
      prologue=pc87307_prologue(), check=pc87307_check, sense=UART_FDC)
+
+# W83877F (3F0h, opened with 87h twice) and W83877TF (250h, opened with 89h).
+# Register 16h moves the configuration ports away from the walk, so only the
+# check writes it.
+def w83877_case(name, board, chip_id, unlock, index, data, elsewhere):
+    case(name, board, (0, 0), 16384, [name], "w83877",
+         idx(index, data, [0x20, 0x23, 0x24, 0x25, 0x28, 0x03, 0x09, 0x0b, 0x0c, 0x0d, 0x26, 0x27, 0x29]),
+         prologue=unlock + [w for r, v in [(0x20, 0xfc), (0x23, 0xde), (0x24, 0xfe), (0x25, 0xbe), (0x28, 0x43)]
+                            for w in [(index, r), (data, v)]],
+         check=w83877_check(chip_id, unlock, index, data, elsewhere), sense=UART_FDC)
+
+
+w83877_case("w83877f", "p55t2p4", 0x0A, [(0x3f0, 0x87), (0x3f0, 0x87)], 0x3f0, 0x3f1, (0x251, 0x252, 0x04, 0x05))
+w83877_case("w83877tf", "fic_va503p", 0x0C, [(0x250, 0x89)], 0x251, 0x252, (0x3f0, 0x3f1, 0x05, 0x04))
 
 # The free Bochs BIOS on the OPTi 495 board, to its prompt
 BOCHS_CASES = ["ami386dx-bochs"]

@@ -5,6 +5,9 @@
 #include "lpt.h"
 #include "serial.h"
 #include "w83877tf.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 enum { CHIP_W83877F, CHIP_W83877TF };
 
@@ -190,6 +193,11 @@ static uint8_t w83877tf_read_3fx(uint16_t port, void *p) {
 }
 
 static void w83877_common_init(int chip, uint16_t base, uint8_t key) {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/w83877, which has the ports and keys of the boards with each chip*/
+        if (c_chipset_start(chip == CHIP_W83877F ? "w83877f" : "w83877tf"))
+                return;
+#endif
         memset(&w83877tf_global, 0, sizeof(w83877tf_t));
 
         if (base == 0x250)

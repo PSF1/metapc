@@ -37,6 +37,9 @@
                     src/models/fdc37c669.c, configured at 3F0h and 370h
           pc87306   plugins/chipset/pc87306 against src/models/pc87306.c
           pc87307   plugins/chipset/pc87307 against src/models/pc87307.c
+          w83877f, w83877tf
+                    plugins/chipset/w83877 against src/models/w83877tf.c:
+                    the W83877F configured at 3F0h, the W83877TF at 250h
           um8881f   plugins/chipset/um866x against src/models/um8881f.c: PCI
                     configuration space accesses in place of ports
           compaq    plugins/chipset/compaq against src/models/compaq.c: reads and
@@ -105,6 +108,7 @@
 #include "fdc37c669.h"
 #include "pc87306.h"
 #include "pc87307.h"
+#include "w83877tf.h"
 #include "um8881f.h"
 #include "pci.h"
 #include "compaq.h"
@@ -192,7 +196,8 @@ enum {
         EV_NONTURBO,
         EV_FDC_ENH_MODE,
         EV_FDC_DENSEL,
-        EV_FDC_RWC
+        EV_FDC_RWC,
+        EV_FDC_3F1
 };
 static const char *const event_names[] = {"read",
                                           "mem_set_mem_state",
@@ -220,7 +225,8 @@ static const char *const event_names[] = {"read",
                                           "cpu_set_nonturbo_divider",
                                           "fdc_update_enh_mode",
                                           "fdc_update_densel_force",
-                                          "fdc_update_rwc"};
+                                          "fdc_update_rwc",
+                                          "fdc_3f1_enable"};
 
 typedef struct event_t {
         int kind;
@@ -409,6 +415,7 @@ void fdc_remove() { event(EV_FDC, 0, 0, 0); }
 void fdc_update_enh_mode(int enh_mode) { event(EV_FDC_ENH_MODE, enh_mode, 0, 0); }
 void fdc_update_densel_force(int densel_force) { event(EV_FDC_DENSEL, densel_force, 0, 0); }
 void fdc_update_rwc(int drive, int rwc) { event(EV_FDC_RWC, drive, rwc, 0); }
+void fdc_3f1_enable(int enable) { event(EV_FDC_3F1, enable, 0, 0); }
 void serial1_set(uint16_t addr, int irq) { event(EV_SERIAL_SET, 1, addr, irq); }
 void serial2_set(uint16_t addr, int irq) { event(EV_SERIAL_SET, 2, addr, irq); }
 void serial1_remove() { event(EV_SERIAL_REMOVE, 1, 0, 0); }
@@ -511,6 +518,14 @@ static void pc87307_c_start(void) {
         c_chipset_enabled = 0;
         pc87307_init(0x2e);
 }
+static void w83877f_c_start(void) {
+        c_chipset_enabled = 0;
+        w83877f_init(0x3f0, 0x87);
+}
+static void w83877tf_c_start(void) {
+        c_chipset_enabled = 0;
+        w83877tf_init(0x250, 0x89);
+}
 static void i430fx_c_start(void) {
         c_chipset_enabled = 0;
         i430fx_init();
@@ -610,6 +625,19 @@ static const uint8_t pc87307_indexes[] = {0x07, 0x07, 0x07, 0x07, 0x30, 0x30, 0x
 static const uint16_t pc87307_data[] = {0x2f};
 static const uint8_t pc87307_values[] = {0x03, 0x04, 0x05, 0x06, 0x03, 0x04, 0x05, 0x06, 0x01, 0x01, 0x00, 0x02,
                                          0x07, 0x08, 0x09, 0x0f, 0xf8, 0x78, 0xe8, 0x16};
+/*The W83877F and W83877TF: 87h written twice to 3F0h, or 89h to 250h, opens
+  the registers (86h and 88h with bit 5 of register 0Ch clear); register 16h
+  moves the configuration ports between the two places. The programs use the
+  ports of both.*/
+static const uint8_t w83877_indexes[] = {0x87, 0x87, 0x87, 0x87, 0x87, 0x87, 0x86, 0x86, 0x86, 0xaa, 0x09, 0x0c, 0x0c, 0x16,
+                                         0x16, 0x20, 0x20, 0x23, 0x23, 0x24, 0x24, 0x25, 0x25, 0x26, 0x27, 0x28, 0x28, 0x29,
+                                         0x03, 0x0b, 0x0d};
+static const uint16_t w83877f_data[] = {0x3f1, 0x250, 0x251, 0x252};
+static const uint16_t w83877tf_data[] = {0x252, 0x250, 0x250, 0x250, 0x250, 0x3f0, 0x3f1};
+static const uint8_t w83877_values[] = {0x89, 0x89, 0x89, 0x88, 0x88, 0x87, 0x87, 0x86, 0x00, 0x01, 0x04, 0x05,
+                                        0x02, 0x28, 0x08, 0xfc, 0xde, 0xfe, 0xbe, 0x43, 0x3f, 0x40};
+static const uint16_t w83877f_prologue[] = {0x3f0, 0x87, 0x3f0, 0x87};
+static const uint16_t w83877tf_prologue[] = {0x250, 0x89};
 /*The registers of a PCI chipset's cards a program mostly writes to.*/
 static const uint8_t um8881f_indexes[] = {0x00, 0x03, 0x04, 0x05, 0x40, 0x53, 0x54, 0x54, 0x55, 0x55, 0x55, 0x56, 0xff};
 static const int um8881f_cards[] = {16, 18};
@@ -709,6 +737,10 @@ static const chipset_t chipsets[] = {
          LIST(pc87306_values)},
         {"pc87307", "pc87307", {"pc87307"}, pc87307_c_start, 0x2e, LIST(pc87307_indexes), LIST(pc87307_data), 0, NULL, 0, 0,
          LIST(pc87307_values)},
+        {"w83877f", "w83877", {"w83877f"}, w83877f_c_start, 0x3f0, LIST(w83877_indexes), LIST(w83877f_data), 0, NULL, 0, 0,
+         LIST(w83877_values), NULL, 0, LIST(w83877f_prologue)},
+        {"w83877tf", "w83877", {"w83877tf"}, w83877tf_c_start, 0x251, LIST(w83877_indexes), LIST(w83877tf_data), 0, NULL, 0,
+         0, LIST(w83877_values), NULL, 0, LIST(w83877tf_prologue)},
         {"um8881f", "um866x", {"um8881f"}, um8881f_c_start, 0, LIST(um8881f_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0,
          LIST(um8881f_cards)},
         {"i430fx", "i430fx", {"i430fx"}, i430fx_c_start, 0, LIST(i430fx_indexes), NULL, 0, 0, i430fx_reset, 0, 0, NULL, 0,
@@ -1392,7 +1424,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|pc87307|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|pc87307|w83877f|w83877tf|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
