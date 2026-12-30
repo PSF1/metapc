@@ -61,8 +61,10 @@
         reset (86Box's code for it is not part of the test).
 
     test-chipset pc87307-devices
-        The PC87307 (src/models/pc87307.c) has logical devices 0 to 8; the
-        registers of 9 to 15, which a program can also choose, read FFh.
+    test-chipset w83977tf-devices
+        The PC87307 (src/models/pc87307.c) has logical devices 0 to 8 and the
+        W83977TF (src/models/w83977tf.c) 0 to 10; the registers of the others
+        up to 15, which a program can also choose, read FFh.
 
     test-chipset banks [--plugin DIR] [-v]
         The DRAM banks of the OPTi 82C802G plugin (register 24h): for
@@ -109,6 +111,7 @@
 #include "pc87306.h"
 #include "pc87307.h"
 #include "w83877tf.h"
+#include "w83977tf.h"
 #include "um8881f.h"
 #include "pci.h"
 #include "compaq.h"
@@ -525,6 +528,10 @@ static void w83877f_c_start(void) {
 static void w83877tf_c_start(void) {
         c_chipset_enabled = 0;
         w83877tf_init(0x250, 0x89);
+}
+static void w83977tf_c_start(void) {
+        c_chipset_enabled = 0;
+        w83977tf_init(0x3f0, 0x87);
 }
 static void i430fx_c_start(void) {
         c_chipset_enabled = 0;
@@ -1126,23 +1133,23 @@ static int port92(void) {
         return fails != 0;
 }
 
-/* ---- Logical devices the PC87307 does not have ---- */
+/* ---- Logical devices a Super I/O does not have ---- */
 
-static int pc87307_devices(void) {
+/*The chip has logical devices 0 to last, with its configuration ports at
+  index and the port after it.*/
+static int logical_devices(const char *name, uint16_t index, int last) {
         static const uint8_t regs[] = {0x30, 0x60, 0x61, 0x70, 0x74};
         int dev, c, failed = 0;
 
-        io_init();
-        pc87307_c_start();
         for (dev = 0; dev < 16; dev++) {
-                outb(0x2e, 0x07);
-                outb(0x2f, dev);
+                outb(index, 0x07);
+                outb(index + 1, dev);
                 for (c = 0; c < (int)sizeof(regs); c++) {
-                        int want = (dev <= 8) ? 0x5a : 0xff, got;
+                        int want = (dev <= last) ? 0x5a : 0xff, got;
 
-                        outb(0x2e, regs[c]);
-                        outb(0x2f, 0x5a);
-                        got = inb(0x2f);
+                        outb(index, regs[c]);
+                        outb(index + 1, 0x5a);
+                        got = inb(index + 1);
                         if (got != want) {
                                 fprintf(stdout, "logical device %d, register %02X: %02X, expected %02X\n", dev, regs[c], got, want);
                                 failed = 1;
@@ -1150,7 +1157,7 @@ static int pc87307_devices(void) {
                 }
         }
         if (!failed)
-                fprintf(stdout, "PC87307: devices 0 to 8 keep their registers, 9 to 15 read FFh, as expected\n");
+                fprintf(stdout, "%s: devices 0 to %d keep their registers, %d to 15 read FFh, as expected\n", name, last, last + 1);
         return failed;
 }
 
@@ -1398,8 +1405,18 @@ int main(int argc, char **argv) {
                         return 1;
                 return banks();
         }
-        if (argc >= 2 && !strcmp(argv[1], "pc87307-devices"))
-                return pc87307_devices();
+        if (argc >= 2 && !strcmp(argv[1], "pc87307-devices")) {
+                io_init();
+                pc87307_c_start();
+                return logical_devices("PC87307", 0x2e, 8);
+        }
+        if (argc >= 2 && !strcmp(argv[1], "w83977tf-devices")) {
+                io_init();
+                w83977tf_c_start();
+                outb(0x3f0, 0x87);
+                outb(0x3f0, 0x87);
+                return logical_devices("W83977TF", 0x3f0, 10);
+        }
         if (argc >= 2 && !strcmp(argv[1], "port92")) {
                 snprintf(path, sizeof(path), "%s/opti802g", TEST_C_PLUGIN_DIR);
                 if (load(plugin ? plugin : path))
@@ -1427,6 +1444,7 @@ int main(int argc, char **argv) {
         fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|pc87307|w83877f|w83877tf|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
+                        "       test-chipset w83977tf-devices\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");
         return 1;

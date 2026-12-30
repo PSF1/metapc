@@ -102,6 +102,10 @@ void winbond_write_reg(winbond_t *winbond, int index, uint8_t val) {
 uint8_t winbond_read_reg(winbond_t *winbond, int index) {
         //        pclog("Read winbond %02x\n", winbond->cur_reg);
 
+        /*Logical devices 11 to 15 can be chosen, but are not there.*/
+        if (index >= REG_ENABLE && winbond->cur_device > DEV_ACPI)
+                return 0xff;
+
         switch (index) {
         case REG_DEVICE:
                 return winbond->cur_device;
