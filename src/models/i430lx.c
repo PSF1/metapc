@@ -196,6 +196,7 @@ void i430lx_init() {
         //        card_i430lx[0x74] = 0x0e;
         //        card_i430lx[0x78] = 0x23;
 
+        trc = 0;
         io_sethandler(0x0cf9, 0x0001, i430lx_trc_read, NULL, NULL, i430lx_trc_write, NULL, NULL, NULL);
 
         smram_enable = i430lx_smram_enable;

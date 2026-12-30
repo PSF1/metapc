@@ -89,6 +89,11 @@
         program that writes its address again, the same or another, sends
         each command to the mouse once.
 
+    test-chipset i430lx-reset-port
+        The reset port of the i430LX (CF9h, src/models/i430lx.c) reads 00h when
+        the machine starts, whatever was written to it before, so that the
+        first 06h written resets the PC.
+
     test-chipset banks [--plugin DIR] [-v]
         The DRAM banks of the OPTi 82C802G plugin (register 24h): for
         several amounts of RAM, sizes the memory as the IBM PS/ValuePoint
@@ -144,6 +149,7 @@
 #include "pci.h"
 #include "compaq.h"
 #include "i430fx.h"
+#include "i430lx.h"
 #include "scat.h"
 #include "headland.h"
 #include "x86.h"
@@ -237,7 +243,8 @@ enum {
         EV_SERIAL_FIFO,
         EV_PICINT,
         EV_TIMER,
-        EV_MOUSE_WRITE
+        EV_MOUSE_WRITE,
+        EV_HARD_RESET
 };
 static const char *const event_names[] = {"read",
                                           "mem_set_mem_state",
@@ -274,7 +281,8 @@ static const char *const event_names[] = {"read",
                                           "serial1_set_has_fifo",
                                           "picint",
                                           "timer_enable",
-                                          "write to the mouse"};
+                                          "write to the mouse",
+                                          "hard reset (1 CPU, 2 keyboard controller, 3 IDE drives)"};
 
 typedef struct event_t {
         int kind;
@@ -339,6 +347,11 @@ void cpu_set_edx() {
         if (port92_events)
                 event(EV_SET_EDX, 0, 0, 0);
 }
+
+/*What a chipset with the reset port of the PCI bus resets (i430LX).*/
+void resetx86() { event(EV_HARD_RESET, 1, 0, 0); }
+void keyboard_at_reset() { event(EV_HARD_RESET, 2, 0, 0); }
+void ide_reset_devices() { event(EV_HARD_RESET, 3, 0, 0); }
 
 /*The RAM's mappings a chipset changes: the memory above 640 KB moved to the
   top of the RAM (ACC 2036 register 23h), the RAM from A0000h made
@@ -629,6 +642,10 @@ static void f82c710_c_start(void) {
 static void i430fx_c_start(void) {
         c_chipset_enabled = 0;
         i430fx_init();
+}
+static void i430lx_c_start(void) {
+        c_chipset_enabled = 0;
+        i430lx_init();
 }
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
@@ -1497,6 +1514,33 @@ static int f82c710_mouse(void) {
         return failed;
 }
 
+/* ---- The reset port of the i430LX ---- */
+
+static int i430lx_reset_port(void) {
+        int c, d, failed = 0;
+
+        recording = 0;
+        for (c = 0; c < 2; c++) {
+                int resets = 0, got;
+
+                io_init();
+                i430lx_c_start();
+                got = inb(0xcf9);
+                event_count[recording] = 0;
+                outb(0xcf9, 0x06);
+                for (d = 0; d < event_count[recording]; d++)
+                        resets += events[recording][d].kind == EV_HARD_RESET && events[recording][d].a == 1;
+                if (got != 0 || resets != 1) {
+                        fprintf(stdout, "start %d: CF9h reads %02X, expected 00; 06h written resets the CPU %d times, expected 1\n",
+                                c + 1, got, resets);
+                        failed = 1;
+                }
+        }
+        if (!failed)
+                fprintf(stdout, "i430LX: CF9h starts at 00h and resets the PC on every start, as expected\n");
+        return failed;
+}
+
 /* ---- DRAM banks of the OPTi 82C802G ---- */
 
 #define MB 0x100000u
@@ -1759,6 +1803,8 @@ int main(int argc, char **argv) {
                 return i82091aa_lpt2();
         if (argc >= 2 && !strcmp(argv[1], "f82c710-mouse"))
                 return f82c710_mouse();
+        if (argc >= 2 && !strcmp(argv[1], "i430lx-reset-port"))
+                return i430lx_reset_port();
         if (argc >= 2 && !strcmp(argv[1], "port92")) {
                 snprintf(path, sizeof(path), "%s/opti802g", TEST_C_PLUGIN_DIR);
                 if (load(plugin ? plugin : path))
@@ -1790,6 +1836,7 @@ int main(int argc, char **argv) {
                         "       test-chipset 82091aa-serial2\n"
                         "       test-chipset 82091aa-lpt2\n"
                         "       test-chipset f82c710-mouse\n"
+                        "       test-chipset i430lx-reset-port\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");
         return 1;
