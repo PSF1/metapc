@@ -115,6 +115,9 @@ void fdc_update_enh_mode(int enh_mode) {}
 void fdc_update_densel_force(int densel_force) {}
 void fdc_update_rwc(int drive, int rwc) {}
 void fdc_3f1_enable(int enable) {}
+void fdc_update_is_nsc(int is_nsc) {}
+void fdc_update_densel_polarity(int densel_polarity) {}
+int fdd_swap;
 void ide_sec_disable() {}
 void serial1_set_has_fifo(int has_fifo) {}
 int device_get_config_int(char *s) { return 0; }

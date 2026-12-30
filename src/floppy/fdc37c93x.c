@@ -6,6 +6,9 @@
 #include "lpt.h"
 #include "serial.h"
 #include "fdc37c93x.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 typedef struct fdc37c93x_t {
         int index;
@@ -179,6 +182,10 @@ void fdc37c932fr_init() {
         fdc37c93x_t *fdc37c93x = &fdc37c93x_global;
         int c;
 
+#ifdef PCEM_TINYCC
+        if (c_chipset_start("fdc37c932fr")) /*plugins/chipset/fdc37c932fr*/
+                return;
+#endif
         io_sethandler(0x03f0, 0x0002, fdc37c93x_read, NULL, NULL, fdc37c93x_write, NULL, NULL, fdc37c93x);
 
         fdc_update_is_nsc(0);

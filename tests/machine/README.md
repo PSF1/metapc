@@ -457,11 +457,13 @@ read on the plugin must be what the built-in code gives (the machine's
 | `um8669f` | Shuttle HOT-557 | UM8669F (`um866x`) | Plug and Play: serial port 1 moved to 2E8h and back |
 | `fdc37c669` | FIC VA-503+ | FDC37C669 (`fdc37c669`) | at 3F0h: serial port 1 moved to 2E8h and back, floppy controller off and on |
 | `fdc37c669_370` | Tyan S1564D | FDC37C669 (`fdc37c669`) | the same, at 370h |
+| `fdc37c665` | Intel Premiere/PCI | FDC37C665 (`fdc37c665`) | serial port 1 and the parallel port moved and back, its registers closed |
 | `pc87306` | Intel Advanced/ZP | PC87306 (`pc87306`) | serial port 1, the parallel port and general purpose port 1 moved and back, floppy controller off and on |
 | `pc87307` | Intel VS440FX | PC87307 (`pc87307`) | logical devices: serial port 1 and the parallel port moved and back, floppy controller off and on |
 | `w83877f` | ASUS P55T2P4 | W83877F (`w83877`) | at 3F0h: serial port 1, the parallel port and the configuration ports moved and back, floppy controller off and on |
 | `w83877tf` | FIC VA-503+ | W83877TF (`w83877`) | the same, at 250h |
 | `w83977tf` | Gigabyte GA-686BX | W83977TF (`w83977tf`) | logical devices, as `pc87307`, behind a key at 3F0h |
+| `fdc37c932fr` | Epox P55-VA | FDC37C932FR (`fdc37c932fr`) | logical devices, as `pc87307`, behind a key at 3F0h |
 | `i82091aa` | Packard Bell PB520R | 82091AA (`i82091aa`) | serial port 1 and the parallel port moved and back, floppy controller off and on, the second register of each serial port |
 | `f82c710-pc5086` | Amstrad PC5086 | F82C710 (`f82c710`) | serial port 1 and the parallel port moved, floppy controller off and on, its registers closed, a PS/2 mouse that answers a command |
 | `f82c710-super286tr` | Hyundai Super-286TR | F82C710 (`f82c710`), SCAT | the same, without the mouse |

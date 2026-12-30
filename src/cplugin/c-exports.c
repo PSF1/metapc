@@ -33,6 +33,7 @@
 #include "timer.h"
 #include "cpu808x.h"
 #include "fdc.h"
+#include "fdd.h"
 #include "ide.h"
 #include "lpt.h"
 #include "pci.h"

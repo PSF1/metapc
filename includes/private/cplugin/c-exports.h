@@ -189,14 +189,17 @@ C_PLUGIN_FUNC(mem_remap_top_384k)
 C_PLUGIN_FUNC(mem_mapping_set_addr)
 C_PLUGIN_FUNC(mem_mapping_set_exec)
 C_PLUGIN_DATA(ram_mid_mapping)
-/* the board's devices a chipset turns on and off (fdc.h, ide.h, lpt.h,
-   serial.h) */
+/* the board's devices a chipset turns on and off (fdc.h, fdd.h, ide.h,
+   lpt.h, serial.h) */
 C_PLUGIN_FUNC(fdc_add)
 C_PLUGIN_FUNC(fdc_remove)
 C_PLUGIN_FUNC(fdc_update_enh_mode)
 C_PLUGIN_FUNC(fdc_update_densel_force)
 C_PLUGIN_FUNC(fdc_update_rwc)
 C_PLUGIN_FUNC(fdc_3f1_enable)
+C_PLUGIN_FUNC(fdc_update_is_nsc)
+C_PLUGIN_FUNC(fdc_update_densel_polarity)
+C_PLUGIN_DATA(fdd_swap)
 C_PLUGIN_FUNC(ide_pri_enable)
 C_PLUGIN_FUNC(ide_pri_disable)
 C_PLUGIN_FUNC(ide_sec_disable)

@@ -36,6 +36,8 @@ The plugins:
 | [`plugins/chipset/wd76c10`](../plugins/chipset/wd76c10/README.md) | the Western Digital WD76C10 chipset (Amstrad MegaPC): a copy of MetaPC's C code |
 | [`plugins/chipset/um866x`](../plugins/chipset/um866x/README.md) | the UMC UM8669F Super I/O (Award 430VX PCI) and UM8881F/UM8886F PCI bridges: a copy of MetaPC's C code |
 | [`plugins/chipset/fdc37c669`](../plugins/chipset/fdc37c669/README.md) | the SMSC FDC37C669 Super I/O (Tyan S1564D Tomcat IV, FIC VA-503+): a copy of MetaPC's C code |
+| [`plugins/chipset/fdc37c665`](../plugins/chipset/fdc37c665/README.md) | the SMSC FDC37C665 Super I/O (Intel Premiere/PCI): a copy of MetaPC's C code |
+| [`plugins/chipset/fdc37c932fr`](../plugins/chipset/fdc37c932fr/README.md) | the SMSC FDC37C932FR Super I/O (Epox P55-VA): a copy of MetaPC's C code |
 | [`plugins/chipset/pc87306`](../plugins/chipset/pc87306/README.md) | the National PC87306 Super I/O (Intel Advanced/EV, Advanced/ZP, Packard Bell PB570, Itautec Infoway Multimidia): a copy of MetaPC's C code |
 | [`plugins/chipset/pc87307`](../plugins/chipset/pc87307/README.md) | the National PC87307 Super I/O (Intel VS440FX): a copy of MetaPC's C code |
 | [`plugins/chipset/w83877`](../plugins/chipset/w83877/README.md) | the Winbond W83877F (ASUS P/I-P55T2P4, P/I-P55TVP4) and W83877TF (FIC VA-503+) Super I/O: a copy of MetaPC's C code |
@@ -560,6 +562,8 @@ tests/test-chipset diff vl82c480 500
 tests/test-chipset diff wd76c10 500
 tests/test-chipset diff um8669f 500
 tests/test-chipset diff fdc37c669 500                         # also fdc37c669_370: configured at 370h
+tests/test-chipset diff fdc37c665 500
+tests/test-chipset diff fdc37c932fr 500
 tests/test-chipset diff pc87306 500
 tests/test-chipset diff pc87307 500
 tests/test-chipset diff w83877f 500                           # also w83877tf: configured at 250h

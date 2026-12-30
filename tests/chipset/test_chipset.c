@@ -35,6 +35,10 @@
           fdc37c669, fdc37c669_370
                     plugins/chipset/fdc37c669 against
                     src/models/fdc37c669.c, configured at 3F0h and 370h
+          fdc37c665 plugins/chipset/fdc37c665 against src/floppy/fdc37c665.c
+          fdc37c932fr
+                    plugins/chipset/fdc37c932fr against
+                    src/floppy/fdc37c93x.c
           pc87306   plugins/chipset/pc87306 against src/models/pc87306.c
           pc87307   plugins/chipset/pc87307 against src/models/pc87307.c
           w83877f, w83877tf
@@ -126,7 +130,9 @@
 #include "vl82c480.h"
 #include "wd76c10.h"
 #include "um8669f.h"
+#include "fdc37c665.h"
 #include "fdc37c669.h"
+#include "fdc37c93x.h"
 #include "pc87306.h"
 #include "pc87307.h"
 #include "w83877tf.h"
@@ -142,6 +148,7 @@
 #include "headland.h"
 #include "x86.h"
 #include "fdc.h"
+#include "fdd.h"
 #include "ide.h"
 #include "lpt.h"
 #include "serial.h"
@@ -223,6 +230,9 @@ enum {
         EV_FDC_DENSEL,
         EV_FDC_RWC,
         EV_FDC_3F1,
+        EV_FDC_NSC,
+        EV_FDC_POLARITY,
+        EV_FDD_SWAP,
         EV_IDE_SEC,
         EV_SERIAL_FIFO,
         EV_PICINT,
@@ -257,6 +267,9 @@ static const char *const event_names[] = {"read",
                                           "fdc_update_densel_force",
                                           "fdc_update_rwc",
                                           "fdc_3f1_enable",
+                                          "fdc_update_is_nsc",
+                                          "fdc_update_densel_polarity",
+                                          "fdd_swap",
                                           "ide_sec_disable",
                                           "serial1_set_has_fifo",
                                           "picint",
@@ -451,6 +464,9 @@ void fdc_update_enh_mode(int enh_mode) { event(EV_FDC_ENH_MODE, enh_mode, 0, 0);
 void fdc_update_densel_force(int densel_force) { event(EV_FDC_DENSEL, densel_force, 0, 0); }
 void fdc_update_rwc(int drive, int rwc) { event(EV_FDC_RWC, drive, rwc, 0); }
 void fdc_3f1_enable(int enable) { event(EV_FDC_3F1, enable, 0, 0); }
+void fdc_update_is_nsc(int is_nsc) { event(EV_FDC_NSC, is_nsc, 0, 0); }
+void fdc_update_densel_polarity(int densel_polarity) { event(EV_FDC_POLARITY, densel_polarity, 0, 0); }
+int fdd_swap; /*drives A: and B: the other way round; compared after every access*/
 void serial1_set(uint16_t addr, int irq) { event(EV_SERIAL_SET, 1, addr, irq); }
 void serial2_set(uint16_t addr, int irq) { event(EV_SERIAL_SET, 2, addr, irq); }
 void serial1_remove() { event(EV_SERIAL_REMOVE, 1, 0, 0); }
@@ -574,6 +590,14 @@ static void fdc37c669_370_c_start(void) {
         c_chipset_enabled = 0;
         fdc37c669_init_at(0x370);
 }
+static void fdc37c665_c_start(void) {
+        c_chipset_enabled = 0;
+        fdc37c665_init();
+}
+static void fdc37c932fr_c_start(void) {
+        c_chipset_enabled = 0;
+        fdc37c932fr_init();
+}
 static void pc87306_c_start(void) {
         c_chipset_enabled = 0;
         pc87306_init(0x2e);
@@ -686,6 +710,22 @@ static const uint8_t fdc37c669_values[] = {0xfc, 0xfe, 0xbe, 0xfa, 0xba, 0xde, 0
 /*In configuration mode.*/
 static const uint16_t fdc37c669_prologue[] = {0x3f0, 0x55, 0x3f0, 0x55};
 static const uint16_t fdc37c669_370_prologue[] = {0x370, 0x55, 0x370, 0x55};
+/*The FDC37C665: 55h twice opens the registers, AAh closes them. 01h has the
+  parallel port and the addresses of COM3 and COM4, 02h the serial ports, 03h
+  and 05h what the floppy controller does.*/
+static const uint8_t fdc37c665_indexes[] = {0x55, 0x55, 0x55, 0x55, 0xaa, 0x01, 0x01, 0x01, 0x02, 0x02, 0x02, 0x03, 0x05, 0x05,
+                                            0x00, 0x04, 0x0d, 0x0e, 0x0f, 0x12};
+static const uint16_t fdc37c665_prologue[] = {0x3f0, 0x55, 0x3f0, 0x55};
+/*The FDC37C932FR: the same key; the registers are those of the logical
+  device chosen in 07h, among them the floppy controller (0), the parallel port
+  (3), the serial ports (4 and 5) and the ones that are not there (10 to 15).
+  22h turns the devices on as well as each one's 30h.*/
+static const uint8_t fdc37c932fr_indexes[] = {0x55, 0x55, 0x55, 0x55, 0xaa, 0x07, 0x07, 0x07, 0x07, 0x07, 0x22, 0x22, 0x30, 0x30,
+                                              0x30, 0x60, 0x60, 0x61, 0x61, 0x70, 0x70, 0xf0, 0xf0, 0xf1, 0xf1, 0x20, 0x21,
+                                              0x2f, 0x31, 0xff};
+static const uint8_t fdc37c932fr_values[] = {0x00, 0x03, 0x04, 0x05, 0x00, 0x03, 0x04, 0x05, 0x01, 0x02, 0x06, 0x07, 0x08, 0x09,
+                                             0x0a, 0x0f, 0x39, 0x39, 0x31, 0x28, 0xf8, 0x78, 0xe8, 0x10, 0x0c, 0xff};
+static const uint16_t fdc37c932fr_prologue[] = {0x3f0, 0x55, 0x3f0, 0x55, 0x3f0, 0x22, 0x3f1, 0x39};
 /*The PC87306: the function enable, address and Plug and Play registers move
   the devices, 0Fh the general purpose ports: the programs read the places
   the values below put them at (78h, 74h, 3E8h).*/
@@ -811,6 +851,10 @@ typedef struct chipset_t {
         /*The F82C710: its programs also open its registers now and then,
           have the mouse send bytes and run the timer that polls it.*/
         int upc;
+        /*A Super I/O whose registers above 2Fh are those of the logical device
+          in 07h, opened by the prologue: its programs also set a device up as a
+          BIOS does, and all the devices' registers are read at the end.*/
+        int logical_devices;
 } chipset_t;
 
 #define LEN(a) (sizeof(a) / sizeof(a[0]))
@@ -837,6 +881,12 @@ static const chipset_t chipsets[] = {
          NULL, 0, 0, LIST(fdc37c669_values), NULL, 0, LIST(fdc37c669_prologue)},
         {"fdc37c669_370", "fdc37c669", {"fdc37c669_370"}, fdc37c669_370_c_start, 0x370, LIST(fdc37c669_indexes),
          LIST(fdc37c669_370_data), 0, NULL, 0, 0, LIST(fdc37c669_values), NULL, 0, LIST(fdc37c669_370_prologue)},
+        {"fdc37c665", "fdc37c665", {"fdc37c665"}, fdc37c665_c_start, 0x3f0, LIST(fdc37c665_indexes), LIST(fdc37c669_data), 0,
+         .prologue = fdc37c665_prologue, .prologue_count = LEN(fdc37c665_prologue)},
+        {"fdc37c932fr", "fdc37c932fr", {"fdc37c932fr"}, fdc37c932fr_c_start, 0x3f0, LIST(fdc37c932fr_indexes),
+         LIST(fdc37c669_data), 0, .values = fdc37c932fr_values, .value_count = LEN(fdc37c932fr_values),
+         .prologue = fdc37c932fr_prologue, .prologue_count = LEN(fdc37c932fr_prologue),
+         .logical_devices = 1},
         {"pc87306", "pc87306", {"pc87306"}, pc87306_c_start, 0x2e, LIST(pc87306_indexes), LIST(pc87306_data), 0, NULL, 0, 0,
          LIST(pc87306_values)},
         {"pc87307", "pc87307", {"pc87307"}, pc87307_c_start, 0x2e, LIST(pc87307_indexes), LIST(pc87307_data), 0, NULL, 0, 0,
@@ -927,6 +977,44 @@ static void upc_step(uint32_t v, uint32_t w) {
                 break;
         }
         event(EV_READ, 0x50000000, (mouse_queue_start << 8) | mouse_queue_end, mouse_scan);
+}
+
+static void open_registers(const chipset_t *chip) {
+        int c;
+
+        for (c = 0; c + 1 < chip->prologue_count; c += 2)
+                outb(chip->prologue[c], chip->prologue[c + 1]);
+}
+
+/*Give a logical device an address, an IRQ and its two registers of its own,
+  and turn it on.*/
+static void logical_device_step(const chipset_t *chip, uint32_t v, uint32_t w) {
+        const uint8_t regs[][2] = {{0x07, (v >> 8) % 11}, {0x60, w}, {0x61, w >> 8}, {0x70, w >> 16},
+                                   {0xf0, w >> 24}, {0xf1, v >> 16}, {0x30, 1}};
+        int c;
+
+        open_registers(chip);
+        for (c = 0; c < (int)LEN(regs); c++) {
+                outb(chip->index_port, regs[c][0]);
+                outb(chip->data[0], regs[c][1]);
+        }
+}
+
+/*Every register of every logical device but AAh, which closes them.*/
+static void read_logical_devices(const chipset_t *chip) {
+        int dev, c;
+
+        open_registers(chip);
+        for (dev = 0; dev < 16; dev++) {
+                outb(chip->index_port, 0x07);
+                outb(chip->data[0], dev);
+                for (c = 0; c < 0x100; c++) {
+                        if (c == 0xaa)
+                                continue;
+                        outb(chip->index_port, c);
+                        event(EV_READ, chip->data[0] | (c << 16) | (dev << 24), inb(chip->data[0]), 0);
+                }
+        }
 }
 
 /*Start the chipset as a machine start does: every port handler is taken
@@ -1041,17 +1129,21 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
         serial_irq = (seed & 1) ? 3 : 4;
         mouse_queue_start = mouse_queue_end = mouse_scan = 0;
         added_timer = NULL;
+        fdd_swap = seed & 1; /*as the machine before left it*/
         start(chip, on_plugin);
-        for (c = 0; c + 1 < chip->prologue_count; c += 2)
-                outb(chip->prologue[c], chip->prologue[c + 1]);
+        event(EV_FDD_SWAP, fdd_swap, 0, 0);
+        open_registers(chip);
         for (c = 0; c < 400; c++) {
                 uint32_t r = next_rand() % 100, v = next_rand();
+                int swap = fdd_swap;
                 uint16_t port = chip->data[(v >> 12) % 4 ? 0 : (v >> 14) % chip->data_count];
 
                 if (chip->ram_mappings && (v >> 28) < 6) {
                         mapping_access(v, next_rand());
                 } else if (chip->upc && (v >> 28) < 4) {
                         upc_step(v, next_rand());
+                } else if (chip->logical_devices && (v >> 28) < 2) {
+                        logical_device_step(chip, v, next_rand());
                 } else if (r < 30) {
                         outb(chip->index_port, (v & 0x300) ? chip->indexes[(v & 0xff) % chip->index_count] : (v & 0xff));
                 } else if (r < 60) {
@@ -1080,9 +1172,13 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
                 } else {
                         start(chip, on_plugin); /*a reset (one in 400 accesses: it clears all 65536 ports)*/
                 }
+                if (fdd_swap != swap)
+                        event(EV_FDD_SWAP, fdd_swap, 0, 0);
         }
         if (chip->upc)
                 upc_step(0, 2); /*open*/
+        if (chip->logical_devices)
+                read_logical_devices(chip);
         /*the state at the end: every register, through every data port*/
         for (c = 0; c < 0x100; c++) {
                 int d;
@@ -1687,7 +1783,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"

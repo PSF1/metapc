@@ -6,6 +6,9 @@
 #include "lpt.h"
 #include "serial.h"
 #include "fdc37c665.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static uint8_t fdc37c665_lock[2];
 static int fdc37c665_curreg;
@@ -125,6 +128,10 @@ uint8_t fdc37c665_read(uint16_t port, void *priv) {
 }
 
 void fdc37c665_init() {
+#ifdef PCEM_TINYCC
+        if (c_chipset_start("fdc37c665")) /*plugins/chipset/fdc37c665*/
+                return;
+#endif
         io_sethandler(0x03f0, 0x0002, fdc37c665_read, NULL, NULL, fdc37c665_write, NULL, NULL, NULL);
 
         fdc_update_is_nsc(0);

@@ -262,6 +262,35 @@ def fdc37c669_check(port):
     return check
 
 
+def fdc37c665_check(m, problems):
+    """The Super I/O moves serial port 1 to 2E8h and back and the parallel port
+    to 278h and back, and takes nothing once AAh is written."""
+    def reg(r, v):
+        m.idx_write(0x3F0, 0x3F1, r, v)
+
+    def scratch(p, v, there, what):
+        m.out(p, v)
+        if (m.inp(p) == v) != there:
+            problems.append(f"FDC37C665: {what}, but {p:X}h {'does not keep' if there else 'keeps'} {v:02X}h")
+    for v in (0xAA, 0x55, 0x55):
+        m.out(0x3F0, v)
+    if m.idx_read(0x3F0, 0x3F1, 0x0D) != 0x65:
+        problems.append(f"FDC37C665: its ID is {m.idx_read(0x3F0, 0x3F1, 0x0D):02X}h, not 65h")
+    reg(0x01, 0xBF)
+    reg(0x02, 0x9F)
+    scratch(0x2EF, 0x5A, True, "serial port 1 moved to 2E8h")
+    scratch(0x3FF, 0xA5, False, "serial port 1 moved to 2E8h")
+    scratch(0x278, 0x69, True, "the parallel port moved to 278h")
+    scratch(0x378, 0x96, False, "the parallel port moved to 278h")
+    reg(0x01, 0x9E)
+    reg(0x02, 0xDC)
+    scratch(0x3FF, 0x3C, True, "serial port 1 back at 3F8h")
+    scratch(0x378, 0x5A, True, "the parallel port back at 378h")
+    m.out(0x3F0, 0xAA)
+    reg(0x02, 0x00)
+    scratch(0x3FF, 0xC3, True, "its registers closed, serial port 1 turned off")
+
+
 def pc87306_check(m, problems):
     """The Super I/O moves serial port 1 to 2E8h and back, the parallel port to
     278h and back and general purpose port 1 to 74h and back, and turns the
@@ -556,6 +585,15 @@ def fdc37c669_case(name, board, port, chipset, config=None):
 fdc37c669_case("fdc37c669", "fic_va503p", 0x3f0, "fdc37c669", {"board_superio": "fdc37c669"})
 fdc37c669_case("fdc37c669_370", "s1564d", 0x370, "fdc37c669_370")
 
+# FDC37C665: the steps, each place of the parallel port and of the serial ports,
+# with each pair of addresses for COM3 and COM4.
+FDC37C665_CR1, FDC37C665_CR2 = idx(0x3f0, 0x3f1, [0x01, 0x02])
+case("fdc37c665", "revenge", (0, 0), 16384, ["fdc37c665"], "fdc37c665", idx(0x3f0, 0x3f1, range(0x10)),
+     prologue=[(0x3f0, 0x55), (0x3f0, 0x55), (0x3f0, 0x01), (0x3f1, 0x9e), (0x3f0, 0x02), (0x3f1, 0xdc)],
+     steps=[[(FDC37C665_CR1, 0x9c | com34 | n), (FDC37C665_CR2, 0xcc | n << 4 | (n ^ 2))]
+            for com34 in (0x00, 0x20, 0x40, 0x60) for n in range(4)],
+     check=fdc37c665_check, sense=UART_FDC + [0x3BE, 0x33F, 0x23F, 0x2E7, 0x227, 0x22F])
+
 # PC87306: the walk with every device on; the steps, each place of the parallel
 # port and the serial ports.
 PC87306_FER, PC87306_FAR, PC87306_PNP0 = idx(0x2e, 0x2f, [0x00, 0x01, 0x1b])
@@ -583,6 +621,10 @@ def logical_devices_case(name, board, index, unlock, chip_regs, fdc, lpt, com1, 
 logical_devices_case("pc87307", "vs440fx", 0x2e, [], [0x20, 0x21, 0x22], fdc=3, lpt=4, com1=6, com2=5, absent=9)
 logical_devices_case("w83977tf", "ga686bx", 0x3f0, [(0x3f0, 0x87), (0x3f0, 0x87)], [0x20, 0x21],
                      fdc=0, lpt=1, com1=2, com2=3, absent=11)
+
+# Register 22h also turns its devices on.
+logical_devices_case("fdc37c932fr", "p55va", 0x3f0, [(0x3f0, 0x55), (0x3f0, 0x55), (0x3f0, 0x22), (0x3f1, 0x39)],
+                     [0x20, 0x21, 0x22, 0x24], fdc=0, lpt=3, com1=4, com2=5, absent=11)
 
 # W83877F (3F0h, opened with 87h twice) and W83877TF (250h, opened with 89h).
 # Register 16h moves the configuration ports away from the walk, so only the

@@ -274,7 +274,10 @@ endif()
 # (plugins/chipset/wd76c10) against src/models/wd76c10.c; the UMC plugin
 # (plugins/chipset/um866x) against src/models/um8669f.c and um8881f.c (PCI
 # configuration space); the FDC37C669 plugin (plugins/chipset/fdc37c669) against
-# src/models/fdc37c669.c, at both of its configuration ports; the PC87306
+# src/models/fdc37c669.c, at both of its configuration ports; the FDC37C665
+# plugin (plugins/chipset/fdc37c665) against src/floppy/fdc37c665.c and the
+# FDC37C932FR plugin (plugins/chipset/fdc37c932fr) against
+# src/floppy/fdc37c93x.c; the PC87306
 # plugin (plugins/chipset/pc87306) against src/models/pc87306.c and the
 # PC87307 plugin (plugins/chipset/pc87307) against src/models/pc87307.c; the W83877
 # plugin (plugins/chipset/w83877) against src/models/w83877tf.c; the W83977TF
@@ -318,6 +321,8 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/um8669f.c
                 ${CMAKE_SOURCE_DIR}/src/models/um8881f.c
                 ${CMAKE_SOURCE_DIR}/src/models/fdc37c669.c
+                ${CMAKE_SOURCE_DIR}/src/floppy/fdc37c665.c
+                ${CMAKE_SOURCE_DIR}/src/floppy/fdc37c93x.c
                 ${CMAKE_SOURCE_DIR}/src/models/pc87306.c
                 ${CMAKE_SOURCE_DIR}/src/models/pc87307.c
                 ${CMAKE_SOURCE_DIR}/src/models/w83877tf.c
@@ -352,7 +357,7 @@ if(PCEM_TINYCC)
         endif()
         add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
-        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 pc87306 pc87307 w83877f w83877tf w83977tf i82091aa f82c710 um8881f compaq i430fx scat scatsx headland)
+        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 fdc37c665 fdc37c932fr pc87306 pc87307 w83877f w83877tf w83977tf i82091aa f82c710 um8881f compaq i430fx scat scatsx headland)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)
