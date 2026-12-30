@@ -461,6 +461,7 @@ read on the plugin must be what the built-in code gives (the machine's
 | `pc87307` | Intel VS440FX | PC87307 (`pc87307`) | logical devices: serial port 1 and the parallel port moved and back, floppy controller off and on |
 | `w83877f` | ASUS P55T2P4 | W83877F (`w83877`) | at 3F0h: serial port 1, the parallel port and the configuration ports moved and back, floppy controller off and on |
 | `w83877tf` | FIC VA-503+ | W83877TF (`w83877`) | the same, at 250h |
+| `w83977tf` | Gigabyte GA-686BX | W83977TF (`w83977tf`) | logical devices, as `pc87307`, behind a key at 3F0h |
 | `ami386dx-bochs` | AMI 386DX clone | OPTi 82C495 | the free Bochs BIOS to "No bootable device", on both |
 
 The UM8881F (also in `um866x`) is on no board yet, so it has no case here;

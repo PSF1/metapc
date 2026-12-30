@@ -296,38 +296,45 @@ def pc87306_check(m, problems):
         problems.append(f"PC87306: the floppy controller's status is {off:02X}h off and {on:02X}h on")
 
 
-def pc87307_check(m, problems):
-    """The Super I/O moves serial port 1 (logical device 6) to 2E8h and back and
-    the parallel port (4) to 278h and back, turns the floppy controller (3)
-    off and on, and has no logical device 9."""
-    def move(dev, addr, irq):
-        for r, v in [(0x30, 0), (0x60, addr >> 8), (0x61, addr & 0xFF), (0x70, irq), (0x30, 1)]:
-            m.ldn_write(0x2E, 0x2F, dev, r, v)
+def logical_devices_check(name, index, unlock, fdc, lpt, com1, com2, absent):
+    """A Super I/O with logical devices moves serial port 1 to 2E8h and back and
+    the parallel port to 278h and back, turns the floppy controller off and on,
+    and has no logical device absent. unlock: the port writes that open its
+    registers; fdc, lpt, com1, com2: the numbers of its devices."""
+    data = index + 1
 
-    def scratch(p, v, there, what):
-        m.out(p, v)
-        if (m.inp(p) == v) != there:
-            problems.append(f"PC87307: {what}, but {p:X}h {'does not keep' if there else 'keeps'} {v:02X}h")
-    m.ldn_write(0x2E, 0x2F, 5, 0x30, 0)
-    move(6, 0x2E8, 3)
-    scratch(0x2EF, 0x5A, True, "serial port 1 moved to 2E8h")
-    scratch(0x3FF, 0xA5, False, "serial port 1 moved to 2E8h")
-    move(6, 0x3F8, 4)
-    scratch(0x3FF, 0x3C, True, "serial port 1 back at 3F8h")
-    move(4, 0x278, 5)
-    scratch(0x278, 0x69, True, "the parallel port moved to 278h")
-    scratch(0x378, 0x96, False, "the parallel port moved to 278h")
-    move(4, 0x378, 7)
-    scratch(0x378, 0x5A, True, "the parallel port back at 378h")
-    m.ldn_write(0x2E, 0x2F, 3, 0x30, 0)
-    off = m.inp(0x3F4)
-    m.ldn_write(0x2E, 0x2F, 3, 0x30, 1)
-    on = m.inp(0x3F4)
-    if off != 0xFF or on == 0xFF:
-        problems.append(f"PC87307: the floppy controller's status is {off:02X}h off and {on:02X}h on")
-    m.ldn_write(0x2E, 0x2F, 9, 0x30, 1)
-    if m.ldn_read(0x2E, 0x2F, 9, 0x30) != 0xFF:
-        problems.append("PC87307: logical device 9 has a register 30h")
+    def check(m, problems):
+        def move(dev, addr, irq):
+            for r, v in [(0x30, 0), (0x60, addr >> 8), (0x61, addr & 0xFF), (0x70, irq), (0x30, 1)]:
+                m.ldn_write(index, data, dev, r, v)
+
+        def scratch(p, v, there, what):
+            m.out(p, v)
+            if (m.inp(p) == v) != there:
+                problems.append(f"{name}: {what}, but {p:X}h {'does not keep' if there else 'keeps'} {v:02X}h")
+        for p, v in unlock:
+            m.out(p, v)
+        m.ldn_write(index, data, com2, 0x30, 0)
+        move(com1, 0x2E8, 3)
+        scratch(0x2EF, 0x5A, True, "serial port 1 moved to 2E8h")
+        scratch(0x3FF, 0xA5, False, "serial port 1 moved to 2E8h")
+        move(com1, 0x3F8, 4)
+        scratch(0x3FF, 0x3C, True, "serial port 1 back at 3F8h")
+        move(lpt, 0x278, 5)
+        scratch(0x278, 0x69, True, "the parallel port moved to 278h")
+        scratch(0x378, 0x96, False, "the parallel port moved to 278h")
+        move(lpt, 0x378, 7)
+        scratch(0x378, 0x5A, True, "the parallel port back at 378h")
+        m.ldn_write(index, data, fdc, 0x30, 0)
+        off = m.inp(0x3F4)
+        m.ldn_write(index, data, fdc, 0x30, 1)
+        on = m.inp(0x3F4)
+        if off != 0xFF or on == 0xFF:
+            problems.append(f"{name}: the floppy controller's status is {off:02X}h off and {on:02X}h on")
+        m.ldn_write(index, data, absent, 0x30, 1)
+        if m.ldn_read(index, data, absent, 0x30) != 0xFF:
+            problems.append(f"{name}: logical device {absent} has a register 30h")
+    return check
 
 
 def w83877_check(chip_id, unlock, index, data, elsewhere):
@@ -468,20 +475,24 @@ case("pc87306", "zappa", (0, 0), 16384, ["pc87306"], "pc87306",
      steps=[[(PC87306_FAR, far), (PC87306_PNP0, pnp0)] for far in (0x10, 0x15, 0x4e, 0x98, 0xda) for pnp0 in (0, 0x20, 0x30)],
      others={"i430fx": "i430fx"})
 
-# PC87307: the prologue gives the serial and parallel ports their addresses
-# and turns every device on, as a BIOS does.
-def pc87307_prologue():
-    out = []
-    for dev, addr, irq in [(3, 0x3F0, 6), (4, 0x378, 7), (5, 0x2F8, 3), (6, 0x3F8, 4)]:
+# Super I/O with logical devices: the prologue gives the serial and parallel
+# ports their addresses and turns every device on, as a BIOS does.
+def logical_devices_case(name, board, index, unlock, chip_regs, fdc, lpt, com1, com2, absent):
+    data = index + 1
+    prologue = list(unlock)
+    for dev, addr, irq in [(fdc, 0x3F0, 6), (lpt, 0x378, 7), (com2, 0x2F8, 3), (com1, 0x3F8, 4)]:
         for r, v in [(0x07, dev), (0x60, addr >> 8), (0x61, addr & 0xFF), (0x70, irq), (0x30, 1)]:
-            out += [(0x2E, r), (0x2F, v)]
-    return out
+            prologue += [(index, r), (data, v)]
+    case(name, board, (0, 0), 16384, [name], name,
+         idx(index, data, chip_regs)
+         + [("ldn", index, data, d, r) for d in (fdc, lpt, com2, com1, absent) for r in (0x30, 0x60, 0x61, 0x70, 0x74)],
+         prologue=prologue, sense=UART_FDC,
+         check=logical_devices_check(name.upper(), index, unlock, fdc, lpt, com1, com2, absent))
 
 
-case("pc87307", "vs440fx", (0, 0), 16384, ["pc87307"], "pc87307",
-     idx(0x2e, 0x2f, [0x20, 0x21, 0x22])
-     + [("ldn", 0x2e, 0x2f, d, r) for d in (3, 4, 5, 6, 9) for r in (0x30, 0x60, 0x61, 0x70, 0x74)],
-     prologue=pc87307_prologue(), check=pc87307_check, sense=UART_FDC)
+logical_devices_case("pc87307", "vs440fx", 0x2e, [], [0x20, 0x21, 0x22], fdc=3, lpt=4, com1=6, com2=5, absent=9)
+logical_devices_case("w83977tf", "ga686bx", 0x3f0, [(0x3f0, 0x87), (0x3f0, 0x87)], [0x20, 0x21],
+                     fdc=0, lpt=1, com1=2, com2=3, absent=11)
 
 # W83877F (3F0h, opened with 87h twice) and W83877TF (250h, opened with 89h).
 # Register 16h moves the configuration ports away from the walk, so only the

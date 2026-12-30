@@ -40,6 +40,7 @@
           w83877f, w83877tf
                     plugins/chipset/w83877 against src/models/w83877tf.c:
                     the W83877F configured at 3F0h, the W83877TF at 250h
+          w83977tf  plugins/chipset/w83977tf against src/models/w83977tf.c
           um8881f   plugins/chipset/um866x against src/models/um8881f.c: PCI
                     configuration space accesses in place of ports
           compaq    plugins/chipset/compaq against src/models/compaq.c: reads and
@@ -645,6 +646,16 @@ static const uint8_t w83877_values[] = {0x89, 0x89, 0x89, 0x88, 0x88, 0x87, 0x87
                                         0x02, 0x28, 0x08, 0xfc, 0xde, 0xfe, 0xbe, 0x43, 0x3f, 0x40};
 static const uint16_t w83877f_prologue[] = {0x3f0, 0x87, 0x3f0, 0x87};
 static const uint16_t w83877tf_prologue[] = {0x250, 0x89};
+/*The W83977TF: 87h written twice to 3F0h opens the registers, AAh closes
+  them; they are those of the logical device chosen in 07h, among them the
+  floppy controller (0), the ports (1 to 3) and the ones that are not there
+  (11 to 15).*/
+static const uint8_t w83977tf_indexes[] = {0x87, 0x87, 0x87, 0x87, 0x87, 0x87, 0x87, 0xaa, 0x07, 0x07, 0x07, 0x07, 0x07, 0x07, 0x30,
+                                           0x30, 0x30, 0x60, 0x60, 0x61, 0x61, 0x70, 0x70, 0x74, 0x74, 0x20, 0x21, 0x31, 0xff};
+static const uint16_t w83977tf_data[] = {0x3f1};
+static const uint8_t w83977tf_values[] = {0x00, 0x01, 0x02, 0x03, 0x00, 0x01, 0x02, 0x03, 0x01, 0x05, 0x09, 0x0a,
+                                          0x0b, 0x0f, 0xf8, 0x78, 0xe8, 0x16};
+static const uint16_t w83977tf_prologue[] = {0x3f0, 0x87, 0x3f0, 0x87};
 /*The registers of a PCI chipset's cards a program mostly writes to.*/
 static const uint8_t um8881f_indexes[] = {0x00, 0x03, 0x04, 0x05, 0x40, 0x53, 0x54, 0x54, 0x55, 0x55, 0x55, 0x56, 0xff};
 static const int um8881f_cards[] = {16, 18};
@@ -748,6 +759,8 @@ static const chipset_t chipsets[] = {
          LIST(w83877_values), NULL, 0, LIST(w83877f_prologue)},
         {"w83877tf", "w83877", {"w83877tf"}, w83877tf_c_start, 0x251, LIST(w83877_indexes), LIST(w83877tf_data), 0, NULL, 0,
          0, LIST(w83877_values), NULL, 0, LIST(w83877tf_prologue)},
+        {"w83977tf", "w83977tf", {"w83977tf"}, w83977tf_c_start, 0x3f0, LIST(w83977tf_indexes), LIST(w83977tf_data), 0, NULL,
+         0, 0, LIST(w83977tf_values), NULL, 0, LIST(w83977tf_prologue)},
         {"um8881f", "um866x", {"um8881f"}, um8881f_c_start, 0, LIST(um8881f_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0,
          LIST(um8881f_cards)},
         {"i430fx", "i430fx", {"i430fx"}, i430fx_c_start, 0, LIST(i430fx_indexes), NULL, 0, 0, i430fx_reset, 0, 0, NULL, 0,
@@ -1441,7 +1454,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|pc87307|w83877f|w83877tf|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|pc87306|pc87307|w83877f|w83877tf|w83977tf|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"

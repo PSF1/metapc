@@ -5,6 +5,9 @@
 #include "lpt.h"
 #include "serial.h"
 #include "w83977tf.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 typedef struct winbond_t {
         int cur_reg;
@@ -178,6 +181,10 @@ static uint8_t winbond_read_3fx(uint16_t port, void *p) {
 }
 
 void w83977tf_init(uint16_t base, uint8_t key) {
+#ifdef PCEM_TINYCC
+        if (c_chipset_start("w83977tf")) /*plugins/chipset/w83977tf, at 3F0h with key 87h as on the board with the chip*/
+                return;
+#endif
         memset(&winbond_global, 0, sizeof(winbond_t));
 
         winbond_global.unlock_key = key;
