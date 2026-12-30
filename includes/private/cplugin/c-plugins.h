@@ -95,7 +95,8 @@ int c_chipset_start(const char *name);
 
 /*Called by the C code of chipset name where it resets the chipset without
   the machine starting again (ali1429_reset(), on every reset of the PC;
-  i430fx_reset() and i430hx_reset(), when the PIIX resets the PCI bus): the plugin's
+  i430fx_reset(), i430hx_reset() and i430vx_reset(), when the PIIX resets the
+  PCI bus): the plugin's
   metapc_chipset_reset(), if it has one, and if the plugin is loaded and not
   dropped. Returns non-zero when the chipset runs on a plugin, and the C
   code must leave it alone; 0 when it runs on its C code. Does nothing (0)

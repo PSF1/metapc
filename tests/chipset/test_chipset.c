@@ -62,6 +62,8 @@
                     i430fx_reset()
           i430hx    plugins/chipset/i430hx against src/models/i430hx.c: as the
                     i430fx
+          i430vx    plugins/chipset/i430vx against src/models/i430vx.c: the
+                    same
           scat      plugins/chipset/scat against src/models/scat.c (the SCAT),
           scatsx    and the SCATsx; besides the ports, the programs read
                     and write through the RAM mappings the chipset has on
@@ -100,8 +102,8 @@
         first 06h written resets the PC.
 
     test-chipset pam-start
-        The PAM registers of the i430LX, i430FX and i430HX when the machine
-        starts: the first 22h written to each (reads from the ROM, writes to the
+        The PAM registers of the i430LX, i430FX, i430HX and i430VX when the
+        machine starts: the first 22h written to each (reads from the ROM, writes to the
         RAM, as a BIOS copies itself) sets both of its areas.
 
     test-chipset banks [--plugin DIR] [-v]
@@ -161,6 +163,7 @@
 #include "i430fx.h"
 #include "i430hx.h"
 #include "i430lx.h"
+#include "i430vx.h"
 #include "scat.h"
 #include "headland.h"
 #include "x86.h"
@@ -662,6 +665,10 @@ static void i430hx_c_start(void) {
         c_chipset_enabled = 0;
         i430hx_init();
 }
+static void i430vx_c_start(void) {
+        c_chipset_enabled = 0;
+        i430vx_init();
+}
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
         scat_init();
@@ -817,6 +824,9 @@ static const uint8_t i430fx_indexes[] = {0x00, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0
                                          0x50, 0x52, 0x57, 0x59, 0x59, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
                                          0x5f, 0x60, 0x72, 0x72, 0x72, 0x72, 0x72, 0x73, 0xff};
 static const int i430fx_cards[] = {0};
+static const uint8_t i430vx_indexes[] = {0x00, 0x04, 0x05, 0x06, 0x07, 0x07, 0x08, 0x0c, 0x0d, 0x0e, 0x10, 0x4e, 0x4f,
+                                         0x50, 0x52, 0x53, 0x56, 0x57, 0x59, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
+                                         0x5f, 0x60, 0x67, 0x72, 0x72, 0x72, 0x72, 0x72, 0x74, 0x78, 0xff};
 static const uint8_t i430hx_indexes[] = {0x00, 0x04, 0x05, 0x06, 0x07, 0x07, 0x08, 0x0c, 0x0d, 0x0e, 0x10, 0x4e, 0x4f,
                                          0x50, 0x51, 0x52, 0x56, 0x59, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
                                          0x5f, 0x60, 0x68, 0x72, 0x72, 0x72, 0x72, 0x72, 0x73, 0xff};
@@ -944,6 +954,8 @@ static const chipset_t chipsets[] = {
         {"i430fx", "i430fx", {"i430fx"}, i430fx_c_start, 0, LIST(i430fx_indexes), NULL, 0, 0, i430fx_reset, 0, 0, NULL, 0,
          LIST(i430fx_cards)},
         {"i430hx", "i430hx", {"i430hx"}, i430hx_c_start, 0, LIST(i430hx_indexes), NULL, 0, 0, i430hx_reset, 0, 0, NULL, 0,
+         LIST(i430fx_cards)},
+        {"i430vx", "i430vx", {"i430vx"}, i430vx_c_start, 0, LIST(i430vx_indexes), NULL, 0, 0, i430vx_reset, 0, 0, NULL, 0,
          LIST(i430fx_cards)},
         {"i430lx", "i430lx", {"i430lx"}, i430lx_c_start, 0, LIST(i430fx_indexes), LIST(i430lx_data), 1,
          .values = i430lx_values, .value_count = LEN(i430lx_values), .pci_cards = i430fx_cards, .pci_card_count = 1},
@@ -1581,7 +1593,8 @@ static int pam_start(void) {
         static const struct {
                 const char *name;
                 void (*start)(void);
-        } chips[] = {{"i430LX", i430lx_c_start}, {"i430FX", i430fx_c_start}, {"i430HX", i430hx_c_start}};
+        } chips[] = {{"i430LX", i430lx_c_start}, {"i430FX", i430fx_c_start}, {"i430HX", i430hx_c_start},
+                     {"i430VX", i430vx_c_start}};
         int c, reg, area, d, failed = 0;
 
         recording = 0;
@@ -1900,7 +1913,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"

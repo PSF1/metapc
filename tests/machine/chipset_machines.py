@@ -194,7 +194,7 @@ def opti802g_check(m, problems):
 
 
 def triton_check(name):
-    """An i430FX or i430HX."""
+    """An i430FX, i430HX or i430VX."""
     def check(m, problems):
         def pam0(v):
             return lambda: m.pci_write(0, 0, 0, 0x59, v)
@@ -610,6 +610,12 @@ for name, board, superio in [("i430hx", "p55t2p4", {"w83877f": "w83877"}),
                              ("i430hx-s1564d", "s1564d", {"fdc37c669_370": "fdc37c669"})]:
     case(name, board, (0, 0), 16384, ["i430hx"], "i430hx", pci(0, I430HX_REGS), check=triton_check("i430HX"),
          extra_probes=[0xA0010, 0xA8010], others=superio)
+I430VX_REGS = [0x04, 0x07, 0x0d, 0x4f, 0x50, 0x52, 0x53, 0x56, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x64,
+               0x67, 0x74, 0x78, 0x72]
+for name, board, superio in [("i430vx", "430vx", {"um8669f": "um866x"}), ("i430vx-p55va", "p55va", {"fdc37c932fr": "fdc37c932fr"}),
+                             ("i430vx-p55tvp4", "p55tvp4", {"w83877f": "w83877"})]:
+    case(name, board, (0, 0), 16384, ["i430vx"], "i430vx", pci(0, I430VX_REGS), check=triton_check("i430VX"),
+         extra_probes=[0xA0010, 0xA8010], others=superio)
 # i430LX: 72h last, as its bit 3 locks it until a reset (the check opens the
 # SMRAM after one).
 I430LX_REGS = [0x04, 0x05, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
@@ -619,7 +625,8 @@ for name, board, superio in [("i430lx", "revenge", "fdc37c665"), ("i430lx-pb520r
          extra_probes=[0xA0010, 0xA8010], others={superio: superio})
 case("um8669f", "430vx", (0, 0), 16384, ["um8669f"], "um866x",
      [("pnp", d, r) for d in (0, 1, 2, 3) for r in (0x30, 0x60, 0x61, 0x70)],
-     prologue=[(0x108, 0xaa), (0x108, 0xc1), (0x109, 0x80)], check=um8669f_check, sense=UART_FDC)
+     prologue=[(0x108, 0xaa), (0x108, 0xc1), (0x109, 0x80)], check=um8669f_check, sense=UART_FDC,
+     others={"i430vx": "i430vx"})
 
 # FDC37C669: 01h last, as a value without bit 7 makes 00h-0Fh read-only until
 # a reset. The steps give two devices their addresses and IRQs, as a BIOS does.
@@ -660,7 +667,7 @@ case("pc87306", "zappa", (0, 0), 16384, ["pc87306"], "pc87306",
 
 # Super I/O with logical devices: the prologue gives the serial and parallel
 # ports their addresses and turns every device on, as a BIOS does.
-def logical_devices_case(name, board, index, unlock, chip_regs, fdc, lpt, com1, com2, absent):
+def logical_devices_case(name, board, index, unlock, chip_regs, fdc, lpt, com1, com2, absent, others=None):
     data = index + 1
     prologue = list(unlock)
     for dev, addr, irq in [(fdc, 0x3F0, 6), (lpt, 0x378, 7), (com2, 0x2F8, 3), (com1, 0x3F8, 4)]:
@@ -669,7 +676,7 @@ def logical_devices_case(name, board, index, unlock, chip_regs, fdc, lpt, com1, 
     case(name, board, (0, 0), 16384, [name], name,
          idx(index, data, chip_regs)
          + [("ldn", index, data, d, r) for d in (fdc, lpt, com2, com1, absent) for r in (0x30, 0x60, 0x61, 0x70, 0x74)],
-         prologue=prologue, sense=UART_FDC,
+         prologue=prologue, sense=UART_FDC, others=others,
          check=logical_devices_check(name.upper(), index, unlock, fdc, lpt, com1, com2, absent))
 
 
@@ -679,7 +686,7 @@ logical_devices_case("w83977tf", "ga686bx", 0x3f0, [(0x3f0, 0x87), (0x3f0, 0x87)
 
 # Register 22h also turns its devices on.
 logical_devices_case("fdc37c932fr", "p55va", 0x3f0, [(0x3f0, 0x55), (0x3f0, 0x55), (0x3f0, 0x22), (0x3f1, 0x39)],
-                     [0x20, 0x21, 0x22, 0x24], fdc=0, lpt=3, com1=4, com2=5, absent=11)
+                     [0x20, 0x21, 0x22, 0x24], fdc=0, lpt=3, com1=4, com2=5, absent=11, others={"i430vx": "i430vx"})
 
 # W83877F (3F0h, opened with 87h twice) and W83877TF (250h, opened with 89h).
 # Register 16h moves the configuration ports away from the walk, so only the
