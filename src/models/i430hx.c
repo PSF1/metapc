@@ -170,7 +170,7 @@ void i430hx_init() {
         card_i430hx[0x5A] = card_i430hx[0x5B] = card_i430hx[0x5C] = card_i430hx[0x5D] = 0x44;
         card_i430hx[0x5E] = card_i430hx[0x5F] = 0x44;
         card_i430hx[0x60] = card_i430hx[0x61] = card_i430hx[0x62] = card_i430hx[0x63] = 0x02;
-        card_i430hx[0x64] = card_i430hx[0x5F] = 0x02;
+        card_i430hx[0x64] = 0x02;
         card_i430hx[0x65] = card_i430hx[0x66] = card_i430hx[0x67] = 0x02;
         card_i430hx[0x68] = 0x11;
 

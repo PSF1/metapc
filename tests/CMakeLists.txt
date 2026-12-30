@@ -333,6 +333,7 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/compaq.c
                 ${CMAKE_SOURCE_DIR}/src/models/i430fx.c
                 ${CMAKE_SOURCE_DIR}/src/models/i430lx.c
+                ${CMAKE_SOURCE_DIR}/src/models/i430hx.c
                 ${CMAKE_SOURCE_DIR}/src/models/scat.c
                 ${CMAKE_SOURCE_DIR}/src/models/headland.c
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
@@ -369,6 +370,7 @@ if(PCEM_TINYCC)
         add_test(NAME chipset-82091aa-lpt2 COMMAND test-chipset 82091aa-lpt2)
         add_test(NAME chipset-f82c710-mouse COMMAND test-chipset f82c710-mouse)
         add_test(NAME chipset-i430lx-reset-port COMMAND test-chipset i430lx-reset-port)
+        add_test(NAME chipset-pam-start COMMAND test-chipset pam-start)
         add_test(NAME chipset-opti802g-banks COMMAND test-chipset banks)
         foreach(plugin bad-name future-api old-api)
                 add_test(NAME c-chipset-plugin-api-${plugin}

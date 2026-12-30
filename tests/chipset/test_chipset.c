@@ -97,6 +97,11 @@
         the machine starts, whatever was written to it before, so that the
         first 06h written resets the PC.
 
+    test-chipset pam-start
+        The PAM registers of the i430LX, i430FX and i430HX when the machine
+        starts: the first 22h written to each (reads from the ROM, writes to the
+        RAM, as a BIOS copies itself) sets both of its areas.
+
     test-chipset banks [--plugin DIR] [-v]
         The DRAM banks of the OPTi 82C802G plugin (register 24h): for
         several amounts of RAM, sizes the memory as the IBM PS/ValuePoint
@@ -152,6 +157,7 @@
 #include "pci.h"
 #include "compaq.h"
 #include "i430fx.h"
+#include "i430hx.h"
 #include "i430lx.h"
 #include "scat.h"
 #include "headland.h"
@@ -649,6 +655,10 @@ static void i430fx_c_start(void) {
 static void i430lx_c_start(void) {
         c_chipset_enabled = 0;
         i430lx_init();
+}
+static void i430hx_c_start(void) {
+        c_chipset_enabled = 0;
+        i430hx_init();
 }
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
@@ -1558,6 +1568,41 @@ static int i430lx_reset_port(void) {
         return failed;
 }
 
+/* ---- The PAM registers of the Intel north bridges at the start ---- */
+
+static int pam_start(void) {
+        static const struct {
+                const char *name;
+                void (*start)(void);
+        } chips[] = {{"i430LX", i430lx_c_start}, {"i430FX", i430fx_c_start}, {"i430HX", i430hx_c_start}};
+        int c, reg, area, d, failed = 0;
+
+        recording = 0;
+        for (c = 0; c < (int)LEN(chips); c++) {
+                for (reg = 0x5a; reg <= 0x5f; reg++) {
+                        io_init();
+                        chips[c].start();
+                        event_count[recording] = 0;
+                        pci_write_fn[0](0, reg, 0x22, pci_priv_fn[0]);
+                        for (area = 0; area < 2; area++) {
+                                uint32_t base = 0xc0000 + (reg - 0x5a) * 0x8000 + area * 0x4000;
+                                int set = 0;
+
+                                for (d = 0; d < event_count[recording]; d++)
+                                        set |= events[recording][d].kind == EV_MEM_STATE && events[recording][d].a == base &&
+                                               events[recording][d].c == (MEM_READ_EXTERNAL | MEM_WRITE_INTERNAL);
+                                if (!set) {
+                                        fprintf(stdout, "%s: 22h written to %02Xh does not set %05X\n", chips[c].name, reg, base);
+                                        failed = 1;
+                                }
+                        }
+                }
+        }
+        if (!failed)
+                fprintf(stdout, "the first write to each PAM register sets its areas, as expected\n");
+        return failed;
+}
+
 /* ---- DRAM banks of the OPTi 82C802G ---- */
 
 #define MB 0x100000u
@@ -1822,6 +1867,8 @@ int main(int argc, char **argv) {
                 return f82c710_mouse();
         if (argc >= 2 && !strcmp(argv[1], "i430lx-reset-port"))
                 return i430lx_reset_port();
+        if (argc >= 2 && !strcmp(argv[1], "pam-start"))
+                return pam_start();
         if (argc >= 2 && !strcmp(argv[1], "port92")) {
                 snprintf(path, sizeof(path), "%s/opti802g", TEST_C_PLUGIN_DIR);
                 if (load(plugin ? plugin : path))
@@ -1854,6 +1901,7 @@ int main(int argc, char **argv) {
                         "       test-chipset 82091aa-lpt2\n"
                         "       test-chipset f82c710-mouse\n"
                         "       test-chipset i430lx-reset-port\n"
+                        "       test-chipset pam-start\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");
         return 1;
