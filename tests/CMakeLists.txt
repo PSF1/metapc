@@ -287,7 +287,8 @@ endif()
 # mouse port; the Compaq
 # Deskpro 386 plugin (plugins/chipset/compaq)
 # against src/models/compaq.c (memory handlers); the i430FX plugin
-# (plugins/chipset/i430fx) against src/models/i430fx.c (PCI, SMRAM); the SCAT
+# (plugins/chipset/i430fx) against src/models/i430fx.c (PCI, SMRAM); the i430LX
+# plugin (plugins/chipset/i430lx) against src/models/i430lx.c (its reset port too); the SCAT
 # plugin (plugins/chipset/scat) against src/models/scat.c and the Headland plugin
 # (plugins/chipset/headland) against src/models/headland.c (ports and the RAM they
 # map themselves); and the chipset plugin API (plugins that are refused or
@@ -358,7 +359,7 @@ if(PCEM_TINYCC)
         endif()
         add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
-        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 fdc37c665 fdc37c932fr pc87306 pc87307 w83877f w83877tf w83977tf i82091aa f82c710 um8881f compaq i430fx scat scatsx headland)
+        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 fdc37c665 fdc37c932fr pc87306 pc87307 w83877f w83877tf w83977tf i82091aa f82c710 um8881f compaq i430fx i430lx scat scatsx headland)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)

@@ -119,6 +119,8 @@ void fdc_update_is_nsc(int is_nsc) {}
 void fdc_update_densel_polarity(int densel_polarity) {}
 int fdd_swap;
 void ide_sec_disable() {}
+void ide_reset_devices() {}
+void keyboard_at_reset() {}
 void serial1_set_has_fifo(int has_fifo) {}
 int device_get_config_int(char *s) { return 0; }
 void timer_add(pc_timer_t *timer, void (*callback)(void *p), void *p, int start_timer) {}

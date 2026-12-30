@@ -71,6 +71,11 @@ def pci(dev, regs, bus=0, func=0):
     return [("pci", bus, dev, func, r) for r in regs]
 
 
+def pci2(dev, regs, func=0):
+    """The same on a board with PCI configuration mechanism 2 (430LX)."""
+    return [("pci2", dev, func, r) for r in regs]
+
+
 # name: the case. board: the model, its CPU (table, index), memory (KB), video card;
 # chipsets: those the log must say the plugin set up; plugin: its folder in plugins/chipset;
 # builtin: the chipset has built-in code to compare with; walk: the registers;
@@ -202,6 +207,39 @@ def i430fx_check(m, problems):
     m.pci_write(0, 0, 0, 0x5A, old5a & 0xF0)
     ram_window(m, problems, "i430FX PAM1=x0h, C0000h not RAM", 0xC0010, False)
     m.pci_write(0, 0, 0, 0x5A, old5a)
+
+
+def i430lx_check(m, problems):
+    def reg(r, v):
+        return lambda: m.pci2_write(0, 0, r, v)
+    old = m.pci2_read(0, 0, 0x59)
+    bios_shadow_copy(m, problems, "i430LX PAM0", reg(0x59, (old & 0x0F) | 0x20), reg(0x59, (old & 0x0F) | 0x10))
+    # PAM1 bits 1-0: C0000h-C3FFFh
+    old5a = m.pci2_read(0, 0, 0x5A)
+    reg(0x5A, (old5a & 0xF0) | 0x03)()
+    ram_window(m, problems, "i430LX PAM1=x3h, C0000h RAM", 0xC0010, True)
+    reg(0x5A, old5a & 0xF0)()
+    ram_window(m, problems, "i430LX PAM1=x0h, C0000h not RAM", 0xC0010, False)
+    reg(0x5A, old5a)()
+    # SMRAM locked (72h bit 3): bit 5 does not open it
+    reg(0x72, 0x08)()
+    reg(0x72, 0x20)()
+    ram_window(m, problems, "i430LX 72h locked, A0000h not RAM", 0xA0010, False)
+    # a hard reset through CF9h: the BIOS read from the ROM, 72h unlocked, the CPU at its start
+    reg(0x59, 0x30)()
+    m.out(0xCF9, 0x02)
+    m.out(0xCF9, 0x06)
+    if m.inp(0xCF9) != 0x06:
+        problems.append("i430LX: CF9h does not read back 06h")
+    if m.pci2_read(0, 0, 0x59) != 0x0F or m.pci2_read(0, 0, 0x72) != 0x00:
+        problems.append("i430LX: a hard reset through CF9h does not set 59h to 0Fh and 72h to 00h")
+    regs = m.c.tool("read_registers")
+    if "F000" not in regs.upper() or "FFF0" not in regs.upper():
+        problems.append(f"i430LX: after a hard reset through CF9h the CPU is not at F000:FFF0: {regs}")
+    reg(0x72, 0x20)()
+    ram_window(m, problems, "i430LX 72h=20h after a reset, A0000h RAM", 0xA0010, True)
+    reg(0x72, 0x00)()
+    ram_window(m, problems, "i430LX 72h=00h, A0000h not RAM", 0xA0010, False)
 
 
 def um8669f_check(m, problems):
@@ -563,6 +601,13 @@ case("opti802g", "opti802g", (0, 0), 8192, ["opti802g"], "opti802g",
 case("i430fx", "zappa", (0, 0), 16384, ["i430fx"], "i430fx",
      pci(0, [0x04, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
              0x64, 0x65, 0x72]), check=i430fx_check, others={"pc87306": "pc87306"})
+# i430LX: 72h last, as its bit 3 locks it until a reset (the check opens the
+# SMRAM after one).
+I430LX_REGS = [0x04, 0x05, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
+               0x64, 0x65, 0x72]
+for name, board, superio in [("i430lx", "revenge", "fdc37c665"), ("i430lx-pb520r", "pb520r", "i82091aa")]:
+    case(name, board, (0, 0), 16384, ["i430lx"], "i430lx", pci2(0, I430LX_REGS), check=i430lx_check,
+         extra_probes=[0xA0010, 0xA8010], others={superio: superio})
 case("um8669f", "430vx", (0, 0), 16384, ["um8669f"], "um866x",
      [("pnp", d, r) for d in (0, 1, 2, 3) for r in (0x30, 0x60, 0x61, 0x70)],
      prologue=[(0x108, 0xaa), (0x108, 0xc1), (0x109, 0x80)], check=um8669f_check, sense=UART_FDC)
@@ -592,7 +637,8 @@ case("fdc37c665", "revenge", (0, 0), 16384, ["fdc37c665"], "fdc37c665", idx(0x3f
      prologue=[(0x3f0, 0x55), (0x3f0, 0x55), (0x3f0, 0x01), (0x3f1, 0x9e), (0x3f0, 0x02), (0x3f1, 0xdc)],
      steps=[[(FDC37C665_CR1, 0x9c | com34 | n), (FDC37C665_CR2, 0xcc | n << 4 | (n ^ 2))]
             for com34 in (0x00, 0x20, 0x40, 0x60) for n in range(4)],
-     check=fdc37c665_check, sense=UART_FDC + [0x3BE, 0x33F, 0x23F, 0x2E7, 0x227, 0x22F])
+     check=fdc37c665_check, sense=UART_FDC + [0x3BE, 0x33F, 0x23F, 0x2E7, 0x227, 0x22F],
+     others={"i430lx": "i430lx"})
 
 # PC87306: the walk with every device on; the steps, each place of the parallel
 # port and the serial ports.
@@ -647,7 +693,7 @@ case("i82091aa", "pb520r", (0, 0), 16384, ["i82091aa"], "i82091aa",
      idx(0x22, 0x23, [0x00, 0x01, 0x02, 0x03, 0x10, 0x11, 0x20, 0x21, 0x30, 0x31, 0x40, 0x41, 0x50]),
      prologue=[w for r, v in [(0x10, 0x01), (0x20, 0x01), (0x30, 0x11), (0x40, 0x03)] for w in [(0x22, r), (0x23, v)]],
      steps=[[(AIP_PP, 1 | (n % 4) << 1), (AIP_SA, 0x11 | n << 1), (AIP_SB, 0x01 | (n ^ 1) << 1)] for n in range(8)],
-     check=i82091aa_check, sense=UART_FDC + [0x227, 0x22F, 0x23F, 0x33F, 0x3BE])
+     check=i82091aa_check, sense=UART_FDC + [0x227, 0x22F, 0x23F, 0x33F, 0x3BE], others={"i430lx": "i430lx"})
 
 # F82C710: a register 0 written last (steps) gives the serial and parallel ports
 # the addresses of 04h and 06h.
@@ -707,6 +753,18 @@ class Machine:
         self.out(0xCF8, self.pci_addr(bus, dev, func, reg), 32)
         return self.inp(0xCFC + (reg & 3))
 
+    # mechanism 2: CF8h opens the devices' registers at C000h-CFFFh, and closes them
+    def pci2_write(self, dev, func, reg, v):
+        self.out(0xCF8, 0x10 | func << 1)
+        self.out(0xC000 | dev << 8 | reg, v)
+        self.out(0xCF8, 0x00)
+
+    def pci2_read(self, dev, func, reg):
+        self.out(0xCF8, 0x10 | func << 1)
+        v = self.inp(0xC000 | dev << 8 | reg)
+        self.out(0xCF8, 0x00)
+        return v
+
     def pnp_write(self, dev, reg, v):
         self.out(0x279, 0x07)
         self.out(0xA79, dev)
@@ -736,6 +794,8 @@ class Machine:
             return self.inp(r[1], r[2])
         if r[0] == "pci":
             return self.pci_read(*r[1:])
+        if r[0] == "pci2":
+            return self.pci2_read(*r[1:])
         if r[0] == "ldn":
             return self.ldn_read(*r[1:])
         return self.pnp_read(r[1], r[2])
@@ -748,6 +808,8 @@ class Machine:
             self.out(r[1], v if r[2] == 8 else v | v << 8, r[2])
         elif r[0] == "pci":
             self.pci_write(*r[1:], v)
+        elif r[0] == "pci2":
+            self.pci2_write(*r[1:], v)
         elif r[0] == "ldn":
             self.ldn_write(*r[1:], v)
         else:
@@ -773,6 +835,8 @@ def reg_name(r):
         return f"port {r[1]:X}h"
     if r[0] == "pci":
         return f"PCI {r[1]}:{r[2]}.{r[3]} {r[4]:02X}h"
+    if r[0] == "pci2":
+        return f"PCI 0:{r[1]}.{r[2]} {r[3]:02X}h"
     if r[0] == "ldn":
         return f"{r[1]:X}h device {r[3]} [{r[4]:02X}h]"
     return f"PnP device {r[1]} {r[2]:02X}h"

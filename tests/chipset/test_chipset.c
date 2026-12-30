@@ -57,6 +57,9 @@
           i430fx    plugins/chipset/i430fx against src/models/i430fx.c: PCI
                     configuration space, PCI bus resets (i430fx_reset()),
                     and System Management Mode entries and exits
+          i430lx    plugins/chipset/i430lx against src/models/i430lx.c: the
+                    same, with its reset port (CF9h) in place of
+                    i430fx_reset()
           scat      plugins/chipset/scat against src/models/scat.c (the SCAT),
           scatsx    and the SCATsx; besides the ports, the programs read
                     and write through the RAM mappings the chipset has on
@@ -802,6 +805,10 @@ static const uint8_t i430fx_indexes[] = {0x00, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0
                                          0x50, 0x52, 0x57, 0x59, 0x59, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
                                          0x5f, 0x60, 0x72, 0x72, 0x72, 0x72, 0x72, 0x73, 0xff};
 static const int i430fx_cards[] = {0};
+/*The i430LX has the same registers at the same places, and the reset port:
+  a reset takes a 0 and then a 1 in bit 2.*/
+static const uint16_t i430lx_data[] = {0xcf9};
+static const uint8_t i430lx_values[] = {0x00, 0x02, 0x04, 0x06};
 static const uint8_t scat_indexes[] = {0x01, 0x40, 0x41, 0x44, 0x45, 0x46, 0x48, 0x48, 0x49, 0x49, 0x4a, 0x4b, 0x4c, 0x4d,
                                        0x4d, 0x4d, 0x4e, 0x4e, 0x4e, 0x4f, 0x4f, 0x4f, 0x60, 0x61, 0x62, 0x63, 0x64, 0xff};
 static const uint16_t scat_data[] = {0x23, 0x92, 0x209, 0x208, 0x20a, 0x219, 0x218, 0x21a};
@@ -831,7 +838,7 @@ typedef struct chipset_t {
         int index_count;
         const uint16_t *data;
         int data_count;
-        int port92; /*port 92h is compared (86Box's port 92h is not part of the test)*/
+        int port92; /*port 92h is compared (86Box's port 92h is not part of the test), as any soft reset*/
         /*What the PC calls on each reset, after the machine starts and on a
           reset that does not start it again (pc_reset()); the C code calls
           the plugin's metapc_chipset_reset() from it. NULL: nothing.*/
@@ -843,7 +850,7 @@ typedef struct chipset_t {
         int value_count;
         /*A PCI chipset: its cards (pci_add_specific()). Its programs access
           their configuration space, with indexes as the registers mostly
-          written.*/
+          written, and its data ports, if it has any.*/
         const int *pci_cards;
         int pci_card_count;
         /*Port writes each program starts with, after the machine starts:
@@ -921,6 +928,8 @@ static const chipset_t chipsets[] = {
          LIST(um8881f_cards)},
         {"i430fx", "i430fx", {"i430fx"}, i430fx_c_start, 0, LIST(i430fx_indexes), NULL, 0, 0, i430fx_reset, 0, 0, NULL, 0,
          LIST(i430fx_cards)},
+        {"i430lx", "i430lx", {"i430lx"}, i430lx_c_start, 0, LIST(i430fx_indexes), LIST(i430lx_data), 1,
+         .values = i430lx_values, .value_count = LEN(i430lx_values), .pci_cards = i430fx_cards, .pci_card_count = 1},
         {"compaq", "compaq", {"compaq"}, compaq_c_start, 0, NULL, 0, NULL, 0, 0, NULL, 0, 0, NULL, 0, NULL, 0, NULL, 0, 1},
         {"scat", "scat", {"scat"}, scat_c_start, 0x22, LIST(scat_indexes), LIST(scat_data), 1, NULL, 0, 1,
          .romsets = scat_romsets, .romset_count = 2, .ram_mappings = 1},
@@ -1235,7 +1244,15 @@ static void run_pci_program(const chipset_t *chip, int seed, int on_plugin) {
                 int addr = (v & 0x300) ? chip->indexes[(v & 0xff) % chip->index_count] : (int)(v & 0xff);
                 uint8_t val = (v >> 10) & 0xff;
 
-                if (r < 55) {
+                if (chip->data_count && (v >> 28) < 3) {
+                        uint32_t w = next_rand();
+                        uint16_t port = chip->data[(w >> 16) % chip->data_count];
+
+                        if (w & 3)
+                                outb(port, (chip->values && (w & 4)) ? chip->values[(w >> 4) % chip->value_count] : ((w >> 4) & 0xff));
+                        else
+                                event(EV_READ, port, inb(port), 0);
+                } else if (r < 55) {
                         if (pci_write_fn[card])
                                 pci_write_fn[card](func, addr, val, pci_priv_fn[card]);
                 } else if (r < 95) {
@@ -1829,7 +1846,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"

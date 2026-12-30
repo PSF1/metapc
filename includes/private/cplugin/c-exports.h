@@ -240,6 +240,11 @@ C_PLUGIN_FUNC(pci_add_specific)
    starts */
 C_PLUGIN_DATA(smram_enable)
 C_PLUGIN_DATA(smram_disable)
+/* a hard reset of the PC through the chipset's port: the CPU, the keyboard
+   controller (keyboard_at.h) and the IDE drives (ide.h) */
+C_PLUGIN_FUNC(resetx86)
+C_PLUGIN_FUNC(keyboard_at_reset)
+C_PLUGIN_FUNC(ide_reset_devices)
 /* chipsets that map all of the RAM and the BIOS themselves: the mappings
    MetaPC sets (ram_low_mapping, ram_high_mapping, bios_mapping), turned
    on and off, the BIOS read through the usual handlers (rom, biosmask),

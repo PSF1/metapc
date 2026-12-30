@@ -454,6 +454,7 @@ read on the plugin must be what the built-in code gives (the machine's
 | `pb410a` | Packard Bell PB410A | ACC 2168 + 3221 (`acc`) | shadow RAM steps |
 | `opti802g` | OPTi 82C802G board | OPTi 82C802G (`opti802g`) | no built-in code: shadow RAM, write protection, scratch registers, A20 checked outright |
 | `i430fx` | Intel Advanced/ZP | i430FX (`i430fx`) | PCI; PAM shadow checked outright |
+| `i430lx`, `i430lx-pb520r` | Intel Premiere/PCI, Packard Bell PB520R | i430LX (`i430lx`) | PCI (mechanism 2); PAM shadow, SMRAM and its lock, a hard reset through CF9h |
 | `um8669f` | Shuttle HOT-557 | UM8669F (`um866x`) | Plug and Play: serial port 1 moved to 2E8h and back |
 | `fdc37c669` | FIC VA-503+ | FDC37C669 (`fdc37c669`) | at 3F0h: serial port 1 moved to 2E8h and back, floppy controller off and on |
 | `fdc37c669_370` | Tyan S1564D | FDC37C669 (`fdc37c669`) | the same, at 370h |

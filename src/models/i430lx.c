@@ -10,6 +10,9 @@
 #include "x86.h"
 
 #include "i430lx.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static uint8_t card_i430lx[256];
 
@@ -168,6 +171,11 @@ static void i430lx_smram_enable(void) { mem_set_mem_state(0xa0000, 0x20000, MEM_
 static void i430lx_smram_disable(void) { mem_set_mem_state(0xa0000, 0x20000, MEM_READ_EXTERNAL | MEM_WRITE_EXTERNAL); }
 
 void i430lx_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/i430lx*/
+        if (c_chipset_start("i430lx"))
+                return;
+#endif
         pci_add_specific(0, i430lx_read, i430lx_write, NULL);
 
         memset(card_i430lx, 0, 256);
