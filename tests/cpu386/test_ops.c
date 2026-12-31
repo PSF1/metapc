@@ -90,22 +90,24 @@ enum {
         PM32_PG,  /* the same, flat, CPL 3 with paging */
         REAL,
         PM16, /* 16-bit code, with a 32-bit stack */
+        V86,  /* as real mode, with the IOPL of each pass */
         MODES
 };
+static int real_segs(int mode) { return mode == REAL || mode == V86; }
 static const char *const mode_names[MODES] = {"32-bit", "32-bit, small segments", "32-bit, CPL 3, paging", "real mode",
-                                              "16-bit, 32-bit stack"};
+                                              "16-bit, 32-bit stack", "virtual 8086 mode"};
 
 /* What a case may write to in each mode, compared after each pass */
 static const struct {
         uint32_t start, size;
         int modes;
-} windows[] = {{RM_DATA, 0x4000, 1 << REAL},
-               {RM_DATA + 0xf000, 0x4000, 1 << REAL},
-               {SS16, 0x3000, 1 << REAL | 1 << PM32_SEG | 1 << PM16},
-               {SS16 + 0xff00, 0x100, 1 << REAL | 1 << PM32_SEG | 1 << PM16},
-               {STACK0 - 0x100, 0x200, 1 << PM32_PG},
+} windows[] = {{RM_DATA, 0x4000, 1 << REAL | 1 << V86},
+               {RM_DATA + 0xf000, 0x4000, 1 << REAL | 1 << V86},
+               {SS16, 0x3000, 1 << REAL | 1 << V86 | 1 << PM32_SEG | 1 << PM16},
+               {SS16 + 0xff00, 0x100, 1 << REAL | 1 << V86 | 1 << PM32_SEG | 1 << PM16},
+               {STACK0 - 0x100, 0x200, 1 << PM32_PG | 1 << V86},
                {SS16 + STACK - 0x400, 0x800, 0xff},
-               {DATA, 0x5000, 0xff & ~(1 << REAL)},
+               {DATA, 0x5000, 0xff & ~(1 << REAL | 1 << V86)},
                {DATA + STACK - 0x400, 0x800, 1 << PM32_SEG | 1 << PM16}};
 #define WINDOWS ((int)(sizeof(windows) / sizeof(windows[0])))
 #define WINDOW_BYTES 0x11400
@@ -255,14 +257,18 @@ static void set_up(void) {
                         cr0 |= 1;
                         cpu_cur_status |= CPU_STATUS_PMODE;
                 }
+                if (mode == V86) {
+                        cpu_state.eflags = VM_FLAG;
+                        cpu_cur_status |= CPU_STATUS_V86;
+                }
                 if (mode == PM32_PG) {
                         cr3 = PAGE_DIR;
                         cr0 |= 0x80010000; /* PG, WP */
                 }
                 flushmmucache();
-                cpu_state.seg_cs.access = mode == PM32_PG ? 0xfb : 0x9b;
-                loadcs(mode == PM16 ? CS16 : mode == PM32_PG ? CS32_3 : pm ? CS32 : CODE >> 4);
-                if (pm) {
+                cpu_state.seg_cs.access = mode == PM32_PG || mode == V86 ? 0xfb : 0x9b;
+                loadcs(mode == PM16 ? CS16 : mode == PM32_PG ? CS32_3 : pm && mode != V86 ? CS32 : CODE >> 4);
+                if (!real_segs(mode)) {
                         static const uint16_t small[4] = {DSMALL, DSMALL, DDOWN, DRO};
                         int flat = mode == PM32_PG ? DS32_3 : DS32, seg = mode == PM32_SEG || mode == PM16;
 
@@ -335,13 +341,14 @@ static uint16_t a_selector(int kind, int p) {
                                                 {DSMALL, DS32, DRO, DDOWN},
                                                 {DS32_3, DS32_3, 0, DS32_3},
                                                 {0x2000, 0x2080, 0x2100, 0x9000},
-                                                {DS32, DSMALL, DRO, DDOWN}};
-        static const uint16_t stack[MODES][2] = {{DS32, SBIG}, {SSMALL, SBIG}, {DS32_3, DS32_3}, {0x9000, 0x9000}, {SBIG, SSMALL}};
-        static const uint16_t code[MODES] = {CS32, CS32, CS32_3, CODE >> 4, CS16};
+                                                {DS32, DSMALL, DRO, DDOWN},
+                                                {0x2000, 0x2080, 0x2100, 0x9000}};
+        static const uint16_t stack[MODES][2] = {{DS32, SBIG}, {SSMALL, SBIG}, {DS32_3, DS32_3}, {0x9000, 0x9000}, {SBIG, SSMALL}, {0x9000, 0x9000}};
+        static const uint16_t code[MODES] = {CS32, CS32, CS32_3, CODE >> 4, CS16, CODE >> 4};
 
         if (kind == SEL_CODE)
                 return code[t.mode];
-        if (p >= 5 && p <= 7 && t.mode != REAL)
+        if (p >= 5 && p <= 7 && !real_segs(t.mode))
                 return p == 5 ? 0 : p == 6 ? 0xf8 : TR; /* null, no such segment, not one for data */
         return kind == SEL_STACK ? stack[t.mode][p & 1] : data[t.mode][p & 3];
 }
@@ -457,16 +464,17 @@ static void make_start(int p) {
                 else if (t.ptrs & (1 << c)) {
                         uint32_t o = good_offset();
 
-                        if (p >= 5 && p <= 6 && !(is_3dnow() && t.mode == REAL)) {
+                        if (p >= 5 && p <= 6 && !(is_3dnow() && real_segs(t.mode))) {
                                 /* the edge of the segment, or of the bad pages */
                                 static const uint32_t edge[MODES][4] = {{0xffe, 0xfff, 0x1000, 0x1ffd},
                                                                         {0x1ffe, 0x1fff, 0x2000, 0xffe},
                                                                         {0x1ffe, 0x3010, 0x2010, 0x2ffe},
                                                                         {0xfffe, 0xffff, 0xfffd, 0xfff9},
-                                                                        {0x1ffe, 0x1fff, 0x2000, 0xffe}};
+                                                                        {0x1ffe, 0x1fff, 0x2000, 0xffe},
+                                                                        {0xfffe, 0xffff, 0xfffd, 0xfff9}};
                                 o = edge[t.mode][rnd_below(4)];
                                 if ((t.flags & F_NOLIMIT) && !flat_data())
-                                        o = t.mode == REAL ? 0xfe00 : 0x1e00;
+                                        o = real_segs(t.mode) ? 0xfe00 : 0x1e00;
                         }
                         s->regs[c].l = base + o;
                 }
@@ -476,9 +484,10 @@ static void make_start(int p) {
         s->regs[4].l = (flat_data() ? SS16 : 0) + STACK - rnd_below(8) * 4;
         s->flags = 2 | (rnd() & 0x0cd5);
         if (t.mode != REAL)
-                s->flags |= rnd_below(4) << 12;
+                /* the IOPL: it may do everything in the passes that compile it */
+                s->flags |= (p < 2 || p == 8 || p == 9 || p == 11 || p == 12 ? 3 : rnd_below(4)) << 12;
         lazy_flags(s);
-        s->eflags = 0;
+        s->eflags = t.mode == V86 ? VM_FLAG : 0;
 
         /* the FPU */
         s->TOP = p >= 4 && (t.flags & F_FPU) ? (int)rnd_below(8) : 3;
@@ -1050,7 +1059,7 @@ static void modrm_poke(int reg, int size, int target, int sel) {
                 b8(0x06 | (reg << 3));
                 b16(POKE_AT);
         }
-        t.poke = (t.mode == REAL ? RM_DATA : DATA) + POKE_AT;
+        t.poke = (real_segs(t.mode) ? RM_DATA : DATA) + POKE_AT;
         t.poke_size = size;
         t.poke_target = target;
         t.poke_sel = sel;

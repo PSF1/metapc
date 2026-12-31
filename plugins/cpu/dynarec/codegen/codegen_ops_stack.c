@@ -357,7 +357,8 @@ uint32_t ropPOPA_32(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t 
 uint32_t ropPUSHF(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
         int sp_reg;
 
-        if ((cpu_state.eflags & VM_FLAG) && (IOPL < 3))
+        /*Whether it may depends on the IOPL, which can be another when the block runs again*/
+        if (cpu_state.eflags & VM_FLAG)
                 return 0;
 
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
@@ -371,7 +372,8 @@ uint32_t ropPUSHF(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
 uint32_t ropPUSHFD(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
         int sp_reg;
 
-        if ((cpu_state.eflags & VM_FLAG) && (IOPL < 3))
+        /*Whether it may depends on the IOPL, which can be another when the block runs again*/
+        if (cpu_state.eflags & VM_FLAG)
                 return 0;
 
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
