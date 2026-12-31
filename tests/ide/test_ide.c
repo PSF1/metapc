@@ -353,6 +353,20 @@ int main(int argc, char **argv) {
         set_chs(CYL, 0, 1, SPT);
         simple("format outside", 0x50, 0x10, 0, 0);
 
+        /* Recalibrate and seek: the low four bits are the step rate of the AT's
+           disk controller. The Award 286 BIOS 3.01 recalibrates with 1Fh. */
+        for (i = 0; i < 16; i++) {
+                char name[40];
+                snprintf(name, sizeof(name), "recalibrate, command %02X", 0x10 | i);
+                set_chs(3, 0, 1, 1);
+                simple(name, 0x10 | i, 0, 0, 0);
+                CHECK(irqs == 1, "%s: %i interrupts", name, irqs);
+                snprintf(name, sizeof(name), "seek, command %02X", 0x70 | i);
+                set_chs(3, 0, 1, 1);
+                simple(name, 0x70 | i, 0, 0, 0);
+                CHECK(irqs == 1, "%s: %i interrupts", name, irqs);
+        }
+
         /* Cylinder, head and sector. */
         for (write = 0; write < 2; write++) {
                 static const struct {

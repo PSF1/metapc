@@ -489,6 +489,10 @@ void writeide(int ide_board, uint16_t addr, uint8_t val) {
                         return;
                 //                pclog("IDE command %02X drive %i\n",val,ide.drive);
                 ide_irq_lower(ide);
+                /*The low four bits of recalibrate and seek are the step rate of the AT's disk
+                  controller, which means nothing here (the Award 286 BIOS 3.01 sends 1Fh)*/
+                if ((val & 0xf0) == WIN_RESTORE || (val & 0xf0) == WIN_SEEK)
+                        val &= 0xf0;
                 ide->command = val;
 
                 //                pclog("New IDE command - %02X %i %i\n",ide->command,cur_ide[ide_board],ide_board);
