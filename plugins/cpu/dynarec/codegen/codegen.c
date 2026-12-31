@@ -516,6 +516,13 @@ void codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t 
                                 recomp_op_table = NULL;
                                 goto generate_call;
                         }
+                        /*And where LOCK is an invalid opcode, opLOCK raises the exception*/
+                        if (is386 && !cpu_lock_allowed(cs + op_pc)) {
+                                if (cpu_state.abrt)
+                                        return;
+                                recomp_op_table = NULL;
+                                goto generate_call;
+                        }
                         break;
 
                 case 0xf2: /*REPNE*/

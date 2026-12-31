@@ -706,7 +706,14 @@ static int opLOCK(uint32_t fetchdat) {
                 return 0;
         cpu_state.pc++;
 
-        ILLEGAL_ON((fetchdat & 0xff) == 0x90);
+        if (is386) {
+                int allowed = cpu_lock_allowed(cs + cpu_state.pc - 1);
+
+                if (cpu_state.abrt)
+                        return 1;
+                ILLEGAL_ON(!allowed);
+        } else
+                ILLEGAL_ON((fetchdat & 0xff) == 0x90);
 
         CLOCK_CYCLES(4);
         PREFETCH_PREFIX();

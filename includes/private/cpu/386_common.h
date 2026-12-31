@@ -250,6 +250,48 @@ static inline uint32_t fastreadl(uint32_t a) {
         return val;
 }
 
+/*From the 386 on, LOCK is only for an instruction that reads and writes memory, and only
+  for these; before any other it is an invalid opcode. addr is the linear address of what
+  follows the LOCK prefix; it reads no further than the ModR/M byte. A page fault there is
+  left in cpu_state.abrt. (MetaPC)*/
+static inline int cpu_lock_allowed(uint32_t addr) {
+        uint8_t opcode, modrm, reg;
+        int is_0f = 0;
+
+        do {
+                opcode = fastreadb(addr++);
+                if (cpu_state.abrt)
+                        return 0;
+        } while ((opcode & 0xe7) == 0x26 || (opcode >= 0x64 && opcode <= 0x67) || opcode == 0xf0 || opcode == 0xf2 ||
+                 opcode == 0xf3);
+        if (opcode == 0x0f) {
+                is_0f = 1;
+                opcode = fastreadb(addr++);
+                if (cpu_state.abrt)
+                        return 0;
+                if (opcode != 0xab && opcode != 0xb3 && opcode != 0xbb && opcode != 0xba && /*BTS, BTR, BTC*/
+                    (opcode & 0xfe) != 0xb0 && (opcode & 0xfe) != 0xc0 && opcode != 0xc7)   /*CMPXCHG, XADD, CMPXCHG8B*/
+                        return 0;
+        } else if (!(opcode < 0x38 && (opcode & 6) == 0) &&          /*ADD, OR, ADC, SBB, AND, SUB, XOR*/
+                   !(opcode >= 0x80 && opcode <= 0x83) &&            /*the same with an immediate*/
+                   (opcode & 0xfe) != 0x86 &&                        /*XCHG*/
+                   (opcode & 0xfe) != 0xf6 && (opcode & 0xfe) != 0xfe) /*NOT, NEG; INC, DEC*/
+                return 0;
+        modrm = fastreadb(addr);
+        if (cpu_state.abrt || (modrm & 0xc0) == 0xc0)
+                return 0;
+        reg = (modrm >> 3) & 7;
+        if (is_0f)
+                return opcode == 0xba ? reg >= 5 : opcode == 0xc7 ? reg == 1 : 1;
+        if (opcode >= 0x80 && opcode <= 0x83)
+                return reg != 7; /*CMP*/
+        if ((opcode & 0xfe) == 0xf6)
+                return reg == 2 || reg == 3;
+        if ((opcode & 0xfe) == 0xfe)
+                return reg < 2;
+        return 1;
+}
+
 static inline void *get_ram_ptr(uint32_t a) {
         if ((a >> 12) == pccache)
                 return &pccache2[a];
