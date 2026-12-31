@@ -434,6 +434,8 @@ ropF_arith_mem(s, uop_MEM_LOAD_SINGLE) ropF_arith_mem(d, uop_MEM_LOAD_DOUBLE)
                                 uint32_t op_pc) {                                                                                \
                 x86seg *target_seg;                                                                                              \
                                                                                                                                  \
+                if ((cpu_state.npxc >> 10) & 3)                                                                                  \
+                        return 0;                                                                                                \
                 uop_FP_ENTER(ir);                                                                                                \
                 uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                                                    \
                 op_pc--;                                                                                                         \
