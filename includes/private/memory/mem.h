@@ -219,6 +219,9 @@ void mem_take_pending_flush(void);
 void mem_write_ramb_page(uint32_t addr, uint8_t val, page_t *p);
 void mem_write_ramw_page(uint32_t addr, uint16_t val, page_t *p);
 void mem_write_raml_page(uint32_t addr, uint32_t val, page_t *p);
+/*For a locked instruction, which writes RAM with a host atomic (locked_ram(), 386_common.h)*/
+uint8_t *mem_locked_ram(uint32_t addr, page_t **code);
+void mem_locked_ram_written(page_t *code, uint32_t addr, int len);
 
 void mem_reset_page_blocks();
 

@@ -156,7 +156,9 @@ static int opXCHG_l_a32_unlocked(uint32_t fetchdat) {
                 if (!smp_lock_ops)                                                                                               \
                         return name##_unlocked(fetchdat);                                                                        \
                 smp_bus_lock();                                                                                                  \
+                cpu_lock_rmw.bus = 1;                                                                                            \
                 ret = name##_unlocked(fetchdat);                                                                                 \
+                LOCK_RAM_DONE();                                                                                                 \
                 smp_bus_unlock();                                                                                                \
                 return ret;                                                                                                      \
         }

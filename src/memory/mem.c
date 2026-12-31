@@ -1117,6 +1117,54 @@ void mem_write_raml(uint32_t addr, uint32_t val, void *priv) {
         mem_write_raml_page(addr, val, &pages[addr >> 12]);
 }
 
+/*The host address of the RAM at linear address addr, which the running CPU may read and write,
+  for a locked instruction (386_common.h); NULL when it is something else, or the access would
+  fault: the instruction finds that out the plain way. A page the TLB does not have is put there
+  as a plain access does. *code: the page when it has translated code, to pass to
+  mem_locked_ram_written() after the write; NULL otherwise.*/
+uint8_t *mem_locked_ram(uint32_t addr, page_t **code) {
+        uint32_t virt = addr >> 12;
+        uint8_t *host;
+
+        *code = NULL;
+        if (readlookup2[virt] == -1 || (writelookup2[virt] == -1 && !page_lookup[virt])) {
+                uint32_t phys = addr;
+
+                if (cr0 >> 31) {
+                        if (mmutranslate_noabrt(addr, 1) == 0xffffffff)
+                                return NULL;
+                        phys = mmutranslatereal(addr, 1); /*sets the accessed and dirty bits*/
+                        if (phys == 0xffffffff)
+                                return NULL;
+                }
+                phys &= rammask;
+                if (!read_mapping[phys >> 14] || read_mapping[phys >> 14]->read_l != mem_read_raml ||
+                    !write_mapping[phys >> 14] || write_mapping[phys >> 14]->write_l != mem_write_raml)
+                        return NULL;
+                addreadlookup(addr, phys);
+                addwritelookup(addr, phys);
+        }
+        if (writelookup2[virt] != -1)
+                host = (uint8_t *)(writelookup2[virt] + addr);
+        else if (page_lookup[virt]) {
+                host = &page_lookup[virt]->mem[addr & 0xfff];
+                *code = page_lookup[virt];
+        } else
+                return NULL;
+        /*read from elsewhere (shadowed ROM)*/
+        if (readlookup2[virt] == -1 || (uint8_t *)(readlookup2[virt] + addr) != host)
+                return NULL;
+        return host;
+}
+
+/*len bytes at addr, inside the page, were written*/
+void mem_locked_ram_written(page_t *code, uint32_t addr, int len) {
+        uint32_t a;
+
+        for (a = addr & ~3; a < addr + len; a += 4)
+                mark_all(a & 0xfff, code, mark_raml);
+}
+
 static uint32_t remap_start_addr;
 
 uint8_t mem_read_remapped(uint32_t addr, void *priv) {

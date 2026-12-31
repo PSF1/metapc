@@ -330,7 +330,9 @@ was meant for. Both CPUs then add to shared counters at the same time,
 100000 times each: with LOCK INC, with a LOCK CMPXCHG loop, and inside
 spinlocks taken with XCHG, with LOCK DEC and with LOCK BTS, the last two
 freed with a plain MOV as Linux and Windows NT do; the sums must come out
-exact, and no spinlock may be lost. And each CPU publishes a counter (data,
+exact, and no spinlock may be lost. They do it again with the TLB dropped
+before each locked instruction, and with the counters in a page with code,
+which locked instructions then change: the changed code must run. And each CPU publishes a counter (data,
 then a flag) while it reads the other's (flag, then data): x86 never lets
 the data read be behind the flag, which a host that reorders memory
 accesses (Arm) would break. On threads the CPUs must have seen 100000 or

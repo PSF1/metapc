@@ -749,12 +749,14 @@ static int lock_with(uint32_t fetchdat, const OpFn *rep) {
                 smp_bus_lock();
                 for (;;) {
                         cpu_lock_rmw.state = 1;
+                        cpu_lock_rmw.bus = 1;
                         ret = prefix_next_whole(op, fetchdat >> 8);
                         if (cpu_lock_rmw.state != 2 || cpu_state.abrt || lock_rmw_commit())
                                 break;
                         cpu_state = saved;
                 }
                 cpu_lock_rmw.state = 0;
+                LOCK_RAM_DONE();
                 smp_bus_unlock();
                 return ret;
         }

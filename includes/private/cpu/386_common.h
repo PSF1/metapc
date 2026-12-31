@@ -2,6 +2,7 @@
 #define _386_COMMON_H_
 
 #include "cpu_irq.h" /*smp_lock_ops, smp_load_order(), smp_store_order()*/
+#include "mem.h"     /*mem_locked_ram()*/
 
 #ifdef __TINYC__
 #include <stdatomic.h> /*the __atomic builtins' memory orders, for LOCKED_RAM()*/
@@ -27,12 +28,11 @@
 /*(MetaPC) The host address of a locked instruction's memory operand (XCHG, CMPXCHG, CMPXCHG8B,
   XADD), for writing it with one host atomic while the CPUs run on their own threads
   (smp_lock_ops, cpu_irq.h): another CPU's plain store then never falls between the read and the
-  write. Only for RAM the TLB maps for writes, aligned to the operand's size; NULL otherwise, and
-  then the instruction writes the plain way, under the bus lock still.*/
+  write. Only for RAM the instruction may write (locked_ram() below), aligned to the operand's
+  size; NULL otherwise, and then the instruction writes the plain way, under the bus lock still.*/
 #define LOCKED_RAM(type)                                                                                                         \
-        ((smp_lock_ops && cpu_mod != 3 && !((easeg + cpu_state.eaaddr) & (sizeof(type) - 1)) &&                                  \
-          writelookup2[(uint32_t)(easeg + cpu_state.eaaddr) >> 12] != -1)                                                        \
-                 ? (type *)(writelookup2[(uint32_t)(easeg + cpu_state.eaaddr) >> 12] + (uint32_t)(easeg + cpu_state.eaaddr))     \
+        ((smp_lock_ops && cpu_mod != 3 && !((easeg + cpu_state.eaaddr) & (sizeof(type) - 1)))                                    \
+                 ? (type *)locked_ram(easeg + cpu_state.eaaddr, sizeof(type))                                                    \
                  : (type *)NULL)
 
 /*(MetaPC) The other locked instructions that write memory (LOCK ADD, ADC, SUB, SBB, AND, OR, XOR,
@@ -42,12 +42,13 @@
   would lose the MOV that falls between the instruction's read and its write, and hang. So
   opLOCK arms cpu_lock_rmw, and the memory operand the instruction then takes (fetch_ea, or the
   bit instructions' own address) is copied to buf: 16 bytes around it, 8-byte aligned, inside
-  one RAM page the TLB maps for reads and writes. The instruction reads and writes the copy
+  one page of RAM (only the first 8 at the end of a page). The instruction reads and writes the copy
   (eal_r, eal_w). Then lock_rmw_commit() writes each 8 bytes it changed to RAM with a host
   compare-and-swap against what was read; when another CPU wrote them meanwhile, opLOCK runs
   the instruction again from its saved state. An operand across two 8-byte words (a split
-  lock) is atomic for the first word only. Elsewhere (MMIO, page boundary) the instruction runs
-  the plain way, under the bus lock still. XCHG, CMPXCHG and XADD write RAM with their own
+  lock) is atomic for the first word only. Elsewhere (MMIO, an operand in the last three bytes
+  of a page, which may go on in the next) the instruction runs the plain way, under the bus lock
+  still. XCHG, CMPXCHG and XADD write RAM with their own
   atomics (LOCKED_RAM()) and leave the copy as it was.
 
   A plugin has one for each CPU, as it is compiled once for each; the built-in core one for all,
@@ -56,19 +57,56 @@ typedef struct lock_rmw_t {
         int state;      /*0: no locked instruction; 1: armed (opLOCK); 2: the operand is in buf*/
         uint64_t *host; /*the first of the two words in RAM*/
         uint64_t buf[2], old[2];
+        int bus;           /*the instruction has the bus lock: LOCK_RAM_DONE() comes before it is freed*/
+        page_t *code;      /*the operand is in a page with translated code: LOCK_RAM_DONE() marks the write*/
+        uint32_t code_addr;
+        int code_len;
 } lock_rmw_t;
 extern lock_rmw_t cpu_lock_rmw;
 
+/*The RAM at a linear address, for a host atomic of len bytes inside its page; NULL when it is
+  not RAM the instruction may read and write. A page the TLB does not have, or with translated
+  code, is reached too (mem_locked_ram(), mem.c): the plain way would lose there another CPU's
+  store as anywhere else, and an OS drops the TLB at each change of address space.*/
+static inline void *locked_ram(uint32_t addr, int len) {
+        uintptr_t entry = writelookup2[addr >> 12];
+        page_t *code;
+        void *host;
+
+        if (entry != (uintptr_t)-1 && readlookup2[addr >> 12] == entry)
+                return (void *)(entry + addr);
+        host = mem_locked_ram(addr, &code);
+        if (host && code) {
+                if (!cpu_lock_rmw.bus)
+                        return NULL; /*CMPXCHG or XADD without LOCK: need not be atomic*/
+                cpu_lock_rmw.code = code;
+                cpu_lock_rmw.code_addr = addr;
+                cpu_lock_rmw.code_len = len;
+        }
+        return host;
+}
+
+/*After a locked instruction, still under the bus lock: what it wrote in a page with translated
+  code, for the code caches (after the write, as mem_write_ram*_page() do)*/
+#define LOCK_RAM_DONE()                                                                                                          \
+        do {                                                                                                                     \
+                if (cpu_lock_rmw.code)                                                                                           \
+                        mem_locked_ram_written(cpu_lock_rmw.code, cpu_lock_rmw.code_addr, cpu_lock_rmw.code_len);                \
+                cpu_lock_rmw.code = NULL;                                                                                        \
+                cpu_lock_rmw.bus = 0;                                                                                            \
+        } while (0)
+
 static inline void lock_rmw_ea(void) {
         uint32_t addr = easeg + cpu_state.eaaddr;
+        uint8_t *host;
 
         cpu_lock_rmw.state = 1;
-        if (easeg == 0xFFFFFFFF || (addr & 0xFFF) >= 0xFF8 || writelookup2[addr >> 12] == (uintptr_t)-1 ||
-            readlookup2[addr >> 12] != writelookup2[addr >> 12])
+        if (easeg == 0xFFFFFFFF || (addr & 0xFFF) > 0xFFC || !(host = locked_ram(addr, 4)))
                 return; /*eal_r and eal_w stay as they are: RAM, MMIO or ROM, written the plain way*/
-        cpu_lock_rmw.host = (uint64_t *)(writelookup2[addr >> 12] + (addr & ~7));
+        cpu_lock_rmw.host = (uint64_t *)(host - (addr & 7));
         cpu_lock_rmw.old[0] = cpu_lock_rmw.buf[0] = __atomic_load_n(&cpu_lock_rmw.host[0], __ATOMIC_SEQ_CST);
-        cpu_lock_rmw.old[1] = cpu_lock_rmw.buf[1] = __atomic_load_n(&cpu_lock_rmw.host[1], __ATOMIC_SEQ_CST);
+        cpu_lock_rmw.old[1] = cpu_lock_rmw.buf[1] =
+                ((addr & 0xFFF) < 0xFF8) ? __atomic_load_n(&cpu_lock_rmw.host[1], __ATOMIC_SEQ_CST) : 0;
         eal_r = eal_w = (uint32_t *)((uint8_t *)cpu_lock_rmw.buf + (addr & 7));
         cpu_lock_rmw.state = 2;
 }

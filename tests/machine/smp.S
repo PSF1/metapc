@@ -19,7 +19,11 @@
       over: with LOCK INC, around a spinlock taken with XCHG, with a LOCK
       CMPXCHG loop, around a spinlock taken with LOCK DEC and one taken with
       LOCK BTS, both freed with a plain MOV as Linux and Windows NT do (the
-      sums must come out exact, and no spinlock lost);
+      sums must come out exact, and no spinlock lost); then again with the
+      TLB dropped before each of those instructions, and again with the
+      counters in a page with code in it: a CPU reaches the memory by other
+      ways then (step 13); that code, changed by locked instructions, must
+      run as changed;
     - has each CPU publish a counter (data, then a flag) while it reads the
       other's (flag, then data): x86 keeps stores in order and loads in order,
       so the data read is never behind the flag read. A host that reorders
@@ -44,6 +48,8 @@
         .set TRAMPOLINE, 0x9000         /* STARTUP vector 09h */
         .set WAIT, 4000000              /* spins before a wait gives up */
         .set LOCKS, 0x38000             /* step 11's counters: a page of their own, without code */
+        .set LOCKS_TLB, LOCKS + 0x40    /* step 13's, with the TLB dropped (bit 6 set) ... */
+        .set LOCKS_CODE, 0x3a000        /* ... and in a page with code, at +800h */
         .set LOCK_ROUNDS, 100000        /* each CPU's additions to each counter */
         .set LITMUS, 0x39000            /* step 12: the BSP's area at +0, the AP's at +80h */
         .set LITMUS_ROUNDS, 1000000
@@ -90,6 +96,9 @@ r_mp_seen_bsp:  .long 0         /* +A8 changes of the AP's flag the BSP saw */
 r_mp_seen_ap:   .long 0         /* +AC changes of the BSP's flag the AP saw */
 r_dec_inc:      .long 0         /* +B0 step 11: the counter behind the LOCK DEC spinlock */
 r_bts_inc:      .long 0         /* +B4 the counter behind the LOCK BTS spinlock */
+r_locks2:       .fill 10, 4, 0  /* +B8 step 13: +94, +98, +9C, +B0 and +B4 again, with the TLB dropped, and
+                                   +CC in a page with code */
+locks_base:     .long LOCKS     /* where locked_work's counters are */
 gdt:    .quad 0
         .quad 0x008f92000000ffff        /* data, base 0, 4 GB, 16-bit */
 gdtr:   .word 15
@@ -153,16 +162,33 @@ wait_ge:
    +14h with a plain add inside a spinlock (byte +18h, 1 when free) taken with LOCK DEC and
    freed with a plain MOV (Linux 2.x), +1Ch the same inside a spinlock (+20h bit 0, 0 when free)
    taken with LOCK BTS (Windows NT). A lost free would leave the other CPU spinning for ever:
-   after WAIT spins it gives up the rest (bit 14 of r_fails). */
+   after WAIT spins it gives up the rest (bit 14 of r_fails). Step 13 does it again at other
+   addresses (locks_base). */
+/* drops the CPU's TLB (EAX is lost), in the runs whose counters are at an address with bit 6 set */
+        .macro DROP_TLB
+        test $0x40, %bl
+        jz 99f
+        mov %cr3, %eax
+        mov %eax, %cr3
+99:
+        .endm
+
 locked_work:
         push %eax
         push %ebx
         push %ecx
         push %edx
-        mov $LOCKS, %ebx
-        mov $LOCK_ROUNDS, %ecx
-1:      lock incl (%ebx)
-2:      mov $1, %eax
+        mov %cs:locks_base, %ebx
+        cmp $LOCKS_CODE, %ebx
+        jne 1f
+        mov $100, %ecx                  /* its page's code runs until it is translated */
+12:     lcall $LOCKS_CODE >> 4, $0x800
+        addr32 loop 12b
+1:      mov $LOCK_ROUNDS, %ecx
+1:      DROP_TLB
+        lock incl (%ebx)
+2:      DROP_TLB
+        mov $1, %eax
         xchg %eax, 8(%ebx)
         test %eax, %eax
         jnz 2b
@@ -170,12 +196,14 @@ locked_work:
         inc %eax
         mov %eax, 4(%ebx)
         movl $0, 8(%ebx)
-3:      mov 12(%ebx), %eax
+3:      DROP_TLB
+        mov 12(%ebx), %eax
         lea 1(%eax), %edx
         lock cmpxchg %edx, 12(%ebx)
         jne 3b
         mov $WAIT, %edx
-4:      lock decb 0x18(%ebx)
+4:      DROP_TLB
+        lock decb 0x18(%ebx)
         jns 6f
 5:      dec %edx
         jz 9f
@@ -187,7 +215,8 @@ locked_work:
         mov %eax, 0x14(%ebx)
         movb $1, 0x18(%ebx)
         mov $WAIT, %edx
-7:      lock btsl $0, 0x20(%ebx)
+7:      DROP_TLB
+        lock btsl $0, 0x20(%ebx)
         jnc 8f
 11:     dec %edx
         jz 9f
@@ -206,6 +235,48 @@ locked_work:
         pop %ecx
         pop %ebx
         pop %eax
+        ret
+
+/* steps 11 and 13, on the BSP: locked_work on both CPUs at once, the counters at EBX (kept), from
+   zero. Bit CL of r_fails: the AP did not finish. */
+both_locked:
+        cli
+        mov %ebx, %cs:locks_base
+        xor %eax, %eax
+        mov %eax, (%ebx)
+        mov %eax, 4(%ebx)
+        mov %eax, 8(%ebx)
+        mov %eax, 12(%ebx)
+        mov %eax, 16(%ebx)
+        mov %eax, 0x14(%ebx)
+        mov %eax, 0x1c(%ebx)
+        mov %eax, 0x20(%ebx)
+        movl $1, 0x18(%ebx)
+        movl $5, %cs:mailbox
+        push %ebx
+        mov $0x01000000, %edx
+        mov $0x40, %eax
+        call send_ipi
+        pop %ebx
+        call locked_work
+        mov $WAIT, %edx                 /* the AP is done */
+1:      cmpl $0, 0x10(%ebx)
+        jne 2f
+        dec %edx
+        jnz 1b
+        mov $1, %eax
+        shl %cl, %eax
+        or %eax, %cs:r_fails
+2:      movl $0, %cs:mailbox
+        ret
+
+/* step 13's counters at EBX, five dwords to CS:DI */
+locks2_results:
+        .irp offset, 0, 4, 12, 0x14, 0x1c
+        mov \offset(%ebx), %eax
+        mov %eax, %cs:(%di)
+        add $4, %di
+        .endr
         ret
 
 /* step 12, on each CPU: ESI = its area's offset in LITMUS (0 or 80h). LITMUS_ROUNDS times, a
@@ -350,12 +421,13 @@ ap_loop:
         cmpl $2, %cs:mailbox
         je 2b
         jmp ap_loop
-3:      cmpl $5, %cs:mailbox            /* step 11, once (LOCKS + 10h: done) */
+3:      cmpl $5, %cs:mailbox            /* steps 11 and 13, once each (+10h: done) */
         jne 7f
-        addr32 cmpl $0, LOCKS + 0x10
+        mov %cs:locks_base, %ebx
+        cmpl $0, 0x10(%ebx)
         jne ap_loop
         call locked_work
-        addr32 lock incl LOCKS + 0x10
+        lock incl 0x10(%ebx)
         jmp ap_loop
 7:      cmpl $6, %cs:mailbox            /* step 12, once (LITMUS + 100h: done) */
         jne 6f
@@ -561,32 +633,9 @@ bsp_main:
         addr32 movl $0x10000, 0x10(%ebx)
 
         /* step 11: both CPUs add to the shared counters at the same time */
-        cli
-        xor %eax, %eax
         mov $LOCKS, %ebx
-        mov %eax, (%ebx)
-        mov %eax, 4(%ebx)
-        mov %eax, 8(%ebx)
-        mov %eax, 12(%ebx)
-        mov %eax, 16(%ebx)
-        mov %eax, 0x14(%ebx)
-        mov %eax, 0x1c(%ebx)
-        mov %eax, 0x20(%ebx)
-        movl $1, 0x18(%ebx)
-        movl $5, %cs:mailbox
-        mov $0x01000000, %edx
-        mov $0x40, %eax
-        call send_ipi
-        call locked_work
-        mov $LOCKS + 0x10, %ebx         /* the AP is done */
-        mov $WAIT, %edx
-1:      cmpl $0, (%ebx)
-        jne 2f
-        dec %edx
-        jnz 1b
-        orl $1 << 12, %cs:r_fails
-2:      movl $0, %cs:mailbox
-        mov $LOCKS, %ebx
+        mov $12, %cl
+        call both_locked
         mov (%ebx), %eax
         mov %eax, %cs:r_lock_inc
         mov 4(%ebx), %eax
@@ -597,6 +646,37 @@ bsp_main:
         mov %eax, %cs:r_dec_inc
         mov 0x1c(%ebx), %eax
         mov %eax, %cs:r_bts_inc
+
+        /* step 13: the same with the TLB dropped before each locked instruction, and with the
+           counters in a page with code */
+        addr32 movl $0xcb00b0, LOCKS_CODE + 0x800 /* mov $0, %al; lret */
+        mov $LOCKS_TLB, %ebx
+        mov $15, %cl
+        mov $r_locks2, %di
+        call both_locked
+        call locks2_results
+        mov $LOCKS_CODE, %ebx
+        mov $16, %cl
+        call both_locked
+        call locks2_results
+        /* and that code changed by locked instructions: the new code must run (bit 17) */
+        xor %dl, %dl
+        mov $1000, %cx
+1:      inc %dl
+        lock incb 0x801(%ebx)
+        lcall $LOCKS_CODE >> 4, $0x800
+        cmp %dl, %al
+        jne 2f
+        inc %dl
+        mov %dl, %al
+        xchg %al, 0x801(%ebx)
+        lcall $LOCKS_CODE >> 4, $0x800
+        cmp %dl, %al
+        jne 2f
+        loop 1b
+        jmp 3f
+2:      orl $1 << 17, %cs:r_fails
+3:
 
         /* step 12: each CPU publishes a counter while it reads the other's */
         cli
@@ -661,7 +741,7 @@ bsp_main:
         mov $0x01000000, %edx
         mov $0x40, %eax
         call send_ipi
-        mov $6, %eax                    /* taken before its vector is put back */
+        mov $8, %eax                    /* taken before its vector is put back */
         mov $counts + 0 * 8, %si
         mov $11, %cl
         call wait_ge

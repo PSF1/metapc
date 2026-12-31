@@ -18,7 +18,8 @@ first CPU's APIC timer. The test checks what each CPU saw:
     in service, the timer counting down;
   - shared counters both CPUs add to at the same time with locked
     instructions, and inside spinlocks (XCHG; LOCK DEC and LOCK BTS freed
-    with a plain MOV), come out exact; no CPU reads another's data behind
+    with a plain MOV), come out exact, also when the memory is not in the
+    TLB, or its page has code; no CPU reads another's data behind
     its flag (x86 memory order, which Arm hosts must keep);
   - with one processor: no second CPU answers, the first works alone.
 
@@ -68,6 +69,8 @@ CASES = [("s1564d-2", 2, "pentium", 0, APICS), ("s1564d-2-threads", 2, "pentium"
 
 FIELDS = ["bsp_id", "bsp_version", "bsp_cpuid_a", "bsp_cpuid_d", "ap_alive", "ap_id", "ap_cpuid_a", "ap_cpuid_d",
           "ap_spin", "spin_seen", "ioapic_id", "ioapic_ver", "timer_cur", "fails", "ap_ppr", "ap_fist"]
+LOCK_COUNTERS = ("lock_inc", "xchg_inc", "cas_inc", "dec_inc", "bts_inc")
+LOCKS2 = (", TLB dropped", ", page with code")   # smp.S's step 13
 LOCK_ROUNDS = 100000               # smp.S's step 11: each CPU's additions to each shared counter
 VECTORS = [0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, "NMI"]
 
@@ -93,13 +96,16 @@ def run_program(client, timeout_ms):
             break
     else:
         raise RuntimeError("smp.bin did not return")
-    raw = memory(OUT, 0xb8)
+    raw = memory(OUT, 0xe0)
     out = dict(zip(FIELDS, struct.unpack_from("<16I", raw)))
     out["vectors"] = {v: struct.unpack_from("<2I", raw, 0x40 + 8 * i) for i, v in enumerate(VECTORS)}
     out["esr_init"] = struct.unpack_from("<I", raw, 0x40 + 8 * len(VECTORS))[0]
     out["lock_inc"], out["xchg_inc"], out["cas_inc"] = struct.unpack_from("<3I", raw, 0x94)
     out["mp_bsp"], out["mp_ap"], out["mp_seen_bsp"], out["mp_seen_ap"] = struct.unpack_from("<4I", raw, 0xa0)
     out["dec_inc"], out["bts_inc"] = struct.unpack_from("<2I", raw, 0xb0)
+    for i, where in enumerate(LOCKS2):
+        for what, n in zip(LOCK_COUNTERS, struct.unpack_from("<5I", raw, 0xb8 + 20 * i)):
+            out[what + where] = n
     return out
 
 
@@ -160,8 +166,9 @@ def check(r, cpus, problems, threads=0):
     # the CPUs added to shared counters at the same time: locked instructions must not lose any
     # (dec_inc and bts_inc: spinlocks freed with a plain MOV, which a locked instruction's write
     # must never undo)
-    for what in ("lock_inc", "xchg_inc", "cas_inc", "dec_inc", "bts_inc"):
-        expect(f"shared counter {what}", r[what], LOCK_ROUNDS * cpus)
+    for where in ("",) + LOCKS2:
+        for what in LOCK_COUNTERS:
+            expect(f"shared counter {what}{where}", r[what + where], LOCK_ROUNDS * cpus)
     # x86 keeps a CPU's stores in order and its loads in order: the other CPU never reads a flag
     # ahead of the data written before it (a host that reorders memory accesses, Arm, fails here)
     expect("BSP reads of the AP's data behind its flag", r["mp_bsp"], 0)
@@ -187,7 +194,7 @@ def check(r, cpus, problems, threads=0):
         expect("AP x87 1.5 to integer", r["ap_fist"], 2)
         if r["spin_seen"] == 0:
             problems.append("the AP did not run while the BSP spun")
-        took(0x40, 6, 1)                   # physical destination
+        took(0x40, 8, 1)                   # physical destination
         took(0x41, 1, 0)                   # AP -> BSP
         took(0x42, 3, 1)                   # PIT through the I/O APIC
         took(0x44, 1, 1)                   # logical destination
@@ -201,7 +208,7 @@ def check(r, cpus, problems, threads=0):
                 problems.append(f"{vec}: taken with no second CPU")
         # the steps that wait for the AP give up; the BSP's own (7: self, 10: timer) do not
         expect("BSP-only steps that gave up", r["fails"] & (1 << 7 | 1 << 10), 0)
-        expect("steps that waited for the AP and gave up", r["fails"] & ~(1 << 7 | 1 << 10), 0x3b7f)
+        expect("steps that waited for the AP and gave up", r["fails"] & ~(1 << 7 | 1 << 10), 0x1bb7f)
 
 
 def run_case(exe, bios, work, case, timeout_ms, plugin_dir=None):
