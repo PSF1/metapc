@@ -210,7 +210,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <pthread.h>
 #include <unistd.h>
 
 #include "ibm.h"
@@ -3173,21 +3172,23 @@ static int apic_fallback(void) {
 }
 
 /*What cpu_nmi_pending() and cpu_irq_pending() cost with an APIC on, in turns, the best of each.*/
+/*src/thread.c; thread.h's event_t is not this file's*/
+void *thread_create(void (*thread_rout)(void *param), void *param);
+void thread_sleep(int t);
+
 static volatile int race_stop, race_ended;
 static int race_found;
 
-static void *race_cpu(void *p) {
+static void race_cpu(void *p) {
         (void)p;
         cpu_cur_set(&cpu_ctxs[1]);
         while (!race_stop)
                 race_found += cpu_irq_pending();
         race_ended = 1;
-        return NULL;
 }
 
 /*CPU 1 asks for interrupts while CPU 0 sends it one and resets its APIC, over and over.*/
 static int apic_reset_race(int on_plugin) {
-        pthread_t thread;
         int c;
 
         race_stop = race_ended = race_found = 0;
@@ -3196,7 +3197,7 @@ static int apic_reset_race(int on_plugin) {
         cpu_cur_set(&cpu_ctxs[1]);
         smp_cpu = 1;
         cpu_cur_set(&cpu_ctxs[0]);
-        pthread_create(&thread, NULL, race_cpu, NULL);
+        thread_create(race_cpu, NULL);
         for (c = 0; c < 5000000; c++) {
                 event_count[recording] = 0;
                 apic_write_reg(1, 0x0f0, 0x1ff);
@@ -3205,13 +3206,12 @@ static int apic_reset_race(int on_plugin) {
         }
         race_stop = 1;
         for (c = 0; c < 1000 && !race_ended; c++)
-                usleep(10000);
+                thread_sleep(10);
         if (!race_ended) {
                 fprintf(stdout, "%s: a CPU asks for an interrupt for ever\n", on_plugin ? "plugin" : "C code");
                 fflush(stdout);
                 _exit(1);
         }
-        pthread_join(thread, NULL);
         if (!race_found) {
                 fprintf(stdout, "CPU 1 never saw an interrupt: nothing was tested\n");
                 return 1;

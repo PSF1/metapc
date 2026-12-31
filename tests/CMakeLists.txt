@@ -444,6 +444,7 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/cmd640.c
                 ${CMAKE_SOURCE_DIR}/src/models/scat.c
                 ${CMAKE_SOURCE_DIR}/src/models/headland.c
+                ${CMAKE_SOURCE_DIR}/src/thread.c
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
                 chipset/test_cexports.c
                 chipset/test_chipset.c
