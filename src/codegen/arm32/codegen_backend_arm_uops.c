@@ -1643,7 +1643,7 @@ static int codegen_PFRSQRT(codeblock_t *block, uop_t *uop) {
         if (REG_IS_Q(dest_size) && REG_IS_Q(src_size_a)) {
                 /*TODO: This could be improved (use VRSQRTE/VRSQRTS)*/
                 host_arm_VSQRT_S(block, REG_D_TEMP, src_reg_a);
-                host_arm_VMOV_F32_ONE(block, REG_D_TEMP);
+                host_arm_VMOV_F32_ONE(block, dest_reg);
                 host_arm_VDIV_S(block, dest_reg, dest_reg, REG_D_TEMP);
                 host_arm_VDUP_32(block, dest_reg, dest_reg, 0);
         } else

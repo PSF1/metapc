@@ -213,6 +213,7 @@ static int opPFRSQRT(uint32_t fetchdat) {
                 uint32_t i;
                 float f;
         } src;
+        float root;
 
         if (cpu_mod == 3) {
                 src.f = cpu_state.MM[cpu_rm].f[0];
@@ -225,7 +226,9 @@ static int opPFRSQRT(uint32_t fetchdat) {
                 CLOCK_CYCLES(2);
         }
 
-        cpu_state.MM[cpu_reg].f[0] = 1.0 / sqrt(src.f);
+        /*Two single precision operations, as the recompiler's*/
+        root = (float)sqrt(src.f);
+        cpu_state.MM[cpu_reg].f[0] = 1.0 / root;
         cpu_state.MM[cpu_reg].f[1] = cpu_state.MM[cpu_reg].f[0];
 
         return 0;
