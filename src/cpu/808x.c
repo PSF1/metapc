@@ -3109,6 +3109,10 @@ void execx86(int cycs) {
                                                 cpu_state.flags &= ~C_FLAG;
                                         temp <<= c;
                                 }
+                                if ((cpu_state.flags & C_FLAG) ^ (temp >> 7)) /*OF, of the last of the shifts by 1*/
+                                        cpu_state.flags |= V_FLAG;
+                                else
+                                        cpu_state.flags &= ~V_FLAG;
                                 seteab(temp);
                                 setznp8(temp);
                                 cycles -= (c * 4);
@@ -3116,6 +3120,10 @@ void execx86(int cycs) {
                                 cpu_state.flags |= A_FLAG;
                                 break;
                         case 0x28: /*SHR b,CL*/
+                                if (c == 1 && (temp & 0x80)) /*OF, of the last of the shifts by 1*/
+                                        cpu_state.flags |= V_FLAG;
+                                else
+                                        cpu_state.flags &= ~V_FLAG;
                                 if (c > 8) {
                                         temp = 0;
                                         cpu_state.flags &= ~C_FLAG;
@@ -3133,7 +3141,9 @@ void execx86(int cycs) {
                                 cpu_state.flags |= A_FLAG;
                                 break;
                         case 0x38: /*SAR b,CL*/
-                                if ((temp >> (c - 1)) & 1)
+                                cpu_state.flags &= ~V_FLAG;
+                                /*past the operand's size, every bit shifted out is the sign*/
+                                if (((int8_t)temp >> ((c > 8) ? 7 : (c - 1))) & 1)
                                         cpu_state.flags |= C_FLAG;
                                 else
                                         cpu_state.flags &= ~C_FLAG;
@@ -3261,6 +3271,10 @@ void execx86(int cycs) {
                                                 cpu_state.flags &= ~C_FLAG;
                                         tempw <<= c;
                                 }
+                                if ((cpu_state.flags & C_FLAG) ^ (tempw >> 15)) /*OF, of the last of the shifts by 1*/
+                                        cpu_state.flags |= V_FLAG;
+                                else
+                                        cpu_state.flags &= ~V_FLAG;
                                 seteaw(tempw);
                                 setznp16(tempw);
                                 cycles -= (c * 4);
@@ -3269,6 +3283,10 @@ void execx86(int cycs) {
                                 break;
 
                         case 0x28: /*SHR w,CL*/
+                                if (c == 1 && (tempw & 0x8000)) /*OF, of the last of the shifts by 1*/
+                                        cpu_state.flags |= V_FLAG;
+                                else
+                                        cpu_state.flags &= ~V_FLAG;
                                 if (c > 16) {
                                         tempw = 0;
                                         cpu_state.flags &= ~C_FLAG;
@@ -3287,8 +3305,9 @@ void execx86(int cycs) {
                                 break;
 
                         case 0x38: /*SAR w,CL*/
+                                cpu_state.flags &= ~V_FLAG;
                                 tempw2 = tempw & 0x8000;
-                                if ((tempw >> (c - 1)) & 1)
+                                if (((int16_t)tempw >> ((c > 16) ? 15 : (c - 1))) & 1)
                                         cpu_state.flags |= C_FLAG;
                                 else
                                         cpu_state.flags &= ~C_FLAG;
