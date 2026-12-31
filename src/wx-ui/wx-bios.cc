@@ -152,6 +152,19 @@ static bool reset_vector_jumps(const std::vector<unsigned char> &image) {
 
 bool bios_has_reset_jump(const std::vector<unsigned char> &image) { return reset_vector_jumps(image); }
 
+/* The smallest BIOS that comes in two halves: 32 KB, of a 286 board. The 8 and 16 KB files of an
+   XT are whole. */
+#define MIN_HALVES_SIZE 0x8000
+
+/* Two halves joined start like a BIOS. Files of 16 KB are also XT BIOSes and BASIC ROMs, so a pair
+   of those has to jump to segment F000h, not just have the byte of a jump there. */
+static bool halves_jump(const std::vector<unsigned char> &image) {
+        if (!reset_vector_jumps(image))
+                return false;
+        const unsigned char *jump = &image[image.size() - 16];
+        return image.size() >= 0x10000 || (jump[0] == 0xea && jump[3] == 0x00 && jump[4] == 0xf0);
+}
+
 /* Which half of an even/odd BIOS pair a file name says it is: 0 even (low), 1 odd (high), -1 unknown. */
 static int half_label(const wxString &name, const wxString &other) {
         wxString a = wxFileName(name).GetName().Lower(), b = wxFileName(other).GetName().Lower();
@@ -199,7 +212,7 @@ static bool interleave_halves(const std::vector<RomFile> &halves, long size, std
                                 out[2 * k] = even.data[k];
                                 out[2 * k + 1] = odd.data[k];
                         }
-                        if (!reset_vector_jumps(out))
+                        if (!halves_jump(out))
                                 continue;
                         int score = (even_label == 0 ? 100 : 0) + (odd_label == 1 ? 100 : 0) +
                                     (int)common_prefix(even.name, odd.name);
@@ -220,7 +233,7 @@ bool bios_extract(const void *data, size_t len, long wanted_size, std::vector<un
                 if (bios_size_wanted(s, wanted_size))
                         sizes.push_back(s);
         auto wanted = [&](long size) { return std::find(sizes.begin(), sizes.end(), size) != sizes.end(); };
-        auto half_wanted = [&](long size) { return wanted(size * 2) && size * 2 >= 0x10000; };
+        auto half_wanted = [&](long size) { return wanted(size * 2) && size * 2 >= MIN_HALVES_SIZE; };
 
         name.clear();
         if (len >= 4 && bytes[0] == 'P' && bytes[1] == 'K') {
@@ -259,7 +272,7 @@ bool bios_extract(const void *data, size_t len, long wanted_size, std::vector<un
                                                 name = f.name;
                                                 return true;
                                         }
-                                if (!pass && size >= 0x10000 && interleave_halves(files, size, image, name))
+                                if (!pass && size >= MIN_HALVES_SIZE && interleave_halves(files, size, image, name))
                                         return true;
                         }
                 int halves = 0;

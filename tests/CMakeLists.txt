@@ -506,6 +506,25 @@ if(PCEM_DISPLAY_ENGINE STREQUAL "wxWidgets")
         target_compile_options(test-trw-check PRIVATE -UPCEM_VERSION_STRING "-DPCEM_VERSION_STRING=\"vNext\"")
         target_link_libraries(test-trw-check PRIVATE ${wxWidgets_LIBRARIES} ${SDL2_LIBRARIES})
         add_test(NAME motherboard-search COMMAND test-trw-check)
+
+        # The BIOS image taken out of a zip file, whole or in two halves
+        # (src/wx-ui/wx-bios.cc), on zip files made in the test.
+        add_executable(test-bios-extract
+                ${CMAKE_SOURCE_DIR}/src/wx-ui/wx-bios.cc
+                ${CMAKE_SOURCE_DIR}/src/plugin-api/paths.c
+                ${CMAKE_SOURCE_DIR}/src/plugin-api/config.c
+                ${CMAKE_SOURCE_DIR}/src/plugin-api/fs-utils.c
+                trw/test_bios_extract.cc
+                )
+        target_include_directories(test-bios-extract PRIVATE
+                ${CMAKE_SOURCE_DIR}/includes/private/wx-ui
+                ${CMAKE_SOURCE_DIR}/includes/private/plugin-api
+                ${CMAKE_SOURCE_DIR}/includes/public
+                )
+        target_compile_definitions(test-bios-extract PRIVATE pcem_plugin_api_EXPORTS)
+        target_compile_options(test-bios-extract PRIVATE -UPCEM_VERSION_STRING "-DPCEM_VERSION_STRING=\"vNext\"")
+        target_link_libraries(test-bios-extract PRIVATE ${wxWidgets_LIBRARIES} ${SDL2_LIBRARIES})
+        add_test(NAME bios-files COMMAND test-bios-extract)
 endif()
 
 # The cassette recorder (src/devices/tape_deck.c): TAP, TZX and WAV images
