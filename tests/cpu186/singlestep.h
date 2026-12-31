@@ -1,7 +1,7 @@
 /*
   Running SingleStepTests files (the MOO format, https://github.com/dbalsom/moo)
-  on a C plugin CPU core: the 80186/80188 tests (test_186.c) and the NEC V20/V30
-  tests (cpunec/test_nec.c).
+  on an 808x-class CPU core: the 80186/80188 tests (test_186.c), the NEC V20/V30
+  tests (cpunec/test_nec.c) and the 8088/8086 tests (cpu808x/test_88.c).
 
   Each test gives the registers and the memory before one instruction and
   what changed after it. The core runs the instruction (a REP string
@@ -18,6 +18,9 @@
 
 #include "cpu.h"
 
+/* The core that runs the tests: the C plugin that has the CPU, unless a test
+   sets another. */
+extern void (*ss_exec)(int cycs);
 /* Print every failing test, not only the first few of each file. */
 extern int ss_verbose;
 /* Bits of cpu_state.flags that are no flag (a core's own state) and are left

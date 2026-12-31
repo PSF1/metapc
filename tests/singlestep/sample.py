@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""
+Builds tests/singlestep/data/SUITE from a SingleStepTests suite of tests
+captured from a real CPU (https://github.com/SingleStepTests, Daniel Balsom):
+see README.md for the suites, their versions and their licences.
+
+From each test file it takes COUNT tests, spread evenly over the file (or all
+of them, if there are not that many), another COUNT of those past the first
+5000, which are written for special cases, and writes them in the same MOO format.
+Nothing is changed in the tests kept; what is left out of each is what the
+tests here do not use:
+
+  - CYCL, the bus cycles (most of the size);
+  - QUEU, the prefetch queue;
+  - GMET, how the test generator made the test.
+
+The tests in the suite's revocation list (tests its author withdrew) are left
+out. A file's masks of undefined flags (RMSK, RM32), whether for the whole
+file or for one test, and the exception a test ends in (EXCP) are kept.
+
+Usage:
+  sample.py SUITE_DIR OUT_DIR COUNT [REVOCATION_LIST]
+
+SUITE_DIR holds the suite's *.MOO.gz files. The files are someone else's data:
+run this with python3 -I, and not from inside SUITE_DIR.
+"""
+
+import gzip
+import os
+import struct
+import sys
+
+DROP = (b"CYCL", b"QUEU", b"GMET")
+RANDOM_TESTS = 5000
+
+
+def chunks(data, pos=0):
+    """Yield (type, payload) for the chunks in data from pos on."""
+    while pos + 8 <= len(data):
+        length = struct.unpack_from("<I", data, pos + 4)[0]
+        yield data[pos:pos + 4], data[pos + 8:pos + 8 + length]
+        pos += 8 + length
+
+
+def chunk(ctype, payload):
+    return ctype + struct.pack("<I", len(payload)) + payload
+
+
+def strip(ctype, payload):
+    """The chunk without what the tests here do not use."""
+    if ctype in (b"INIT", b"FINA"):
+        payload = b"".join(chunk(t, p) for t, p in chunks(payload) if t not in DROP)
+    return chunk(ctype, payload)
+
+
+def spread(tests, count):
+    """count of the tests, evenly spaced."""
+    if len(tests) <= count:
+        return tests
+    return [tests[i * len(tests) // count] for i in range(count)]
+
+
+def sample(src, dst, count, revoked):
+    with gzip.open(src, "rb") as f:
+        data = f.read()
+    head, tests = [], []
+    for ctype, payload in chunks(data):
+        if ctype != b"TEST":
+            head.append((ctype, payload))
+            continue
+        hashes = [p for t, p in chunks(payload, 4) if t == b"HASH"]
+        if not any(h.hex() in revoked for h in hashes):
+            tests.append(payload)
+    # The 8088 suite's files hold 5000 random tests, and some of them more tests
+    # after those, written for one special case each: both kinds are sampled.
+    tests = spread(tests[:RANDOM_TESTS], count) + spread(tests[RANDOM_TESTS:], count)
+
+    out = b""
+    for ctype, payload in head:
+        if ctype == b"MOO ":
+            payload = payload[:4] + struct.pack("<I", len(tests)) + payload[8:]
+        elif ctype == b"META":  # test_ct
+            payload = payload[:15] + struct.pack("<I", len(tests)) + payload[19:]
+        out += chunk(ctype, payload)
+    for t in tests:
+        body = b"".join(strip(ct, p) for ct, p in chunks(t, 4) if ct not in DROP)
+        out += chunk(b"TEST", t[:4] + body)
+    with open(dst, "wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as f:
+        f.write(out)
+    return len(tests)
+
+
+def main():
+    if len(sys.argv) < 4:
+        print(__doc__)
+        sys.exit(2)
+    src, dst, count = sys.argv[1], sys.argv[2], int(sys.argv[3])
+    revoked = set()
+    if len(sys.argv) > 4:
+        with open(sys.argv[4]) as f:
+            revoked = {line.strip().lower() for line in f if line.strip() and line[0] != "#"}
+    os.makedirs(dst, exist_ok=True)
+    files = sorted(f for f in os.listdir(src) if f.endswith(".MOO.gz"))
+    total = sum(sample(os.path.join(src, f), os.path.join(dst, f), count, revoked) for f in files)
+    print("%s: %d tests in %d files" % (dst, total, len(files)))
+
+
+if __name__ == "__main__":
+    main()

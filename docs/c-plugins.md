@@ -630,6 +630,9 @@ which is the quickest way to check a change. `diff` reports the first step at wh
 part, and `tests/test-808x trace INDEX --core c|plugin` prints the state after every step of one
 program to find the instruction.
 
+`tests/test-88` runs the plugin and the C core on 32,000 single-instruction tests captured from a
+real 8088 ([`tests/singlestep/README.md`](../tests/singlestep/README.md)).
+
 The 80186/80188 core has no C core to be compared with. `tests/cpu186` runs it instead on 65,000
 single-instruction tests captured from real chips (from the SingleStepTests suites for the 8086
 and the NEC V20, the parts that hold for the 80186; see

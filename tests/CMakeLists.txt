@@ -71,9 +71,11 @@ if(PCEM_TINYCC AND ZLIB_FOUND)
                 ${CMAKE_SOURCE_DIR}/src/cpu/x87_timings.c
                 cpu808x/test_stubs.c
                 cpu186/singlestep.c
+                singlestep/moo.c
                 cpu186/test_186.c
                 )
-        target_include_directories(test-186 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x ${CMAKE_CURRENT_SOURCE_DIR}/cpu186)
+        target_include_directories(test-186 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x ${CMAKE_CURRENT_SOURCE_DIR}/cpu186
+                ${CMAKE_CURRENT_SOURCE_DIR}/singlestep)
         target_compile_options(test-186 PRIVATE -fno-common)
         test_808x_cplugin(test-186)
         target_link_libraries(test-186 PRIVATE ZLIB::ZLIB)
@@ -87,6 +89,32 @@ if(PCEM_TINYCC AND ZLIB_FOUND)
         # Random code with timer interrupts and NMIs: the core never fails.
         add_test(NAME cpu186-fuzz COMMAND test-186 fuzz 50)
 
+        # The 8088/8086 core, the C one and its plugin, on tests captured
+        # from a real 8088 (singlestep/data/8088: see singlestep/README.md).
+        add_executable(test-88
+                ${CMAKE_SOURCE_DIR}/src/cpu/808x.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/x87.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/x87_timings.c
+                cpu808x/test_stubs.c
+                cpu186/singlestep.c
+                singlestep/moo.c
+                cpu808x/test_88.c
+                )
+        target_include_directories(test-88 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x ${CMAKE_CURRENT_SOURCE_DIR}/cpu186
+                ${CMAKE_CURRENT_SOURCE_DIR}/singlestep)
+        target_compile_options(test-88 PRIVATE -fno-common)
+        test_808x_cplugin(test-88)
+        target_link_libraries(test-88 PRIVATE ZLIB::ZLIB)
+        if(NOT APPLE)
+                target_link_libraries(test-88 PRIVATE m)
+        endif()
+        add_test(NAME cpu808x-c-core-singlestep
+                COMMAND test-88 ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/data --core c
+                --known ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/known-8088.txt)
+        add_test(NAME cpu808x-c-plugin-singlestep
+                COMMAND test-88 ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/data --core plugin
+                --known ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/known-8088.txt)
+
         # The NEC V20/V30 core (plugins/cpu/nec), on the SingleStepTests V20
         # suite (cpunec/data: see cpunec/README.md) and on scenarios, its
         # 8080 emulation mode among them.
@@ -96,9 +124,11 @@ if(PCEM_TINYCC AND ZLIB_FOUND)
                 ${CMAKE_SOURCE_DIR}/src/cpu/x87_timings.c
                 cpu808x/test_stubs.c
                 cpu186/singlestep.c
+                singlestep/moo.c
                 cpunec/test_nec.c
                 )
-        target_include_directories(test-nec PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x ${CMAKE_CURRENT_SOURCE_DIR}/cpu186)
+        target_include_directories(test-nec PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu808x ${CMAKE_CURRENT_SOURCE_DIR}/cpu186
+                ${CMAKE_CURRENT_SOURCE_DIR}/singlestep)
         target_compile_options(test-nec PRIVATE -fno-common)
         test_808x_cplugin(test-nec)
         target_link_libraries(test-nec PRIVATE ZLIB::ZLIB)

@@ -1,19 +1,13 @@
 /*
-  Running SingleStepTests files on a C plugin CPU core: see singlestep.h.
+  Running SingleStepTests files on an 808x-class CPU core: see singlestep.h.
 
   Copyright (C) 2026 Pedro A. Pelaez
   Licensed under the GNU General Public License, version 2 (see COPYING).
 */
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <dirent.h>
-#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <zlib.h>
 
 #include "ibm.h"
 #include "cpu.h"
@@ -27,6 +21,7 @@
 
 #include "test_808x.h"
 #include "cpu808x.h"
+#include "moo.h"
 #include "singlestep.h"
 
 extern int is8086;
@@ -38,52 +33,14 @@ void test_hash_bytes(const void *p, size_t n) {}
 
 /* ---- MOO files ---- */
 
-typedef struct buf_t {
-        uint8_t *p;
-        size_t len;
-} buf_t;
-
-static int read_gz(const char *path, buf_t *b) {
-        gzFile f = gzopen(path, "rb");
-        size_t cap = 1 << 20;
-        int n;
-
-        if (!f)
-                return -1;
-        b->p = malloc(cap);
-        b->len = 0;
-        while ((n = gzread(f, b->p + b->len, (unsigned)(cap - b->len))) > 0) {
-                b->len += n;
-                if (b->len == cap) {
-                        cap *= 2;
-                        b->p = realloc(b->p, cap);
-                }
-        }
-        gzclose(f);
-        return n < 0 ? -1 : 0;
-}
-
-static uint32_t u32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
-static uint16_t u16(const uint8_t *p) { return p[0] | (p[1] << 8); }
-
-/* Find the chunk "type" in [p, end): its payload and length, or NULL. */
-static const uint8_t *find_chunk(const uint8_t *p, const uint8_t *end, const char *type, uint32_t *len) {
-        while (p + 8 <= end) {
-                uint32_t l = u32(p + 4);
-                if (!memcmp(p, type, 4)) {
-                        *len = l;
-                        return p + 8;
-                }
-                p += 8 + l;
-        }
-        return NULL;
-}
-
 /* Registers in the MOO order */
 enum { R_AX, R_BX, R_CX, R_DX, R_CS, R_SS, R_DS, R_ES, R_SP, R_BP, R_SI, R_DI, R_IP, R_FLAGS, R_COUNT };
 static const char *reg_names[R_COUNT] = {"ax", "bx", "cx", "dx", "cs", "ss", "ds", "es", "sp", "bp", "si", "di", "ip", "flags"};
 /* MOO order -> index in cpu_state.regs (AX CX DX BX SP BP SI DI), or -1 */
 static const int x86_index[R_COUNT] = {0, 3, 1, 2, -1, -1, -1, -1, 4, 5, 6, 7, -1, -1};
+
+/* The masks a file gives for all of its tests (an RMSK chunk of its own) */
+static uint16_t file_mask[R_COUNT];
 
 /* Read a REGS or RMSK payload into regs[], setting present[] for those given. */
 static void read_regs(const uint8_t *p, uint16_t *regs, int *present) {
@@ -114,7 +71,7 @@ static void read_state(const uint8_t *p, uint32_t len, state_t *s, int final) {
         int r;
 
         for (r = 0; r < R_COUNT; r++)
-                s->mask[r] = 0xffff;
+                s->mask[r] = file_mask[r];
         if ((c = find_chunk(p, end, "REGS", &l)))
                 read_regs(c, s->regs, NULL);
         if (final && (c = find_chunk(p, end, "RMSK", &l)))
@@ -135,6 +92,15 @@ static void read_state(const uint8_t *p, uint32_t len, state_t *s, int final) {
 
 /* ---- Running ---- */
 
+static void exec_c_plugin(int cycs) {
+        if (!c_cpu_ready()) {
+                fprintf(stderr, "no C plugin runs %s\n", cpu_s->name);
+                exit(2);
+        }
+        c_cpu_exec(cycs);
+}
+
+void (*ss_exec)(int cycs) = exec_c_plugin;
 int ss_verbose;
 uint16_t ss_flags_ignore;
 uint64_t ss_total_tests, ss_total_failed;
@@ -145,8 +111,14 @@ static void reset_ram_entries(const state_t *s) {
                 ram[u32(s->ram + c * 5) & 0xfffff] = 0x90;
 }
 
-static uint8_t mem_mask(const state_t *s, uint32_t addr) {
+/* The bits of the byte at addr to compare; flags_addr is where the test's
+   exception, if any, pushed the flags (-1: none). */
+static uint8_t mem_mask(const state_t *s, uint32_t addr, uint32_t flags_addr) {
         uint32_t c;
+        if (flags_addr != (uint32_t)-1 && addr == flags_addr)
+                return s->mask[R_FLAGS] & 0xff;
+        if (flags_addr != (uint32_t)-1 && addr == ((flags_addr + 1) & 0xfffff))
+                return s->mask[R_FLAGS] >> 8;
         for (c = 0; c < s->mmsk_count; c++)
                 if (u32(s->mmsk + c * 5) == addr)
                         return s->mmsk[c * 5 + 4];
@@ -178,7 +150,7 @@ static int run_test(const char *file, const uint8_t *test, uint32_t len, int pri
         state_t init, fin;
         uint16_t want[R_COUNT];
         int present[R_COUNT] = {0}, r, ok = 1, calls, has_rep = 0;
-        uint32_t l, i, name_len = 0, nbytes = 0;
+        uint32_t l, i, name_len = 0, nbytes = 0, flags_addr = -1;
         const char *name = "?";
         const uint8_t *bytes = NULL;
         char failures[2048] = "";
@@ -192,6 +164,8 @@ static int run_test(const char *file, const uint8_t *test, uint32_t len, int pri
                 nbytes = u32(c);
                 bytes = c + 4;
         }
+        if ((c = find_chunk(test, end, "EXCP", &l)))
+                flags_addr = u32(c + 1) & 0xfffff;
         c = find_chunk(test, end, "INIT", &l);
         read_state(c, l, &init, 0);
         c = find_chunk(test, end, "FINA", &l);
@@ -237,11 +211,7 @@ static int run_test(const char *file, const uint8_t *test, uint32_t len, int pri
         calls = 0;
         do {
                 cycles = 0;
-                if (!c_cpu_ready()) {
-                        fprintf(stderr, "no C plugin runs %s\n", cpu_s->name);
-                        exit(2);
-                }
-                c_cpu_exec(1);
+                ss_exec(1);
                 calls++;
         } while (has_rep && CS == init.regs[R_CS] && cpu_state.pc == init.regs[R_IP] && calls < 200000);
 
@@ -256,7 +226,7 @@ static int run_test(const char *file, const uint8_t *test, uint32_t len, int pri
         }
         for (i = 0; i < fin.ram_count; i++) {
                 uint32_t a = u32(fin.ram + i * 5) & 0xfffff;
-                uint8_t w = fin.ram[i * 5 + 4], m = mem_mask(&fin, a);
+                uint8_t w = fin.ram[i * 5 + 4], m = mem_mask(&fin, a, flags_addr);
                 if ((ram[a] & m) != (w & m)) {
                         ok = 0;
                         snprintf(failures + strlen(failures), sizeof(failures) - strlen(failures),
@@ -279,22 +249,26 @@ static int run_test(const char *file, const uint8_t *test, uint32_t len, int pri
         return ok;
 }
 
-static int run_file(const char *path, const char *label) {
+static void run_file(const char *path, const char *label) {
         buf_t b;
         const uint8_t *p, *end;
         int count = 0, failed = 0;
 
         if (read_gz(path, &b)) {
                 printf("%s: cannot read %s\n", label, path);
-                return -1;
+                ss_total_failed++;
+                return;
         }
         p = b.p;
         end = b.p + b.len;
+        memset(file_mask, 0xff, sizeof(file_mask));
         while (p + 8 <= end) {
                 uint32_t l = u32(p + 4);
-                if (!memcmp(p, "TEST", 4)) {
+                if (!memcmp(p, "RMSK", 4))
+                        read_regs(p + 8, file_mask, NULL);
+                else if (!memcmp(p, "TEST", 4)) {
                         count++;
-                        if (!run_test(label, p + 8, l, ss_verbose || failed < 3))
+                        if (!known_result(label, u32(p + 8), run_test(label, p + 8, l, ss_verbose || failed < 3)))
                                 failed++;
                 }
                 p += 8 + l;
@@ -304,57 +278,11 @@ static int run_file(const char *path, const char *label) {
         ss_total_failed += failed;
         if (failed)
                 printf("%s on %s: %d of %d tests failed\n", label, cpu_s->name, failed, count);
-        return failed;
 }
 
-static int name_compare(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
-
 void ss_run_dir(const char *data, const char *sub, const char *only) {
-        char dir[1024], path[1200], label[256];
-        char *names[1024];
-        int count = 0, c;
-#ifdef _WIN32
-        WIN32_FIND_DATAA fd;
-        HANDLE h;
-
-        snprintf(dir, sizeof(dir), "%s/%s", data, sub);
-        snprintf(path, sizeof(path), "%s\\*.MOO.gz", dir);
-        h = FindFirstFileA(path, &fd);
-        if (h == INVALID_HANDLE_VALUE) {
-                printf("cannot open %s\n", dir);
+        if (moo_run_dir(data, sub, only, run_file) < 0)
                 ss_total_failed++;
-                return;
-        }
-        do
-                names[count++] = strdup(fd.cFileName);
-        while (count < 1024 && FindNextFileA(h, &fd));
-        FindClose(h);
-#else
-        struct dirent *e;
-        DIR *d;
-
-        snprintf(dir, sizeof(dir), "%s/%s", data, sub);
-        d = opendir(dir);
-        if (!d) {
-                printf("cannot open %s\n", dir);
-                ss_total_failed++;
-                return;
-        }
-        while ((e = readdir(d)) && count < 1024) {
-                size_t n = strlen(e->d_name);
-                if (n > 7 && !strcmp(e->d_name + n - 7, ".MOO.gz"))
-                        names[count++] = strdup(e->d_name);
-        }
-        closedir(d);
-#endif
-        qsort(names, count, sizeof(names[0]), name_compare);
-        for (c = 0; c < count; c++) {
-                snprintf(label, sizeof(label), "%s/%.*s", sub, (int)(strlen(names[c]) - 7), names[c]);
-                snprintf(path, sizeof(path), "%s/%s", dir, names[c]);
-                if (!only || !strncmp(label, only, strlen(only)))
-                        run_file(path, label);
-                free(names[c]);
-        }
 }
 
 /* ---- Scenarios ---- */
@@ -365,11 +293,7 @@ int scenario_failures;
    instruction or interrupt). */
 void exec1(int cycs) {
         cycles = 0;
-        if (!c_cpu_ready()) {
-                fprintf(stderr, "no C plugin runs %s\n", cpu_s->name);
-                exit(2);
-        }
-        c_cpu_exec(cycs);
+        ss_exec(cycs);
 }
 
 /* A machine with the code at CODE_CS:0, every interrupt vector pointing at
