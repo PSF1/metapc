@@ -95,7 +95,8 @@ CASES = []
 # board's other cases (chipset: plugin).
 SOUTH_BRIDGES = {**dict.fromkeys(("zappa", "infowaym", "endeavor", "pb570", "430vx", "p55va", "p55tvp4", "p55t2p4", "s1564d", "vs440fx"),
                                  {"piix": "piix"}),
-                 "ga686bx": {"piix4": "piix"}}
+                 "ga686bx": {"piix4": "piix"},
+                 "fic_va503p": {"vt82c586b": "vt82c586b"}}
 
 
 def case(name, board, cpu, mem, chipsets, plugin, walk, gfx="cga", builtin=True, prologue=(), extra_probes=(),
@@ -598,6 +599,32 @@ def piix_check(name, pam):
     return check
 
 
+def vt82c586b_check(m, problems):
+    label = "VT82C586B"
+    ide_dma_check(m, problems, label, 7, [(0x40, 0x0B)])
+    # the power management ports at 4000h: the timer, at 3.579545 MHz
+    m.pci_write(0, 7, 3, 0x49, 0x40)
+    m.pci_write(0, 7, 3, 0x41, 0x88)
+    before = m.inp(0x4008, 32)
+    m.c.tool("run_for", ms=100)
+    ticks = (m.inp(0x4008, 32) - before) & 0xFFFFFFFF
+    if not 340000 < ticks < 376000:
+        problems.append(f"{label}: the power management timer counts {ticks} in 100 ms, not 357954")
+    # the command port, with its interrupt (2Ah bit 6) off
+    m.out(0x402F, 0x5A)
+    got = m.inp(0x402F), m.pci_read(0, 7, 3, 0x47), m.inp(0x4028)
+    if got != (0x5A, 0x5A, 0x00):
+        problems.append(f"{label}: the command port, 47h and the global status give {got}")
+    m.pci_write(0, 7, 3, 0x41, 0x00)
+    if m.inp(0x402F) != 0xFF:
+        problems.append(f"{label}: 41h bit 7 clear leaves the power management ports there")
+    # a CPU reset through 47h
+    m.pci_write(0, 7, 0, 0x47, 0x81)
+    regs = m.c.tool("read_registers").upper()
+    if m.pci_read(0, 7, 0, 0x47) != 0x80 or "F000" not in regs or "FFF0" not in regs:
+        problems.append(f"{label}: 47h=81h does not reset the CPU: {regs}")
+
+
 def um8669f_check(m, problems):
     """The Super I/O moves serial port 1 (logical device 1) to 2E8h as a BIOS's
     Plug and Play setup does: its scratch register (base + 7) answers there."""
@@ -1044,6 +1071,19 @@ for name, board, others in [("piix", "zappa", {"i430fx": "i430fx", "pc87306": "p
 case("piix4", "ga686bx", (0, 0), 16384, ["piix4"], "piix", PIIX_REGS + PIIX4_PM_REGS, check=piix_check("PIIX4", 0x0F),
      sense=PIIX_SENSE + [0x4000, 0x4006, 0x4034, 0x4035, 0x4074, 0x4200, 0x4202, 0x4212, 0x4400, 0x4403, 0x92],
      steps=PIIX_STEPS + PIIX4_STEPS, others={"i440bx": "i440bx", "w83977tf": "w83977tf"}, config=IDE_DISK)
+# VT82C586B: its four functions; 47h of the first, which resets the CPU, is
+# left to the check.
+VIA_STEPS = [[(("pci", 0, 7, 1, 0x40), 0x08 | on), (("pci", 0, 7, 1, 0x21), 0xF0), (("pci", 0, 7, 1, 0x04), cmd)]
+             for on in range(4) for cmd in (0x00, 0x05)]
+VIA_STEPS += [[(("pci", 0, 7, 3, 0x49), 0x40), (("pci", 0, 7, 3, 0x41), on), (("pci", 0, 7, 2, 0x21), 0x43),
+               (("pci", 0, 7, 2, 0x20), 0x20), (("pci", 0, 7, 2, 0x04), cmd)] for on in (0x00, 0x80, 0x88) for cmd in (0, 1)]
+case("vt82c586b", "fic_va503p", (0, 0), 16384, ["vt82c586b"], "vt82c586b",
+     pci(7, [0x02, 0x04, 0x07, 0x40, 0x48, 0x49, 0x4a, 0x4f, 0x50, 0x54, 0x55, 0x56, 0x57, 0x59, 0x5c, 0x60, 0x6a, 0x70, 0x71])
+     + pci(7, [0x02, 0x04, 0x07, 0x09, 0x0d, 0x20, 0x21, 0x3c, 0x40, 0x41, 0x43, 0x4b, 0x50, 0x52, 0x60, 0x61], func=1)
+     + pci(7, [0x02, 0x04, 0x07, 0x0d, 0x20, 0x21, 0x3c, 0x41, 0x44, 0xc0, 0xc1], func=2)
+     + pci(7, [0x02, 0x04, 0x0d, 0x40, 0x41, 0x42, 0x47, 0x49, 0x50, 0x53], func=3),
+     check=vt82c586b_check, sense=[0x1F7, 0x177, 0x3F6, 0xF002, 0xF00A, 0x92, 0x4000, 0x4004, 0x402F, 0x4310, 0x4330, 0x4334],
+     steps=VIA_STEPS, others={"mvp3": "mvp3", "w83877tf": "w83877"}, config=IDE_DISK)
 # i430LX: 72h last, as its bit 3 locks it until a reset (the check opens the
 # SMRAM after one).
 I430LX_REGS = [0x04, 0x05, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,

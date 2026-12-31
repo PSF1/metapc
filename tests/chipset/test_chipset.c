@@ -97,6 +97,8 @@
                     with its power management ports, timer and SMBus. Both
                     are started by the C code (piix_init(), piix4_init()),
                     which tells the plugin how the board wires the chip
+          vt82c586b plugins/chipset/vt82c586b against src/models/vt82c586b.c:
+                    the same for the VIA south bridge, with its USB ports
           scat      plugins/chipset/scat against src/models/scat.c (the SCAT),
           scatsx    and the SCATsx; besides the ports, the programs read
                     and write through the RAM mappings the chipset has on
@@ -220,6 +222,7 @@
 #include "mvp3.h"
 #include "agp.h"
 #include "piix.h"
+#include "vt82c586b.h"
 #include "scamp.h"
 #include "acer386sx.h"
 #include "sis496.h"
@@ -924,6 +927,7 @@ static void intel_zappa_c_start(void) {
   passes it to the plugin.*/
 static void piix_board_start(void) { piix_init(7, 0x0c, 0x0b, 0x0a, 0x09, pci_reset_standin); }
 static void piix4_board_start(void) { piix4_init(7, 0x08, 0x09, 0x0a, 0x0b, pci_reset_standin); }
+static void vt82c586b_board_start(void) { vt82c586b_init(7, 8, 9, 10, 0); }
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
         scat_init();
@@ -1119,6 +1123,15 @@ static const uint16_t piix_data[] = {0xcf9, 0xb2, 0xb3, 0x92, 0xb2};
 static const uint8_t piix_values[] = {0x00, 0x01, 0x02, 0x04, 0x06, 0x07};
 static const int south_cards[] = {7};
 static void piix_step(uint32_t v, uint32_t w);
+/*The VT82C586B (card 7): the same of its four functions, and the ends of the
+  ranges that are read-only; vt82c586b_step() goes through its ports.*/
+static const uint8_t vt82c586b_indexes[] = {0x00, 0x03, 0x04, 0x04, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0c, 0x0d, 0x0e, 0x1f,
+                                            0x20, 0x20, 0x21, 0x21, 0x22, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x40, 0x41, 0x41, 0x42,
+                                            0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x49, 0x4a, 0x4b, 0x4c, 0x4f, 0x50, 0x51, 0x52,
+                                            0x53, 0x54, 0x55, 0x55, 0x56, 0x56, 0x57, 0x57, 0x5c, 0x5d, 0x5f, 0x60, 0x61, 0x62, 0x67,
+                                            0x68, 0x69, 0x6a, 0x70, 0x71, 0xbf, 0xc0, 0xc1, 0xc2, 0xff};
+static const uint16_t vt82c586b_data[] = {0x92};
+static void vt82c586b_step(uint32_t v, uint32_t w);
 /*The i430LX has the same registers at the same places, and the reset port:
   a reset takes a 0 and then a 1 in bit 2.*/
 static const uint16_t i430lx_data[] = {0xcf9};
@@ -1300,6 +1313,9 @@ static const chipset_t chipsets[] = {
         {"piix4", "piix", {"piix4"}, NULL, 0, LIST(piix_indexes), LIST(piix_data), 1, .values = piix_values,
          .value_count = LEN(piix_values), .pci_cards = south_cards, .pci_card_count = 1, .board_start = piix4_board_start,
          .step = piix_step, .pci_funcs = 4},
+        {"vt82c586b", "vt82c586b", {"vt82c586b"}, NULL, 0, LIST(vt82c586b_indexes), LIST(vt82c586b_data), 1,
+         .pci_cards = south_cards, .pci_card_count = 1, .board_start = vt82c586b_board_start, .step = vt82c586b_step,
+         .pci_funcs = 4},
         {"compaq", "compaq", {"compaq"}, compaq_c_start, 0, NULL, 0, NULL, 0, 0, NULL, 0, 0, NULL, 0, NULL, 0, NULL, 0, 1},
         {"scamp", "scamp", {"scamp"}, scamp_c_start, 0xec, LIST(scamp_indexes), LIST(scamp_data), 1, NULL, 0, 1,
          .ram_mappings = 1, .mem_sizes = scamp_mem_sizes, .mem_size_count = LEN(scamp_mem_sizes),
@@ -1810,6 +1826,49 @@ static void piix_step(uint32_t v, uint32_t w) {
                                 port = 0x4200 | ((w >> 4) & 0x30) | ((w >> 12) & 0x0f);
                         else
                                 port = 0x4000 | ((w & 0x40) ? (w >> 4) & 0xc0 : 0) | ((w >> 12) & 0x3f);
+                        if (w & 1)
+                                event(EV_READ, port, inb(port), 0);
+                        else
+                                outb(port, w >> 24);
+                }
+                break;
+        }
+}
+
+/*What only a program of the VT82C586B does.*/
+static void vt82c586b_step(uint32_t v, uint32_t w) {
+        uint16_t port;
+        int c;
+
+        tsc += w >> 4;
+        bus_master_away(7);
+        switch ((v >> 8) % 8) {
+        case 0:
+                bus_master_step(7, v >> 12, w);
+                break;
+        case 1: /*the power management ports on or off, their page, and the timer's size*/
+                pci_write(7, 3, 0x41, w);
+                pci_write(7, 3, 0x49, 0x40 | ((w >> 8) & 1));
+                break;
+        case 2: /*all of them, on*/
+                pci_write(7, 3, 0x49, 0x40);
+                pci_write(7, 3, 0x41, 0x80 | w);
+                if ((w & 0x300) == 0)
+                        outb(0x4005, (w & 0x400) ? 0x20 : 0x24); /*off, and not (another state)*/
+                for (port = 0x4000; port < 0x4040; port++)
+                        event(EV_READ, port, inb(port), 0);
+                break;
+        case 3: /*the USB ports*/
+                pci_write(7, 2, 0x20, w & 0x2f);
+                pci_write(7, 2, 0x21, 0x43);
+                pci_write(7, 2, 0x04, w >> 8);
+                outb(0x4310 | (w & 0x2f), w >> 16);
+                for (port = 0x4300; port < 0x4340; port++)
+                        event(EV_READ, port, inb(port), 0);
+                break;
+        default: /*eight power management ports, half the time the global ones with the command that interrupts*/
+                for (c = 0; c < 8; c++, w = next_rand()) {
+                        port = 0x4000 | ((w & 2) ? 0x28 | ((w >> 12) & 0x07) : (w >> 12) & 0x3f);
                         if (w & 1)
                                 event(EV_READ, port, inb(port), 0);
                         else
@@ -2859,7 +2918,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp|acer386sx|sis496|dells200|intel_batman|intel_endeavor|intel_zappa|piix|piix4 COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp|acer386sx|sis496|dells200|intel_batman|intel_endeavor|intel_zappa|piix|piix4|vt82c586b COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"

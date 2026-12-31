@@ -9,6 +9,9 @@
 #include "x86.h"
 
 #include "vt82c586b.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static struct {
         uint8_t pci_isa_bridge_regs[256];
@@ -395,6 +398,22 @@ void vt82c586b_write_sysctrl(uint16_t port, uint8_t val, void *p) {
 }
 
 void vt82c586b_init(int card, int pci_a, int pci_b, int pci_c, int pci_d) {
+        /*The board's part, on the plugin too: its slots' interrupts, and the chip's card number*/
+        if (pci_a)
+                pci_set_card_routing(pci_a, PCI_INTA);
+        if (pci_b)
+                pci_set_card_routing(pci_b, PCI_INTB);
+        if (pci_c)
+                pci_set_card_routing(pci_c, PCI_INTC);
+        if (pci_d)
+                pci_set_card_routing(pci_d, PCI_INTD);
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/vt82c586b*/
+        chipset_pci_card = card;
+        if (c_chipset_start("vt82c586b"))
+                return;
+#endif
+
         pci_add_specific(card, vt82c586b_read, vt82c586b_write, NULL);
         io_sethandler(0x0092, 0x0001, vt82c586b_read_sysctrl, NULL, NULL, vt82c586b_write_sysctrl, NULL, NULL, NULL);
 
@@ -492,15 +511,6 @@ void vt82c586b_init(int card, int pci_a, int pci_b, int pci_c, int pci_d) {
         vt82c586b.power_regs[0x07] = 0x02;
         vt82c586b.power_regs[0x08] = 0x10; /*Production version (3041)*/
         vt82c586b.power_regs[0x48] = 0x01;
-
-        if (pci_a)
-                pci_set_card_routing(pci_a, PCI_INTA);
-        if (pci_b)
-                pci_set_card_routing(pci_b, PCI_INTB);
-        if (pci_c)
-                pci_set_card_routing(pci_c, PCI_INTC);
-        if (pci_d)
-                pci_set_card_routing(pci_d, PCI_INTD);
 
         sff_bus_master_init(vt82c586b.busmaster);
 
