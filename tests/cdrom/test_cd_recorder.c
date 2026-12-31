@@ -16,6 +16,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <winioctl.h>
+#endif
 
 #include "ibm.h"
 #include "ide.h"
@@ -1578,6 +1582,48 @@ static void test_media_events(void) {
         recorder_close();
 }
 
+/* Do the 16 sectors at lba read back as write10() writes them? */
+static int written_there(uint32_t lba) {
+        static uint8_t want[16 * 2048];
+        fill(want, lba, 16);
+        return read10(lba, 16) == 0 && din_len == sizeof(want) && !memcmp(din, want, sizeof(want));
+}
+
+/* A disc past 2 GB: where its sectors are in the image doesn't fit in 31 bits. */
+static void test_dvd_past_2gb(void) {
+        uint32_t lba = 1100000;
+        FILE *f;
+
+        use_model(DVD_RECORDER);
+        CHECK(!recorder_create_blank(DVD, CD_MEDIA_DVDPRW, 0), "can't create a blank DVD+RW");
+#ifdef _WIN32
+        {
+                /* Sparse, as other systems make it by themselves: only what is written takes room on the host's disk. */
+                HANDLE h = CreateFileA(DVD, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+                DWORD got;
+
+                DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &got, NULL);
+                CloseHandle(h);
+        }
+#endif
+        load(DVD);
+        CHECK(format_unit(0x26, 2295104, 0) == 0, "FORMAT UNIT failed: %d/%02x/%02x", sense_key, sense_asc, sense_ascq);
+        CHECK(write10(0, 16) == 0 && write10(lba, 16) == 0, "writing past 2 GB failed: %d/%02x/%02x", sense_key, sense_asc,
+              sense_ascq);
+        CHECK(written_there(lba), "the sectors past 2 GB read back wrong");
+        CHECK(written_there(0), "the start of the disc was written over");
+        recorder_close();
+
+        /* The size of the image is what a disc written anywhere holds. */
+        load(DVD);
+        state_has(DVD, "written 1100016");
+        CHECK(written_there(lba), "loaded again, the sectors past 2 GB read wrong");
+        recorder_close();
+        f = fopen(DVD, "wb"); /* give the room back */
+        if (f)
+                fclose(f);
+}
+
 int main(void) {
         static scsi_bus_t bus;
 
@@ -1605,6 +1651,7 @@ int main(void) {
         test_old_discs();
         test_dvd_plus_r();
         test_dvd_plus_rw();
+        test_dvd_past_2gb();
         test_dvd_minus_r();
         test_dvd_minus_r_dao();
         test_dvd_rw();

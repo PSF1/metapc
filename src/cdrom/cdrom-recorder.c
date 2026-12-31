@@ -170,10 +170,28 @@ static const char *base_name(const char *path) {
         return base;
 }
 
+/* A DVD is more than the 2 GB a long reaches on Windows. */
+static int file_seek(FILE *f, int64_t pos, int from) {
+#ifdef _WIN32
+        return _fseeki64(f, pos, from);
+#else
+        return fseeko(f, (off_t)pos, from);
+#endif
+}
+
+static int64_t file_tell(FILE *f) {
+#ifdef _WIN32
+        return _ftelli64(f);
+#else
+        return ftello(f);
+#endif
+}
+
 static uint32_t file_sectors(FILE *f, int sector_size) {
-        long size;
-        fseek(f, 0, SEEK_END);
-        size = ftell(f);
+        int64_t size;
+
+        file_seek(f, 0, SEEK_END);
+        size = file_tell(f);
         return size < 0 ? 0 : (uint32_t)(size / sector_size);
 }
 
@@ -767,7 +785,7 @@ static int rec_readsector(uint8_t *b, int sector, int count) {
                 return image_atapi.readsector(b, sector, count);
         if (!rec.loaded || sector < 0 || count < 0 || (uint32_t)sector + (uint32_t)count > track_end())
                 return -1;
-        if (fseek(rec.f, (long)sector * 2048, SEEK_SET))
+        if (file_seek(rec.f, (int64_t)sector * 2048, SEEK_SET))
                 return -1;
         got = fread(b, 1, (size_t)count * 2048, rec.f);
         if (got < (size_t)count * 2048) {
@@ -927,7 +945,7 @@ static int write_random(const uint8_t *b, uint32_t lba, int count) {
                 return ERR_END_OF_DISC;
         if (!b || !count)
                 return 0;
-        if (fseek(rec.f, (long)lba * 2048, SEEK_SET) || fwrite(b, 2048, count, rec.f) != (size_t)count)
+        if (file_seek(rec.f, (int64_t)lba * 2048, SEEK_SET) || fwrite(b, 2048, count, rec.f) != (size_t)count)
                 return ERR_WRITE_FAULT;
         fflush(rec.f);
         if (lba + (uint32_t)count > rec.d.written)
@@ -969,7 +987,7 @@ static int put_sector(track_t *t, const uint8_t *b) {
         int size = t->in_image ? 2048 : CD_SECTOR_RAW;
         uint32_t sector = t->in_image ? t->end : t->offset + t->end - t->first;
 
-        if (!f || fseek(f, (long)sector * size, SEEK_SET) || fwrite(b, size, 1, f) != 1)
+        if (!f || file_seek(f, (int64_t)sector * size, SEEK_SET) || fwrite(b, size, 1, f) != 1)
                 return ERR_WRITE_FAULT;
         t->end++;
         return 0;
