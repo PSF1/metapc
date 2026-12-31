@@ -92,6 +92,7 @@ static int opFST(uint32_t fetchdat) {
         if (fplog)
                 pclog("FST\n");
         ST(fetchdat & 7) = ST(0);
+        cpu_state.MM[(cpu_state.TOP + fetchdat) & 7].q = cpu_state.MM[cpu_state.TOP & 7].q; /*see TAG_UINT64*/
         cpu_state.tag[(cpu_state.TOP + fetchdat) & 7] = cpu_state.tag[cpu_state.TOP & 7];
         CLOCK_CYCLES(x87_timings.fst);
         return 0;
@@ -103,6 +104,7 @@ static int opFSTP(uint32_t fetchdat) {
         if (fplog)
                 pclog("FSTP\n");
         ST(fetchdat & 7) = ST(0);
+        cpu_state.MM[(cpu_state.TOP + fetchdat) & 7].q = cpu_state.MM[cpu_state.TOP & 7].q; /*see TAG_UINT64*/
         cpu_state.tag[(cpu_state.TOP + fetchdat) & 7] = cpu_state.tag[cpu_state.TOP & 7];
         x87_pop();
         CLOCK_CYCLES(x87_timings.fst);
