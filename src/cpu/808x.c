@@ -1057,10 +1057,12 @@ startrep:
                 //                }
                 break;
         case 0xA6: /*REP CMPSB*/
-                if (fv)
-                        cpu_state.flags |= Z_FLAG;
-                else
-                        cpu_state.flags &= ~Z_FLAG;
+                if (c > 0) { /*with CX = 0 no flag changes*/
+                        if (fv)
+                                cpu_state.flags |= Z_FLAG;
+                        else
+                                cpu_state.flags &= ~Z_FLAG;
+                }
                 while ((c > 0) && (fv == ((cpu_state.flags & Z_FLAG) ? 1 : 0)) && !IRQTEST) {
                         memcycs = 0;
                         temp = readmemb(ds + SI);
@@ -1086,10 +1088,12 @@ startrep:
                 //                FETCHCLEAR(); } else firstrepcycle=1;
                 break;
         case 0xA7: /*REP CMPSW*/
-                if (fv)
-                        cpu_state.flags |= Z_FLAG;
-                else
-                        cpu_state.flags &= ~Z_FLAG;
+                if (c > 0) { /*with CX = 0 no flag changes*/
+                        if (fv)
+                                cpu_state.flags |= Z_FLAG;
+                        else
+                                cpu_state.flags &= ~Z_FLAG;
+                }
                 while ((c > 0) && (fv == ((cpu_state.flags & Z_FLAG) ? 1 : 0)) && !IRQTEST) {
                         memcycs = 0;
                         tempw = readmemw(ds, SI);
@@ -1151,7 +1155,7 @@ startrep:
                 break;
         case 0xAC: /*REP LODSB*/
                 if (c > 0) {
-                        temp2 = readmemb(ds + SI);
+                        AL = readmemb(ds + SI);
                         if (cpu_state.flags & D_FLAG)
                                 SI--;
                         else
@@ -1170,7 +1174,7 @@ startrep:
                 break;
         case 0xAD: /*REP LODSW*/
                 if (c > 0) {
-                        tempw2 = readmemw(ds, SI);
+                        AX = readmemw(ds, SI);
                         if (cpu_state.flags & D_FLAG)
                                 SI -= 2;
                         else
@@ -1188,10 +1192,12 @@ startrep:
                         firstrepcycle = 1;
                 break;
         case 0xAE: /*REP SCASB*/
-                if (fv)
-                        cpu_state.flags |= Z_FLAG;
-                else
-                        cpu_state.flags &= ~Z_FLAG;
+                if (c > 0) { /*with CX = 0 no flag changes*/
+                        if (fv)
+                                cpu_state.flags |= Z_FLAG;
+                        else
+                                cpu_state.flags &= ~Z_FLAG;
+                }
                 if ((c > 0) && (fv == ((cpu_state.flags & Z_FLAG) ? 1 : 0))) {
                         temp2 = readmemb(es + DI);
                         //                        if (output) printf("SCASB %02X %c %02X %05X  ",temp2,temp2,AL,es+DI);
@@ -1217,10 +1223,12 @@ startrep:
                 //                cycles-=120;
                 break;
         case 0xAF: /*REP SCASW*/
-                if (fv)
-                        cpu_state.flags |= Z_FLAG;
-                else
-                        cpu_state.flags &= ~Z_FLAG;
+                if (c > 0) { /*with CX = 0 no flag changes*/
+                        if (fv)
+                                cpu_state.flags |= Z_FLAG;
+                        else
+                                cpu_state.flags &= ~Z_FLAG;
+                }
                 if ((c > 0) && (fv == ((cpu_state.flags & Z_FLAG) ? 1 : 0))) {
                         tempw = readmemw(es, DI);
                         setsub16(AX, tempw);
