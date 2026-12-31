@@ -500,7 +500,10 @@ static int opLEAVE_w(uint32_t fetchdat) {
         uint32_t tempESP = ESP;
         uint16_t temp;
 
-        SP = BP;
+        if (stack32)
+                ESP = EBP;
+        else
+                SP = BP;
         temp = POP_W();
         if (cpu_state.abrt) {
                 ESP = tempESP;
@@ -516,7 +519,10 @@ static int opLEAVE_l(uint32_t fetchdat) {
         uint32_t tempESP = ESP;
         uint32_t temp;
 
-        ESP = EBP;
+        if (stack32)
+                ESP = EBP;
+        else
+                SP = BP;
         temp = POP_L();
         if (cpu_state.abrt) {
                 ESP = tempESP;

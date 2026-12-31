@@ -260,7 +260,10 @@ uint32_t ropLEAVE_16(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t
                 uop_MOVZX(ir, IREG_eaaddr, IREG_BP);
                 uop_MEM_LOAD_REG(ir, IREG_temp0_W, IREG_SS_base, IREG_eaaddr);
         }
-        uop_ADD_IMM(ir, IREG_SP, IREG_BP, 2);
+        if (stack32)
+                uop_ADD_IMM(ir, IREG_ESP, IREG_EBP, 2);
+        else
+                uop_ADD_IMM(ir, IREG_SP, IREG_BP, 2);
         uop_MOV(ir, IREG_BP, IREG_temp0_W);
 
         return op_pc;
@@ -274,7 +277,10 @@ uint32_t ropLEAVE_32(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t
                 uop_MOVZX(ir, IREG_eaaddr, IREG_BP);
                 uop_MEM_LOAD_REG(ir, IREG_temp0, IREG_SS_base, IREG_eaaddr);
         }
-        uop_ADD_IMM(ir, IREG_ESP, IREG_EBP, 4);
+        if (stack32)
+                uop_ADD_IMM(ir, IREG_ESP, IREG_EBP, 4);
+        else
+                uop_ADD_IMM(ir, IREG_SP, IREG_BP, 4);
         uop_MOV(ir, IREG_EBP, IREG_temp0);
 
         return op_pc;
