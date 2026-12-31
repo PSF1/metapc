@@ -655,6 +655,7 @@ uint32_t ropXLAT(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fet
         if (!(op_32 & 0x200))
                 uop_AND_IMM(ir, IREG_eaaddr, IREG_eaaddr, 0xffff);
 
+        codegen_check_seg_read(block, ir, op_ea_seg);
         uop_MEM_LOAD_REG(ir, IREG_AL, ireg_seg_base(op_ea_seg), IREG_eaaddr);
 
         return op_pc;
