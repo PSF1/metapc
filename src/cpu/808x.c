@@ -940,66 +940,50 @@ static void segment_prefix() {
         cpu_state.ssegs = 2;
 }
 
-static void rep(int fv) {
+/*A REP prefix (fv: 1 for REPE, 0 for REPNE) and the string instruction after it.
+  Returns 0, or the opcode it found if that is not a string instruction, for
+  execx86() to run.*/
+static int rep(int fv) {
         uint8_t temp;
         int c = CX;
         uint8_t temp2;
         uint16_t tempw, tempw2;
         uint16_t ipc = cpu_state.oldpc; // pc-1;
-        int changeds = 0;
-        uint32_t rep_oldds = ds;
 startrep:
         temp = FETCH();
 
         //        if (firstrepcycle && temp==0xA5) printf("REP MOVSW %06X:%04X %06X:%04X\n",ds,SI,es,DI);
         //        if (output) printf("REP %02X %04X\n",temp,ipc);
         switch (temp) {
-        case 0x08:
-                cpu_state.pc = ipc + 1;
-                cycles -= 2;
-                FETCHCLEAR();
-                break;
         case 0x26: /*ES:*/
-                rep_oldds = ds;
-                ds = es;
-                changeds = 1;
+                segment_prefix();
+                ds = ss = es;
                 cycles -= 2;
                 goto startrep;
-                break;
         case 0x2E: /*CS:*/
-                rep_oldds = ds;
-                ds = cs;
-                changeds = 1;
+                segment_prefix();
+                ds = ss = cs;
                 cycles -= 2;
                 goto startrep;
-                break;
         case 0x36: /*SS:*/
-                rep_oldds = ds;
+                segment_prefix();
                 ds = ss;
-                changeds = 1;
                 cycles -= 2;
                 goto startrep;
-                break;
-        case 0x6E: /*REP OUTSB*/
-                if (c > 0) {
-                        temp2 = readmemb(ds + SI);
-                        outb(DX, temp2);
-                        if (cpu_state.flags & D_FLAG)
-                                SI--;
-                        else
-                                SI++;
-                        c--;
-                        cycles -= 5;
-                }
-                if (c > 0) {
-                        firstrepcycle = 0;
-                        cpu_state.pc = ipc;
-                        if (cpu_state.ssegs)
-                                cpu_state.ssegs++;
-                        FETCHCLEAR();
-                } else
-                        firstrepcycle = 1;
-                break;
+        case 0x3E: /*DS:*/
+                segment_prefix();
+                ss = ds;
+                cycles -= 2;
+                goto startrep;
+        case 0xF0: /*LOCK*/
+        case 0xF1:
+                cycles -= 2;
+                goto startrep;
+        case 0xF2: /*of several REP prefixes, the last one counts*/
+        case 0xF3:
+                fv = temp & 1;
+                cycles -= 2;
+                goto startrep;
         case 0xA4: /*REP MOVSB*/
                 while (c > 0 && !IRQTEST) {
                         temp2 = readmemb(ds + SI);
@@ -1231,20 +1215,15 @@ startrep:
                 } else
                         firstrepcycle = 1;
                 break;
-        default:
-                cpu_state.pc = ipc + 1;
-                cycles -= 20;
-                FETCHCLEAR();
-                //                printf("Bad REP %02X\n",temp);
-                //                dumpregs();
-                //                exit(-1);
+        default: /*not a string instruction: the prefix is part of it and does nothing*/
+                cycles -= 2;
+                return temp;
         }
         CX = c;
-        if (changeds)
-                ds = rep_oldds;
         if (IRQTEST)
                 takeint = 1;
         //        if (pc==ipc) FETCHCLEAR();
+        return 0;
 }
 
 
@@ -1300,6 +1279,7 @@ void execx86(int cycs) {
                 cpu_state.pc++;
                 inhlt = 0;
                 //                if (ins==500000) { dumpregs(); exit(0); }*/
+        decoded:
                 switch (opcode) {
                 case 0x00: /*ADD 8,reg*/
                         fetchea();
@@ -3520,15 +3500,19 @@ void execx86(int cycs) {
                         break;
 
                 case 0xF0: /*LOCK*/
-                case 0xF1: /*LOCK alias*/
+                case 0xF1: /*LOCK alias: a prefix, part of the instruction after it*/
                         cycles -= 4;
-                        break;
+                        goto opcodestart;
 
                 case 0xF2: /*REPNE*/
-                        rep(0);
+                        opcode = rep(0);
+                        if (opcode)
+                                goto decoded;
                         break;
                 case 0xF3: /*REPE*/
-                        rep(1);
+                        opcode = rep(1);
+                        if (opcode)
+                                goto decoded;
                         break;
 
                 case 0xF4: /*HLT*/
