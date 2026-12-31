@@ -562,11 +562,14 @@ boards have no EMS and no memory from A0000h moved above 1 MB.
 
 What the plugin does is place the RAM past 640 KB, as extended memory or as
 EMS. A DIP switch chooses on the real board, and "Board settings" in MetaPC.
-MetaPC has no EMS driver for DOS to go with it.
+For EMS, DOS needs the chipset's own driver, which is not part of MetaPC:
+`DEVICE=SEMS5.SYS` (or `SEMS4.SYS`) in `CONFIG.SYS`. Suntac's drivers 1.02 and
+4.0 find all the pages, 24, 88 or 216 of them with 1, 2 or 4 MB.
 
 The Protek Suntac 286 (Award 286 Modular BIOS 3.01) boots FreeDOS from a
 floppy with 640 KB to 4 MB, with either setting of the switch, and boots from
-an IDE hard disk. With a new CMOS it asks for its Setup (Ctrl+Alt+Esc).
+an IDE hard disk. With a new CMOS it asks for its Setup (Ctrl+Alt+Esc). The
+Award 3.03HL of a board with the C008, two chips of 16 KB, boots FreeDOS too.
 
 ## Testing a chipset plugin
 

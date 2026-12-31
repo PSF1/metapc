@@ -2169,18 +2169,24 @@ static int suntac(void) {
                                              "extended memory is there");
                         suntac_check(suntac_read(0xd0000) == -1, "an EMS page is there after a reset");
 
-                        /*R0: read enable (bit 7) and the port address (A9-A3); read, bit 7 is 0: transfer done*/
+                        /*R0: read enable (bit 7) and the port address (A9-A3); read, bit 7 is 1 while a register
+                          is transferred and then 0. Suntac's EMS drivers (SEMS4.SYS, SEMS5.SYS) look for both:
+                          without the 1 after a write they say "EMS HARDWARE NOT FOUND".*/
                         suntac_check(inb(port) == 0xff, "R0 reads before bit 7 enables it");
                         outb(port, init[p]);
+                        suntac_check(inb(port) == (init[p] | 0x80), "R0 does not read a transfer after a write");
                         suntac_check(inb(port) == (init[p] & 0x7f), "R0 does not read the port address, transfer done");
+                        suntac_check(inb(port) == (init[p] & 0x7f), "the transfer starts again without a write");
                         suntac_check(inb(other) == 0xff, "registers at the other address");
                         for (i = 1; i < 8; i++)
                                 suntac_check(inb(port + i) == 0xff, "a register other than R0 reads");
 
                         outb(port + 2, 0xa0);
                         outb(port + 3, 0xd0);
-                        for (i = 0; i < 4; i++)
+                        for (i = 0; i < 4; i++) {
                                 outb(port + 4 + i, 0x28 + i);
+                                suntac_check((inb(port) & 0x80) && !(inb(port) & 0x80), "a bank's register is not transferred");
+                        }
                         for (i = 0; i < 4; i++) {
                                 uint32_t at = 0xd0000 + i * 0x4000;
 
@@ -2220,6 +2226,7 @@ static int suntac(void) {
 
                         /*R0 moves the registers*/
                         outb(port, 0x80 | (0x258 >> 3));
+                        inb(0x258);
                         suntac_check(inb(0x258) == (0x258 >> 3) && inb(port) == 0xff, "R0 does not move the registers");
                 }
         }

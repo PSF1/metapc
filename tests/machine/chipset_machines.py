@@ -204,6 +204,14 @@ def suntac286_check(ems):
         cmos = m.c.tool("read_cmos").split("00000000")[1].split()[:6]
         if [cmos[i] for i in (1, 3, 5)] != ["00"] * 3:
             problems.append(f"{label}: the clock's alarm in a new CMOS is {cmos[5]}:{cmos[3]}:{cmos[1]}, not 00:00:00")
+        # The Award BIOS 3.03 of a board with the C008 waits for the keyboard controller to be
+        # busy (bit 1 of port 64h) after it sends the self-test, and stops at POST code 03 if not
+        m.out(0x64, 0xAA)
+        busy = m.inp(0x64)
+        m.c.tool("run_for", ms=5)
+        done, answer = m.inp(0x64), m.inp(0x60)
+        if not busy & 2 or done & 3 != 1 or answer != 0x55:
+            problems.append(f"{label}: keyboard controller's self-test: port 64h {busy:02X}h, then {done:02X}h, answer {answer:02X}h")
         if not ems:
             m.out(0xE8, 0x9D)
             if m.inp(0xE8) != 0xFF:
@@ -216,8 +224,10 @@ def suntac286_check(ems):
         ram_window(m, problems, label, 0x1FFFF0, False)
         ram_window(m, problems, label, 0xD0010, False)
         m.out(0xE8, 0x9D)
-        if m.inp(0xE8) != 0x1D:
-            problems.append(f"{label}: R0 reads {m.inp(0xE8):02X}h, not 1Dh")
+        # bit 7: the register is being transferred, then done. Suntac's EMS drivers wait for both
+        status = [m.inp(0xE8), m.inp(0xE8)]
+        if status != [0x9D, 0x1D]:
+            problems.append(f"{label}: R0 reads {status[0]:02X}h {status[1]:02X}h, not 9Dh 1Dh")
         m.out(0xEA, 0xA0)
         m.out(0xEB, 0xD0)
         # a value in each of the 88 pages, through each bank in turn; then all of them read

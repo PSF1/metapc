@@ -50,7 +50,10 @@
 
   - With the switches set for extended memory the EMS registers do not
     answer.
-  - R0 always reads the transfer as done.
+  - How long a register's transfer takes: the first read of R0 after a write
+    says it is not done, the next one that it is. What was written works at
+    once. Suntac's own EMS drivers (SEMS4.SYS and SEMS5.SYS 4.0) need to see
+    both, or they say "EMS HARDWARE NOT FOUND".
   - R2 is kept, but no RAM below 640 KB goes away when it is set smaller.
   - The frame can not cover the BIOS (F0000h-FFFFFh): banks there are not
     mapped.
@@ -75,6 +78,7 @@
 typedef struct suntac_t {
         uint16_t port; /*of R0*/
         uint8_t regs[8];
+        uint8_t pending; /*80h: a register was written and R0 not read since*/
         uint32_t offset[BANKS]; /*of the page in the RAM*/
         uint32_t shown[BANKS];  /*where the bank is, 0 if nowhere*/
         mem_mapping_t bank[BANKS];
@@ -155,15 +159,19 @@ static void banks_recalc(void) {
 /* ---- The registers ---- */
 
 static uint8_t ems_read(uint16_t port, void *priv) {
-        if (port == dev.port && (dev.regs[0] & 0x80))
-                return dev.port >> 3; /*bit 7 clear: transfer done*/
-        return 0xff;
+        uint8_t pending = dev.pending;
+
+        if (port != dev.port || !(dev.regs[0] & 0x80))
+                return 0xff;
+        dev.pending = 0;
+        return pending | (dev.port >> 3);
 }
 
 static void ems_write(uint16_t port, uint8_t val, void *priv) {
         int reg = port & 7;
 
         dev.regs[reg] = val;
+        dev.pending = 0x80;
         if (reg == 0) {
                 uint16_t at = (val & 0x7f) << 3;
 
