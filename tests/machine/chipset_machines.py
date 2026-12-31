@@ -246,6 +246,56 @@ def mvp3_check(m, problems):
     reg(0x61, old)()
 
 
+def scamp_check(m, problems):
+    def reg(r, v):
+        return lambda: m.idx_write(0xEC, 0xED, r, v)
+    # FEAXS (11h) bits 5-4: F0000h-F7FFFh, 1 = writes to the RAM, 2 = reads from it
+    old = m.idx_read(0xEC, 0xED, 0x11)
+    bios_shadow_copy(m, problems, "SCAMP 11h", reg(0x11, (old & 0xCF) | 0x10), reg(0x11, (old & 0xCF) | 0x20))
+    reg(0x11, old)()
+    # CAXS (0Fh) bits 1-0: C0000h-C3FFFh
+    old = m.idx_read(0xEC, 0xED, 0x0F)
+    reg(0x0F, old | 0x03)()
+    ram_window(m, problems, "SCAMP 0Fh=x3h, C0000h RAM", 0xC0010, True)
+    reg(0x0F, old & 0xFC)()
+    ram_window(m, problems, "SCAMP 0Fh=x0h, C0000h not RAM", 0xC0010, False)
+    # EMS page 0, at C0000h, on the RAM at 200000h
+    m.idx_write(0xE8, 0xEA, 0x00, 0x200000 >> 14)
+    m.out(0xEB, 0x00)
+    reg(0x0C, 0x01)()
+    reg(0x0B, 0x80)()
+    m.write(0x200010, 0x3C)
+    m.write(0xC0011, 0xC3)
+    got = m.read(0xC0010)[0], m.read(0x200011)[0]
+    if got != (0x3C, 0xC3):
+        problems.append(f"SCAMP: EMS page 0 on 200000h reads {got[0]:02X}h and writes {got[1]:02X}h, not 3Ch and C3h")
+    reg(0x0B, 0x00)()
+    reg(0x0C, 0x00)()
+    reg(0x0F, old)()
+    # RAMMAP (03h) set for 16 MB (9) on the 4 MB (5): the RAM repeats 4 KB up, and not 2 KB up, as a BIOS sees
+    # it to find its size
+    old = m.idx_read(0xEC, 0xED, 0x03)
+    for v, repeats in [((old & 0xF0) | 0x09, True), (old, False)]:
+        reg(0x03, v)()
+        places = (0x80700, 0x80F00, 0x81700)
+        before = [m.read(a)[0] for a in places]
+        m.write(0x81700, 0x11)
+        m.write(0x80F00, 0x33)
+        m.write(0x80700, 0x22)
+        if m.read(0x80F00)[0] != 0x33:
+            problems.append(f"SCAMP 03h={v:02X}h: the RAM repeats 2 KB up")
+        if (m.read(0x81700)[0] == 0x22) != repeats:
+            problems.append(f"SCAMP 03h={v:02X}h: the RAM {'does not repeat' if repeats else 'repeats'} 4 KB up")
+        for a, b in zip(places, before):
+            m.write(a, b)
+    # EEh: a write turns the A20 gate off, a read turns it on
+    m.out(0xEE, 0x00)
+    off = m.inp(0x92) & 0x02
+    m.inp(0xEE)
+    if off or not m.inp(0x92) & 0x02:
+        problems.append("SCAMP: port EEh does not turn the A20 gate off and on")
+
+
 def i430lx_check(m, problems):
     def reg(r, v):
         return lambda: m.pci2_write(0, 0, r, v)
@@ -599,6 +649,21 @@ case("scat", "award286", (0, 0), 4096, ["scat"], "scat",
 case("scatsx", "kmxc02", (0, 0), 4096, ["scatsx"], "scat",
      idx(0x22, 0x23, [0x01, 0x40, 0x41, 0x44, 0x45, 0x46, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f, 0x60,
                       0x61, 0x62, 0x63, 0x64]) + ports(0x92), bus24=True, preboot=[(0x22, 0x4d), (0x23, 0x0c)])
+# The SCAMP after a reset has the DRAMs set for 512 KB: as a BIOS does first,
+# RAMMAP (03h) is set for the 4 MB, 5, and the slots (SLTPTR, 02h) start at
+# FE0000h (the walk puts back what it read, and 00h leaves no RAM). EMS: a page's address (EAh, EBh), and
+# steps with it on, RAM and remapped RAM (the 384 KB above the 4 MB).
+SCAMP = lambda i: idx(0xec, 0xed, [i])[0]
+SCAMP_EMS = lambda page, addr: [(idx(0xe8, 0xea, [page])[0], addr & 0xff), (idx(0xe8, 0xeb, [page])[0], addr >> 8)]
+SCAMP_CASE = dict(chipsets=["scamp"], plugin="scamp",
+                  walk=idx(0xec, 0xed, list(range(0x00, 0x18))) + idx(0xe8, 0xea, [0x00, 0x05, 0x0b])
+                  + idx(0xe8, 0xeb, [0x00, 0x05, 0x0b]) + ports(0x92),
+                  bus24=True, preboot=[(0xec, 0x03), (0xed, 0x05), (0xec, 0x02), (0xed, 0xfe)], check=scamp_check,
+                  steps=[SCAMP_EMS(page, addr) + [(SCAMP(0x03), rammap), (SCAMP(0x0c), 1 << page & 0xff),
+                                                  (SCAMP(0x0b), 0x80 | 1 << page >> 8)]
+                         for page in (0, 2, 5, 8) for addr in (0x80, 0x100, 0x117) for rammap in (0x05, 0x15)])
+case("scamp", "spc6033p", (0, 0), 4096, **SCAMP_CASE)
+case("scamp-sl386sx25", "cbm_sl386sx25", (0, 0), 4096, **SCAMP_CASE)
 # Headland: its control registers (1EDh/1EFh), and on the AMI 386SX the
 # registers at 22h/23h (82h: the BIOS's shadow RAM; 87h bit 0 resets the CPU, left out)
 case("headland", "ami386", (0, 0), 4096, ["headland"], "headland",

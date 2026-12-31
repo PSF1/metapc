@@ -84,7 +84,9 @@ enum {
         /*RAM and BIOS mapped by the chipset*/                                                                                   \
         F(mem_mapping_enable) D(ram_low_mapping) D(ram_high_mapping) D(bios_mapping) F(mem_read_bios) F(mem_read_biosw)          \
         F(mem_read_biosl) F(mem_write_null) F(mem_write_nullw) F(mem_write_nulll) D(rom) D(biosmask) D(romset) D(mem_a20_key)    \
-        D(cpu_waitstates) F(cpu_get_turbo) F(cpu_set_nonturbo_divider) D(nmi_mask) D(is486) D(cpu_state) F(flushmmucache_cr3)
+        D(cpu_waitstates) F(cpu_get_turbo) F(cpu_set_nonturbo_divider) D(nmi_mask) D(is486) D(cpu_state) F(flushmmucache_cr3)  \
+        F(mem_mapping_set_handler) F(mem_mapping_set_p) F(mem_read_ram) F(mem_read_ramw) F(mem_read_raml) F(mem_write_ram)       \
+        F(mem_write_ramw) F(mem_write_raml)
 
 /*Each name is in MetaPC's list, with the same kind.*/
 #define F(n) enum { checked_func_##n = listed_func_##n };

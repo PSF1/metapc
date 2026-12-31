@@ -52,6 +52,7 @@ The plugins:
 | [`plugins/chipset/i440fx`](../plugins/chipset/i440fx/README.md) | the Intel 440FX chipset (Intel VS440FX): a copy of MetaPC's C code |
 | [`plugins/chipset/i440bx`](../plugins/chipset/i440bx/README.md) | the Intel 440BX chipset, with its AGP bridge (Gigabyte GA-686BX): a copy of MetaPC's C code |
 | [`plugins/chipset/mvp3`](../plugins/chipset/mvp3/README.md) | the VIA Apollo MVP3 chipset, with its AGP bridge (FIC VA-503+): a copy of MetaPC's C code |
+| [`plugins/chipset/scamp`](../plugins/chipset/scamp/README.md) | the VLSI SCAMP chipset (Commodore SL386SX-25, Samsung SPC-6033P): a copy of MetaPC's C code |
 | [`plugins/chipset/scat`](../plugins/chipset/scat/README.md) | the C&T SCAT and SCATsx chipsets (Award 286, GW-286CT, Hyundai Super-286TR, Samsung SPC-4200P/4216P/4620P, Goldstar GDC-212M, KMX-C-02): a copy of MetaPC's C code |
 | [`plugins/chipset/headland`](../plugins/chipset/headland/README.md) | the Headland HT18 chipset (Trigem 286M, Arche AMA-932J, AMI 386SX): a copy of MetaPC's C code |
 
@@ -335,6 +336,11 @@ defines everything else itself.
   read the keyboard controller's A20 gate (`mem_a20_key`), the wait states
   (`cpu_waitstates`) and the turbo (`cpu_get_turbo()`), and slow the CPU
   down when not in turbo (`cpu_set_nonturbo_divider()`).
+  One that shows the RAM otherwise while its DRAMs are not set as they are
+  (SCAMP) gives MetaPC's mapping of the low RAM handlers of its own with
+  `mem_mapping_set_handler()` and `mem_mapping_set_p()`, and the usual ones
+  (`mem_read_ram()`, `mem_write_ram()` and their word and long versions)
+  once they are.
 
 When the plugin is loaded, MetaPC checks that the plugin sees `cpu_state_t`,
 `page_t`, `x86seg` and `CPU` laid out as MetaPC does. A stale SDK, or a copy
@@ -551,12 +557,12 @@ compares everything the chipset does: each value read, each memory state it
 sets, each change to the caches, the A20 gate and CPU resets of port 92h, the
 memory remapping, and the board's devices it turns on and off (floppy, IDE,
 serial and parallel ports). The OPTi 82C495, ACC, ALi M1429, CS8230,
-NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq, i430FX, i430LX, i430HX, i430VX, i440FX, i440BX, MVP3, SCAT and Headland plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
+NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq, i430FX, i430LX, i430HX, i430VX, i440FX, i440BX, MVP3, SCAMP, SCAT and Headland plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
 as on that board, where they share their ports; the ALi M1429's programs
 also reset the PC without starting the machine again, and half of them run
 with a Cyrix CPU; the CS8230's run with several amounts of RAM, as it maps
-the RAM from A0000h by it; the SCAT's and Headland's, on several boards and
-amounts of RAM, also read and write through the RAM mappings the chipset
+the RAM from A0000h by it; the SCAMP's, SCAT's and Headland's, on several
+amounts of RAM (and boards), also read and write through the RAM mappings the chipset
 has on, and the RAM at the end is compared), the OPTi 82C802G plugin with
 86Box's, which the test builds
 unchanged from a copy in `tests/chipset/86box` (see its README). It also
@@ -589,6 +595,8 @@ tests/test-chipset diff i430fx 500                            # PCI, PCI bus res
 tests/test-chipset diff i430hx 500                            # also i430vx, i440fx
 tests/test-chipset diff i440bx 500                            # also mvp3: their AGP bridge and aperture too
 tests/test-chipset diff i430lx 500                            # PCI, its reset port, SMRAM
+tests/test-chipset diff scamp 500                             # ports, EMS and RAM mappings
+tests/test-chipset scamp-banks                                # its DRAM settings, on the C code
 tests/test-chipset diff scat 500                              # also scatsx, headland: ports and RAM mappings
 tests/test-chipset diff opti802g 500                          # the plugin against 86Box's C code
 tests/test-chipset diff opti802g 500 --plugin path/to/copy    # a changed copy of the plugin

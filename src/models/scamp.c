@@ -2,6 +2,9 @@
 #include "io.h"
 #include "mem.h"
 #include "scamp.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static struct {
         int cfg_index;
@@ -711,6 +714,11 @@ void scamp_init(void) {
         uint32_t addr;
         intptr_t c;
 
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/scamp*/
+        if (c_chipset_start("scamp"))
+                return;
+#endif
         memset(&scamp, 0, sizeof(scamp));
         scamp.cfg_regs[CFG_ID] = ID_VL82C311;
         scamp.cfg_enable = 1;

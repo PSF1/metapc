@@ -71,6 +71,10 @@
                     number, the graphics aperture and its table
           mvp3      plugins/chipset/mvp3 against src/models/mvp3.c: the VIA
                     Apollo MVP3, the same way; it has no reset of the PCI bus
+          scamp     plugins/chipset/scamp against src/models/scamp.c: the VLSI
+                    SCAMP, on each amount of RAM its DRAMs make; the programs
+                    also read and write through the RAM mappings, the low
+                    RAM's among them, whose handlers it changes
           scat      plugins/chipset/scat against src/models/scat.c (the SCAT),
           scatsx    and the SCATsx; besides the ports, the programs read
                     and write through the RAM mappings the chipset has on
@@ -544,8 +548,7 @@ void mem_write_raml(uint32_t addr, uint32_t val, void *priv) {
 
 /*A chipset that changes the handlers of the low RAM (SCAMP): its programs
   read and write through that mapping too. The event has the handlers that
-  are there, a bit each, and whether they are the usual ones of the RAM;
-  what others do shows in the reads and the RAM.*/
+  are there, a bit each; which they are shows in the reads and the RAM.*/
 static int ram_low_handled;
 void mem_mapping_set_handler(mem_mapping_t *mapping, uint8_t (*read_b)(uint32_t addr, void *p),
                              uint16_t (*read_w)(uint32_t addr, void *p), uint32_t (*read_l)(uint32_t addr, void *p),
@@ -563,7 +566,7 @@ void mem_mapping_set_handler(mem_mapping_t *mapping, uint8_t (*read_b)(uint32_t 
         event(EV_MAPPING_SET_HANDLER, mapping_number(mapping),
               (read_b != NULL) | (read_w != NULL) << 1 | (read_l != NULL) << 2 | (write_b != NULL) << 3 |
                       (write_w != NULL) << 4 | (write_l != NULL) << 5,
-              (read_b == mem_read_ram) | (write_b == mem_write_ram) << 1);
+              0);
 }
 void mem_mapping_set_p(mem_mapping_t *mapping, void *p) {
         mapping->p = p;
@@ -968,6 +971,14 @@ static const uint8_t i430hx_indexes[] = {0x00, 0x04, 0x05, 0x06, 0x07, 0x07, 0x0
   a reset takes a 0 and then a 1 in bit 2.*/
 static const uint16_t i430lx_data[] = {0xcf9};
 static const uint8_t i430lx_values[] = {0x00, 0x02, 0x04, 0x06};
+/*The SCAMP: SLTPTR, RAMMAP, EMSEN1, EMSEN2 and the shadow RAM registers, and
+  the ends of the registers it has. The other ports: 92h, the EMS map
+  registers (E8h, EAh, EBh), the fast A20 gate (EEh) and the fast CPU
+  reset (EFh).*/
+static const uint8_t scamp_indexes[] = {0x00, 0x01, 0x02, 0x02, 0x03, 0x03, 0x03, 0x03, 0x04, 0x0b, 0x0b,
+                                        0x0c, 0x0c, 0x0e, 0x0f, 0x10, 0x11, 0x16, 0x17};
+static const uint16_t scamp_data[] = {0xed, 0xe8, 0xea, 0xeb, 0xe8, 0xea, 0xeb, 0x92, 0xee, 0xef};
+static const int scamp_mem_sizes[] = {512, 640, 1024, 1536, 2048, 3072, 4096, 5120, 6144, 8192, 12288, 16384};
 static const uint8_t scat_indexes[] = {0x01, 0x40, 0x41, 0x44, 0x45, 0x46, 0x48, 0x48, 0x49, 0x49, 0x4a, 0x4b, 0x4c, 0x4d,
                                        0x4d, 0x4d, 0x4e, 0x4e, 0x4e, 0x4f, 0x4f, 0x4f, 0x60, 0x61, 0x62, 0x63, 0x64, 0xff};
 static const uint16_t scat_data[] = {0x23, 0x92, 0x209, 0x208, 0x20a, 0x219, 0x218, 0x21a};
@@ -1034,6 +1045,9 @@ typedef struct chipset_t {
         /*The F82C710: its programs also open its registers now and then,
           have the mouse send bytes and run the timer that polls it.*/
         int upc;
+        /*The SCAMP: its programs also map EMS pages around the end of the RAM,
+          where the 384 KB from A0000h may be.*/
+        int scamp_ems;
         /*A Super I/O whose registers above 2Fh are those of the logical device
           in 07h, opened by the prologue: its programs also set a device up as a
           BIOS does, and all the devices' registers are read at the end.*/
@@ -1099,6 +1113,9 @@ static const chipset_t chipsets[] = {
         {"i430lx", "i430lx", {"i430lx"}, i430lx_c_start, 0, LIST(i430fx_indexes), LIST(i430lx_data), 1,
          .values = i430lx_values, .value_count = LEN(i430lx_values), .pci_cards = i430fx_cards, .pci_card_count = 1},
         {"compaq", "compaq", {"compaq"}, compaq_c_start, 0, NULL, 0, NULL, 0, 0, NULL, 0, 0, NULL, 0, NULL, 0, NULL, 0, 1},
+        {"scamp", "scamp", {"scamp"}, scamp_c_start, 0xec, LIST(scamp_indexes), LIST(scamp_data), 1, NULL, 0, 1,
+         .ram_mappings = 1, .mem_sizes = scamp_mem_sizes, .mem_size_count = LEN(scamp_mem_sizes),
+         .scamp_ems = 1},
         {"scat", "scat", {"scat"}, scat_c_start, 0x22, LIST(scat_indexes), LIST(scat_data), 1, NULL, 0, 1,
          .romsets = scat_romsets, .romset_count = 2, .ram_mappings = 1},
         {"scatsx", "scat", {"scatsx"}, scatsx_c_start, 0x22, LIST(scat_indexes), LIST(scat_data), 1, NULL, 0, 1,
@@ -1171,6 +1188,23 @@ static void upc_step(uint32_t v, uint32_t w) {
                 break;
         }
         event(EV_READ, 0x50000000, (mouse_queue_start << 8) | mouse_queue_end, mouse_scan);
+}
+
+/*What only a program of the SCAMP does: an EMS page turned on, from the 16 KB
+  before the end of the RAM to those after the 384 KB that may be moved
+  there.*/
+static void scamp_ems_step(uint32_t v, uint32_t w) {
+        int page = (v >> 8) % 12, addr = mem_size / 16 - 1 + (w >> 8) % 26;
+
+        outb(0xec, 0x03);
+        outb(0xed, (w & 0x0f) | ((w & 0x30) ? 0x10 : 0));
+        outb(0xe8, page);
+        outb(0xea, addr & 0xff);
+        outb(0xeb, addr >> 8);
+        outb(0xec, 0x0c);
+        outb(0xed, (1 << page) & 0xff);
+        outb(0xec, 0x0b);
+        outb(0xed, 0x80 | (1 << page) >> 8);
 }
 
 static void open_registers(const chipset_t *chip) {
@@ -1249,9 +1283,10 @@ static void start(const chipset_t *chip, int on_plugin) {
 }
 
 /*A read or write through one of the mappings a chipset that maps the RAM
-  itself has on, at a random address.*/
+  itself has on, at a random address. Words and longs go to the byte handler
+  if there is none for them, as mem.c does.*/
 static void mapping_access(uint32_t v, uint32_t w) {
-        mem_mapping_t *on[MAX_ADDED];
+        mem_mapping_t *on[MAX_ADDED + 1];
         mem_mapping_t *m;
         int c, count = 0;
         uint32_t addr;
@@ -1259,10 +1294,21 @@ static void mapping_access(uint32_t v, uint32_t w) {
         for (c = 0; c < added_count; c++)
                 if (added[c]->enable && added[c]->size)
                         on[count++] = added[c];
+        if (ram_low_handled && ram_low_mapping.enable)
+                on[count++] = &ram_low_mapping;
         if (!count)
                 return;
         m = on[v % count];
         addr = m->base + (w % m->size);
+        if (!m->read_w) {
+                for (c = 0; c < (1 << (((v >> 16) % 6) % 3)); c++) {
+                        if ((v >> 16) % 6 < 3)
+                                event(EV_READ, addr + c, m->read_b(addr + c, m->p), 1);
+                        else
+                                m->write_b(addr + c, v >> (c * 8), m->p);
+                }
+                return;
+        }
         switch ((v >> 16) % 6) {
         case 0:
                 event(EV_READ, addr, m->read_b(addr, m->p), 1);
@@ -1285,7 +1331,9 @@ static void mapping_access(uint32_t v, uint32_t w) {
         }
 }
 
-/*The RAM filled from the seed, and compared at the end 64 KB at a time.*/
+/*The RAM filled from the seed, and compared at the end 64 KB at a time: at
+  least the first MB, as the mapping of the low RAM may go past 512 KB.*/
+static uint32_t compared_ram(void) { return (mem_size < 1024 ? 1024 : mem_size) << 10; }
 static void fill_ram(uint32_t bytes) {
         uint32_t c;
 
@@ -1329,7 +1377,7 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
         if (!rng)
                 rng = 1;
         if (chip->ram_mappings)
-                fill_ram(mem_size << 10);
+                fill_ram(compared_ram());
         serial_irq = (seed & 1) ? 3 : 4;
         mouse_queue_start = mouse_queue_end = mouse_scan = 0;
         added_timer = NULL;
@@ -1346,6 +1394,8 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
                         mapping_access(v, next_rand());
                 } else if (chip->upc && (v >> 28) < 4) {
                         upc_step(v, next_rand());
+                } else if (chip->scamp_ems && (v >> 28) == 6) {
+                        scamp_ems_step(v, next_rand());
                 } else if (chip->logical_devices && (v >> 28) < 2) {
                         logical_device_step(chip, v, next_rand());
                 } else if (r < 30) {
@@ -1393,7 +1443,7 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
                 }
         }
         if (chip->ram_mappings)
-                sum_ram(mem_size << 10, 0x10000);
+                sum_ram(compared_ram(), 0x10000);
 }
 
 /*A program of a PCI chipset: reads and writes of its cards' configuration
@@ -2126,7 +2176,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3 COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"
