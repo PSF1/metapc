@@ -8,8 +8,8 @@ with each other.
 | Directory | Suite, version read | Chip | Tests here | Run on |
 |---|---|---|---|---|
 | `data/8088` | [8088](https://github.com/SingleStepTests/8088) v3, commit `d9d99b76` | AMD D8088 | 32,311 in 317 files | 8088 and 8086: the C core and `plugins/cpu/808x` |
-| `data/80286` | [80286](https://github.com/SingleStepTests/80286) v1.1.0, commit `9cfe9fa1` | Harris N80C286-12, real mode | 32,602 in 326 files | 286: the interpreter, the one core it has |
-| `data/80386` | [80386](https://github.com/SingleStepTests/80386) v1.0.0, commit `96d4dca7` | Intel 386EX (KU80C386EX33), real mode | 47,052 in 941 files | 386DX: the interpreter and the dynarec, each in the C core and in `plugins/cpu/386` |
+| `data/80286` | [80286](https://github.com/SingleStepTests/80286) v1.1.0, commit `9cfe9fa1` | Harris N80C286-12, real mode | 32,607 in 326 files | 286: the interpreter, the one core it has |
+| `data/80386` | [80386](https://github.com/SingleStepTests/80386) v1.0.0, commit `96d4dca7` | Intel 386EX (KU80C386EX33), real mode | 47,061 in 941 files | 386DX: the interpreter and the dynarec, each in the C core and in `plugins/cpu/386` |
 
 The suite's README says that its core tests give the same registers, memory and exceptions as the
 8086 suite, captured from an Intel P80C86A-2: one set serves both chips. The tests of the 80186 and of the

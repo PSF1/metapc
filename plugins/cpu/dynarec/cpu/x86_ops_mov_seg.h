@@ -279,7 +279,7 @@ static int opLDS_w_a16(uint32_t fetchdat) {
         ILLEGAL_ON(cpu_mod == 3);
         SEG_CHECK_READ(cpu_state.ea_seg);
         addr = readmemw(easeg, cpu_state.eaaddr);
-        seg = readmemw(easeg, cpu_state.eaaddr + 2);
+        seg = readmemw(easeg, (cpu_state.eaaddr + 2) & 0xffff);
         if (cpu_state.abrt)
                 return 1;
         loadseg(seg, &cpu_state.seg_ds);
@@ -318,7 +318,7 @@ static int opLDS_l_a16(uint32_t fetchdat) {
         ILLEGAL_ON(cpu_mod == 3);
         SEG_CHECK_READ(cpu_state.ea_seg);
         addr = readmeml(easeg, cpu_state.eaaddr);
-        seg = readmemw(easeg, cpu_state.eaaddr + 4);
+        seg = readmemw(easeg, (cpu_state.eaaddr + 4) & 0xffff);
         if (cpu_state.abrt)
                 return 1;
         loadseg(seg, &cpu_state.seg_ds);
@@ -358,7 +358,7 @@ static int opLSS_w_a16(uint32_t fetchdat) {
         ILLEGAL_ON(cpu_mod == 3);
         SEG_CHECK_READ(cpu_state.ea_seg);
         addr = readmemw(easeg, cpu_state.eaaddr);
-        seg = readmemw(easeg, cpu_state.eaaddr + 2);
+        seg = readmemw(easeg, (cpu_state.eaaddr + 2) & 0xffff);
         if (cpu_state.abrt)
                 return 1;
         loadseg(seg, &cpu_state.seg_ss);
@@ -397,7 +397,7 @@ static int opLSS_l_a16(uint32_t fetchdat) {
         ILLEGAL_ON(cpu_mod == 3);
         SEG_CHECK_READ(cpu_state.ea_seg);
         addr = readmeml(easeg, cpu_state.eaaddr);
-        seg = readmemw(easeg, cpu_state.eaaddr + 4);
+        seg = readmemw(easeg, (cpu_state.eaaddr + 4) & 0xffff);
         if (cpu_state.abrt)
                 return 1;
         loadseg(seg, &cpu_state.seg_ss);
@@ -438,7 +438,7 @@ static int opLSS_l_a32(uint32_t fetchdat) {
                 SEG_CHECK_READ(cpu_state.ea_seg);                                                                                \
                 ILLEGAL_ON(cpu_mod == 3);                                                                                        \
                 addr = readmemw(easeg, cpu_state.eaaddr);                                                                        \
-                seg = readmemw(easeg, cpu_state.eaaddr + 2);                                                                     \
+                seg = readmemw(easeg, (cpu_state.eaaddr + 2) & 0xffff);                                                          \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
                 loadseg(seg, &sel);                                                                                              \
@@ -479,7 +479,7 @@ static int opLSS_l_a32(uint32_t fetchdat) {
                 SEG_CHECK_READ(cpu_state.ea_seg);                                                                                \
                 ILLEGAL_ON(cpu_mod == 3);                                                                                        \
                 addr = readmeml(easeg, cpu_state.eaaddr);                                                                        \
-                seg = readmemw(easeg, cpu_state.eaaddr + 4);                                                                     \
+                seg = readmemw(easeg, (cpu_state.eaaddr + 4) & 0xffff);                                                          \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
                 loadseg(seg, &sel);                                                                                              \

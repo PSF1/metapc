@@ -507,9 +507,17 @@
 80386/D2.4 250
 80386/D2.5 800 1150
 
-# POPA and RETF with SP near FFFFh: the recompiled ones read the words after offset FFFFh from the next 64 KB,
-# not from offset 0.
+# POPA and RETF with SP near FFFFh, and a far pointer at offset FFFEh: the recompiled instructions read what
+# is after offset FFFFh from the next 64 KB, not from offset 0.
+80386/0FB2@dynarec 1890
+80386/0FB4@dynarec 1874
+80386/0FB5@dynarec 1882
 80386/61@dynarec 1100 1550 2200
+80386/660FB2@dynarec 1261
+80386/660FB4@dynarec 1245
+80386/660FB5@dynarec 1237
+80386/C4@dynarec 909
+80386/C5@dynarec 901
 80386/CA@dynarec 2400
 80386/CB@dynarec 900
 

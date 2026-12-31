@@ -757,7 +757,7 @@ static int opBOUND_w_a16(uint32_t fetchdat) {
         ILLEGAL_ON(cpu_mod == 3);
         SEG_CHECK_READ(cpu_state.ea_seg);
         low = geteaw();
-        high = readmemw(easeg, cpu_state.eaaddr + 2);
+        high = readmemw(easeg, (cpu_state.eaaddr + 2) & 0xffff);
         if (cpu_state.abrt)
                 return 1;
 
