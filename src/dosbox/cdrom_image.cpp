@@ -18,6 +18,7 @@
 
 /* Modified for use with PCem by bit */
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -70,7 +71,7 @@ int64_t CDROM_Interface_Image::BinaryFile::getLength() {
 	return length;
 }
 
-CDROM_Interface_Image::CDROM_Interface_Image() {
+CDROM_Interface_Image::CDROM_Interface_Image() : sheetSession(1) {
 }
 
 CDROM_Interface_Image::~CDROM_Interface_Image() {
@@ -83,6 +84,7 @@ void CDROM_Interface_Image::InitNewMedia() {
 bool CDROM_Interface_Image::SetDevice(char *path, int forceCD) {
 	if (LoadCueSheet(path))
 		return true;
+	ClearTracks(); // not a cue sheet, or a wrong one: close the files it opened
 	if (LoadIsoFile(path))
 		return true;
 
@@ -106,6 +108,33 @@ bool CDROM_Interface_Image::GetAudioTracks(int &stTrack, int &end, TMSF &leadOut
 
 int CDROM_Interface_Image::GetLeadoutSector() {
 	return tracks.empty() ? 0 : tracks[tracks.size() - 1].start;
+}
+
+int CDROM_Interface_Image::GetSessions() {
+	return tracks.empty() ? 0 : tracks.back().session;
+}
+
+int CDROM_Interface_Image::GetTrackSession(int track) {
+	return (track < 1 || track > (int)tracks.size()) ? 0 : tracks[track - 1].session;
+}
+
+int CDROM_Interface_Image::GetTrackStart(int track) {
+	return (track < 1 || track > (int)tracks.size()) ? 0 : tracks[track - 1].start;
+}
+
+int CDROM_Interface_Image::GetSessionLeadout(int session) {
+	int leadout = 0;
+	for (size_t i = 0; i + 1 < tracks.size(); i++)
+		if (tracks[i].session == session)
+			leadout = tracks[i].start + tracks[i].length;
+	return leadout;
+}
+
+void CDROM_Interface_Image::SetLeadout(int sector) {
+	if (tracks.size() < 2 || sector <= tracks[tracks.size() - 2].start || sector >= tracks.back().start)
+		return;
+	tracks[tracks.size() - 2].length = sector - tracks[tracks.size() - 2].start;
+	tracks.back().start = sector;
 }
 
 bool CDROM_Interface_Image::GetAudioTrackInfo(int track, int &track_number, TMSF &start, unsigned char &attr) {
@@ -177,7 +206,20 @@ bool CDROM_Interface_Image::ReadSector(Bit8u *buffer, bool raw, unsigned long se
 	if (track < 0)
 		return false;
 
-	int64_t seek = tracks[track].skip + (int64_t)(sector - tracks[track].start) * tracks[track].sectorSize;
+	// between the end of the track and the start of the next one
+	if (sector >= (unsigned long)(tracks[track].start + tracks[track].length)) {
+		Track &next = tracks[track + 1];
+		int before = next.start - (int)sector;
+		if (before > next.indexed) {
+			if (before > next.indexed + next.silent)
+				return false; // lead-out and lead-in between sessions
+			memset(buffer, 0, raw ? RAW_SECTOR_SIZE : COOKED_SECTOR_SIZE);
+			return true;
+		}
+		track++;
+	}
+
+	int64_t seek = tracks[track].skip + ((int64_t)sector - tracks[track].start) * tracks[track].sectorSize;
 	int length = (raw ? RAW_SECTOR_SIZE : COOKED_SECTOR_SIZE);
 	if (tracks[track].sectorSize != RAW_SECTOR_SIZE && raw)
 		return false;
@@ -193,7 +235,7 @@ bool CDROM_Interface_Image::LoadIsoFile(char *filename) {
 	tracks.clear();
 
 	// data track
-	Track track = {0, 0, 0, 0, 0, 0, 0, false, NULL};
+	Track track = {0, 0, 0, 0, 0, 0, 0, false, NULL, 1, 0, 0, 0};
 	bool error;
 	track.file = new BinaryFile(filename, error);
 	if (error) {
@@ -217,8 +259,10 @@ bool CDROM_Interface_Image::LoadIsoFile(char *filename) {
 	} else if (CanReadPVD(track.file, RAW_SECTOR_SIZE, true)) {
 		track.sectorSize = RAW_SECTOR_SIZE;
 		track.mode2 = true;
-	} else
+	} else {
+		delete track.file;
 		return false;
+	}
 
 	track.length = (int)(track.file->getLength() / track.sectorSize);
 	tracks.push_back(track);
@@ -265,12 +309,15 @@ static string dirname(char *file) {
 #endif
 
 bool CDROM_Interface_Image::LoadCueSheet(char *cuefile) {
-	Track track = {0, 0, 0, 0, 0, 0, 0, false, NULL};
+	Track track = {0, 0, 0, 0, 0, 0, 0, false, NULL, 1, 0, 0, 0};
 	tracks.clear();
 	int shift = 0;
 	int currPregap = 0;
 	int totalPregap = 0;
-	int prestart = 0;
+	int prestart = -1; // no INDEX 00
+	int session = 1;
+	SessionGap gap = {-1, -1, -1, -1};
+	SessionGap nextGap = gap;
 	bool success;
 	bool canAddTrack = false;
 	char tmp[MAX_FILENAME_LENGTH];        // dirname can change its argument
@@ -294,14 +341,18 @@ bool CDROM_Interface_Image::LoadCueSheet(char *cuefile) {
 
 		if (command == "TRACK") {
 			if (canAddTrack)
-				success = AddTrack(track, shift, prestart, totalPregap, currPregap);
+				success = AddTrack(track, shift, prestart, totalPregap, currPregap, gap);
 			else
 				success = true;
 
 			track.start = 0;
 			track.skip = 0;
+			track.session = session;
 			currPregap = 0;
-			prestart = 0;
+			prestart = -1;
+			// the lines before TRACK speak of this track, those after it but for LBA, of the next one
+			gap = nextGap;
+			nextGap = SessionGap{-1, -1, -1, -1};
 
 			line >> track.number;
 			track.track_number = track.number;
@@ -345,7 +396,7 @@ bool CDROM_Interface_Image::LoadCueSheet(char *cuefile) {
 			// ignore other indices
 		} else if (command == "FILE") {
 			if (canAddTrack)
-				success = AddTrack(track, shift, prestart, totalPregap, currPregap);
+				success = AddTrack(track, shift, prestart, totalPregap, currPregap, gap);
 			else
 				success = true;
 			canAddTrack = false;
@@ -369,9 +420,18 @@ bool CDROM_Interface_Image::LoadCueSheet(char *cuefile) {
 			success = GetCueFrame(currPregap, line);
 		else if (command == "CATALOG")
 			success = GetCueString(mcn, line);
+		else if (command == "REM") {
+			GetCueRemark(line, session, nextGap);
+			if (nextGap.lba >= 0) {
+				if (canAddTrack)
+					gap.lba = nextGap.lba;
+				nextGap.lba = -1;
+			}
+			success = true;
+		}
 			// ignored commands
 		else if (command == "CDTEXTFILE" || command == "FLAGS" || command == "ISRC"
-			|| command == "PERFORMER" || command == "POSTGAP" || command == "REM"
+			|| command == "PERFORMER" || command == "POSTGAP"
 			|| command == "SONGWRITER" || command == "TITLE" || command == "")
 			success = true;
 			// failure
@@ -382,7 +442,7 @@ bool CDROM_Interface_Image::LoadCueSheet(char *cuefile) {
 			return false;
 	}
 	// add last track
-	if (!AddTrack(track, shift, prestart, totalPregap, currPregap))
+	if (!AddTrack(track, shift, prestart, totalPregap, currPregap, gap))
 		return false;
 
 	// add leadout track
@@ -392,21 +452,67 @@ bool CDROM_Interface_Image::LoadCueSheet(char *cuefile) {
 	track.start = 0;
 	track.length = 0;
 	track.file = NULL;
-	if (!AddTrack(track, shift, 0, totalPregap, 0))
+	if (!AddTrack(track, shift, -1, totalPregap, 0, gap))
 		return false;
 
 	return true;
 }
 
-bool CDROM_Interface_Image::AddTrack(Track &curr, int &shift, int prestart, int &totalPregap, int currPregap) {
+/* The remarks that describe the sessions of a disc. Two ways of writing them are known: redumper's, where LEAD-OUT,
+   LEAD-IN and PREGAP are lengths of what lies between two sessions,
+	REM LEAD-OUT 01:30:00
+	REM SESSION 02
+	REM LEAD-IN 01:00:00
+	REM PREGAP 00:02:00
+   and IsoBuster's, where LEAD-OUT is a position in the file and the start of each track comes after its INDEX 01,
+	REM LEAD-OUT 33:48:70
+	REM SESSION 02
+	  TRACK 18 MODE2/2352
+	    INDEX 01 36:20:70
+	    REM LBA: 163570
+   (or REM MSF: 36:22:70 = LBA: 163570). Any other remark is just that. */
+void CDROM_Interface_Image::GetCueRemark(istream &in, int &session, SessionGap &gap) {
+	string word;
+	int value;
+
+	GetCueKeyword(word, in);
+	if (word == "SESSION") {
+		if (in >> value && value > 0)
+			session = value;
+	} else if (word == "LEAD-OUT" || word == "LEAD-IN" || word == "PREGAP") {
+		if (GetCueFrame(value, in) && value >= 0)
+			(word == "LEAD-OUT" ? gap.leadout : word == "LEAD-IN" ? gap.leadin : gap.pregap) = value;
+	} else if (word == "LBA:" || word == "MSF:") {
+		string rest;
+		getline(in, rest);
+		size_t lba = rest.find("LBA:");
+		const char *number = word == "LBA:" ? rest.c_str() : lba == string::npos ? "" : rest.c_str() + lba + 4;
+		if (sscanf(number, "%d", &value) == 1 && value >= 0)
+			gap.lba = value;
+	}
+}
+
+/* Sectors between the lead-out of a session and the first track of the next one, when the sheet does not say. */
+#define FIRST_LEADOUT 6750
+#define NEXT_LEADOUT 2250
+#define LEADIN 4500
+#define SESSION_PREGAP 150
+
+bool CDROM_Interface_Image::AddTrack(Track &curr, int &shift, int prestart, int &totalPregap, int currPregap, SessionGap &gap) {
 	// frames between index 0(prestart) and 1(curr.start) must be skipped
 	int skip;
-	if (prestart > 0) {
+	if (prestart >= 0) {
 		if (prestart > curr.start)
 			return false;
 		skip = curr.start - prestart;
 	} else
 		skip = 0;
+
+	int index = curr.start;
+	int newSession = curr.session; // as the sheet numbers them; in the list they are 1, 2, 3...
+	curr.session_gap = 0;
+	curr.silent = currPregap;
+	curr.indexed = skip;
 
 	// first track (track number must be 1)
 	if (tracks.empty()) {
@@ -416,10 +522,23 @@ bool CDROM_Interface_Image::AddTrack(Track &curr, int &shift, int prestart, int 
 		curr.start += currPregap;
 		totalPregap = currPregap;
 		tracks.push_back(curr);
+		tracks.back().session = 1;
+		sheetSession = newSession;
 		return true;
 	}
 
 	Track &prev = *(tracks.end() - 1);
+	bool starts_session = curr.track_number != 0xAA && newSession != sheetSession;
+
+	curr.session = prev.session + (starts_session ? 1 : 0);
+	if (starts_session && gap.lba < 0) {
+		int pregap = gap.pregap >= 0 ? gap.pregap : max(0, SESSION_PREGAP - skip - currPregap);
+		curr.session_gap = (gap.leadout >= 0 ? gap.leadout : prev.session == 1 ? FIRST_LEADOUT : NEXT_LEADOUT) +
+			(gap.leadin >= 0 ? gap.leadin : LEADIN);
+		curr.silent += pregap;
+		currPregap += curr.session_gap + pregap;
+	}
+	sheetSession = newSession;
 
 	// current track consumes data from the same file as the previous
 	if (prev.file == curr.file) {
@@ -439,6 +558,18 @@ bool CDROM_Interface_Image::AddTrack(Track &curr, int &shift, int prestart, int 
 		curr.skip = (int64_t)skip * curr.sectorSize;
 		shift += prev.start + prev.length;
 		totalPregap = currPregap;
+	}
+
+	if (starts_session && gap.lba >= 0) {
+		// the sheet says where the track is, and where the last session ended if the file holds what is between them
+		if (gap.lba > curr.start) {
+			curr.session_gap = gap.lba - curr.start;
+			curr.start += curr.session_gap;
+			totalPregap += curr.session_gap;
+		}
+		int between = index - skip - gap.leadout;
+		if (gap.leadout >= 0 && prev.file == curr.file && between > 0 && between < prev.length)
+			prev.length -= between;
 	}
 
 	// error checks

@@ -563,6 +563,18 @@ add_executable(test-cd-recorder
 target_compile_options(test-cd-recorder PRIVATE -fno-common)
 add_test(NAME cd-recorder COMMAND test-cd-recorder)
 
+# CD images (src/cdrom/cdrom-image.cc, src/dosbox/cdrom_image.cpp): ISO and CUE
+# sheets of one and several sessions, as the drive reads them.
+add_executable(test-cd-image
+        ${CMAKE_SOURCE_DIR}/src/cdrom/cdrom-image.cc
+        ${CMAKE_SOURCE_DIR}/src/cdrom/cdrom-recorder.c
+        ${CMAKE_SOURCE_DIR}/src/dosbox/cdrom_image.cpp
+        cdrom/test_cd_image.cc
+        )
+target_compile_options(test-cd-image PRIVATE -fno-common)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/cd-image)
+add_test(NAME cd-image COMMAND test-cd-image ${CMAKE_CURRENT_BINARY_DIR}/cd-image)
+
 # Audio sources and the inputs they plug into (src/sound/audio_route.c): the
 # configured connection, one plug per jack, silence from an empty jack, one
 # render per sound frame whoever reads it.

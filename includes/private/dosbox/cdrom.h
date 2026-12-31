@@ -129,6 +129,21 @@ class CDROM_Interface_Image : public CDROM_Interface {
                 int sectorSize;
                 bool mode2;
                 TrackFile *file;
+                int session;
+                /* What lies between the previous track and start, in this order: the lead-out and lead-in between
+                   two sessions, which cannot be read, a pregap the file does not hold (PREGAP), read as zeroes,
+                   and the one it does (INDEX 00). */
+                int session_gap;
+                int silent;
+                int indexed;
+        };
+
+        /* What the REM lines of a multisession sheet say about the next track that starts a session; -1: nothing. */
+        struct SessionGap {
+                int leadout; /* length of the lead-out before it or, when lba is given, where it starts in the file */
+                int leadin;
+                int pregap;
+                int lba; /* where the track starts */
         };
 
     public:
@@ -141,6 +156,13 @@ class CDROM_Interface_Image : public CDROM_Interface {
         /* Leadout as a sector count; TMSF can't hold more than 255 minutes (DVD images). */
         int GetLeadoutSector();
         bool GetAudioTrackInfo(int track, int &number, TMSF &start, unsigned char &attr);
+        /* Sessions of the disc (1 unless the CUE sheet has REM SESSION lines), and where they are. */
+        int GetSessions();
+        int GetTrackSession(int track);
+        int GetTrackStart(int track);
+        int GetSessionLeadout(int session);
+        /* Ends the last track, and the disc, at that sector: the file may already hold what comes after it. */
+        void SetLeadout(int sector);
         bool GetAudioSub(int sector, unsigned char &attr, unsigned char &track, unsigned char &index, TMSF &relPos, TMSF &absPos);
         bool GetMediaTrayStatus(bool &mediaPresent, bool &mediaChanged, bool &trayOpen);
         bool ReadSectors(PhysPt buffer, bool raw, unsigned long sector, unsigned long num);
@@ -164,11 +186,13 @@ class CDROM_Interface_Image : public CDROM_Interface {
         bool GetCueKeyword(std::string &keyword, std::istream &in);
         bool GetCueFrame(int &frames, std::istream &in);
         bool GetCueString(std::string &str, std::istream &in);
-        bool AddTrack(Track &curr, int &shift, int prestart, int &totalPregap, int currPregap);
+        void GetCueRemark(std::istream &in, int &session, SessionGap &gap);
+        bool AddTrack(Track &curr, int &shift, int prestart, int &totalPregap, int currPregap, SessionGap &gap);
 
         std::vector<Track> tracks;
         typedef std::vector<Track>::iterator track_it;
         std::string mcn;
+        int sheetSession; /* session of the last track added, as the CUE sheet numbers it */
 };
 
 #endif /* __CDROM_INTERFACE__ */

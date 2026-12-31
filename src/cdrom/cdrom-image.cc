@@ -327,20 +327,22 @@ static int image_readtoc(unsigned char *b, unsigned char starttrack, int msf, in
         return len;
 }
 
+/* READ TOC format 1: the first and last complete sessions, and the first track of the last one. */
 static int image_readtoc_session(unsigned char *b, int msf, int maxlen) {
         if (!cdrom)
                 return 0;
         int len = 4;
 
+        int track = 1;
         int number;
         TMSF tmsf;
         unsigned char attr;
-        cdrom->GetAudioTrackInfo(1, number, tmsf, attr);
-
-        //        pclog("Read TOC session - %i %02X %02X %i %i %02X %02X %02X\n",0, 0, 0,1,1,attr,0,number);
+        while (cdrom->GetTrackSession(track) < cdrom->GetSessions())
+                track++;
+        cdrom->GetAudioTrackInfo(track, number, tmsf, attr);
 
         b[2] = 1;
-        b[3] = 1;
+        b[3] = cdrom->GetSessions();
         b[len++] = 0; /* reserved */
         b[len++] = attr;
         b[len++] = number; /* track number */
@@ -351,7 +353,7 @@ static int image_readtoc_session(unsigned char *b, int msf, int maxlen) {
                 b[len++] = tmsf.sec;
                 b[len++] = tmsf.fr;
         } else {
-                uint32_t temp = MSFtoLBA(tmsf.min, tmsf.sec, tmsf.fr) - 150;
+                uint32_t temp = cdrom->GetTrackStart(track);
                 b[len++] = temp >> 24;
                 b[len++] = temp >> 16;
                 b[len++] = temp >> 8;
@@ -361,47 +363,50 @@ static int image_readtoc_session(unsigned char *b, int msf, int maxlen) {
         return len;
 }
 
+static int raw_toc_entry(unsigned char *b, int session, unsigned char attr, int point, int min, int sec, int fr) {
+        b[0] = session;
+        b[1] = attr;
+        b[2] = 0; /* TNO: the lead-in */
+        b[3] = point;
+        b[4] = b[5] = b[6] = b[7] = 0;
+        b[8] = min;
+        b[9] = sec;
+        b[10] = fr;
+        return 11;
+}
+
+/* READ TOC format 2: the lead-in of every session: its first and last tracks (points A0 and A1), its lead-out
+   (A2) and where its tracks start. */
 static int image_readtoc_raw(unsigned char *b, int maxlen) {
         if (!cdrom)
                 return 0;
 
-        int track;
         int len = 4;
-
-        int first_track;
-        int last_track;
-        int number;
-        unsigned char attr;
+        int first_track, last_track;
         TMSF tmsf;
         cdrom->GetAudioTracks(first_track, last_track, tmsf);
 
-        b[2] = first_track;
-        b[3] = last_track;
+        b[2] = 1;
+        b[3] = cdrom->GetSessions();
+        for (int session = 1, track = first_track; session <= cdrom->GetSessions(); session++) {
+                int first = track, last = track, number;
+                unsigned char attr, last_attr;
 
-        for (track = first_track; track <= last_track; track++) {
-                if ((len + 11) > maxlen) {
-                        pclog("image_readtocraw: This iteration would fill the buffer beyond the bounds, aborting...\n");
-                        return len;
+                while (last < last_track && cdrom->GetTrackSession(last + 1) == session)
+                        last++;
+                cdrom->GetAudioTrackInfo(first, number, tmsf, attr);
+                cdrom->GetAudioTrackInfo(last, number, tmsf, last_attr);
+                len += raw_toc_entry(&b[len], session, attr, 0xa0, first, 0, 0); /* CD-DA or CD-ROM */
+                len += raw_toc_entry(&b[len], session, last_attr, 0xa1, last, 0, 0);
+                FRAMES_TO_MSF(cdrom->GetSessionLeadout(session) + 150, &tmsf.min, &tmsf.sec, &tmsf.fr);
+                len += raw_toc_entry(&b[len], session, last_attr, 0xa2, tmsf.min, tmsf.sec, tmsf.fr);
+                for (; track <= last; track++) {
+                        cdrom->GetAudioTrackInfo(track, number, tmsf, attr);
+                        len += raw_toc_entry(&b[len], session, attr, number, tmsf.min, tmsf.sec, tmsf.fr);
                 }
-
-                cdrom->GetAudioTrackInfo(track, number, tmsf, attr);
-
-                //              pclog("read_toc: Track %02X - number %02X control %02X adr %02X address %02X %02X %02X %02X\n",
-                //              track, toc[track].cdte_track, toc[track].cdte_ctrl, toc[track].cdte_adr, 0,
-                //              toc[track].cdte_addr.msf.minute, toc[track].cdte_addr.msf.second, toc[track].cdte_addr.msf.frame);
-
-                b[len++] = track;
-                b[len++] = attr;
-                b[len++] = 0;
-                b[len++] = 0;
-                b[len++] = 0;
-                b[len++] = 0;
-                b[len++] = 0;
-                b[len++] = 0;
-                b[len++] = tmsf.min;
-                b[len++] = tmsf.sec;
-                b[len++] = tmsf.fr;
         }
+        b[0] = (len - 2) >> 8;
+        b[1] = (len - 2) & 0xff;
         return len;
 }
 
@@ -453,7 +458,7 @@ int image_open(char *fn) {
                 cdrom_capacity = 0;
                 return recorder_open(fn) ? 1 : 0;
         }
-        recorder_close();
+        image_close(); /* the image that was there */
 
         cdrom = new CDROM_Interface_Image();
         if (!cdrom->SetDevice(fn, false)) {
