@@ -6,6 +6,10 @@
 [![Tests on Windows arm64](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/PSF1/metapc/badges/tests-windows-arm64.json)](https://github.com/PSF1/metapc/actions/workflows/build.yml?query=branch%3Adev)
 [![Tests on macOS arm64](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/PSF1/metapc/badges/tests-macos-arm64.json)](https://github.com/PSF1/metapc/actions/workflows/build.yml?query=branch%3Adev)
 
+The badges show the state of the `dev` branch: every change is built and tested on each of these
+systems, so you can see at a glance whether MetaPC works on yours. Coverage is how much of the code
+those tests run: the higher it is, the harder it is for a bug to slip in unnoticed.
+
 MetaPC is a fork of [PCem](https://pcem-emulator.co.uk/), the IBM PC emulator.
 
 Copyright (C) 2026 Pedro A. Pelaez for the MetaPC changes. PCem is
