@@ -104,6 +104,7 @@ typedef struct cd_recordable_t {
         int next_track;    /* the invisible track: the one a write would start, 0 if none (a track is open, or the disc
                               complete) */
         uint32_t next_start; /* where it starts */
+        int32_t next_writable; /* where the next WRITE goes: next_start, or the pregap before it once there is a cue sheet */
 } cd_recordable_t;
 
 #define CD_TRACK_AUDIO 0

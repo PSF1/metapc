@@ -893,6 +893,7 @@ static int rec_recordable(cd_recordable_t *info) {
         if (d->disc != CD_WDISC_COMPLETE && !d->open) {
                 info->next_track = d->tracks + 1;
                 info->next_start = next_track_start();
+                info->next_writable = rec.cue_entries ? rec.nwa : (int32_t)info->next_start;
         }
         return 1;
 }
@@ -1137,7 +1138,7 @@ static const cue_entry_t *cue_entry(int32_t lba) {
 
 static int rec_send_cue_sheet(const uint8_t *b, int len) {
         disc_t *d = &rec.d;
-        int32_t start = next_track_start();
+        int32_t start = next_track_start(), offset = 0;
         int pos, first = -1, base = d->tracks, tracks = 0, chars = 0, isrc_chars = 0, n = 0, leadout = 0;
         char isrc[13] = "";
 
@@ -1177,6 +1178,10 @@ static int rec_send_cue_sheet(const uint8_t *b, int len) {
                 if (e[1] == 0) /* the lead-in: the drive writes it */
                         continue;
                 c->lba = ((e[5] * 60) + e[6]) * 75 + e[7] - 150;
+                /* In a later session some hosts (cdrecord) count from the start of the session, not of the disc. */
+                if (!n && c->lba == (e[2] ? 0 : -PREGAP))
+                        offset = start;
+                c->lba += offset;
                 c->control = e[0] >> 4;
                 c->form = e[3];
                 if (e[1] == 0xaa) {

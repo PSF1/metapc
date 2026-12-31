@@ -976,9 +976,13 @@ static int test_write(scsi_cd_data_t *data) {
 
 static int write_type(scsi_cd_data_t *data) { return data->write_params[2] & 0x0f; }
 
+/* Will the disc take another session after this one? */
+static int next_session_allowed(scsi_cd_data_t *data) { return (data->write_params[3] >> 6) == 3; }
+
 /* How a CD is written, for the disc. */
 static cd_write_mode_t write_mode(scsi_cd_data_t *data) {
-        cd_write_mode_t mode = {write_type(data), data->write_params[4] & 0x0f, data->write_params[3] & 0x0f, 0};
+        cd_write_mode_t mode = {write_type(data), data->write_params[4] & 0x0f, data->write_params[3] & 0x0f,
+                                next_session_allowed(data)};
         return mode;
 }
 
@@ -1171,7 +1175,7 @@ static int read_track_information(scsi_cd_data_t *data, uint8_t *cdb) {
                 b[6] = 0x40 | 0x0f; /* Blank, data mode unknown yet */
                 b[7] = 0x01;        /* NWA valid */
                 put32(&b[8], info.next_start);
-                put32(&b[12], info.next_start);
+                put32(&b[12], write_type(data) == CD_WRITE_SAO ? (uint32_t)info.next_writable : info.next_start);
                 put32(&b[16], free);
                 put32(&b[24], free);
         } else {
@@ -1750,7 +1754,7 @@ static int recorder_command(scsi_cd_data_t *data, uint8_t *cdb) {
                         err = test_write(data) ? 0 : atapi->close_track();
                 else if ((cdb[2] & 7) == 2 || (cdb[2] & 7) == 3 || (cdb[2] & 7) == 5 || (cdb[2] & 7) == 6)
                         /* Close session; finalize (CD); DVD+R finalize with minimal radius, finalize the disc */
-                        err = test_write(data) ? 0 : atapi->close_session(0);
+                        err = test_write(data) ? 0 : atapi->close_session((cdb[2] & 7) == 2 && next_session_allowed(data));
                 else
                         err = CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
                 break;
@@ -1925,7 +1929,7 @@ static uint32_t ide_atapi_mode_sense(scsi_cd_data_t *data, uint32_t pos, uint8_t
                              (is_dvd_writer(data) ? 0x10 : 0);
                 /* Writes CD-R, CD-RW, test write; DVD-R */
                 buf[pos++] = (recorder ? 0x07 : 0) | (is_dvd_writer(data) ? 0x10 : 0);
-                buf[pos++] = 1;    /* Supports audio play, not multisession */
+                buf[pos++] = 0x41; /* Supports audio play and multisession */
                 buf[pos++] = 0;    /* Some other stuff not supported */
                 buf[pos++] = 0;    /* Some other stuff not supported (lock state + eject) */
                 buf[pos++] = 0x03; /* Some other stuff not supported */

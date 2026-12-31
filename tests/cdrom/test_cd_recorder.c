@@ -958,6 +958,8 @@ static void test_dao_data(void) {
         for (lba = -150; lba < 90; lba += 30)
                 CHECK(write10(lba, 30) == 0, "test write at %d: %02x/%02x", lba, sense_asc, sense_ascq);
         CHECK(sync_cache() == 0 && disc_info() == 0 && (din[2] & 3) == 0 && file_size(CDR) == 0, "it wrote the disc");
+        CHECK(set_write_page(1, 0, 4, 8) == 0 && track_info(0xff) == 0 && be32(&din[12]) == 0,
+              "a cue sheet not used moves the start of a track at once to %d", (int)be32(&din[12]));
         recorder_close();
         CHECK(set_write_page(1, 0, 4, 8) == 0, "back to track at once");
 }
@@ -1024,6 +1026,135 @@ static void test_raw(int block_type) {
         CHECK(data_is(0, 0) && data_is(59, 59) && raw_is(60, 60) && raw_is(210, 210) && raw_is(249, 249), "read back");
         recorder_close();
         remove_disc(CDR);
+}
+
+static int blank_disc(int type) {
+        uint8_t cdb[12] = {0xa1, type};
+        return cmd(cdb, NULL, 0);
+}
+
+static int session_track(int session) {
+        uint8_t cdb[12] = {0x52, 2, 0, 0, 0, session, 0, 0, 36};
+        return cmd(cdb, NULL, 0);
+}
+
+/* What everyone says of a disc with 100 sectors in its first session and 50 at 11500 in its second one. */
+static void check_two_sessions(const char *what) {
+        CHECK(disc_info() == 0 && din[4] == 2 && din[5] == 2 && din[6] == 2, "%s: %d sessions, tracks %d-%d in the last", what, din[4],
+              din[5], din[6]);
+        CHECK(toc_start(1, NULL) == 0 && toc_start(2, NULL) == 11500 && toc_start(0xaa, NULL) == 11550, "%s: TOC %ld %ld, lead-out %ld",
+              what, toc_start(1, NULL), toc_start(2, NULL), toc_start(0xaa, NULL));
+        CHECK(read_toc(1, 100) == 0 && din_len == 12 && din[2] == 1 && din[3] == 2 && din[6] == 2 && be32(&din[8]) == 11500,
+              "%s: last session %d, track %d at %u", what, din[3], din[6], be32(&din[8]));
+        /* Every session has its A0, A1 and A2. */
+        CHECK(read_toc(2, 200) == 0 && din_len == 4 + 11 * 8 && din[4] == 1 && din[4 + 11 * 4] == 2 && din[4 + 11 * 4 + 3] == 0xa0 &&
+                      din[4 + 11 * 4 + 8] == 2 && din[4 + 11 * 2 + 3] == 0xa2 && din[4 + 11 * 2 + 9] == 3 && din[4 + 11 * 2 + 10] == 25,
+              "%s: raw TOC of %d bytes", what, din_len);
+        CHECK(track_info(2) == 0 && din[3] == 2 && be32(&din[8]) == 11500 && be32(&din[24]) == 50, "%s: track 2 in session %d", what,
+              din[3]);
+        CHECK(session_track(2) == 0 && din[2] == 2 && session_track(1) == 0 && din[2] == 1 && session_track(3) == 2,
+              "%s: tracks by session", what);
+        CHECK(data_is(0, 0) && data_is(99, 99) && data_is(11500, 11500) && data_is(11549, 11549), "%s: read back", what);
+        CHECK(read10(5000, 1) == 2, "%s: read between the sessions", what);
+        CHECK(mode_sense10(0x2a, 0) == 0 && (din[find_page(0x2a) + 4] & 0x40), "%s: the drive does not say it reads sessions", what);
+}
+
+/* Two sessions of data, track at once, as cdrecord -multi and then without it. */
+static void test_multisession(int media) {
+        use_model(RECORDER);
+        remove_disc(CDR);
+        recorder_create_blank(CDR, media, 80);
+        load(CDR);
+        CHECK(set_write_page(1, 3, 4, 8) == 0 && write_blocks(0, 50, 2048, NULL) == 0 && write_blocks(50, 50, 2048, NULL) == 0 &&
+                      close_track() == 0 && close_session() == 0,
+              "session 1: %d/%02x/%02x", sense_key, sense_asc, sense_ascq);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x01 && din[4] == 2 && din[5] == 2 && din[6] == 2,
+              "an open disc: %02x, %d sessions, tracks %d-%d", din[2], din[4], din[5], din[6]);
+        CHECK(din[17] == 1 && din[18] == 33 && din[19] == 25, "next lead-in at %d:%d:%d", din[17], din[18], din[19]);
+        CHECK(track_info(0xff) == 0 && din[2] == 2 && din[3] == 2 && be32(&din[8]) == 11500 && be32(&din[12]) == 11500,
+              "next track %d of session %d at %u", din[2], din[3], be32(&din[12]));
+        CHECK(read_toc(0, 100) == 0 && toc_start(0xaa, NULL) == 100 && data_is(99, 99), "session 1 can't be read");
+        CHECK(file_size(CDR) == 100 * 2048 && file_size(CDR ".bin") < 0, "session 1 is not a plain ISO");
+        recorder_close(); /* another day */
+        load(CDR);
+        CHECK(set_write_page(1, 0, 4, 8) == 0 && write_blocks(100, 1, 2048, NULL) == 2 && sense_asc == 0x21, "wrote in the lead-out");
+        CHECK(write_blocks(11500, 50, 2048, NULL) == 0, "session 2: %d/%02x/%02x", sense_key, sense_asc, sense_ascq);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x05, "session 2 under way: %02x", din[2]);
+        CHECK(toc_start(0xaa, NULL) == 100, "session 2 is in the TOC before it is closed");
+        CHECK(close_track() == 0 && close_session() == 0, "closing session 2 failed");
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e, "closed disc: %02x", din[2]);
+        check_two_sessions("burnt");
+        CHECK(write_blocks(22950, 1, 2048, NULL) == 2, "wrote to a closed disc");
+        CHECK(file_size(CDR) == 100 * 2048 && file_size(CDR ".bin") == 50 * 2352, "files: %ld %ld", file_size(CDR),
+              file_size(CDR ".bin"));
+        CHECK(sheet_has(CDR ".cue", "REM SESSION 02\n"), "a sheet without sessions");
+        recorder_close();
+        load(CDR);
+        check_two_sessions("loaded again");
+        CHECK(image_open((char *)CDR ".cue") == 0, "the sheet can't be read");
+        settle();
+        check_two_sessions("the sheet");
+        image_close();
+
+        load(CDR);
+        if (media == CD_MEDIA_CDR)
+                CHECK(blank_disc(6) == 2, "a CD-R was blanked");
+        else {
+                CHECK(blank_disc(6) == 0, "blanking the last session: %02x", sense_asc);
+                CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x01 && din[4] == 2 && toc_start(0xaa, NULL) == 100 && data_is(99, 99),
+                      "without its last session: %02x, lead-out %ld", din[2], toc_start(0xaa, NULL));
+                CHECK(track_info(0xff) == 0 && be32(&din[12]) == 11500 && read10(11500, 1) == 2 && file_size(CDR ".bin") <= 0,
+                      "the last session is still there");
+                CHECK(blank_disc(5) == 0 && disc_info() == 0 && (din[2] & 0x0f) == 0x05 && din[4] == 1, "session 1 opened: %02x", din[2]);
+                CHECK(track_info(0xff) == 0 && be32(&din[12]) == 100 + 157, "goes on at %u", be32(&din[12]));
+                CHECK(blank_disc(0) == 0 && disc_info() == 0 && (din[2] & 0x0f) == 0 && file_size(CDR) == 0, "blanked: %02x", din[2]);
+        }
+        recorder_close();
+        remove_disc(CDR);
+}
+
+/* Sessions at once: audio, then data, and a third one that closes the disc. The times of the cue sheet are those of
+   the disc in the second session; in the third one they count from the start of the session, as cdrecord has them
+   (it learns where to write from the next writable address the drive gives after it). */
+static void test_multisession_dao(void) {
+        uint8_t cue[8 * 6];
+        static const int first[] = {0, 11600, 18600};
+        int s, n, ctl;
+
+        use_model(RECORDER);
+        remove_disc(ACD);
+        remove(ABIN);
+        recorder_create_blank(ACD, CD_MEDIA_CDR, 80);
+        load(ACD);
+        for (s = 0; s < 3; s++) {
+                int c = s ? 0x41 : 0x01, form = s ? 0x10 : 0x00, size = s ? 2048 : 2352, at = first[s], lba, from = s == 2 ? 0 : at;
+                CHECK(set_write_page(2, s < 2 ? 3 : 0, s ? 4 : 0, s ? 8 : 0) == 0, "session at once refused");
+                CHECK(track_info(0xff) == 0 && be32(&din[12]) == (uint32_t)at, "session %d goes at %u", s + 1, be32(&din[12]));
+                n = msf_entry(cue, c, 0, 0, s ? 0x14 : 0x01, from - 150);
+                n += msf_entry(&cue[n], c, 1, 0, form, from - 150);
+                n += msf_entry(&cue[n], c, 1, 1, form, from);
+                n += msf_entry(&cue[n], c, 0xaa, 1, s ? 0x14 : 0x01, from + (s ? 100 : 200));
+                CHECK(send_cue_sheet(cue, n) == 0, "cue sheet %d refused: %02x/%02x", s + 1, sense_asc, sense_ascq);
+                CHECK(track_info(0xff) == 0 && be32(&din[8]) == (uint32_t)at && (int)be32(&din[12]) == at - 150,
+                      "the pregap of session %d goes at %d", s + 1, (int)be32(&din[12]));
+                for (lba = at - 150; lba < at + (s ? 100 : 200); lba += 25)
+                        CHECK(write_blocks(lba, 25, size, NULL) == 0, "write at %d: %02x/%02x", lba, sense_asc, sense_ascq);
+                CHECK(disc_info() == 0 && (din[2] & 0x0f) == (s < 2 ? 0x01 : 0x0e), "after session %d: %02x", s + 1, din[2]);
+        }
+        CHECK(din[4] == 3 && din[5] == 3 && din[6] == 3, "%d sessions, tracks %d-%d", din[4], din[5], din[6]);
+        CHECK(toc_start(1, &ctl) == 0 && ctl == 0 && toc_start(2, &ctl) == 11600 && ctl == 4 && toc_start(3, NULL) == 18600 &&
+                      toc_start(0xaa, NULL) == 18700,
+              "TOC: %ld %ld %ld", toc_start(1, NULL), toc_start(2, NULL), toc_start(3, NULL));
+        CHECK(raw_is(199, 199) && data_is(11600, 11600) && data_is(11699, 11699) && data_is(18699, 18699), "read back");
+        recorder_close();
+        remove(ACD RECORDER_STATE_SUFFIX);
+        CHECK(image_open((char *)ACD) == 0, "the sheet can't be read");
+        settle();
+        CHECK(read_toc(1, 100) == 0 && din[3] == 3 && din[6] == 3 && be32(&din[8]) == 18600 && raw_is(0, 0) && data_is(18600, 18600),
+              "the sheet reads otherwise");
+        image_close();
+        remove(ABIN);
+        remove_disc(ACD);
 }
 
 /* State files as they were before a disc could hold more than one data track, and files that are not of the disc. */
@@ -1468,6 +1599,9 @@ int main(void) {
         test_dao_data();
         test_raw(3);
         test_raw(1);
+        test_multisession(CD_MEDIA_CDR);
+        test_multisession(CD_MEDIA_CDRW);
+        test_multisession_dao();
         test_old_discs();
         test_dvd_plus_r();
         test_dvd_plus_rw();
