@@ -642,6 +642,22 @@ static void clockhardware() {
 
 
 
+/*Interrupt 0: a division by zero, or a quotient that does not fit. The 8088
+  returns after the instruction, not to it as later CPUs do.*/
+static void divide_error() {
+        if (cpu_state.ssegs) /*the push is not the operand: a segment prefix is not for it*/
+                ss = oldss;
+        writememw(ss, (SP - 2) & 0xFFFF, cpu_state.flags | 0xF000);
+        writememw(ss, (SP - 4) & 0xFFFF, CS);
+        writememw(ss, (SP - 6) & 0xFFFF, cpu_state.pc);
+        SP -= 6;
+        cpu_state.flags &= ~I_FLAG;
+        cpu_state.flags &= ~T_FLAG;
+        cpu_state.pc = readmemw(0, 0);
+        loadcs(readmemw(0, 2));
+        FETCHCLEAR();
+}
+
 /*A segment prefix makes DS and SS that segment until the instruction ends. The
   last one of several counts: the segments kept are those before the first.*/
 static void segment_prefix() {
@@ -956,6 +972,7 @@ void execx86(int cycs) {
         uint16_t addr, tempw, tempw2, tempw3, tempw4;
         int8_t offset;
         int tempws;
+        int64_t quotient;
         uint32_t templ;
         int c;
         int tempi;
@@ -3004,16 +3021,8 @@ void execx86(int cycs) {
                 case 0xD4: /*AAM*/
                         tempws = FETCH();
                         if (!tempws) {
-                                /*AAM 0 raises a divide error, the same way DIV by zero does*/
-                                writememw(ss, (SP - 2) & 0xFFFF, cpu_state.flags | 0xF000);
-                                writememw(ss, (SP - 4) & 0xFFFF, CS);
-                                writememw(ss, (SP - 6) & 0xFFFF, cpu_state.pc);
-                                SP -= 6;
-                                cpu_state.flags &= ~I_FLAG;
-                                cpu_state.flags &= ~T_FLAG;
-                                cpu_state.pc = readmemw(0, 0);
-                                loadcs(readmemw(0, 2));
-                                FETCHCLEAR();
+                                setznp8(0); /*the flags it pushes are those of a result of 0*/
+                                divide_error(); /*AAM 0, as DIV by zero*/
                                 cycles -= 83;
                                 break;
                         }
@@ -3310,94 +3319,24 @@ void execx86(int cycs) {
                                 break;
                         case 0x30: /*DIV AL,b*/
                                 tempw = AX;
-                                if (temp) {
-                                        tempw2 = tempw % temp;
-                                        /*                                        if (!tempw)
-                                                                                {
-                                                                                        writememw((ss+SP)-2,flags|0xF000);
-                                                                                        writememw((ss+SP)-4,cs>>4);
-                                                                                        writememw((ss+SP)-6,pc);
-                                                                                        SP-=6;
-                                                                                        flags&=~I_FLAG;
-                                                                                        pc=readmemw(0);
-                                                                                        cs=readmemw(2)<<4;
-                                                                                        printf("Div by zero
-                                        %04X:%04X\n",cs>>4,pc);
-                                        //                                                dumpregs();
-                                        //                                                exit(-1);
-                                                                                }
-                                                                                else
-                                                                                {*/
-                                        AH = tempw2;
-                                        tempw /= temp;
-                                        AL = tempw & 0xFF;
-                                        //                                        }
-                                } else {
-                                        printf("DIVb BY 0 %04X:%04X\n", cs >> 4, cpu_state.pc);
-                                        writememw(ss, (SP - 2) & 0xFFFF, cpu_state.flags | 0xF000);
-                                        writememw(ss, (SP - 4) & 0xFFFF, CS);
-                                        writememw(ss, (SP - 6) & 0xFFFF, cpu_state.pc);
-                                        SP -= 6;
-                                        cpu_state.flags &= ~I_FLAG;
-                                        cpu_state.flags &= ~T_FLAG;
-                                        cpu_state.pc = readmemw(0, 0);
-                                        //                        printf("F6 30\n");
-                                        loadcs(readmemw(0, 2));
-                                        FETCHCLEAR();
-                                        //                                                cs=loadcs(CS);
-                                        //                                                cs=CS<<4;
-                                        //                                        printf("Div by zero %04X:%04X %02X
-                                        //                                        %02X\n",cs>>4,pc,0xf6,0x30); dumpregs();
-                                        //                                        exit(-1);
-                                }
+                                if (temp && (tempw / temp) <= 0xFF) {
+                                        AH = tempw % temp;
+                                        AL = tempw / temp;
+                                } else /*by zero, or the quotient does not fit*/
+                                        divide_error();
                                 cycles -= 80;
                                 break;
                         case 0x38: /*IDIV AL,b*/
                                 tempws = (int)(int16_t)AX; /*AX is signed here*/
-                                if (temp) {
-                                        tempw2 = tempws % (int)((int8_t)temp);
-                                        /*                                        if (!tempw)
-                                                                                {
-                                                                                        writememw((ss+SP)-2,flags|0xF000);
-                                                                                        writememw((ss+SP)-4,cs>>4);
-                                                                                        writememw((ss+SP)-6,pc);
-                                                                                        SP-=6;
-                                                                                        flags&=~I_FLAG;
-                                                                                        pc=readmemw(0);
-                                                                                        cs=readmemw(2)<<4;
-                                                                                        printf("Div by zero
-                                           %04X:%04X\n",cs>>4,pc);
-                                                                                }
-                                                                                else
-                                                                                {*/
-                                        AH = tempw2 & 0xFF;
-                                        tempws /= (int)((int8_t)temp);
-                                        AL = tempws & 0xFF;
-                                        //                                        }
-                                } else {
-                                        printf("IDIVb BY 0 %04X:%04X\n", cs >> 4, cpu_state.pc);
-                                        writememw(ss, (SP - 2) & 0xFFFF, cpu_state.flags | 0xF000);
-                                        writememw(ss, (SP - 4) & 0xFFFF, CS);
-                                        writememw(ss, (SP - 6) & 0xFFFF, cpu_state.pc);
-                                        SP -= 6;
-                                        cpu_state.flags &= ~I_FLAG;
-                                        cpu_state.flags &= ~T_FLAG;
-                                        cpu_state.pc = readmemw(0, 0);
-                                        //                        printf("F6 38\n");
-                                        loadcs(readmemw(0, 2));
-                                        FETCHCLEAR();
-                                        //                                                cs=loadcs(CS);
-                                        //                                                cs=CS<<4;
-                                        //                                        printf("Div by zero %04X:%04X %02X
-                                        //                                        %02X\n",cs>>4,pc,0xf6,0x38);
-                                }
+                                /*-80h does not fit either: the 8088 divides the absolute values*/
+                                quotient = temp ? tempws / (int8_t)temp : 0;
+                                if (temp && quotient >= -0x7F && quotient <= 0x7F) {
+                                        AH = tempws % (int8_t)temp;
+                                        AL = quotient;
+                                } else
+                                        divide_error();
                                 cycles -= 101;
                                 break;
-
-                                //                                default:
-                                //                                printf("Bad F6 opcode %02X\n",rmdat&0x38);
-                                //                                dumpregs();
-                                //                                exit(-1);
                         }
                         break;
 
@@ -3460,58 +3399,26 @@ void execx86(int cycs) {
                                 cycles -= 128;
                                 break;
                         case 0x30: /*DIV AX,w*/
-                                templ = (DX << 16) | AX;
-                                //                                printf("DIV %08X/%04X\n",templ,tempw);
-                                if (tempw) {
-                                        tempw2 = templ % tempw;
-                                        DX = tempw2;
-                                        templ /= tempw;
-                                        AX = templ & 0xFFFF;
-                                } else {
-                                        printf("DIVw BY 0 %04X:%04X\n", cs >> 4, cpu_state.pc);
-                                        writememw(ss, (SP - 2) & 0xFFFF, cpu_state.flags | 0xF000);
-                                        writememw(ss, (SP - 4) & 0xFFFF, CS);
-                                        writememw(ss, (SP - 6) & 0xFFFF, cpu_state.pc);
-                                        SP -= 6;
-                                        cpu_state.flags &= ~I_FLAG;
-                                        cpu_state.flags &= ~T_FLAG;
-                                        cpu_state.pc = readmemw(0, 0);
-                                        //                        printf("F7 30\n");
-                                        loadcs(readmemw(0, 2));
-                                        FETCHCLEAR();
-                                }
+                                templ = ((uint32_t)DX << 16) | AX;
+                                if (tempw && (templ / tempw) <= 0xFFFF) {
+                                        DX = templ % tempw;
+                                        AX = templ / tempw;
+                                } else /*by zero, or the quotient does not fit*/
+                                        divide_error();
                                 cycles -= 144;
                                 break;
                         case 0x38: /*IDIV AX,w*/
-                                tempws = (int)((DX << 16) | AX);
-                                //                                printf("IDIV %i %i ",tempws,tempw);
-                                if (tempw) {
-                                        /*64-bit so that 0x80000000 / -1 does not trap on the host*/
-                                        tempw2 = (int64_t)tempws % (int)((int16_t)tempw);
-                                        //                                        printf("%04X ",tempw2);
-                                        DX = tempw2;
-                                        tempws = (int64_t)tempws / (int)((int16_t)tempw);
-                                        AX = tempws & 0xFFFF;
-                                } else {
-                                        printf("IDIVw BY 0 %04X:%04X\n", cs >> 4, cpu_state.pc);
-                                        writememw(ss, (SP - 2) & 0xFFFF, cpu_state.flags | 0xF000);
-                                        writememw(ss, (SP - 4) & 0xFFFF, CS);
-                                        writememw(ss, (SP - 6) & 0xFFFF, cpu_state.pc);
-                                        SP -= 6;
-                                        cpu_state.flags &= ~I_FLAG;
-                                        cpu_state.flags &= ~T_FLAG;
-                                        cpu_state.pc = readmemw(0, 0);
-                                        //                        printf("F7 38\n");
-                                        loadcs(readmemw(0, 2));
-                                        FETCHCLEAR();
-                                }
+                                tempws = (int)(((uint32_t)DX << 16) | AX);
+                                /*64-bit so that 0x80000000 / -1 does not trap on the host*/
+                                quotient = tempw ? (int64_t)tempws / (int16_t)tempw : 0;
+                                /*-8000h does not fit either: the 8088 divides the absolute values*/
+                                if (tempw && quotient >= -0x7FFF && quotient <= 0x7FFF) {
+                                        DX = (int64_t)tempws % (int16_t)tempw;
+                                        AX = quotient;
+                                } else
+                                        divide_error();
                                 cycles -= 165;
                                 break;
-
-                                //                                default:
-                                //                                printf("Bad F7 opcode %02X\n",rmdat&0x38);
-                                //                                dumpregs();
-                                //                                exit(-1);
                         }
                         break;
 
