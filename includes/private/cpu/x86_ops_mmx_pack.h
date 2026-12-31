@@ -1,5 +1,18 @@
 #ifndef _X86_OPS_MMX_PACK_H_
 #define _X86_OPS_MMX_PACK_H_
+/*The source of the instructions that unpack the low half: 32 bits in memory*/
+#define MMX_GETSRC_L()                                                                                                           \
+        if (cpu_mod == 3) {                                                                                                      \
+                src = cpu_state.MM[cpu_rm];                                                                                      \
+                CLOCK_CYCLES(1);                                                                                                 \
+        } else {                                                                                                                 \
+                SEG_CHECK_READ(cpu_state.ea_seg);                                                                                \
+                src.q = readmeml(easeg, cpu_state.eaaddr);                                                                       \
+                if (cpu_state.abrt)                                                                                              \
+                        return 1;                                                                                                \
+                CLOCK_CYCLES(2);                                                                                                 \
+        }
+
 static int opPUNPCKLDQ_a16(uint32_t fetchdat) {
         MMX_ENTER();
 
@@ -71,7 +84,7 @@ static int opPUNPCKLBW_a16(uint32_t fetchdat) {
         MMX_ENTER();
 
         fetch_ea_16(fetchdat);
-        MMX_GETSRC();
+        MMX_GETSRC_L();
 
         cpu_state.MM[cpu_reg].b[7] = src.b[3];
         cpu_state.MM[cpu_reg].b[6] = cpu_state.MM[cpu_reg].b[3];
@@ -89,7 +102,7 @@ static int opPUNPCKLBW_a32(uint32_t fetchdat) {
         MMX_ENTER();
 
         fetch_ea_32(fetchdat);
-        MMX_GETSRC();
+        MMX_GETSRC_L();
 
         cpu_state.MM[cpu_reg].b[7] = src.b[3];
         cpu_state.MM[cpu_reg].b[6] = cpu_state.MM[cpu_reg].b[3];
@@ -145,7 +158,7 @@ static int opPUNPCKLWD_a16(uint32_t fetchdat) {
         MMX_ENTER();
 
         fetch_ea_16(fetchdat);
-        MMX_GETSRC();
+        MMX_GETSRC_L();
 
         cpu_state.MM[cpu_reg].w[3] = src.w[1];
         cpu_state.MM[cpu_reg].w[2] = cpu_state.MM[cpu_reg].w[1];
@@ -159,7 +172,7 @@ static int opPUNPCKLWD_a32(uint32_t fetchdat) {
         MMX_ENTER();
 
         fetch_ea_32(fetchdat);
-        MMX_GETSRC();
+        MMX_GETSRC_L();
 
         cpu_state.MM[cpu_reg].w[3] = src.w[1];
         cpu_state.MM[cpu_reg].w[2] = cpu_state.MM[cpu_reg].w[1];

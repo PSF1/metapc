@@ -10,7 +10,15 @@
 #include "codegen_ops_mmx_pack.h"
 #include "codegen_ops_helpers.h"
 
-#define ropPpack(func)                                                                                                           \
+/*The memory operand, into IREG_temp0_Q: 64 bits, or 32 for the instructions that
+  unpack the low half*/
+static void load_q(ir_data_t *ir, x86seg *seg) { uop_MEM_LOAD_REG(ir, IREG_temp0_Q, ireg_seg_base(seg), IREG_eaaddr); }
+static void load_l(ir_data_t *ir, x86seg *seg) {
+        uop_MEM_LOAD_REG(ir, IREG_temp0, ireg_seg_base(seg), IREG_eaaddr);
+        uop_MOVZX(ir, IREG_temp0_Q, IREG_temp0);
+}
+
+#define ropPpack(func, load)                                                                                                     \
         uint32_t rop##func(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32,                 \
                            uint32_t op_pc) {                                                                                     \
                 int dest_reg = (fetchdat >> 3) & 7;                                                                              \
@@ -26,12 +34,13 @@
                         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                                            \
                         target_seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, &op_pc, op_32, 0);                   \
                         codegen_check_seg_read(block, ir, target_seg);                                                           \
-                        uop_MEM_LOAD_REG(ir, IREG_temp0_Q, ireg_seg_base(target_seg), IREG_eaaddr);                              \
+                        load(ir, target_seg);                                                                                    \
                         uop_##func(ir, IREG_MM(dest_reg), IREG_MM(dest_reg), IREG_temp0_Q);                                      \
                 }                                                                                                                \
                                                                                                                                  \
                 return op_pc + 1;                                                                                                \
         }
 
-ropPpack(PACKSSWB) ropPpack(PACKSSDW) ropPpack(PACKUSWB) ropPpack(PUNPCKLBW) ropPpack(PUNPCKLWD) ropPpack(PUNPCKLDQ)
-        ropPpack(PUNPCKHBW) ropPpack(PUNPCKHWD) ropPpack(PUNPCKHDQ)
+ropPpack(PACKSSWB, load_q) ropPpack(PACKSSDW, load_q) ropPpack(PACKUSWB, load_q)
+        ropPpack(PUNPCKLBW, load_l) ropPpack(PUNPCKLWD, load_l) ropPpack(PUNPCKLDQ, load_l)
+        ropPpack(PUNPCKHBW, load_q) ropPpack(PUNPCKHWD, load_q) ropPpack(PUNPCKHDQ, load_q)
