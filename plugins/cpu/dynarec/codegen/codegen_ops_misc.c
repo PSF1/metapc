@@ -555,14 +555,16 @@ uint32_t ropSTD(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetc
 }
 
 uint32_t ropCLI(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
-        if (!IOPLp && (cr4 & (CR4_VME | CR4_PVI)))
+        /*Whether it may is known here only at CPL 0: the block may run again with another IOPL*/
+        if ((msw & 1) && ((cpu_state.eflags & VM_FLAG) || CPL))
                 return 0;
 
         uop_AND_IMM(ir, IREG_flags, IREG_flags, ~I_FLAG);
         return op_pc;
 }
 uint32_t ropSTI(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
-        if (!IOPLp && (cr4 & (CR4_VME | CR4_PVI)))
+        /*Whether it may is known here only at CPL 0: the block may run again with another IOPL*/
+        if ((msw & 1) && ((cpu_state.eflags & VM_FLAG) || CPL))
                 return 0;
 
         uop_OR_IMM(ir, IREG_flags, IREG_flags, I_FLAG);
