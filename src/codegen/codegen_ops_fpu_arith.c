@@ -11,6 +11,24 @@
 #include "codegen_ops_fpu_arith.h"
 #include "codegen_ops_helpers.h"
 
+/*The zero divide flag of the status word, and its mask in the control word*/
+#define NPX_ZERODIVIDE 4
+
+/*Before a division: sets the flag if the divisor is zero, as x87_div() does
+  in the interpreter*/
+static void fpu_divisor(ir_data_t *ir, int divisor) {
+        uop_MOV_IMM(ir, IREG_temp1_W, 0);
+        uop_MOV_DOUBLE_INT(ir, IREG_temp1_D, IREG_temp1_W);
+        uop_FCOM(ir, IREG_temp0_W, divisor, IREG_temp1_D);
+        /*equal: C3, and not C0 (a NaN gives both)*/
+        uop_SHR_IMM(ir, IREG_temp1_W, IREG_temp0_W, 12);
+        uop_SHR_IMM(ir, IREG_temp0_W, IREG_temp0_W, 6);
+        uop_XOR(ir, IREG_temp0_W, IREG_temp0_W, IREG_temp1_W);
+        uop_AND(ir, IREG_temp0_W, IREG_temp0_W, IREG_temp1_W);
+        uop_AND_IMM(ir, IREG_temp0_W, IREG_temp0_W, NPX_ZERODIVIDE);
+        uop_OR(ir, IREG_NPXS, IREG_NPXS, IREG_temp0_W);
+}
+
 uint32_t ropFADD(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
         int src_reg = fetchdat & 7;
 
@@ -74,7 +92,10 @@ uint32_t ropFCOMPP(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t f
 uint32_t ropFDIV(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
         int src_reg = fetchdat & 7;
 
+        if (!(cpu_state.npxc & NPX_ZERODIVIDE))
+                return 0; /*the interpreter raises the exception*/
         uop_FP_ENTER(ir);
+        fpu_divisor(ir, IREG_ST(src_reg));
         uop_FDIV(ir, IREG_ST(0), IREG_ST(0), IREG_ST(src_reg));
         uop_MOV_IMM(ir, IREG_tag(0), TAG_VALID);
 
@@ -83,7 +104,10 @@ uint32_t ropFDIV(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fet
 uint32_t ropFDIVR(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
         int src_reg = fetchdat & 7;
 
+        if (!(cpu_state.npxc & NPX_ZERODIVIDE))
+                return 0; /*the interpreter raises the exception*/
         uop_FP_ENTER(ir);
+        fpu_divisor(ir, IREG_ST(0));
         uop_FDIV(ir, IREG_ST(0), IREG_ST(src_reg), IREG_ST(0));
         uop_MOV_IMM(ir, IREG_tag(0), TAG_VALID);
 
@@ -92,7 +116,10 @@ uint32_t ropFDIVR(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
 uint32_t ropFDIVr(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
         int dest_reg = fetchdat & 7;
 
+        if (!(cpu_state.npxc & NPX_ZERODIVIDE))
+                return 0; /*the interpreter raises the exception*/
         uop_FP_ENTER(ir);
+        fpu_divisor(ir, IREG_ST(0));
         uop_FDIV(ir, IREG_ST(dest_reg), IREG_ST(dest_reg), IREG_ST(0));
         uop_MOV_IMM(ir, IREG_tag(dest_reg), TAG_VALID);
 
@@ -101,7 +128,10 @@ uint32_t ropFDIVr(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
 uint32_t ropFDIVRr(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
         int dest_reg = fetchdat & 7;
 
+        if (!(cpu_state.npxc & NPX_ZERODIVIDE))
+                return 0; /*the interpreter raises the exception*/
         uop_FP_ENTER(ir);
+        fpu_divisor(ir, IREG_ST(dest_reg));
         uop_FDIV(ir, IREG_ST(dest_reg), IREG_ST(0), IREG_ST(dest_reg));
         uop_MOV_IMM(ir, IREG_tag(dest_reg), TAG_VALID);
 
@@ -110,7 +140,10 @@ uint32_t ropFDIVRr(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t f
 uint32_t ropFDIVP(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
         int dest_reg = fetchdat & 7;
 
+        if (!(cpu_state.npxc & NPX_ZERODIVIDE))
+                return 0; /*the interpreter raises the exception*/
         uop_FP_ENTER(ir);
+        fpu_divisor(ir, IREG_ST(0));
         uop_FDIV(ir, IREG_ST(dest_reg), IREG_ST(dest_reg), IREG_ST(0));
         uop_MOV_IMM(ir, IREG_tag(dest_reg), TAG_VALID);
         fpu_POP(block, ir);
@@ -120,7 +153,10 @@ uint32_t ropFDIVP(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
 uint32_t ropFDIVRP(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
         int dest_reg = fetchdat & 7;
 
+        if (!(cpu_state.npxc & NPX_ZERODIVIDE))
+                return 0; /*the interpreter raises the exception*/
         uop_FP_ENTER(ir);
+        fpu_divisor(ir, IREG_ST(dest_reg));
         uop_FDIV(ir, IREG_ST(dest_reg), IREG_ST(0), IREG_ST(dest_reg));
         uop_MOV_IMM(ir, IREG_tag(dest_reg), TAG_VALID);
         fpu_POP(block, ir);
@@ -300,12 +336,15 @@ uint32_t ropFUCOMPP(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t 
                                uint32_t op_pc) {                                                                                 \
                 x86seg *target_seg;                                                                                              \
                                                                                                                                  \
+                if (!(cpu_state.npxc & NPX_ZERODIVIDE))                                                                          \
+                        return 0; /*the interpreter raises the exception*/                                                       \
                 uop_FP_ENTER(ir);                                                                                                \
                 uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                                                    \
                 op_pc--;                                                                                                         \
                 target_seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, &op_pc, op_32, 0);                           \
                 codegen_check_seg_read(block, ir, target_seg);                                                                   \
                 load_uop(ir, IREG_temp0_D, ireg_seg_base(target_seg), IREG_eaaddr);                                              \
+                fpu_divisor(ir, IREG_temp0_D);                                                                                   \
                 uop_FDIV(ir, IREG_ST(0), IREG_ST(0), IREG_temp0_D);                                                              \
                 uop_MOV_IMM(ir, IREG_tag(0), TAG_VALID);                                                                         \
                                                                                                                                  \
@@ -315,12 +354,15 @@ uint32_t ropFUCOMPP(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t 
                                 uint32_t op_pc) {                                                                                \
                 x86seg *target_seg;                                                                                              \
                                                                                                                                  \
+                if (!(cpu_state.npxc & NPX_ZERODIVIDE))                                                                          \
+                        return 0; /*the interpreter raises the exception*/                                                       \
                 uop_FP_ENTER(ir);                                                                                                \
                 uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                                                    \
                 op_pc--;                                                                                                         \
                 target_seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, &op_pc, op_32, 0);                           \
                 codegen_check_seg_read(block, ir, target_seg);                                                                   \
                 load_uop(ir, IREG_temp0_D, ireg_seg_base(target_seg), IREG_eaaddr);                                              \
+                fpu_divisor(ir, IREG_ST(0));                                                                                     \
                 uop_FDIV(ir, IREG_ST(0), IREG_temp0_D, IREG_ST(0));                                                              \
                 uop_MOV_IMM(ir, IREG_tag(0), TAG_VALID);                                                                         \
                                                                                                                                  \
@@ -430,6 +472,8 @@ ropF_arith_mem(s, uop_MEM_LOAD_SINGLE) ropF_arith_mem(d, uop_MEM_LOAD_DOUBLE)
                                 uint32_t op_pc) {                                                                                \
                 x86seg *target_seg;                                                                                              \
                                                                                                                                  \
+                if (!(cpu_state.npxc & NPX_ZERODIVIDE))                                                                          \
+                        return 0; /*the interpreter raises the exception*/                                                       \
                 uop_FP_ENTER(ir);                                                                                                \
                 uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                                                    \
                 op_pc--;                                                                                                         \
@@ -437,6 +481,7 @@ ropF_arith_mem(s, uop_MEM_LOAD_SINGLE) ropF_arith_mem(d, uop_MEM_LOAD_DOUBLE)
                 codegen_check_seg_read(block, ir, target_seg);                                                                   \
                 uop_MEM_LOAD_REG(ir, temp_reg, ireg_seg_base(target_seg), IREG_eaaddr);                                          \
                 uop_MOV_DOUBLE_INT(ir, IREG_temp0_D, temp_reg);                                                                  \
+                fpu_divisor(ir, IREG_temp0_D);                                                                                   \
                 uop_FDIV(ir, IREG_ST(0), IREG_ST(0), IREG_temp0_D);                                                              \
                 uop_MOV_IMM(ir, IREG_tag(0), TAG_VALID);                                                                         \
                                                                                                                                  \
@@ -446,6 +491,8 @@ ropF_arith_mem(s, uop_MEM_LOAD_SINGLE) ropF_arith_mem(d, uop_MEM_LOAD_DOUBLE)
                                  uint32_t op_pc) {                                                                               \
                 x86seg *target_seg;                                                                                              \
                                                                                                                                  \
+                if (!(cpu_state.npxc & NPX_ZERODIVIDE))                                                                          \
+                        return 0; /*the interpreter raises the exception*/                                                       \
                 uop_FP_ENTER(ir);                                                                                                \
                 uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                                                    \
                 op_pc--;                                                                                                         \
@@ -453,6 +500,7 @@ ropF_arith_mem(s, uop_MEM_LOAD_SINGLE) ropF_arith_mem(d, uop_MEM_LOAD_DOUBLE)
                 codegen_check_seg_read(block, ir, target_seg);                                                                   \
                 uop_MEM_LOAD_REG(ir, temp_reg, ireg_seg_base(target_seg), IREG_eaaddr);                                          \
                 uop_MOV_DOUBLE_INT(ir, IREG_temp0_D, temp_reg);                                                                  \
+                fpu_divisor(ir, IREG_ST(0));                                                                                     \
                 uop_FDIV(ir, IREG_ST(0), IREG_temp0_D, IREG_ST(0));                                                              \
                 uop_MOV_IMM(ir, IREG_tag(0), TAG_VALID);                                                                         \
                                                                                                                                  \
