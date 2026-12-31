@@ -291,9 +291,11 @@ static int opPOPW_a16(uint32_t fetchdat) {
                 return 1;
 
         fetch_ea_16(fetchdat);
-        if (cpu_mod != 3)
-                SEG_CHECK_WRITE(cpu_state.ea_seg);
-        seteaw(temp);
+        if (cpu_mod != 3 && cpu_state.ea_seg->base == 0xffffffff)
+                x86gpf("Segment can't write", 0);
+        else {
+                seteaw(temp);
+        }
         if (cpu_state.abrt) {
                 if (stack32)
                         ESP -= 2;
@@ -316,9 +318,11 @@ static int opPOPW_a32(uint32_t fetchdat) {
                 return 1;
 
         fetch_ea_32(fetchdat);
-        if (cpu_mod != 3)
-                SEG_CHECK_WRITE(cpu_state.ea_seg);
-        seteaw(temp);
+        if (cpu_mod != 3 && cpu_state.ea_seg->base == 0xffffffff)
+                x86gpf("Segment can't write", 0);
+        else {
+                seteaw(temp);
+        }
         if (cpu_state.abrt) {
                 if (stack32)
                         ESP -= 2;
@@ -342,9 +346,11 @@ static int opPOPL_a16(uint32_t fetchdat) {
                 return 1;
 
         fetch_ea_16(fetchdat);
-        if (cpu_mod != 3)
-                SEG_CHECK_WRITE(cpu_state.ea_seg);
-        seteal(temp);
+        if (cpu_mod != 3 && cpu_state.ea_seg->base == 0xffffffff)
+                x86gpf("Segment can't write", 0);
+        else {
+                seteal(temp);
+        }
         if (cpu_state.abrt) {
                 if (stack32)
                         ESP -= 4;
@@ -367,9 +373,11 @@ static int opPOPL_a32(uint32_t fetchdat) {
                 return 1;
 
         fetch_ea_32(fetchdat);
-        if (cpu_mod != 3)
-                SEG_CHECK_WRITE(cpu_state.ea_seg);
-        seteal(temp);
+        if (cpu_mod != 3 && cpu_state.ea_seg->base == 0xffffffff)
+                x86gpf("Segment can't write", 0);
+        else {
+                seteal(temp);
+        }
         if (cpu_state.abrt) {
                 if (stack32)
                         ESP -= 4;
