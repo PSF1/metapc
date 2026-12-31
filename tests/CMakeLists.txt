@@ -387,6 +387,8 @@ if(PCEM_TINYCC)
         add_test(NAME chipset-scamp-banks COMMAND test-chipset scamp-banks)
         add_test(NAME chipset-pam-start COMMAND test-chipset pam-start)
         add_test(NAME chipset-opti802g-banks COMMAND test-chipset banks)
+        # no C code to compare with: against its manual
+        add_test(NAME chipset-suntac286 COMMAND test-chipset suntac286)
         foreach(plugin bad-name future-api old-api)
                 add_test(NAME c-chipset-plugin-api-${plugin}
                         COMMAND test-chipset load ${CMAKE_CURRENT_SOURCE_DIR}/chipset/plugins/${plugin} --expect refused)

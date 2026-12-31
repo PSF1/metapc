@@ -22,7 +22,8 @@ plugin must be what the built-in code gives.
 
 Where the effect is known, the test also checks it outright (shadow RAM of
 the BIOS and the option ROM areas, the Super I/O moving a serial port).
-The OPTi 82C802G has no built-in code: it gets those checks alone.
+The OPTi 82C802G and the Suntac ST62C00x have no built-in code: they get those
+checks alone.
 
 A Bochs BIOS case (bios/bochs, free) boots the OPTi 495 AMI 386DX to the
 BIOS's "No bootable device", on the plugin and on the built-in code.
@@ -91,11 +92,12 @@ CASES = []
 
 
 def case(name, board, cpu, mem, chipsets, plugin, walk, gfx="cga", builtin=True, prologue=(), extra_probes=(),
-         check=None, bus24=False, sense=(), preboot=(), steps=(), config=None, others=None):
+         check=None, bus24=False, sense=(), preboot=(), steps=(), config=None, others=None,
+         sections=None):
     CASES.append(dict(name=name, board=board, cpu=cpu, mem=mem, chipsets=chipsets, plugin=plugin, walk=walk,
                       gfx=gfx, builtin=builtin, prologue=list(prologue), extra_probes=list(extra_probes),
                       check=check, bus24=bus24, sense=list(sense), preboot=list(preboot), steps=list(steps),
-                      config=config or {}, others=others or {}))
+                      config=config or {}, others=others or {}, sections=sections or {}))
 
 
 # Ports read at each step where the chipset moves the board's serial ports
@@ -191,6 +193,49 @@ def opti802g_check(m, problems):
     if m.read(0x700)[0] != 0x11:
         problems.append("with A20 on (port 92h), a write at 100700h reached 700h")
     m.out(0x92, old92 & 0xFE)
+
+
+def suntac286_check(ems):
+    """The RAM past 640 KB of a 2 MB board: 1408 KB of extended memory, or 88 pages of EMS."""
+    def check(m, problems):
+        label = "Suntac ST62C00x, " + ("EMS" if ems else "extended memory")
+        # A new CMOS: an alarm of FFh goes off every second, and the Protek's BIOS then masks
+        # the clock's interrupt and waits more than 20 seconds for the floppy drive
+        cmos = m.c.tool("read_cmos").split("00000000")[1].split()[:6]
+        if [cmos[i] for i in (1, 3, 5)] != ["00"] * 3:
+            problems.append(f"{label}: the clock's alarm in a new CMOS is {cmos[5]}:{cmos[3]}:{cmos[1]}, not 00:00:00")
+        if not ems:
+            m.out(0xE8, 0x9D)
+            if m.inp(0xE8) != 0xFF:
+                problems.append(f"{label}: the EMS registers answer")
+            for addr in (0x100010, 0x1FFFF0, 0x200010, 0x25FFF0):
+                ram_window(m, problems, label, addr, True)
+            ram_window(m, problems, label, 0x260010, False)
+            return
+        ram_window(m, problems, label, 0x100010, False)
+        ram_window(m, problems, label, 0x1FFFF0, False)
+        ram_window(m, problems, label, 0xD0010, False)
+        m.out(0xE8, 0x9D)
+        if m.inp(0xE8) != 0x1D:
+            problems.append(f"{label}: R0 reads {m.inp(0xE8):02X}h, not 1Dh")
+        m.out(0xEA, 0xA0)
+        m.out(0xEB, 0xD0)
+        # a value in each of the 88 pages, through each bank in turn; then all of them read
+        for page in range(0x28, 0x80):
+            m.out(0xEC + page % 4, page)
+            m.write(0xD0123 + page % 4 * 0x4000, page ^ 0x5A)
+        wrong = []
+        for page in range(0x28, 0x80):
+            bank = (page + 1) % 4
+            m.out(0xEC + bank, page)
+            if m.read(0xD0123 + bank * 0x4000)[0] != page ^ 0x5A:
+                wrong.append(f"{page:02X}h")
+        if wrong:
+            problems.append(f"{label}: pages {', '.join(wrong)} do not keep what was written")
+        for bank in range(4):
+            m.out(0xEC + bank, 0)
+        ram_window(m, problems, label + ", banks let go", 0xD0010, False)
+    return check
 
 
 def triton_check(name):
@@ -700,6 +745,10 @@ case("pb410a", "pb410a", (0, 0), 8192, ["acc2168", "acc3221"], "acc",
 case("opti802g", "opti802g", (0, 0), 8192, ["opti802g"], "opti802g",
      idx(0x22, 0x24, list(range(0x20, 0x30)) + [0xe0, 0xe2, 0xe3, 0xe8, 0xeb, 0xef]) + ports(0xe1, 0xe2, 0x92),
      builtin=False, check=opti802g_check)
+# The Suntac's registers can only be written, and move with R0: nothing to walk
+for ems in (0, 1):
+    case("suntac286" + ("-ems" if ems else ""), "suntac286", (0, 0), 2048, ["suntac286"], "suntac286", [], builtin=False,
+         bus24=True, check=suntac286_check(ems), sections={"Suntac ST62C00x": {"ems": ems}})
 case("i430fx", "zappa", (0, 0), 16384, ["i430fx"], "i430fx",
      pci(0, [0x04, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
              0x64, 0x65, 0x72]), check=triton_check("i430FX"), others={"pc87306": "pc87306"})
@@ -1048,6 +1097,8 @@ def write_config(path, c, bios, gfx=None):
     with open(path, "w") as f:
         for k, v in keys.items():
             f.write(f"{k} = {v}\n")
+        for section, keys in c["sections"].items():
+            f.write(f"[{section}]\n" + "".join(f"{k} = {v}\n" for k, v in keys.items()))
 
 
 def chipset_log(data, name):

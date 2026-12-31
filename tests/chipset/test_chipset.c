@@ -602,7 +602,15 @@ void picint(uint16_t num) { event(EV_PICINT, num, 0, 0); }
 
 /*The machine's settings of the chip's device (F82C710: its IRQs).*/
 static int serial_irq = 4;
-int device_get_config_int(char *s) { return !strcmp(s, "serial_irq") ? serial_irq : 7; }
+/*The DIP switches of the Suntac 286 board.*/
+static int suntac_ems, suntac_ems_port;
+int device_get_config_int(char *s) {
+        if (!strcmp(s, "ems"))
+                return suntac_ems;
+        if (!strcmp(s, "ems_port"))
+                return suntac_ems_port;
+        return !strcmp(s, "serial_irq") ? serial_irq : 7;
+}
 
 /*The last timer added; a program that uses it runs its callback itself.*/
 uint64_t TIMER_USEC = 1ull << 32;
@@ -2055,6 +2063,178 @@ static int banks(void) {
         return fails != 0;
 }
 
+/* ---- The Suntac ST62C00x (286): its EMS and where its RAM is ---- */
+
+/*It has no C code to compare with: what is checked is what the chipset's
+  manual says ("EMS registers and setup", pages 14 to 17).*/
+
+static int suntac_fails;
+static void suntac_check(int ok, const char *what) {
+        if (!ok) {
+                fprintf(stdout, "Suntac, %d KB, EMS %s at %Xh: %s\n", mem_size, suntac_ems ? "on" : "off", suntac_ems_port, what);
+                suntac_fails++;
+        }
+}
+
+/*The last mapping of the chipset's that is on and has the address.*/
+static mem_mapping_t *suntac_mapping(uint32_t addr) {
+        int c;
+
+        for (c = added_count - 1; c >= 0; c--)
+                if (added[c]->enable && addr >= added[c]->base && addr - added[c]->base < added[c]->size)
+                        return added[c];
+        return NULL;
+}
+/*-1: no page of the chipset's there*/
+static int suntac_read(uint32_t addr) {
+        mem_mapping_t *m = suntac_mapping(addr);
+
+        return m ? m->read_b(addr, m->p) : -1;
+}
+static void suntac_write(uint32_t addr, uint8_t val) {
+        mem_mapping_t *m = suntac_mapping(addr);
+
+        if (m)
+                m->write_b(addr, val, m->p);
+}
+/*The state set last for the 16 KB at base, or -1.*/
+static int suntac_state(uint32_t base) {
+        int c;
+
+        for (c = event_count[recording] - 1; c >= 0; c--) {
+                event_t *e = &events[recording][c];
+
+                if (e->kind == EV_MEM_STATE && base >= e->a && base - e->a < e->b)
+                        return (int)e->c;
+        }
+        return -1;
+}
+
+static void suntac_start(int kb, int ems, int port) {
+        mem_size = kb;
+        suntac_ems = ems;
+        suntac_ems_port = port;
+        recording = 0;
+        event_count[0] = 0;
+        added_count = 0;
+        mem_windows_clear();
+        chipset_ports_clear();
+        c_chipset_enabled = 1;
+        suntac_check(c_chipset_start("suntac286"), "the plugin does not start");
+}
+
+static int suntac_remaps(void) {
+        int c, n = 0;
+
+        for (c = 0; c < event_count[0]; c++)
+                n += events[0][c].kind == EV_REMAP_TOP && events[0][c].a == 384;
+        return n;
+}
+
+static int suntac(void) {
+        static const struct {
+                int kb, page_count; /*pages the DRAM decoding has, before they repeat*/
+        } sizes[] = {{1024, 64}, {2048, 128}, {4096, 256}};
+        static const int port_of[] = {0xe8, 0x98};
+        static const uint8_t init[] = {0x9d, 0x93}; /*the manual's initial values of R0*/
+        int c, p, i;
+
+        /*Extended memory: the RAM from A0000h goes after the rest; no EMS.*/
+        for (c = 0; c < (int)LEN(sizes); c++) {
+                suntac_start(sizes[c].kb, 0, 0xe8);
+                suntac_check(suntac_remaps() == 1, "the 384 KB from A0000h are not remapped, once");
+                suntac_check(!windows_set(), "RAM hidden above 1 MB");
+                outb(0xe8, 0x9d);
+                outb(0xeb, 0xd0);
+                outb(0xec, 0x28);
+                suntac_check(inb(0xe8) == 0xff, "the EMS registers answer");
+                suntac_check(suntac_read(0xd0000) == -1, "an EMS page is there");
+        }
+
+        for (c = 0; c < (int)LEN(sizes); c++) {
+                for (p = 0; p < 2; p++) {
+                        int port = port_of[p], other = port_of[!p];
+                        int last = sizes[c].page_count - 1;
+
+                        suntac_start(sizes[c].kb, 1, port);
+                        memset(ram, 0, RAM_STANDIN);
+                        for (i = 0; i < sizes[c].page_count; i++)
+                                ram[i * 0x4000 + 5] = i;
+
+                        /*all the RAM past 640 KB is EMS, none of it extended*/
+                        suntac_check(suntac_remaps() == 0, "the RAM from A0000h is remapped");
+                        if (sizes[c].kb > 1024)
+                                suntac_check(windows[0].base == 0x100000 && !windows[0].ram_size &&
+                                                     windows[0].size == (uint32_t)(sizes[c].kb - 1024) * 1024,
+                                             "extended memory is there");
+                        suntac_check(suntac_read(0xd0000) == -1, "an EMS page is there after a reset");
+
+                        /*R0: read enable (bit 7) and the port address (A9-A3); read, bit 7 is 0: transfer done*/
+                        suntac_check(inb(port) == 0xff, "R0 reads before bit 7 enables it");
+                        outb(port, init[p]);
+                        suntac_check(inb(port) == (init[p] & 0x7f), "R0 does not read the port address, transfer done");
+                        suntac_check(inb(other) == 0xff, "registers at the other address");
+                        for (i = 1; i < 8; i++)
+                                suntac_check(inb(port + i) == 0xff, "a register other than R0 reads");
+
+                        outb(port + 2, 0xa0);
+                        outb(port + 3, 0xd0);
+                        for (i = 0; i < 4; i++)
+                                outb(port + 4 + i, 0x28 + i);
+                        for (i = 0; i < 4; i++) {
+                                uint32_t at = 0xd0000 + i * 0x4000;
+
+                                suntac_check(suntac_read(at + 5) == 0x28 + i, "a bank does not show its page");
+                                suntac_check(suntac_state(at) == (MEM_READ_INTERNAL | MEM_WRITE_INTERNAL),
+                                             "a bank's area is not read and written from the RAM");
+                                suntac_check(suntac_mapping(at) && suntac_mapping(at)->exec == ram + (0x28 + i) * 0x4000,
+                                             "code would not run from the page");
+                                suntac_write(at + 0x3fff, 0x60 + i);
+                                suntac_check(ram[(0x28 + i) * 0x4000 + 0x3fff] == 0x60 + i, "a write does not land in the page");
+                        }
+                        suntac_check(suntac_read(0xe0000) == -1 && suntac_read(0xcffff) == -1, "pages outside of the frame");
+
+                        outb(port + 5, last);
+                        suntac_check(suntac_read(0xd4005) == (last & 0xff), "the last page does not show");
+                        /*1 MB: page 40h is 00000h again*/
+                        if (sizes[c].page_count < 256) {
+                                outb(port + 5, sizes[c].page_count);
+                                suntac_check(suntac_read(0xd4005) == 0 && suntac_mapping(0xd4000)->exec == ram,
+                                             "the page after the last is not the first");
+                        }
+                        /*0 lets a bank go*/
+                        outb(port + 5, 0);
+                        suntac_check(suntac_read(0xd4005) == -1, "page 0 does not release the bank");
+                        suntac_check(suntac_state(0xd4000) == (MEM_READ_EXTERNAL | MEM_WRITE_EXTERNAL),
+                                     "a released bank's area does not go back to the bus");
+                        suntac_check(suntac_read(0xd0005) == 0x28, "releasing a bank changes another");
+
+                        /*the frame elsewhere (bits 1-0 of R3 are fixed 0)*/
+                        outb(port + 3, 0xc3);
+                        suntac_check(suntac_read(0xc0005) == 0x28 && suntac_read(0xd0005) == -1, "the frame does not move");
+                        suntac_check(suntac_state(0xd0000) == (MEM_READ_EXTERNAL | MEM_WRITE_EXTERNAL),
+                                     "where the frame was does not go back to the bus");
+                        /*over the BIOS there is none*/
+                        outb(port + 3, 0xf0);
+                        suntac_check(suntac_read(0xf0005) == -1, "an EMS page over the BIOS");
+
+                        /*R0 moves the registers*/
+                        outb(port, 0x80 | (0x258 >> 3));
+                        suntac_check(inb(0x258) == (0x258 >> 3) && inb(port) == 0xff, "R0 does not move the registers");
+                }
+        }
+        /*RAM no DIP setting has: a page past it is open*/
+        suntac_start(1536, 1, 0xe8);
+        outb(0xeb, 0xd0);
+        outb(0xec, 0x70);
+        suntac_check(suntac_read(0xd0005) == 0xff && !suntac_mapping(0xd0000)->exec, "a page past the RAM reads something");
+        mem_size = 4096;
+        mem_windows_clear();
+        if (!suntac_fails)
+                fprintf(stdout, "Suntac ST62C00x: EMS and RAM as in its manual\n");
+        return suntac_fails != 0;
+}
+
 /* ---- Plugins MetaPC does not use, or stops using ---- */
 
 /*The opti495 plugin under test was taken: on its C code, the chipset must
@@ -2128,6 +2308,12 @@ int main(int argc, char **argv) {
                         return 1;
                 return banks();
         }
+        if (argc >= 2 && !strcmp(argv[1], "suntac286")) {
+                snprintf(path, sizeof(path), "%s/suntac286", TEST_C_PLUGIN_DIR);
+                if (load(plugin ? plugin : path))
+                        return 1;
+                return suntac();
+        }
         if (argc >= 2 && !strcmp(argv[1], "pc87307-devices")) {
                 io_init();
                 pc87307_c_start();
@@ -2187,6 +2373,7 @@ int main(int argc, char **argv) {
                         "       test-chipset scamp-banks\n"
                         "       test-chipset pam-start\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
+                        "       test-chipset suntac286 [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");
         return 1;
 }

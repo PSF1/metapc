@@ -453,6 +453,7 @@ read on the plugin must be what the built-in code gives (the machine's
 | `sl82c460` | Elonex PC-425X | SL82C460 (`sl82c460`) | |
 | `vl82c480` | IBM PS/1 2133 | VL82C480 (`vl82c480`) | |
 | `pb410a` | Packard Bell PB410A | ACC 2168 + 3221 (`acc`) | shadow RAM steps |
+| `suntac286`, `suntac286-ems` | Suntac ST62C00x board | Suntac ST62C00x (`suntac286`) | no built-in code: extended memory, or the 88 EMS pages of 2 MB, checked outright |
 | `opti802g` | OPTi 82C802G board | OPTi 82C802G (`opti802g`) | no built-in code: shadow RAM, write protection, scratch registers, A20 checked outright |
 | `i430fx` | Intel Advanced/ZP | i430FX (`i430fx`) | PCI; PAM shadow checked outright |
 | `i430hx`, `i430hx-s1564d` | ASUS P/I-P55T2P4, Tyan S1564D | i430HX (`i430hx`) | PCI; PAM shadow checked outright |

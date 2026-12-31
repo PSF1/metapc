@@ -33,7 +33,7 @@ static MODEL make_model(const char *name) {
 }
 static MODEL list[] = {make_model("p55t2p4"), make_model("p55tvp4"),  make_model("p55va"),    make_model("sis496"),
                        make_model("ami486"),  make_model("ami386dx"), make_model("opti802g"), make_model("ami286"),
-                       make_model("award286")};
+                       make_model("award286"), make_model("suntac286")};
 extern "C" {
 MODEL *models[ROM_MAX];
 int romspresent[ROM_MAX];
@@ -81,7 +81,8 @@ int main(int argc, char **argv) {
         static const struct {
                 const char *chipset, *model;
         } plain[] = {{"SiS 85C496/497", "sis496"}, {"ALi M1429G", "ami486"},     {"OPTi 82C495SLC", "ami386dx"},
-                     {"OPTi 82C802G", "opti802g"}, {"C&T NEAT CS8221", "ami286"}, {"C&T 82C235 SCAT", "award286"}};
+                     {"OPTi 82C802G", "opti802g"}, {"C&T NEAT CS8221", "ami286"}, {"C&T 82C235 SCAT", "award286"},
+                     {"Suntac ST62C00x (C006) (286)", "suntac286"}, {"Suntac ST62C00x (C008) (286)", "suntac286"}};
         for (const auto &p : plain) {
                 TrwCheck c = check("Some board", p.chipset, {"Winbond W83787F"});
                 CHECK(on(c, p.model));
@@ -109,6 +110,14 @@ int main(int argc, char **argv) {
         /* The very board: it has its own. */
         c = check("ASUS P/I-P55T2P4 (REV 2.x)", "Intel 430HX", {"Winbond W83877F"});
         CHECK(c.verdict == TRW_EXACT && warnings(c, "Super I/O") == 0);
+
+        c = check("Protek Suntac 286", "Suntac ST62C00x (C006) (286)", {});
+        CHECK(c.verdict == TRW_EXACT && c.model >= 0 && !strcmp(models[c.model]->internal_name, "suntac286"));
+        /* Its BIOS is 32 KB; other boards with the chipset have one of 64 KB. */
+        CHECK(c.bios_size == -0x10000);
+        /* Suntac's other chipsets are other chips. */
+        c = check("Some board", "Suntac ST62C201/ST62C203", {});
+        CHECK(c.verdict == TRW_UNSUPPORTED);
 
         if (failures) {
                 fprintf(stdout, "%d check(s) failed\n", failures);

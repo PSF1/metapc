@@ -343,6 +343,9 @@ static const char *intel_note = "This MetaPC model emulates Intel's own board lo
 static const char *opti802g_note = "MetaPC emulates the chipset (the C plugin opti802g), not the rest of the board: "
                                     "its built-in video, if it has any, is not there, so choose a video card.";
 
+static const char *suntac286_note = "The board's DIP switch that makes the memory past 640 KB extended memory or EMS is in the "
+                                    "machine's Board settings.";
+
 static const TrwBaseModel base_models[] = {
         {"p55t2p4", "Intel 430HX", {"asuspip55t2p4"}, {"430hx"}, "w83877f", 0x20000, NULL},
         /* Two Pentiums and an I/O APIC: for this board only, not for other 430HX boards. */
@@ -363,6 +366,7 @@ static const TrwBaseModel base_models[] = {
         {"dtk386", "C&T NEAT SX", {}, {"neatsx", "cs8281"}, NULL, 0x10000, NULL},
         {"ami286", "C&T NEAT", {}, {"neat", "cs8221"}, NULL, 0x10000, NULL},
         {"kmxc02", "C&T SCAT SX", {}, {"scatsx", "82c836"}, NULL, 0x10000, NULL},
+        {"suntac286", "Suntac ST62C00x", {"proteksuntac286"}, {"suntacst62c00x"}, NULL, -0x10000, suntac286_note},
         {"award286", "C&T SCAT", {}, {"scat", "82c235"}, NULL, 0x10000, NULL},
         {"ami386", "Headland HT18/HT21", {}, {"ht18", "ht21"}, NULL, 0x10000, NULL},
         {"tg286m", "Headland HT12", {}, {"ht12"}, NULL, 0x10000, NULL},

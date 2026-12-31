@@ -505,6 +505,9 @@ void loadnvr() {
                 f = nvrfopen("opti802g.nvr", "rb");
                 nvrmask = 127;
                 break;
+        case ROM_SUNTAC286:
+                f = nvrfopen("suntac286.nvr", "rb");
+                break;
         case ROM_CBM_SL386SX25:
                 f = nvrfopen("cbm_sl386sx25.nvr", "rb");
                 nvrmask = 127;
@@ -536,6 +539,12 @@ void loadnvr() {
                 nvrram[RTC_REGB] = RTC_2412;
                 nvrram[RTC_REGC] = 0;
                 nvrram[RTC_REGD] = 0x80;
+
+                /*An alarm of FFh goes off every second. The BIOS of the Protek Suntac 286 takes
+                  it for an interrupt nobody wants, masks IRQ 8, and its waits for the floppy
+                  drive then take more than 20 seconds, until its Setup clears the alarm.*/
+                if (romset == ROM_SUNTAC286)
+                        nvrram[RTC_ALARMSECONDS] = nvrram[RTC_ALARMMINUTES] = nvrram[RTC_ALARMHOURS] = 0;
 
                 if (!enable_sync) {
                         nvrram[RTC_SECONDS] = nvrram[RTC_MINUTES] = nvrram[RTC_HOURS] = 0;
@@ -774,6 +783,9 @@ void savenvr() {
                 break;
         case ROM_OPTI802G:
                 f = nvrfopen("opti802g.nvr", "wb");
+                break;
+        case ROM_SUNTAC286:
+                f = nvrfopen("suntac286.nvr", "wb");
                 break;
         case ROM_CBM_SL386SX25:
                 f = nvrfopen("cbm_sl386sx25.nvr", "wb");

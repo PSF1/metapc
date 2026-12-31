@@ -67,6 +67,7 @@
 #include "sio.h"
 #include "sis496.h"
 #include "sl82c460.h"
+#include "suntac286.h"
 #include "sound_ps1.h"
 #include "sound_pssj.h"
 #include "sound_sn76489.h"
@@ -1228,6 +1229,18 @@ MODEL m_spc4620p = {"[286] Samsung SPC-4620P",
                     1,
                     at_scat_init,
                     NULL};
+#ifdef PCEM_TINYCC
+MODEL m_suntac286 = {"[286] Suntac ST62C00x board",
+                     ROM_SUNTAC286,
+                     "suntac286",
+                     {{"", cpus_286}, {"", NULL}, {"", NULL}},
+                     MODEL_GFX_NONE | MODEL_AT | MODEL_BOARD_ONLY,
+                     512,
+                     4096,
+                     128,
+                     at_init,
+                     &suntac286_device};
+#endif
 MODEL m_t3100e = {"[286] Toshiba T3100e",
                   ROM_T3100E,
                   "t3100e",
@@ -1771,6 +1784,9 @@ void model_init_builtin() {
         pcem_add_model(&m_spc4200p);
         pcem_add_model(&m_spc4216p);
         pcem_add_model(&m_spc4620p);
+#ifdef PCEM_TINYCC
+        pcem_add_model(&m_suntac286);
+#endif
         pcem_add_model(&m_t3100e);
         pcem_add_model(&m_tg286m);
         pcem_add_model(&m_tulip_tc7);

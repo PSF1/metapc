@@ -44,6 +44,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/models/serial.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/sio.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/sl82c460.h
+        ${CMAKE_SOURCE_DIR}/includes/private/models/suntac286.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/superxt.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/t1000.h
         ${CMAKE_SOURCE_DIR}/includes/private/models/t3100e.h
@@ -110,6 +111,7 @@ set(PCEM_SRC ${PCEM_SRC}
         models/serial.c
         models/sio.c
         models/sl82c460.c
+        models/suntac286.c
         models/superxt.c
         models/t1000.c
         models/t3100e.c

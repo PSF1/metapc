@@ -27,6 +27,7 @@ The plugins:
 | [`plugins/cpu/nec`](../plugins/cpu/nec/README.md) | the NEC V20 and V30, with their 8080 emulation mode ([below](#the-nec-v20-and-v30)) |
 | [`plugins/chipset/opti495`](../plugins/chipset/opti495/README.md) | the OPTi 82C495 chipset (AMI 386DX, MR 386DX): a copy of MetaPC's C code |
 | [`plugins/chipset/opti802g`](../plugins/chipset/opti802g/README.md) | the OPTi 82C802G chipset, which PCem never had ([below](#the-opti-82c802g)) |
+| [`plugins/chipset/suntac286`](../plugins/chipset/suntac286/README.md) | the Suntac ST62C00x chipset for the 286, which PCem never had ([below](#the-suntac-st62c00x)) |
 | [`plugins/chipset/acc`](../plugins/chipset/acc/README.md) | the ACC Micro 2036, 2168 and 3221 chipsets (Packard Bell Legend 300SX, PB410A): a copy of MetaPC's C code |
 | [`plugins/chipset/ali1429`](../plugins/chipset/ali1429/README.md) | the ALi M1429 chipset (AMI 486 clone, AMI WinBIOS 486): a copy of MetaPC's C code |
 | [`plugins/chipset/cs8230`](../plugins/chipset/cs8230/README.md) | the Chips and Technologies CS8230 chipset (ECS 386/32, Samsung SPC-6000A): a copy of MetaPC's C code |
@@ -549,6 +550,24 @@ seconds) and a PS/2 mouse (without it, error 8603). With a new CMOS it
 reports errors 161/162 until its configuration utility (Enter at the error
 screen) saves once.
 
+## The Suntac ST62C00x
+
+[`plugins/chipset/suntac286`](../plugins/chipset/suntac286/suntac286.c) is a
+286 chipset of about 1988 that PCem has no code for, written from the
+chipset's EMS manual and data sheets. As with the 82C802G, MetaPC adds no
+machine for it: the board search runs the boards with it that it finds on The
+Retro Web on "Suntac ST62C00x board", a 286 AT with this chipset and nothing
+else (`MODEL_BOARD_ONLY`), with the board's own BIOS. Without the plugin those
+boards have no EMS and no memory from A0000h moved above 1 MB.
+
+What the plugin does is place the RAM past 640 KB, as extended memory or as
+EMS. A DIP switch chooses on the real board, and "Board settings" in MetaPC.
+MetaPC has no EMS driver for DOS to go with it.
+
+The Protek Suntac 286 (Award 286 Modular BIOS 3.01) boots FreeDOS from a
+floppy with 640 KB to 4 MB, with either setting of the switch, and boots from
+an IDE hard disk. With a new CMOS it asks for its Setup (Ctrl+Alt+Esc).
+
 ## Testing a chipset plugin
 
 `tests/chipset` runs 500 random programs of port accesses (with machine
@@ -567,7 +586,8 @@ has on, and the RAM at the end is compared), the OPTi 82C802G plugin with
 86Box's, which the test builds
 unchanged from a copy in `tests/chipset/86box` (see its README). It also
 checks the 82C802G's port 92h and its DRAM banks (the IBM BIOS's memory
-sizing, for 2 to 128 MB), and how MetaPC deals with plugins that are refused
+sizing, for 2 to 128 MB), the Suntac ST62C00x's EMS registers and memory maps
+against its manual, and how MetaPC deals with plugins that are refused
 or fail (`tests/chipset/plugins`). From the build folder:
 
 ```
