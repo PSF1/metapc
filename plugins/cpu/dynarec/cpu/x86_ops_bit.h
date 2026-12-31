@@ -13,12 +13,13 @@
 */
 #ifndef _X86_OPS_BIT_H_
 #define _X86_OPS_BIT_H_
+/*A bit offset in a register is signed: BT and the others reach memory below the operand too*/
 static int opBT_w_r_a16(uint32_t fetchdat) {
         uint16_t temp;
 
         fetch_ea_16(fetchdat);
         SEG_CHECK_READ(cpu_state.ea_seg);
-        cpu_state.eaaddr += ((cpu_state.regs[cpu_reg].w / 16) * 2);
+        cpu_state.eaaddr = (cpu_state.eaaddr + ((int16_t)cpu_state.regs[cpu_reg].w >> 4) * 2) & 0xffff;
         eal_r = 0;
         temp = geteaw();
         if (cpu_state.abrt)
@@ -38,7 +39,7 @@ static int opBT_w_r_a32(uint32_t fetchdat) {
 
         fetch_ea_32(fetchdat);
         SEG_CHECK_READ(cpu_state.ea_seg);
-        cpu_state.eaaddr += ((cpu_state.regs[cpu_reg].w / 16) * 2);
+        cpu_state.eaaddr += (((int16_t)cpu_state.regs[cpu_reg].w >> 4) * 2);
         eal_r = 0;
         temp = geteaw();
         if (cpu_state.abrt)
@@ -58,7 +59,7 @@ static int opBT_l_r_a16(uint32_t fetchdat) {
 
         fetch_ea_16(fetchdat);
         SEG_CHECK_READ(cpu_state.ea_seg);
-        cpu_state.eaaddr += ((cpu_state.regs[cpu_reg].l / 32) * 4);
+        cpu_state.eaaddr = (cpu_state.eaaddr + ((int32_t)cpu_state.regs[cpu_reg].l >> 5) * 4) & 0xffff;
         eal_r = 0;
         temp = geteal();
         if (cpu_state.abrt)
@@ -78,7 +79,7 @@ static int opBT_l_r_a32(uint32_t fetchdat) {
 
         fetch_ea_32(fetchdat);
         SEG_CHECK_READ(cpu_state.ea_seg);
-        cpu_state.eaaddr += ((cpu_state.regs[cpu_reg].l / 32) * 4);
+        cpu_state.eaaddr += (((int32_t)cpu_state.regs[cpu_reg].l >> 5) * 4);
         eal_r = 0;
         temp = geteal();
         if (cpu_state.abrt)
@@ -102,7 +103,7 @@ static int opBT_l_r_a32(uint32_t fetchdat) {
                 fetch_ea_16(fetchdat);                                                                                           \
                 if (cpu_mod != 3)                                                                                                \
                         SEG_CHECK_WRITE(cpu_state.ea_seg);                                                                       \
-                cpu_state.eaaddr += ((cpu_state.regs[cpu_reg].w / 16) * 2);                                                      \
+                cpu_state.eaaddr = (cpu_state.eaaddr + ((int16_t)cpu_state.regs[cpu_reg].w >> 4) * 2) & 0xffff;                  \
                 eal_r = eal_w = 0;                                                                                               \
                 LOCK_RMW_EA(); /*the operand a locked one takes (386_common.h). (MetaPC)*/                                       \
                 temp = geteaw();                                                                                                 \
@@ -130,7 +131,7 @@ static int opBT_l_r_a32(uint32_t fetchdat) {
                 fetch_ea_32(fetchdat);                                                                                           \
                 if (cpu_mod != 3)                                                                                                \
                         SEG_CHECK_WRITE(cpu_state.ea_seg);                                                                       \
-                cpu_state.eaaddr += ((cpu_state.regs[cpu_reg].w / 16) * 2);                                                      \
+                cpu_state.eaaddr += (((int16_t)cpu_state.regs[cpu_reg].w >> 4) * 2);                                             \
                 eal_r = eal_w = 0;                                                                                               \
                 LOCK_RMW_EA(); /*the operand a locked one takes (386_common.h). (MetaPC)*/                                       \
                 temp = geteaw();                                                                                                 \
@@ -158,7 +159,7 @@ static int opBT_l_r_a32(uint32_t fetchdat) {
                 fetch_ea_16(fetchdat);                                                                                           \
                 if (cpu_mod != 3)                                                                                                \
                         SEG_CHECK_WRITE(cpu_state.ea_seg);                                                                       \
-                cpu_state.eaaddr += ((cpu_state.regs[cpu_reg].l / 32) * 4);                                                      \
+                cpu_state.eaaddr = (cpu_state.eaaddr + ((int32_t)cpu_state.regs[cpu_reg].l >> 5) * 4) & 0xffff;                  \
                 eal_r = eal_w = 0;                                                                                               \
                 LOCK_RMW_EA(); /*the operand a locked one takes (386_common.h). (MetaPC)*/                                       \
                 temp = geteal();                                                                                                 \
@@ -186,7 +187,7 @@ static int opBT_l_r_a32(uint32_t fetchdat) {
                 fetch_ea_32(fetchdat);                                                                                           \
                 if (cpu_mod != 3)                                                                                                \
                         SEG_CHECK_WRITE(cpu_state.ea_seg);                                                                       \
-                cpu_state.eaaddr += ((cpu_state.regs[cpu_reg].l / 32) * 4);                                                      \
+                cpu_state.eaaddr += (((int32_t)cpu_state.regs[cpu_reg].l >> 5) * 4);                                             \
                 eal_r = eal_w = 0;                                                                                               \
                 LOCK_RMW_EA(); /*the operand a locked one takes (386_common.h). (MetaPC)*/                                       \
                 temp = geteal();                                                                                                 \
