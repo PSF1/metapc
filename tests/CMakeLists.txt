@@ -348,6 +348,7 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/i440bx.c
                 ${CMAKE_SOURCE_DIR}/src/models/mvp3.c
                 ${CMAKE_SOURCE_DIR}/src/models/scamp.c
+                ${CMAKE_SOURCE_DIR}/src/models/acer386sx.c
                 ${CMAKE_SOURCE_DIR}/src/models/scat.c
                 ${CMAKE_SOURCE_DIR}/src/models/headland.c
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
@@ -385,6 +386,7 @@ if(PCEM_TINYCC)
         add_test(NAME chipset-f82c710-mouse COMMAND test-chipset f82c710-mouse)
         add_test(NAME chipset-i430lx-reset-port COMMAND test-chipset i430lx-reset-port)
         add_test(NAME chipset-scamp-banks COMMAND test-chipset scamp-banks)
+        add_test(NAME chipset-acer386sx-start COMMAND test-chipset acer386sx-start)
         add_test(NAME chipset-pam-start COMMAND test-chipset pam-start)
         add_test(NAME chipset-opti802g-banks COMMAND test-chipset banks)
         # no C code to compare with: against its manual

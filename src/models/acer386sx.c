@@ -137,6 +137,10 @@ void acer386sx_init() {
         io_sethandler(0x037f, 0x0001, acer386sx_io_read, NULL, NULL, acer386sx_io_write, NULL, NULL, NULL);
         io_sethandler(0x03f3, 0x0001, acer386sx_io_read, NULL, NULL, acer386sx_io_write, NULL, NULL, NULL);
 
+        acer_index = 0;
+        memset(acer_regs, 0, sizeof(acer_regs));
+        acer_last_write = 0;
+        acer_locked = 0;
         acer386sx_io = 0;
         acer386sx_37f = 0;
 }

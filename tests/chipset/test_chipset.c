@@ -116,6 +116,10 @@
         the machine starts, whatever was written to it before, so that the
         first 06h written resets the PC.
 
+    test-chipset acer386sx-start
+        The registers of the Acer 386SX's chipset (src/models/acer386sx.c)
+        when the machine starts are open and clear, whatever they were before.
+
     test-chipset pam-start
         The PAM registers of the i430LX, i430FX, i430HX, i430VX, i440FX and
         i440BX when the machine starts: the first 22h written to each (reads from the ROM, writes to the
@@ -184,6 +188,7 @@
 #include "mvp3.h"
 #include "agp.h"
 #include "scamp.h"
+#include "acer386sx.h"
 #include "scat.h"
 #include "headland.h"
 #include "x86.h"
@@ -284,7 +289,8 @@ enum {
         EV_GART_TABLE,
         EV_AGP_BUS,
         EV_MAPPING_SET_HANDLER,
-        EV_MAPPING_SET_P
+        EV_MAPPING_SET_P,
+        EV_VIDEO
 };
 static const char *const event_names[] = {"read",
                                           "mem_set_mem_state",
@@ -328,7 +334,8 @@ static const char *const event_names[] = {"read",
                                           "agp_gart_set_table",
                                           "pci_set_agp_bus",
                                           "mem_mapping_set_handler",
-                                          "mem_mapping_set_p"};
+                                          "mem_mapping_set_p",
+                                          "the board's video on/off"};
 
 typedef struct event_t {
         int kind;
@@ -587,6 +594,7 @@ void fdc_3f1_enable(int enable) { event(EV_FDC_3F1, enable, 0, 0); }
 void fdc_update_is_nsc(int is_nsc) { event(EV_FDC_NSC, is_nsc, 0, 0); }
 void fdc_update_densel_polarity(int densel_polarity) { event(EV_FDC_POLARITY, densel_polarity, 0, 0); }
 int fdd_swap; /*drives A: and B: the other way round; compared after every access*/
+void oti067_enable_disable(void *p, int enable) { event(EV_VIDEO, enable, 0, 0); }
 void serial1_set(uint16_t addr, int irq) { event(EV_SERIAL_SET, 1, addr, irq); }
 void serial2_set(uint16_t addr, int irq) { event(EV_SERIAL_SET, 2, addr, irq); }
 void serial1_remove() { event(EV_SERIAL_REMOVE, 1, 0, 0); }
@@ -792,6 +800,10 @@ static void mvp3_c_start(void) {
 static void scamp_c_start(void) {
         c_chipset_enabled = 0;
         scamp_init();
+}
+static void acer386sx_c_start(void) {
+        c_chipset_enabled = 0;
+        acer386sx_init();
 }
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
@@ -1835,6 +1847,37 @@ static int pam_start(void) {
         return failed;
 }
 
+/* ---- The Acer 386SX's registers at the start ---- */
+
+static int acer386sx_start(void) {
+        int c, reg, failed = 0;
+
+        recording = 0;
+        event_count[recording] = 0;
+        for (c = 0; c < 2; c++) {
+                io_init();
+                acer386sx_c_start();
+                if (inb(0x22) != 0x00) {
+                        fprintf(stdout, "start %d: port 22h reads %02X, expected 00\n", c + 1, inb(0x22));
+                        failed = 1;
+                }
+                for (reg = 0x0a; reg <= 0x0b; reg++) {
+                        outb(0x22, reg);
+                        if (inb(0x23) != 0x00) {
+                                fprintf(stdout, "start %d: register %02X reads %02X, expected 00\n", c + 1, reg, inb(0x23));
+                                failed = 1;
+                        }
+                        outb(0x23, 0x30);
+                }
+                /*closed, as a BIOS leaves them*/
+                outb(0x22, 0xff);
+                outb(0x23, 0xff);
+        }
+        if (!failed)
+                fprintf(stdout, "Acer 386SX: the registers are open and clear on every start, as expected\n");
+        return failed;
+}
+
 /* ---- DRAM banks of the SCAMP ---- */
 
 /*Every setting of the DRAM (RAMMAP, register 03h) on every amount of RAM,
@@ -2343,6 +2386,8 @@ int main(int argc, char **argv) {
                 return i430lx_reset_port();
         if (argc >= 2 && !strcmp(argv[1], "scamp-banks"))
                 return scamp_banks();
+        if (argc >= 2 && !strcmp(argv[1], "acer386sx-start"))
+                return acer386sx_start();
         if (argc >= 2 && !strcmp(argv[1], "pam-start"))
                 return pam_start();
         if (argc >= 2 && !strcmp(argv[1], "port92")) {
@@ -2378,6 +2423,7 @@ int main(int argc, char **argv) {
                         "       test-chipset f82c710-mouse\n"
                         "       test-chipset i430lx-reset-port\n"
                         "       test-chipset scamp-banks\n"
+                        "       test-chipset acer386sx-start\n"
                         "       test-chipset pam-start\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset suntac286 [--plugin DIR] [-v]\n"
