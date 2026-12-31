@@ -7,8 +7,8 @@ see README.md for the suites, their versions and their licences.
 From each test file it takes COUNT tests, spread evenly over the file (or all
 of them, if there are not that many), another COUNT of those past the first
 5000, which are written for special cases, and writes them in the same MOO format.
-Nothing is changed in the tests kept; what is left out of each is what the
-tests here do not use:
+The tests of EXTRA, below, are kept too. Nothing is changed in the tests kept;
+what is left out of each is what the tests here do not use:
 
   - CYCL, the bus cycles (most of the size);
   - QUEU, the prefetch queue;
@@ -38,6 +38,14 @@ import sys
 
 DROP = (b"CYCL", b"QUEU", b"GMET")
 RANDOM_TESTS = 5000
+
+# Tests to keep whatever COUNT is, by their index in the suite: cases that few of
+# them have and that found a bug in MetaPC. By the name of OUT_DIR and the file.
+EXTRA = {
+    # AAM 0, a divide error
+    ("80286", "D4"): (862, 945),
+    ("80386", "D4"): (56, 722),
+}
 
 
 def chunks(data, pos=0):
@@ -94,7 +102,12 @@ def sample(src, dst, count, revoked, masks):
             head.append((b"RM32", struct.pack("<II", 1 << 17, 0xFFFF0000 | masks[opcode])))
     # The 8088 suite's files hold 5000 random tests, and some of them more tests
     # after those, written for one special case each: both kinds are sampled.
+    every = tests
     tests = spread(tests[:RANDOM_TESTS], count) + spread(tests[RANDOM_TESTS:], count)
+
+    extra = EXTRA.get((os.path.basename(os.path.dirname(dst)), os.path.basename(dst).split(".MOO")[0]), ())
+    index = {struct.unpack_from("<I", t)[0] for t in tests}
+    tests += [t for t in every if struct.unpack_from("<I", t)[0] in extra and struct.unpack_from("<I", t)[0] not in index]
 
     out = b""
     for ctype, payload in head:

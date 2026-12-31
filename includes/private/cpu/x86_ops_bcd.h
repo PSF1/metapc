@@ -27,8 +27,14 @@ static int opAAD(uint32_t fetchdat) {
 
 static int opAAM(uint32_t fetchdat) {
         int base = getbytef();
-        if (!base || cpu_manufacturer != MANU_INTEL)
+        if (cpu_manufacturer != MANU_INTEL)
                 base = 10;
+        if (!base) { /*a division by zero. ZF and SF end clear; PF set in most tests of a real 286 and 386*/
+                flags_rebuild();
+                cpu_state.flags = (cpu_state.flags & ~(Z_FLAG | N_FLAG)) | P_FLAG;
+                x86_int(0);
+                return 1;
+        }
         AH = AL / base;
         AL %= base;
         setznp8(AL); /*the flags follow AL*/
