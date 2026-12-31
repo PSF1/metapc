@@ -55,17 +55,23 @@ int apic_extint_cpus;
 
 const apic_plugin_t *apic_plugin; /*plugins/chipset/apic, when it runs the local APICs*/
 
+/*The highest vector of an IRR or ISR, or -1. A CPU asks for its interrupts without the I/O lock (the
+  hooks below), and a reset of the machine may clear the bits from another CPU's thread at any
+  moment: each word is read once, or the search for the bit might not end.*/
 static int highest_bit(const uint32_t *bits) {
         int c;
 
-        for (c = 7; c >= 0; c--)
-                if (bits[c]) {
+        for (c = 7; c >= 0; c--) {
+                uint32_t w = APIC_READ_ONCE(bits[c]);
+
+                if (w) {
                         int b = 31;
 
-                        while (!(bits[c] & (1u << b)))
+                        while (!(w & (1u << b)))
                                 b--;
                         return c * 32 + b;
                 }
+        }
         return -1;
 }
 

@@ -98,21 +98,21 @@ static int highest_bit(const uint32_t *bits) {
         uint32_t w;
         int c, b = 31;
 
-        if ((w = bits[7]))
+        if ((w = APIC_READ_ONCE(bits[7])))
                 c = 7;
-        else if ((w = bits[6]))
+        else if ((w = APIC_READ_ONCE(bits[6])))
                 c = 6;
-        else if ((w = bits[5]))
+        else if ((w = APIC_READ_ONCE(bits[5])))
                 c = 5;
-        else if ((w = bits[4]))
+        else if ((w = APIC_READ_ONCE(bits[4])))
                 c = 4;
-        else if ((w = bits[3]))
+        else if ((w = APIC_READ_ONCE(bits[3])))
                 c = 3;
-        else if ((w = bits[2]))
+        else if ((w = APIC_READ_ONCE(bits[2])))
                 c = 2;
-        else if ((w = bits[1]))
+        else if ((w = APIC_READ_ONCE(bits[1])))
                 c = 1;
-        else if ((w = bits[0]))
+        else if ((w = APIC_READ_ONCE(bits[0])))
                 c = 0;
         else
                 return -1;

@@ -11,6 +11,10 @@
 
 #define APIC_BASE 0xfee00000
 
+/*A 32-bit variable another CPU's thread may change meanwhile, read once here, whatever the
+  compiler and its options.*/
+#define APIC_READ_ONCE(v) (*(const volatile uint32_t *)&(v))
+
 /*Delivery modes, as in the ICR and the I/O APIC's redirection entries.*/
 enum {
         APIC_DM_FIXED = 0,
