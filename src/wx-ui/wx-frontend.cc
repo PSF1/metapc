@@ -580,12 +580,19 @@ static void insert_blank_dvd(wxWindow *hwnd) {
         static const int media[] = {CD_MEDIA_DVDR,   CD_MEDIA_DVDRW,    CD_MEDIA_DVDPR,
                                     CD_MEDIA_DVDPRW, CD_MEDIA_DVDPR_DL, CD_MEDIA_DVDR_DL};
         wxArrayString kinds;
+        const int n = sizeof(media) / sizeof(media[0]);
         for (int m : media)
                 kinds.Add(wxString(recorder_media_title(m)) + (m == CD_MEDIA_DVDPRW ? ", unformatted" : ""));
+        for (int m : media) /* of two sides, only as the DVD-10: a layer each */
+                if (!CD_MEDIA_IS_DL(m))
+                        kinds.Add(wxString(recorder_media_title(m)) + (m == CD_MEDIA_DVDPRW ? ", unformatted" : "") +
+                                  ", double-sided");
         int sel = wxGetSingleChoiceIndex("Disc:", "Blank DVD", kinds, hwnd, wxDefaultCoord, wxDefaultCoord, true,
                                          wxCHOICE_WIDTH, wxCHOICE_HEIGHT, 2);
         if (sel < 0)
                 return;
+        const bool sides = sel >= n;
+        sel %= n; /* the single layer ones are the first */
         wxString file;
         if (!wx_getsfile(hwnd, "DVD image (*.iso)|*.iso|All files (*.*)|*.*", "", "iso", file))
                 return;
@@ -593,11 +600,18 @@ static void insert_blank_dvd(wxWindow *hwnd) {
         wx_strlcpy(path, file, sizeof(path));
         if (cdrom_drive == CDROM_IMAGE && !strcmp(image_path, path))
                 eject_cdrom(); /* the disc in the drive is the file being replaced */
-        if (recorder_create_blank(path, media[sel], 0)) {
-                wx_messagebox(hwnd, "Could not create " + file, "MetaPC", wxOK | wxICON_ERROR);
+        if (sides ? recorder_create_blank_sides(path, media[sel], 0) : recorder_create_blank(path, media[sel], 0)) {
+                wx_messagebox(hwnd, "Could not create " + file +
+                                            (sides ? wxString(". There may be another file with the name of its other side.")
+                                                   : wxString()),
+                              "MetaPC", wxOK | wxICON_ERROR);
                 return;
         }
         load_cdrom_image(file, true);
+        if (sides)
+                wx_messagebox(hwnd, "The other side of the disc is in " + wxString(RECORDER_SIDE_SUFFIX) +
+                                            " beside this one: CD-ROM menu, Flip disc turns it over.",
+                              "MetaPC", wxOK | wxICON_INFORMATION);
         if (!cd_model_writes(cd_model, media[sel]))
                 wx_messagebox(hwnd, CD_MEDIA_IS_DL(media[sel])
                                             ? "The CD-ROM drive of this machine can't burn dual layer DVDs: choose a recorder "
@@ -818,6 +832,15 @@ void wx_handle_command(wxWindow *hwnd, int id, bool checked) {
                 update_cdrom_menu();
         } else if (id == XRCID("IDM_CDROM_BLANK_DVD")) {
                 insert_blank_dvd(hwnd);
+                update_cdrom_menu();
+        } else if (id == XRCID("IDM_CDROM_FLIP")) {
+                char other[1100];
+                if (cdrom_drive == CDROM_IMAGE && recorder_other_side(image_path, other, sizeof(other)))
+                        load_cdrom_image(wxString(other, wxConvLocal), true);
+                else
+                        wx_messagebox(hwnd, "The disc in the CD-ROM drive has no other side. Insert blank DVD, in this menu, makes "
+                                            "double-sided ones.",
+                                      "MetaPC", wxOK | wxICON_INFORMATION);
                 update_cdrom_menu();
         } else if (id == XRCID("IDM_CDROM_IMAGE_CDRW")) {
                 load_image_as_cdrw(hwnd);

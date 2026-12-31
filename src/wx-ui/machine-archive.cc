@@ -237,6 +237,24 @@ static bool copy_stream(wxInputStream &in, wxOutputStream &out, CopyProgress &pr
 
 /* ---------------------------------------------------------------- export */
 
+/* The image of the other side of a double-sided recordable disc, which its state file names; empty if it has none. */
+static wxString other_side(const wxFileName &state) {
+        const std::string key = "other-side ";
+        wxFFile in(state.GetFullPath(), "rb");
+        std::string text(64 * 1024, '\0');
+        if (!in.IsOpened())
+                return wxString();
+        text.resize(in.Read(&text[0], text.size()));
+        size_t pos = text.compare(0, key.size(), key) ? text.find("\n" + key) : 0;
+        if (pos == std::string::npos)
+                return wxString();
+        pos = text.find(' ', pos) + 1;
+        wxString name(text.substr(pos, text.find_first_of("\r\n", pos) - pos).c_str(), wxConvLibc);
+        if (name.empty() || name.Contains("/") || name.Contains("\\") || name.Contains(":"))
+                return wxString();
+        return wxFileName(state.GetPath(), name).GetFullPath();
+}
+
 /* Finds the files a disc image needs next to it. Those that cannot go along (missing, or in another
    folder, where the image would not find them after the import) are added to left_out. */
 static void find_companions(MachineExportFile &f, wxString &left_out) {
@@ -259,6 +277,11 @@ static void find_companions(MachineExportFile &f, wxString &left_out) {
                 wxFileName burnt_sheet(f.path + RECORDER_SHEET_SUFFIX);
                 if (!sheet && burnt_sheet.FileExists())
                         add(burnt_sheet);
+                wxString other = other_side(state);
+                if (!other.empty() && wxFileName::FileExists(other))
+                        for (const char *suffix : {"", RECORDER_STATE_SUFFIX, RECORDER_SHEET_SUFFIX})
+                                if (wxFileName::FileExists(other + suffix))
+                                        add(wxFileName(other + suffix));
         }
         if (!sheet)
                 return;

@@ -642,11 +642,15 @@ static Json tool_insert_cdrom(const Json &args) {
                 return mcp_error_result("blank must be cd-r, cd-rw, dvd-r, dvd-rw, dvd+r, dvd+rw, dvd+r-dl or dvd-r-dl.");
         if (minutes < RECORDER_MIN_MINUTES || minutes > RECORDER_MAX_MINUTES)
                 return mcp_error_result("minutes must be 1-99.");
+        bool sides = args["double_sided"].as_bool();
+        if (sides && !(blank_media && CD_MEDIA_IS_DVD(blank_media)))
+                return mcp_error_result("double_sided is for a blank DVD.");
         if (blank.empty() && !file_exists(path))
                 return mcp_error_result("Cannot open " + path);
         mcp_media_op_t op = {1, 0, 0, path.c_str(), 0};
         op.cd_blank = blank_media;
         op.cd_minutes = (int)minutes;
+        op.cd_sides = sides ? 2 : 1;
         op.cd_rewritable = args["rewritable"].as_bool();
         std::string err = emu_call(mcp_emu_media_op, &op);
         if (!err.empty())
@@ -654,7 +658,8 @@ static Json tool_insert_cdrom(const Json &args) {
         if (!op.result)
                 return mcp_error_result("Could not load " + path + " into the CD-ROM drive.");
         if (op.cd_blank && CD_MEDIA_IS_DVD(op.cd_blank))
-                return mcp_text_result(strf("Inserted a blank %s%s, %u sectors (%s), into the CD-ROM drive.",
+                return mcp_text_result(strf("Inserted a blank %s%s%s, %u sectors (%s), into the CD-ROM drive.",
+                                            sides ? "double-sided " : "",
                                             blank_media == CD_MEDIA_DVDPRW ? "unformatted " : "", recorder_media_title(blank_media),
                                             recorder_capacity(blank_media, 0), path.c_str()));
         if (op.cd_blank)
@@ -662,6 +667,17 @@ static Json tool_insert_cdrom(const Json &args) {
                                             blank == "cd-rw" ? "CD-RW" : "CD-R", (int)minutes, path.c_str()));
         return mcp_text_result("Inserted " + path + (op.cd_rewritable ? " as a rewritable disc" : "") +
                                " into the CD-ROM drive.");
+}
+
+static Json tool_flip_cdrom(const Json &args) {
+        mcp_media_op_t op = {1, 0, 0, "", 0};
+        op.cd_flip = 1;
+        std::string err = emu_call(mcp_emu_media_op, &op);
+        if (!err.empty())
+                return mcp_error_result(err);
+        if (!op.result)
+                return mcp_error_result("The disc in the CD-ROM drive has no other side.");
+        return mcp_text_result(strf("Flipped the disc: %s is now in the CD-ROM drive.", op.path));
 }
 
 static Json tool_eject_cdrom(const Json &args) { return media_op(1, 0, 1, ""); }
@@ -1263,7 +1279,8 @@ const McpTool mcp_machine_tools[] = {
          "Loads a CD-ROM or DVD image (.iso or .cue) into the CD-ROM drive. For a recorder model (PCemCDRW, PCemDVDRW, PCemDVDRWDL): "
          "blank puts a new blank disc at path (overwriting it) for the machine to burn: cd-r or cd-rw, and with the DVD "
          "recorder dvd-r, dvd-rw, dvd+r or dvd+rw (4.7 GB; a DVD+RW comes unformatted, the machine formats it), and with one of dual layer discs dvd+r-dl or "
-         "dvd-r-dl (8.5 GB). "
+         "dvd-r-dl (8.5 GB). double_sided makes a blank DVD of two sides, each a disc with an image of its own: the second "
+         "one is path with .side-b before the extension, and flip_cdrom turns the disc over. "
          "rewritable loads the image as a CD-RW (a DVD+RW if bigger than a CD) the machine can blank or format and burn "
          "again. A recordable disc keeps its state in path + \".burn\"; once closed, path is a plain ISO if the disc is "
          "one data track. Audio, more tracks and more sessions go to path + \".bin\", and path + \".cue\" is the sheet of "
@@ -1272,8 +1289,12 @@ const McpTool mcp_machine_tools[] = {
          "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"blank\":{\"type\":\"string\","
          "\"enum\":[\"cd-r\",\"cd-rw\",\"dvd-r\",\"dvd-rw\",\"dvd+r\",\"dvd+rw\",\"dvd+r-dl\",\"dvd-r-dl\"]},\"minutes\":{\"type\":"
          "\"integer\",\"description\":\"Size of a blank CD: 74 (650 MB) or 80 (700 MB, the default), 1-99.\"},"
-         "\"rewritable\":{\"type\":\"boolean\"}},\"required\":[\"path\"]}",
+         "\"double_sided\":{\"type\":\"boolean\"},\"rewritable\":{\"type\":\"boolean\"}},\"required\":[\"path\"]}",
          tool_insert_cdrom},
+        {"flip_cdrom",
+         "Turns over the double-sided DVD in the CD-ROM drive: loads the image of its other side. The machine sees a disc "
+         "change.",
+         NO_ARGS, tool_flip_cdrom},
         {"eject_cdrom", "Empties the CD-ROM drive.", NO_ARGS, tool_eject_cdrom},
         {"insert_tape",
          "Puts a tape image (.tap, .tzx, .pzx or .wav) in the cassette recorder, stopped at the start. The recorder "

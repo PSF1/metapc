@@ -28,6 +28,7 @@
    overwrite) is written anywhere: its image holds the sectors up to the last
    one written, and reads zeroes past it. */
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -39,6 +40,7 @@ extern "C" {
 #define RECORDER_STATE_SUFFIX ".burn"
 #define RECORDER_SHEET_SUFFIX ".cue"
 #define RECORDER_DATA_SUFFIX ".bin"
+#define RECORDER_SIDE_SUFFIX ".side-b" /* before the extension */
 
 /* Disc sizes, in minutes: 74 (650 MB) and 80 (700 MB) are the usual ones. */
 #define RECORDER_MIN_MINUTES 1
@@ -57,7 +59,8 @@ extern "C" {
 uint32_t recorder_capacity_for_minutes(int minutes);
 /* Sectors a blank disc of that media (CD_MEDIA_*) holds; minutes only count for CDs. */
 uint32_t recorder_capacity(int media, int minutes);
-/* The media named "cd-r", "cd-rw", "dvd-r", "dvd-rw", "dvd+r", "dvd+rw", "dvd+r-dl" or "dvd-r-dl" (CD_MEDIA_*), 0 if none; and back. */
+/* The media named "cd-r", "cd-rw", "dvd-r", "dvd-rw", "dvd+r", "dvd+rw", "dvd+r-dl" or "dvd-r-dl" (CD_MEDIA_*), 0 if none; and
+   back. */
 int recorder_media_from_name(const char *name);
 const char *recorder_media_name(int media);
 /* What to call it in front of people: "DVD+R DL (8.5 GB)"; a CD's size is not its own. */
@@ -67,6 +70,11 @@ const char *recorder_media_title(int media);
    .bin and .cue files of the disc that was there; fails if files of those names are there and no such disc.
    A blank DVD+RW is unformatted, a blank DVD-RW in sequential recording. Returns 0 on success. */
 int recorder_create_blank(const char *path, int media, int minutes);
+/* The same, a DVD of two sides (as a DVD-10): two discs, the second one behind the first, in an image of its own with
+   ".side-b" before the extension. Each one knows the name of the other, in its state file. */
+int recorder_create_blank_sides(const char *path, int media, int minutes);
+/* The image of the other side of the disc at path, to flip it: 1 if it has one, and it is there. */
+int recorder_other_side(const char *path, char *other, size_t size);
 /* Turns an existing image into a rewritable disc that holds it: a complete CD-RW (that can be blanked and burnt
    again), or a formatted DVD+RW when the image is bigger than any CD. A CUE sheet can't be. Returns 0 on success. */
 int recorder_make_rewritable(const char *path);

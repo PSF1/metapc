@@ -461,6 +461,13 @@ void mcp_emu_media_op(void *p) {
                 } else
                         op->result = 1;
         } else {
+                static char other[1100];
+
+                if (op->cd_flip) {
+                        if (cdrom_drive != CDROM_IMAGE || !recorder_other_side(image_path, other, sizeof(other)))
+                                return;
+                        op->path = other;
+                }
                 if (atapi)
                         atapi->exit();
                 atapi_close();
@@ -472,7 +479,8 @@ void mcp_emu_media_op(void *p) {
                         op->result = 1;
                 } else {
                         old_cdrom_drive = cdrom_drive;
-                        if (op->cd_blank && recorder_create_blank(op->path, op->cd_blank, op->cd_minutes))
+                        if (op->cd_blank && (op->cd_sides == 2 ? recorder_create_blank_sides : recorder_create_blank)(
+                                                    op->path, op->cd_blank, op->cd_minutes))
                                 return;
                         if (op->cd_rewritable && !recorder_is_image(op->path) && recorder_make_rewritable(op->path))
                                 return;

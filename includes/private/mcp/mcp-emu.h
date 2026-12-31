@@ -142,6 +142,8 @@ typedef struct mcp_media_op_t {
            cd_minutes for a CD) at path, overwriting it; cd_rewritable makes the image at path a CD-RW (or a DVD+RW
            when no CD holds it). For a recorder model. */
         int cd_blank, cd_minutes, cd_rewritable;
+        int cd_sides; /* 2: the blank disc is a double-sided DVD */
+        int cd_flip;  /* turns the disc in the drive over: path, not used, is then the image of its other side */
 } mcp_media_op_t;
 void mcp_emu_media_op(void *op);
 

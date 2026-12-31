@@ -37,6 +37,7 @@ extern ATAPI image_atapi;
 #define ERR_WRITE_FAULT CD_WRITE_ERROR(3, 0x0c, 0x00)                    /* MEDIUM ERROR, WRITE ERROR */
 
 #define MAX_TRACKS 99
+#define MAX_OTHER 256
 #define MAX_INDEXES 97 /* 02 to 99 (01 is the start of the track), less one: 00 is the pregap */
 
 /* Every session of a CD starts with a pregap of 150 sectors, which no image holds. Between two sessions go also the
@@ -95,6 +96,7 @@ typedef struct {
         int tracks;
         track_t track[MAX_TRACKS];
         char catalog[14];
+        char other[MAX_OTHER]; /* the image of the other side of the disc, in the same folder; "" if it has none */
 
         /* A dual layer disc */
         uint32_t layer_break; /* sectors of layer 0 */
@@ -329,6 +331,8 @@ static int save_state(const char *path, disc_t *d) {
         fprintf(f, "reserved %u\n", d->reserved);
         if (d->media == CD_MEDIA_DVDPRW || d->media == CD_MEDIA_DVDRW)
                 fprintf(f, "formatted %d\n", d->formatted);
+        if (d->other[0])
+                fprintf(f, "other-side %s\n", d->other);
         if (CD_MEDIA_IS_DL(d->media))
                 fprintf(f, "layer-break %u %d\n", d->layer_break, d->break_set);
         if (d->layer_jump) {
@@ -404,7 +408,7 @@ static void set_image_track(disc_t *d, uint32_t end) {
 }
 
 static int load_state(const char *path, disc_t *d) {
-        char sp[PATH_SIZE], line[256], key[64], val[64];
+        char sp[PATH_SIZE], line[MAX_OTHER + 64], key[64], val[64];
         FILE *f;
         int magic = 0, track = CD_WTRACK_NONE;
 
@@ -442,7 +446,13 @@ static int load_state(const char *path, disc_t *d) {
                         d->sessions = atoi(val);
                 else if (!strcmp(key, "catalog"))
                         snprintf(d->catalog, sizeof(d->catalog), "%.13s", val);
-                else {
+                else if (!strcmp(key, "other-side")) {
+                        char *name = line + strlen(key) + 1;
+
+                        name[strcspn(name, "\r\n")] = 0;
+                        if (base_name(name) == name) /* never outside of the folder */
+                                snprintf(d->other, sizeof(d->other), "%s", name);
+                } else {
                         load_track_line(d, line);
                         load_layer_line(d, line);
                 }
@@ -484,7 +494,7 @@ static void set_formatted(disc_t *d) {
         d->reserved = 0;
 }
 
-int recorder_create_blank(const char *path, int media, int minutes) {
+static int create_disc(const char *path, int media, int minutes, const char *other) {
         static disc_t d;
         char sheet[PATH_SIZE], data[PATH_SIZE];
         FILE *f;
@@ -511,7 +521,40 @@ int recorder_create_blank(const char *path, int media, int minutes) {
                 d.layer_break = d.capacity / 2;
         if (CD_MEDIA_IS_DVD(media))
                 make_sparse(path);
+        snprintf(d.other, sizeof(d.other), "%s", other);
         return save_state(path, &d);
+}
+
+int recorder_create_blank(const char *path, int media, int minutes) { return create_disc(path, media, minutes, ""); }
+
+/* A file called name in the folder path is in. */
+static void path_beside(char *out, size_t size, const char *path, const char *name) {
+        snprintf(out, size, "%.*s%s", (int)(base_name(path) - path), path, name);
+}
+
+int recorder_create_blank_sides(const char *path, int media, int minutes) {
+        char side_b[PATH_SIZE], name[MAX_OTHER];
+        const char *base = base_name(path), *dot = strrchr(base, '.');
+        int stem = dot ? (int)(dot - base) : (int)strlen(base);
+
+        if (!CD_MEDIA_IS_DVD(media))
+                return -1;
+        if (snprintf(name, sizeof(name), "%.*s%s%s", stem, base, RECORDER_SIDE_SUFFIX, dot ? dot : "") >= (int)sizeof(name) ||
+            strlen(base) >= MAX_OTHER)
+                return -1;
+        path_beside(side_b, sizeof(side_b), path, name);
+        if (!recorder_is_image(side_b) && file_exists(side_b))
+                return -1; /* somebody else's file */
+        return create_disc(side_b, media, minutes, base) || create_disc(path, media, minutes, name) ? -1 : 0;
+}
+
+int recorder_other_side(const char *path, char *other, size_t size) {
+        static disc_t d;
+
+        if (!path || !path[0] || load_state(path, &d) || !d.other[0])
+                return 0;
+        path_beside(other, size, path, d.other);
+        return recorder_is_image(other) && file_exists(other);
 }
 
 int recorder_make_rewritable(const char *path) {
@@ -1499,7 +1542,8 @@ static int rec_send_structure(int format, int number, uint32_t value) {
         case 0x21: /* where the middle area is shifted to: the same thing, in a DVD-R DL */
                 if (!value || (value % DVD_ECC) || value > d->layer_break || value < used || d->break_set || d->sessions)
                         return ERR_INVALID_PARAMETER;
-                if (format == 0x21 && d->layer_jump && d->tracks && (d->tracks > 1 || !d->open || d->jump_start || nwa >= d->layer_break))
+                if (format == 0x21 && d->layer_jump && d->tracks &&
+                    (d->tracks > 1 || !d->open || d->jump_start || nwa >= d->layer_break))
                         return ERR_INVALID_PARAMETER; /* there are sectors on layer 1, which would change address */
                 d->layer_break = value;
                 d->capacity = 2 * value;
@@ -1518,7 +1562,8 @@ static int rec_send_structure(int format, int number, uint32_t value) {
                 d->layer_jump = value ? CD_JUMP_REGULAR : CD_JUMP_UNSPECIFIED;
                 break;
         case 0x23: /* jump after that sector */
-                if (value % DVD_ECC != DVD_ECC - 1 || value >= d->layer_break || d->jump_interval || d->jump_address || d->reserved ||
+                if (value % DVD_ECC != DVD_ECC - 1 || value >= d->layer_break || d->jump_interval || d->jump_address ||
+                    d->reserved ||
                     value < (d->open ? (nwa < d->layer_break ? nwa : d->jump_end + 1) : next_track_start()))
                         return ERR_INVALID_PARAMETER;
                 d->jump_address = value;
@@ -1567,7 +1612,8 @@ static int write_track(const uint8_t *b, uint32_t lba, int count, const cd_write
         if (!t || empty) {
                 /* An ISO holds the first track of the disc, when it is data and the host gives its 2048 bytes; and all of a
                    DVD. */
-                in_image = CD_MEDIA_IS_DVD(d->media) || (d->tracks - (t != NULL)) == 0 && !is_sheet(rec.path) && block_type != CD_BLOCK_RAW;
+                in_image = CD_MEDIA_IS_DVD(d->media) ||
+                           ((d->tracks - (t != NULL)) == 0 && !is_sheet(rec.path) && block_type != CD_BLOCK_RAW);
                 kind = audio                          ? CD_TRACK_AUDIO
                        : block_type == CD_BLOCK_MODE1 ? CD_TRACK_MODE1
                        : block_type == CD_BLOCK_RAW   ? (b[15] == 2 ? CD_TRACK_MODE2 : CD_TRACK_MODE1)

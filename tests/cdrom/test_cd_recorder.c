@@ -2138,6 +2138,73 @@ static void test_dvd_layer_jump(void) {
         remove_disc(DVD);
 }
 
+/* A double-sided disc: two discs, one behind the other. */
+static void test_dvd_double_sided(void) {
+        char side_b[1100], side_a[1100], name[300];
+        FILE *f;
+
+        use_model(DVD_RECORDER);
+        load_blank_dvd(CD_MEDIA_DVDPR);
+        CHECK(!recorder_other_side(DVD, side_b, sizeof(side_b)), "a single-sided disc has another side");
+        recorder_close();
+        remove_disc(DVD);
+
+        CHECK(recorder_create_blank_sides("./" DVD, CD_MEDIA_CDR, 80) != 0, "a double-sided CD-R");
+        CHECK(!recorder_create_blank_sides("./" DVD, CD_MEDIA_DVDPR, 0), "can't create a double-sided DVD+R");
+        CHECK(recorder_other_side("./" DVD, side_b, sizeof(side_b)) && !strcmp(side_b, "./cdrec-test-dvd.side-b.iso"),
+              "side B is %s", side_b);
+        CHECK(recorder_other_side(side_b, side_a, sizeof(side_a)) && !strcmp(side_a, "./" DVD), "behind side B is %s", side_a);
+
+        /* Each side is a disc of its own. */
+        load("./" DVD);
+        CHECK(profile() == 0x001b && track_info(1) == 0 && be32(&din[16]) == 2295104, "side A: free %u", be32(&din[16]));
+        burn_session(32, 6);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e, "side A: %02x", din[2]);
+        load(side_b);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x00 && track_info(1) == 0 && be32(&din[16]) == 2295104,
+              "side B is not blank: %02x", din[2]);
+        burn_session(16, 2);
+        load("./" DVD);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e && read_capacity() == 31 && written_there(16), "side A again: %02x",
+              din[2]);
+        recorder_close();
+        CHECK(recorder_other_side("./" DVD, side_b, sizeof(side_b)) && recorder_other_side(side_b, side_a, sizeof(side_a)),
+              "burning a disc lost its other side");
+        load(side_b);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x01 && read_capacity() == 15, "side B again: %02x", din[2]);
+        recorder_close();
+        CHECK(file_size("./" DVD) == 32 * 2048 && file_size(side_b) == 16 * 2048, "the images are not plain");
+
+        /* The other side is not there any more: a disc like any other. */
+        remove_disc(side_b);
+        CHECK(!recorder_other_side("./" DVD, name, sizeof(name)), "a side that is not there");
+        load("./" DVD);
+        CHECK(written_there(0), "side A alone");
+        recorder_close();
+        remove_disc(DVD);
+
+        /* A file called as side B would be, but no disc: somebody else's. */
+        f = fopen("cdrec-test-dvd.side-b.iso", "wb");
+        fputs("mine", f);
+        fclose(f);
+        CHECK(recorder_create_blank_sides(DVD, CD_MEDIA_DVDPR, 0) != 0 && file_size("cdrec-test-dvd.side-b.iso") == 4 &&
+                      file_size(DVD) == -1,
+              "side B went over another file");
+        remove("cdrec-test-dvd.side-b.iso");
+
+        /* A DVD-RW keeps its other side when it is blanked. */
+        CHECK(!recorder_create_blank_sides(DVD, CD_MEDIA_DVDRW, 0), "can't create a double-sided DVD-RW");
+        load(DVD);
+        {
+                uint8_t blank[12] = {0xa1, 1};
+                CHECK(write10(0, 16) == 0 && close_function(2) == 0 && cmd(blank, NULL, 0) == 0, "blanking side A");
+        }
+        recorder_close();
+        CHECK(recorder_other_side(DVD, side_b, sizeof(side_b)), "blanking a side lost the other");
+        remove_disc(side_b);
+        remove_disc(DVD);
+}
+
 /* A recorder of single layer discs takes no dual layer ones, and says it has no such profiles. */
 static void test_dl_in_sl_recorder(void) {
         load_blank_dvd(CD_MEDIA_DVDPR_DL);
@@ -2218,6 +2285,7 @@ int main(void) {
         test_dvd_minus_r_dl();
         test_dvd_layer_jump();
         test_dl_in_sl_recorder();
+        test_dvd_double_sided();
         test_dvd_rw();
         test_dvd_in_cd_recorder();
         test_cd_in_dvd_recorder();

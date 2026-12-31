@@ -55,7 +55,8 @@ nothing waits for someone to click OK.
 | `mouse_button` | Presses or releases a button, for dragging |
 | `mouse_scroll` | Turns the wheel |
 | `insert_floppy` / `eject_floppy` | Floppy images in A: and B: |
-| `insert_cdrom` / `eject_cdrom` | CD-ROM images |
+| `insert_cdrom` / `eject_cdrom` | CD-ROM images; for a recorder, also blank CDs and DVDs (`blank`: `cd-r` ... `dvd+r-dl`), of two sides with `double_sided` |
+| `flip_cdrom` | Turns over the double-sided DVD in the drive |
 | `list_media` | What is in the drives |
 | `pause` / `resume` | Stops and restarts emulated time |
 | `run_for` | Runs a number of emulated milliseconds, then pauses |

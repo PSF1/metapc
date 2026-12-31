@@ -156,7 +156,10 @@ static void make_machine(const wxString &data) {
         put(work + "/library/music/track1.bin", noise(7000, 5));
         put(work + "/library/boot.img", noise(3000, 6));
         put(work + "/library/burnt.iso", noise(4096, 7));
-        put(work + "/library/burnt.iso.burn", "media = cd-r\n");
+        put(work + "/library/burnt.iso.burn", "media = cd-r\nother-side burnt.side-b.iso\n");
+        put(work + "/library/burnt.side-b.iso", noise(2048, 21)); /* what is behind it, with its state and its sheet */
+        put(work + "/library/burnt.side-b.iso.burn", "media = cd-r\nother-side burnt.iso\n");
+        put(work + "/library/burnt.side-b.iso.cue", "FILE \"burnt.side-b.iso\" BINARY\n");
         put(work + "/library/burnt.iso.bin", noise(4704, 12)); /* its audio tracks */
         put(work + "/library/burnt.iso.cue", "FILE \"burnt.iso\" BINARY\n");
         /* a disc half burnt, whose sheet names no file yet */
@@ -258,7 +261,10 @@ static void round_trip() {
         same_data(to + "machines/Copy/bios.bin", noise(65536, 2));
         same_data(to + "machines/Copy/boot.img", noise(3000, 6));
         same_data(to + "machines/Copy/burnt.iso", noise(4096, 7));
-        same_data(to + "machines/Copy/burnt.iso.burn", "media = cd-r\n");
+        same_data(to + "machines/Copy/burnt.iso.burn", "media = cd-r\nother-side burnt.side-b.iso\n");
+        same_data(to + "machines/Copy/burnt.side-b.iso", noise(2048, 21));
+        same_data(to + "machines/Copy/burnt.side-b.iso.burn", "media = cd-r\nother-side burnt.iso\n");
+        same_data(to + "machines/Copy/burnt.side-b.iso.cue", "FILE \"burnt.side-b.iso\" BINARY\n");
         same_data(to + "machines/Copy/burnt.iso.bin", noise(4704, 12));
         same_data(to + "machines/Copy/burnt.iso.cue", "FILE \"burnt.iso\" BINARY\n");
         same(path_setting(cfg, "cd3", "Media"), "machines/Copy/half.cue", "half burnt CD");
@@ -278,9 +284,10 @@ static void round_trip() {
         same_data(to + "nvr/Copy.ami386dx.nvr", noise(128, 8));
         same_data(to + "nvr/Copy.flash.bin", noise(256, 9));
         check(files_in(to + "nvr") == 2, "another machine's NVR came along");
-        /* disk, floppy, BIOS, 2 sheets with 3 tracks, burnt + state + tracks + sheet, half burnt +
+        /* disk, floppy, BIOS, 2 sheets with 3 tracks, burnt + state + tracks + sheet, its
+           other side + state + sheet, half burnt +
            state + tracks, 2 ROMs */
-        check(files_in(to + "machines") == 17, wxString::Format("%d files imported", (int)files_in(to + "machines")));
+        check(files_in(to + "machines") == 20, wxString::Format("%d files imported", (int)files_in(to + "machines")));
 
         /* the same name's folder is taken: another one */
         same(import_machine(to, file, "Copy", folder), "", "second import, error");
