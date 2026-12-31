@@ -304,6 +304,7 @@ static void set_tables(int mode) { idt.base = mode == REAL ? 0 : IDT; }
 #define F_NOAF 64  /* AF is undefined */
 #define F_NOLIMIT 128 /* no offsets beyond the segment's limit: only the interpreter
                          checks it for this instruction, as neither does for most */
+#define F_BIGSS 256 /* with a 32-bit stack, which real mode keeps from protected mode */
 
 static struct {
         int mode;
@@ -552,6 +553,10 @@ static int run(int on_core, int p, uint32_t start_at, uint32_t end_at) {
         int c, was_recompiled = cpu_recomp_blocks;
 
         load_machine(&start);
+        if (t.flags & F_BIGSS) {
+                stack32 = 1;
+                cpu_cur_status |= CPU_STATUS_STACK32;
+        }
         codegen_set_rounding_mode((cpu_state.npxc >> 10) & 3);
         copy_windows(NULL, mem_start);
         null_segments(p);
@@ -1304,9 +1309,10 @@ static void jump_ops(void) {
                         if (size32)
                                 b16(0);
                         end_case();
-                        for (c = 0; c < 4; c++) {
+                        for (int i = 0; i < 4 << (mode == REAL); i++) {
+                                c = i & 3;
                                 op_name = c < 2 ? "RET" : "RETF";
-                                begin(mode, 0);
+                                begin(mode, i < 4 ? 0 : F_BIGSS);
                                 opcode(rets[c], size32, code32());
                                 if (!(rets[c] & 1))
                                         b16(8);
@@ -1356,7 +1362,10 @@ static void condition_ops(void) {
                        {"SAR eAX, 2", {0xc1, 0xf8, 2}, 3},
                        {"ROL eAX, 1", {0xc1, 0xc0, 1}, 3},
                        {"NEG eAX", {0xf7, 0xd8}, 2},
-                       {"NOT eAX", {0xf7, 0xd0}, 2}};
+                       {"NOT eAX", {0xf7, 0xd0}, 2},
+                       {"OR eAX, eDX", {0x09, 0xd0}, 2},
+                       {"XOR eAX, eAX", {0x31, 0xc0}, 2},
+                       {"XOR eAX, eAX; CMC", {0x31, 0xc0, 0xf5}, 3}};
         static const int modes[2] = {PM32, REAL};
         int n, cc, size, m, back, near, turn = 0;
         char name[64];
@@ -1407,6 +1416,31 @@ static void condition_ops(void) {
                                                         t.code[2] = t.len - 3;
                                                 end_case();
                                         }
+        /* a JMP back, in a loop that ends otherwise */
+        op_name = "JMP rel, in a loop";
+        for (near = 0; near < 2; near++)
+                for (m = 0; m < 2; m++)
+                        for (n = 0; n < 2; n++) {
+                                int size32 = modes[m] == PM32;
+
+                                begin(modes[m], F_LOOP);
+                                b8(0x49); /* dec eCX; jcxz end; add eAX, eDX (or none); jmp back */
+                                b8(0xe3);
+                                b8(0);
+                                if (n) {
+                                        b8(0x01);
+                                        b8(0xd0);
+                                }
+                                opcode(near ? 0xe9 : 0xeb, size32, size32);
+                                if (!near)
+                                        b8(-t.len - 1);
+                                else if (size32)
+                                        b32(-t.len - 4);
+                                else
+                                        b16(-t.len - 2);
+                                t.code[2] = t.len - 3;
+                                end_case();
+                        }
         /* the other operand size: the target is cut to 16 bits in 32-bit code */
         op_name = "Jcc, the other operand size";
         for (cc = 0; cc < 20; cc++)

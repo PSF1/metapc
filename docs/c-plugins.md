@@ -404,6 +404,12 @@ the parts of the plugin API CPU plugins use (`types`, `model`, `base`,
   another CPU than the K6-2+. `tests/cpu386/same_hash.cmake` compares both
   pairs for one model of each CPU type of the seven plugins (the
   `cpu386-c-plugin-*` tests).
+- `test-386 check ops --core dynarec|c`: every instruction the recompiler
+  translates, in a translated block, against MetaPC's interpreter: about
+  26000 cases in several modes, with other operands in each run, faults, and
+  code that was written over. An instruction added to the recompiler without
+  a case fails the test. `check ops:N` runs case N and says what it does.
+  See `tests/cpu386/test_ops.c`.
 - `test-386 cdiff-run SEED FILE --core dynarec|c|interp|c-interp [--cplugin DIR]` runs one
   random program on one core and writes the state after every slice of
   emulated time (the whole CPU state, the cycle count included) and the RAM
@@ -417,9 +423,8 @@ the parts of the plugin API CPU plugins use (`types`, `model`, `base`,
   not give the same result twice (random code can make it depend on the
   host's addresses, and on arm64 so does where a full block ends), the seed
   is undefined, not a difference.
-  The test leaves out what the C dynarec does not define: 16-bit SHLD/SHRD
-  m16,imm8 (issue #3) and NaNs (3DNow! with NaN operands, whose result
-  depends on the C compiler). See `tests/cpu386/test_cdiff.c`.
+  The test leaves out what the C dynarec does not define: NaNs (3DNow! with
+  NaN operands, whose result depends on the C compiler). See `tests/cpu386/test_cdiff.c`.
   `CDIFF_CPU=TABLE:MODEL` and `CDIFF_FPU=NAME` run the suite on another CPU
   than the K6-2+ (`CDIFF_CPU="Pentium:Pentium MMX 233" sh
   tools/cdiff-suite.sh build/tests/test-386 plugins/cpu/dynarec,plugins/cpu/pentium`);

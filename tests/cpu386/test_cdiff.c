@@ -44,8 +44,6 @@
   on x86 can loop for ever there.
 
   Left out, as the C dynarec's result is not defined there:
-  - 16-bit SHLD/SHRD m16,imm8 (the generator makes them the CL form, see
-    test_gen.c): the C dynarec stores what a host register held.
   - NaNs: when the first difference is an x87 or MMX register holding a NaN
     in both runs, the comparison stops there. 3DNow! with NaN operands is
     undefined on the K6-2, and in C which NaN an operation on two gives can
