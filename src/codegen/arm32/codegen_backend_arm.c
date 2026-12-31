@@ -276,6 +276,7 @@ void codegen_backend_init() {
 
         codegen_exit_rout = &block_write_data[block_pos];
         host_arm_ADD_IMM(block, REG_HOST_SP, REG_HOST_SP, 0x40);
+        host_arm_VPOP_D8_D15(block);
         host_arm_LDMIA_WB(block, REG_HOST_SP, REG_MASK_LOCAL | REG_MASK_PC);
 
         block_write_data = NULL;
@@ -298,6 +299,8 @@ void codegen_backend_prologue(codeblock_t *block) {
         /*Entry code*/
 
         host_arm_STMDB_WB(block, REG_HOST_SP, REG_MASK_LOCAL | REG_MASK_LR);
+        /*A function has to keep D8-D15, which hold the block's FPU and MMX registers. (MetaPC)*/
+        host_arm_VPUSH_D8_D15(block);
         host_arm_SUB_IMM(block, REG_HOST_SP, REG_HOST_SP, 0x40);
         host_arm_MOV_IMM(block, REG_CPUSTATE, (uint32_t)&cpu_state);
         if (block->flags & CODEBLOCK_HAS_FPU) {
@@ -309,6 +312,7 @@ void codegen_backend_prologue(codeblock_t *block) {
 
 void codegen_backend_epilogue(codeblock_t *block) {
         host_arm_ADD_IMM(block, REG_HOST_SP, REG_HOST_SP, 0x40);
+        host_arm_VPOP_D8_D15(block);
         host_arm_LDMIA_WB(block, REG_HOST_SP, REG_MASK_LOCAL | REG_MASK_PC);
 
         codegen_allocator_clean_blocks(block->head_mem_block);

@@ -545,6 +545,39 @@ static void copy_windows(uint8_t *to, const uint8_t *from) {
         }
 }
 
+/* Calls the dynarec's core. The caller of recompiled code is C code, which may
+   keep its own values in the registers a function has to leave as they were: on
+   ARM hosts also d8-d15, which hold the FPU and MMX registers of a block. (Clang
+   does keep some there and GCC rarely, so the damage showed far from here.) */
+static int host_regs_lost;
+static void call_core(int cycs) {
+#if defined(__aarch64__)
+        uint64_t lost, mark = 0x5a0f5a0f12345678ull;
+
+        __asm__ volatile("fmov d8, %1\n fmov d9, %1\n fmov d10, %1\n fmov d11, %1\n"
+                         "fmov d12, %1\n fmov d13, %1\n fmov d14, %1\n fmov d15, %1\n"
+                         "mov w0, %w3\n blr %2\n"
+                         "fmov x9, d8\n eor %0, x9, %1\n"
+                         "fmov x9, d9\n eor x9, x9, %1\n orr %0, %0, x9\n"
+                         "fmov x9, d10\n eor x9, x9, %1\n orr %0, %0, x9\n"
+                         "fmov x9, d11\n eor x9, x9, %1\n orr %0, %0, x9\n"
+                         "fmov x9, d12\n eor x9, x9, %1\n orr %0, %0, x9\n"
+                         "fmov x9, d13\n eor x9, x9, %1\n orr %0, %0, x9\n"
+                         "fmov x9, d14\n eor x9, x9, %1\n orr %0, %0, x9\n"
+                         "fmov x9, d15\n eor x9, x9, %1\n orr %0, %0, x9\n"
+                         : "=&r"(lost)
+                         : "r"(mark), "r"(core_exec), "r"(cycs)
+                         : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14",
+                           "x15", "x16", "x17", "x30", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10",
+                           "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "v24",
+                           "v25", "v26", "v27", "v28", "v29", "v30", "v31", "cc", "memory");
+        if (lost)
+                host_regs_lost = 1;
+#else
+        core_exec(cycs);
+#endif
+}
+
 /* Runs from the start state until the end of the case or a handler; returns
    the number of blocks (instructions in the interpreter), or -1 */
 #define MAX_STEPS 1500
@@ -594,7 +627,7 @@ static int run(int on_core, int p, uint32_t start_at, uint32_t end_at) {
                 if (on_core && core_dynarec) {
                         /* one period of one cycle: a single block */
                         cycles_main = 1 - 2000;
-                        core_exec(2000);
+                        call_core(2000);
                 } else {
                         timer_target = (uint32_t)tsc;
                         (on_core ? core_exec : exec386)(1);
@@ -629,6 +662,27 @@ static void differ(const char *what, int n, uint64_t want, uint64_t got) {
         if (differs++ < 10)
                 printf("  %s%c is %llx, the interpreter gives %llx\n", what, n < 0 ? ' ' : '0' + n, (unsigned long long)got,
                        (unsigned long long)want);
+}
+
+/* The same number. An invalid operation gives a NaN with its sign set on x86
+   hosts and clear on ARM ones, where the C library's sqrt() may set it (Windows)
+   and the recompiler's FSQRT does not: there two NaNs are the same but for the sign. */
+static int same_double(uint64_t x, uint64_t y) {
+#if defined(__aarch64__) || defined(__arm__)
+        if ((x & 0x7fffffffffffffffull) > 0x7ff0000000000000ull)
+                return !((x ^ y) << 1);
+#endif
+        return x == y;
+}
+static int same_mm(uint64_t x, uint64_t y) {
+#if defined(__aarch64__) || defined(__arm__)
+        int c;
+
+        for (c = 0; c < 64 && is_3dnow(); c += 32)
+                if (((x >> c) & 0x7fffffff) > 0x7f800000 && !(((x ^ y) >> c) & 0x7fffffff))
+                        y ^= (x ^ y) & (0x80000000ull << c);
+#endif
+        return x == y;
 }
 
 static void compare(const machine_t *a, const machine_t *b, const uint8_t *mem_a, const uint8_t *mem_b) {
@@ -672,9 +726,9 @@ static void compare(const machine_t *a, const machine_t *b, const uint8_t *mem_a
 
                 memcpy(&sx, &x->ST[c], 8);
                 memcpy(&sy, &y->ST[c], 8);
-                if (sx != sy)
+                if (!same_double(sx, sy))
                         differ("FPU register ", c, sx, sy);
-                if (x->MM[c].q != y->MM[c].q)
+                if (!same_mm(x->MM[c].q, y->MM[c].q))
                         differ("MM", c, x->MM[c].q, y->MM[c].q);
                 if (x->tag[c] != y->tag[c])
                         differ("the tag of FPU register ", c, x->tag[c], y->tag[c]);
@@ -773,6 +827,9 @@ static void end_case(void) {
                 if ((steps < 0) != (steps_ref < 0))
                         differ("the number of steps", -1, steps_ref, steps);
                 compare(&ref, &got, mem_a, mem_ref);
+                if (host_regs_lost)
+                        differ("the host's d8-d15, which the block has to keep: lost", -1, 0, 1);
+                host_regs_lost = 0;
                 if (differs)
                         break;
         }

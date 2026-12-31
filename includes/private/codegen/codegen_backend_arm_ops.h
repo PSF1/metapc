@@ -117,6 +117,8 @@ void host_arm_RSB_REG_LSL(codeblock_t *block, int dst_reg, int src_reg_n, int sr
 void host_arm_RSB_REG_LSR(codeblock_t *block, int dst_reg, int src_reg_n, int src_reg_m, int shift);
 
 void host_arm_STMDB_WB(codeblock_t *block, int addr_reg, uint32_t reg_mask);
+void host_arm_VPOP_D8_D15(codeblock_t *block);
+void host_arm_VPUSH_D8_D15(codeblock_t *block);
 
 void host_arm_STR_IMM(codeblock_t *block, int src_reg, int addr_reg, int offset);
 void host_arm_STR_IMM_WB(codeblock_t *block, int src_reg, int addr_reg, int offset);

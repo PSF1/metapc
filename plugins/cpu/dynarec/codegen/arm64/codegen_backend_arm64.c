@@ -253,7 +253,7 @@ void codegen_backend_init() {
         block_write_data = block->data;
         build_loadstore_routines(block);
 
-        codegen_alloc(block, 80);
+        codegen_alloc(block, 112);
         codegen_gpf_rout = &block_write_data[block_pos];
         host_arm64_mov_imm(block, REG_ARG0, 0);
         host_arm64_mov_imm(block, REG_ARG1, 0);
@@ -266,6 +266,10 @@ void codegen_backend_init() {
         host_arm64_LDP_POSTIDX_X(block, REG_X25, REG_X26, REG_XSP, 16);
         host_arm64_LDP_POSTIDX_X(block, REG_X27, REG_X28, REG_XSP, 16);
         host_arm64_LDP_POSTIDX_X(block, REG_X29, REG_X30, REG_XSP, 16);
+        host_arm64_LDP_POSTIDX_D(block, REG_V8, REG_V9, REG_XSP, 16);
+        host_arm64_LDP_POSTIDX_D(block, REG_V10, REG_V11, REG_XSP, 16);
+        host_arm64_LDP_POSTIDX_D(block, REG_V12, REG_V13, REG_XSP, 16);
+        host_arm64_LDP_POSTIDX_D(block, REG_V14, REG_V15, REG_XSP, 16);
         host_arm64_RET(block, REG_X30);
 
         block_write_data = NULL;
@@ -289,6 +293,12 @@ void codegen_backend_prologue(codeblock_t *block) {
 
         /*Entry code*/
 
+        /*The registers a function has to keep: also the lower halves of V8-V15, which hold the
+          block's FPU and MMX registers (codegen_host_fp_reg_list). (MetaPC)*/
+        host_arm64_STP_PREIDX_D(block, REG_V14, REG_V15, REG_XSP, -16);
+        host_arm64_STP_PREIDX_D(block, REG_V12, REG_V13, REG_XSP, -16);
+        host_arm64_STP_PREIDX_D(block, REG_V10, REG_V11, REG_XSP, -16);
+        host_arm64_STP_PREIDX_D(block, REG_V8, REG_V9, REG_XSP, -16);
         host_arm64_STP_PREIDX_X(block, REG_X29, REG_X30, REG_XSP, -16);
         host_arm64_STP_PREIDX_X(block, REG_X27, REG_X28, REG_XSP, -16);
         host_arm64_STP_PREIDX_X(block, REG_X25, REG_X26, REG_XSP, -16);
@@ -312,6 +322,10 @@ void codegen_backend_epilogue(codeblock_t *block) {
         host_arm64_LDP_POSTIDX_X(block, REG_X25, REG_X26, REG_XSP, 16);
         host_arm64_LDP_POSTIDX_X(block, REG_X27, REG_X28, REG_XSP, 16);
         host_arm64_LDP_POSTIDX_X(block, REG_X29, REG_X30, REG_XSP, 16);
+        host_arm64_LDP_POSTIDX_D(block, REG_V8, REG_V9, REG_XSP, 16);
+        host_arm64_LDP_POSTIDX_D(block, REG_V10, REG_V11, REG_XSP, 16);
+        host_arm64_LDP_POSTIDX_D(block, REG_V12, REG_V13, REG_XSP, 16);
+        host_arm64_LDP_POSTIDX_D(block, REG_V14, REG_V15, REG_XSP, 16);
         host_arm64_RET(block, REG_X30);
 
         codegen_allocator_clean_blocks(block->head_mem_block);

@@ -52,6 +52,8 @@
 #define OPCODE_RSB_IMM (0x26 << OPCODE_SHIFT)
 #define OPCODE_RSB_REG (0x06 << OPCODE_SHIFT)
 #define OPCODE_STMDB_WB (0x92 << OPCODE_SHIFT)
+#define OPCODE_VPOP_D8_D15 (0x0cbd8b10)
+#define OPCODE_VPUSH_D8_D15 (0x0d2d8b10)
 #define OPCODE_STR_IMM (0x50 << OPCODE_SHIFT)
 #define OPCODE_STR_IMM_WB (0x52 << OPCODE_SHIFT)
 #define OPCODE_STR_REG (0x78 << OPCODE_SHIFT)
@@ -643,6 +645,8 @@ void host_arm_RSB_REG_LSR(codeblock_t *block, int dst_reg, int src_reg_n, int sr
         codegen_addlong(block, COND_AL | OPCODE_RSB_REG | Rd(dst_reg) | Rn(src_reg_n) | Rm(src_reg_m) | SHIFT_LSR_IMM(shift));
 }
 
+void host_arm_VPOP_D8_D15(codeblock_t *block) { codegen_addlong(block, COND_AL | OPCODE_VPOP_D8_D15); }
+void host_arm_VPUSH_D8_D15(codeblock_t *block) { codegen_addlong(block, COND_AL | OPCODE_VPUSH_D8_D15); }
 void host_arm_STMDB_WB(codeblock_t *block, int addr_reg, uint32_t reg_mask) {
         codegen_addlong(block, COND_AL | OPCODE_STMDB_WB | Rn(addr_reg) | reg_mask);
 }
