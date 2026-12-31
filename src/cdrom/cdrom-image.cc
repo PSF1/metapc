@@ -22,7 +22,7 @@ static uint32_t cdrom_capacity = 0;
 enum { CD_STOPPED = 0, CD_PLAYING, CD_PAUSED };
 
 static int image_cd_state = CD_STOPPED;
-static uint32_t image_cd_pos = 0, image_cd_end = 0;
+static uint32_t image_cd_pos = 0, image_cd_end = 0; /* as times: LBA + 150 */
 
 #define BUF_SIZE 32768
 static int16_t cd_buffer[BUF_SIZE];
@@ -64,25 +64,20 @@ static int image_is_track_audio(uint32_t pos, int ismsf) {
                 int m = (pos >> 16) & 0xff;
                 int s = (pos >> 8) & 0xff;
                 int f = pos & 0xff;
-                pos = MSF_TO_FRAMES(m, s, f);
+                pos = MSF_TO_FRAMES(m, s, f) - 150;
         }
 
         unsigned char attr;
         TMSF tmsf;
         int number;
-        cdrom->GetAudioTrackInfo(cdrom->GetTrack(pos), number, tmsf, attr);
 
-        return attr == AUDIO_TRACK;
+        return cdrom->GetAudioTrackInfo(cdrom->GetTrack(pos), number, tmsf, attr) && attr == AUDIO_TRACK;
 }
 
 static void image_playaudio(uint32_t pos, uint32_t len, int ismsf) {
         if (!cdrom)
                 return;
-        int number;
-        unsigned char attr;
-        TMSF tmsf;
-        cdrom->GetAudioTrackInfo(cdrom->GetTrack(pos), number, tmsf, attr);
-        if (attr == DATA_TRACK) {
+        if (!image_is_track_audio(pos, ismsf)) {
                 pclog("Can't play data track\n");
                 image_cd_pos = 0;
                 image_cd_state = CD_STOPPED;
@@ -102,10 +97,12 @@ static void image_playaudio(uint32_t pos, uint32_t len, int ismsf) {
                 len = MSFtoLBA(m, s, f);
 
                 pclog("MSF - pos = %08X len = %08X\n", pos, len);
-        } else
+        } else {
+                pos += 150;
                 len += pos;
-        image_cd_pos = pos; // + 150;
-        image_cd_end = len; // + 150;
+        }
+        image_cd_pos = pos;
+        image_cd_end = len;
         image_cd_state = CD_PLAYING;
         if (image_cd_pos < 150)
                 image_cd_pos = 150;
@@ -136,7 +133,7 @@ static void image_stop(void) {
 static void image_seek(uint32_t pos) {
         if (!cdrom)
                 return;
-        image_cd_pos = pos;
+        image_cd_pos = pos + 150;
         image_cd_state = CD_STOPPED;
 }
 
@@ -214,7 +211,7 @@ static uint8_t image_getcurrentsubchannel(uint8_t *b, int msf) {
                 b[pos] = 0;
                 pos += 4;
         } else {
-                uint32_t dat = MSFtoLBA(absPos.min, absPos.sec, absPos.fr);
+                uint32_t dat = cdpos;
                 b[pos++] = (dat >> 24) & 0xff;
                 b[pos++] = (dat >> 16) & 0xff;
                 b[pos++] = (dat >> 8) & 0xff;

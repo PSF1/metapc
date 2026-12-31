@@ -228,6 +228,43 @@ static void test_multisession() {
         image_close();
 }
 
+/* The first byte of the audio heard next, or -1 when the drive plays nothing. */
+static int heard() {
+        static int16_t out[588 * 2];
+        memset(out, 0xee, sizeof(out));
+        image_audio_callback(out, 588 * 2);
+        return ((uint8_t *)out)[0] == 0xee && ((uint8_t *)out)[2351] == 0xee ? -1 : ((uint8_t *)out)[0];
+}
+
+static uint32_t msf(int lba) { return ((lba + 150) / 4500) << 16 | (((lba + 150) / 75) % 60) << 8 | ((lba + 150) % 75); }
+
+/* PLAY AUDIO (10) takes a block address and a length, PLAY AUDIO MSF two times. */
+static void test_play() {
+        uint8_t b[16];
+        write_bin("play.bin", 200, 2352, 0);
+        write_text("play.cue", "FILE \"play.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n"
+                               "  TRACK 02 AUDIO\n    INDEX 01 00:01:25\n");
+        if (!open_image("play.cue"))
+                return;
+        CHECK(!image_atapi.is_track_audio(99, 0) && image_atapi.is_track_audio(100, 0) && image_atapi.is_track_audio(199, 0),
+              "which blocks are audio");
+        CHECK(!image_atapi.is_track_audio(msf(99), 1) && image_atapi.is_track_audio(msf(100), 1) &&
+                      image_atapi.is_track_audio(msf(199), 1),
+              "which times are audio");
+        CHECK(!image_atapi.is_track_audio(500, 0), "past the end of the disc");
+        image_atapi.playaudio(msf(110), msf(112), 1);
+        CHECK(image_atapi.status() == CD_STATUS_PLAYING, "not playing");
+        CHECK(heard() == 110 && heard() == 111 && heard() == 0 && heard() == -1, "PLAY AUDIO MSF");
+        image_atapi.playaudio(120, 2, 0);
+        CHECK(image_atapi.getcurrentsubchannel(b, 0) == 0x11 && b[1] == 2 && be32(&b[3]) == 120, "playing track %d at %u, want 120",
+              b[1], be32(&b[3]));
+        image_atapi.getcurrentsubchannel(b, 1);
+        CHECK(b[4] == 0 && b[5] == 3 && b[6] == 45, "playing at %d:%d:%d", b[4], b[5], b[6]);
+        int first = heard(), second = heard();
+        CHECK(first == 120 && second == 121, "PLAY AUDIO (10) of block 120 plays %d and %d", first, second);
+        image_close();
+}
+
 int main(int argc, char **argv) {
         if (argc < 2) {
                 fprintf(stdout, "usage: test-cd-image <scratch directory>\n");
@@ -236,6 +273,7 @@ int main(int argc, char **argv) {
         dir = argv[1];
         test_single_session();
         test_multisession();
+        test_play();
         if (failures) {
                 fprintf(stdout, "%d failure(s)\n", failures);
                 return 1;
