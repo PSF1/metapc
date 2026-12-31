@@ -103,6 +103,10 @@
         program that writes its address again, the same or another, sends
         each command to the mouse once.
 
+    test-chipset scamp-banks
+        The DRAM settings of the SCAMP (RAMMAP, src/models/scamp.c) on each
+        amount of RAM: no access lands past the RAM, and 256 Kbit DRAMs set
+        as 4 Mbit ones, as a BIOS does to find them, are reached whole.
     test-chipset i430lx-reset-port
         The reset port of the i430LX (CF9h, src/models/i430lx.c) reads 00h when
         the machine starts, whatever was written to it before, so that the
@@ -175,6 +179,7 @@
 #include "i440bx.h"
 #include "mvp3.h"
 #include "agp.h"
+#include "scamp.h"
 #include "scat.h"
 #include "headland.h"
 #include "x86.h"
@@ -273,7 +278,9 @@ enum {
         EV_GART_INIT,
         EV_GART_APERTURE,
         EV_GART_TABLE,
-        EV_AGP_BUS
+        EV_AGP_BUS,
+        EV_MAPPING_SET_HANDLER,
+        EV_MAPPING_SET_P
 };
 static const char *const event_names[] = {"read",
                                           "mem_set_mem_state",
@@ -315,7 +322,9 @@ static const char *const event_names[] = {"read",
                                           "agp_gart_init",
                                           "agp_gart_set_aperture",
                                           "agp_gart_set_table",
-                                          "pci_set_agp_bus"};
+                                          "pci_set_agp_bus",
+                                          "mem_mapping_set_handler",
+                                          "mem_mapping_set_p"};
 
 typedef struct event_t {
         int kind;
@@ -431,6 +440,7 @@ void mem_mapping_disable(mem_mapping_t *mapping) {
         event(EV_MAPPING_DISABLE, mapping_number(mapping), 0, 0);
 }
 void mem_mapping_set_addr(mem_mapping_t *mapping, uint32_t base, uint32_t size) {
+        mapping->enable = 1; /*as mem.c does*/
         mapping->base = base;
         mapping->size = size;
         event(EV_MAPPING_SET_ADDR, mapping_number(mapping), base, size);
@@ -498,6 +508,67 @@ static void ram_write(uint32_t addr, uint32_t val, int bytes, page_t *p) {
 void mem_write_ramb_page(uint32_t addr, uint8_t val, page_t *p) { ram_write(addr, val, 1, p); }
 void mem_write_ramw_page(uint32_t addr, uint16_t val, page_t *p) { ram_write(addr, val, 2, p); }
 void mem_write_raml_page(uint32_t addr, uint32_t val, page_t *p) { ram_write(addr, val, 4, p); }
+
+/*The RAM read and written through the usual handlers, which a chipset gives
+  back to a mapping it had its own on (SCAMP).*/
+uint8_t mem_read_ram(uint32_t addr, void *priv) {
+        addreadlookup(mem_logical_addr, addr);
+        return ram[addr];
+}
+uint16_t mem_read_ramw(uint32_t addr, void *priv) {
+        uint16_t val;
+
+        addreadlookup(mem_logical_addr, addr);
+        memcpy(&val, &ram[addr], 2);
+        return val;
+}
+uint32_t mem_read_raml(uint32_t addr, void *priv) {
+        uint32_t val;
+
+        addreadlookup(mem_logical_addr, addr);
+        memcpy(&val, &ram[addr], 4);
+        return val;
+}
+void mem_write_ram(uint32_t addr, uint8_t val, void *priv) {
+        addwritelookup(mem_logical_addr, addr);
+        mem_write_ramb_page(addr, val, &pages[addr >> 12]);
+}
+void mem_write_ramw(uint32_t addr, uint16_t val, void *priv) {
+        addwritelookup(mem_logical_addr, addr);
+        mem_write_ramw_page(addr, val, &pages[addr >> 12]);
+}
+void mem_write_raml(uint32_t addr, uint32_t val, void *priv) {
+        addwritelookup(mem_logical_addr, addr);
+        mem_write_raml_page(addr, val, &pages[addr >> 12]);
+}
+
+/*A chipset that changes the handlers of the low RAM (SCAMP): its programs
+  read and write through that mapping too. The event has the handlers that
+  are there, a bit each, and whether they are the usual ones of the RAM;
+  what others do shows in the reads and the RAM.*/
+static int ram_low_handled;
+void mem_mapping_set_handler(mem_mapping_t *mapping, uint8_t (*read_b)(uint32_t addr, void *p),
+                             uint16_t (*read_w)(uint32_t addr, void *p), uint32_t (*read_l)(uint32_t addr, void *p),
+                             void (*write_b)(uint32_t addr, uint8_t val, void *p),
+                             void (*write_w)(uint32_t addr, uint16_t val, void *p),
+                             void (*write_l)(uint32_t addr, uint32_t val, void *p)) {
+        mapping->read_b = read_b;
+        mapping->read_w = read_w;
+        mapping->read_l = read_l;
+        mapping->write_b = write_b;
+        mapping->write_w = write_w;
+        mapping->write_l = write_l;
+        if (mapping == &ram_low_mapping)
+                ram_low_handled = 1;
+        event(EV_MAPPING_SET_HANDLER, mapping_number(mapping),
+              (read_b != NULL) | (read_w != NULL) << 1 | (read_l != NULL) << 2 | (write_b != NULL) << 3 |
+                      (write_w != NULL) << 4 | (write_l != NULL) << 5,
+              (read_b == mem_read_ram) | (write_b == mem_write_ram) << 1);
+}
+void mem_mapping_set_p(mem_mapping_t *mapping, void *p) {
+        mapping->p = p;
+        event(EV_MAPPING_SET_P, mapping_number(mapping), (uint32_t)(uintptr_t)p, 0);
+}
 
 void mem_remap_top_256k() { event(EV_REMAP_TOP, 256, 0, 0); }
 void mem_remap_top_384k() { event(EV_REMAP_TOP, 384, 0, 0); }
@@ -706,6 +777,10 @@ static void i440bx_c_start(void) {
 static void mvp3_c_start(void) {
         c_chipset_enabled = 0;
         mvp3_init();
+}
+static void scamp_c_start(void) {
+        c_chipset_enabled = 0;
+        scamp_init();
 }
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
@@ -1136,15 +1211,25 @@ static void read_logical_devices(const chipset_t *chip) {
         }
 }
 
-/*Start the chipset as a machine start does: every port handler is taken
-  out first.*/
-static void start(const chipset_t *chip, int on_plugin) {
+/*What a machine start does before the chipset's: every port handler and
+  mapping is taken out.*/
+static void chipset_ports_clear(void) {
         io_init();
         added_count = 0; /*mem_init()*/
+        ram_low_handled = 0;
+        ram_low_mapping.enable = 1;
+        ram_low_mapping.base = 0;
+        ram_low_mapping.size = 0xa0000;
+        ram_low_mapping.p = NULL;
         smram_enable = smram_disable = NULL; /*mem_init()*/
         memset(pci_read_fn, 0, sizeof(pci_read_fn));
         memset(pci_write_fn, 0, sizeof(pci_write_fn));
         memset(pci_priv_fn, 0, sizeof(pci_priv_fn));
+}
+
+/*Start the chipset as a machine start does.*/
+static void start(const chipset_t *chip, int on_plugin) {
+        chipset_ports_clear();
         if (on_plugin) {
                 int c;
 
@@ -1692,6 +1777,63 @@ static int pam_start(void) {
         return failed;
 }
 
+/* ---- DRAM banks of the SCAMP ---- */
+
+/*Every setting of the DRAM (RAMMAP, register 03h) on every amount of RAM,
+  as a BIOS that looks for the RAM makes them: a write must land in the RAM
+  the machine has. With 256 Kbit DRAMs set as 4 Mbit ones, all of the RAM
+  must be reached: 512 rows of 512 columns.*/
+static int scamp_banks(void) {
+        static const int sizes[] = {512, 1024, 1536, 2048, 3072, 4096, 5120, 6144, 8192, 12288, 16384};
+        int c, map, d, failed = 0;
+
+        recording = 0;
+        for (c = 0; c < (int)LEN(sizes); c++) {
+                for (map = 0; map < 16; map++) {
+                        mem_mapping_t *m[3];
+                        uint32_t bytes = (uint32_t)sizes[c] << 10, addr, missed = 0;
+
+                        event_count[recording] = 0;
+                        mem_size = sizes[c];
+                        chipset_ports_clear();
+                        scamp_c_start();
+                        outb(0xec, 0x03);
+                        outb(0xed, map);
+                        memset(ram, 0, RAM_STANDIN);
+                        m[0] = &ram_low_mapping;
+                        m[1] = added[0];
+                        m[2] = added[1];
+                        for (d = 0; d < 3; d++) {
+                                if (!m[d]->enable)
+                                        continue;
+                                for (addr = m[d]->base; addr < m[d]->base + m[d]->size; addr += 512)
+                                        m[d]->write_b(addr, 0x5a, m[d]->p);
+                        }
+                        /*no board has less than 1 MB*/
+                        for (addr = bytes; addr < RAM_STANDIN && sizes[c] >= 1024; addr++) {
+                                if (ram[addr]) {
+                                        fprintf(stdout, "%d KB, RAMMAP %Xh: a write lands at %X, past the RAM\n", sizes[c], map,
+                                                addr);
+                                        failed = 1;
+                                        break;
+                                }
+                        }
+                        if (map != 0x9 || sizes[c] > 1024)
+                                continue;
+                        for (addr = 0; addr < bytes; addr += 512)
+                                missed += !ram[addr];
+                        if (missed) {
+                                fprintf(stdout, "%d KB, RAMMAP %Xh: %u KB of the RAM are not reached\n", sizes[c], map,
+                                        missed / 2);
+                                failed = 1;
+                        }
+                }
+        }
+        if (!failed)
+                fprintf(stdout, "SCAMP: the DRAM settings reach the RAM there is and nothing past it, as expected\n");
+        return failed;
+}
+
 /* ---- DRAM banks of the OPTi 82C802G ---- */
 
 #define MB 0x100000u
@@ -1956,6 +2098,8 @@ int main(int argc, char **argv) {
                 return f82c710_mouse();
         if (argc >= 2 && !strcmp(argv[1], "i430lx-reset-port"))
                 return i430lx_reset_port();
+        if (argc >= 2 && !strcmp(argv[1], "scamp-banks"))
+                return scamp_banks();
         if (argc >= 2 && !strcmp(argv[1], "pam-start"))
                 return pam_start();
         if (argc >= 2 && !strcmp(argv[1], "port92")) {
@@ -1990,6 +2134,7 @@ int main(int argc, char **argv) {
                         "       test-chipset 82091aa-lpt2\n"
                         "       test-chipset f82c710-mouse\n"
                         "       test-chipset i430lx-reset-port\n"
+                        "       test-chipset scamp-banks\n"
                         "       test-chipset pam-start\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");

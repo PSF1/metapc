@@ -92,7 +92,8 @@ static const struct {
 };
 
 /*The column bits masked when using 256kbit DRAMs in 4Mbit mode aren't contiguous,
-  so we use separate routines for that special case*/
+  so we use separate routines for that special case. The row has 9 bits: 8 in a
+  row and one two bits further up*/
 static uint8_t ram_mirrored_256k_in_4mi_read(uint32_t addr, void *p) {
         int bank = (intptr_t)p;
         int row, column, byte;
@@ -105,12 +106,12 @@ static uint8_t ram_mirrored_256k_in_4mi_read(uint32_t addr, void *p) {
 
                 addr = (addr & 0x3ff) | ((addr & ~0x7ff) >> 1);
                 column = (addr >> 1) & scamp.ram_mask[bank];
-                row = ((addr & 0xff000) >> 13) | (((addr & 0x200000) >> 22) << 9);
+                row = ((addr & 0xff000) >> 12) | (((addr & 0x200000) >> 21) << 8);
 
                 addr = byte | (column << 1) | (row << scamp.row_phys_shift[bank]);
         } else {
                 column = (addr >> 1) & ((scamp.ram_mask[bank] << 1) | 1);
-                row = ((addr & 0x1fe000) >> 13) | (((addr & 0x400000) >> 22) << 9);
+                row = ((addr & 0x1fe000) >> 13) | (((addr & 0x400000) >> 22) << 8);
 
                 addr = byte | (column << 1) | (row << (scamp.row_phys_shift[bank] + 1));
         }
@@ -129,12 +130,12 @@ static void ram_mirrored_256k_in_4mi_write(uint32_t addr, uint8_t val, void *p) 
 
                 addr = (addr & 0x3ff) | ((addr & ~0x7ff) >> 1);
                 column = (addr >> 1) & scamp.ram_mask[bank];
-                row = ((addr & 0xff000) >> 13) | (((addr & 0x200000) >> 22) << 9);
+                row = ((addr & 0xff000) >> 12) | (((addr & 0x200000) >> 21) << 8);
 
                 addr = byte | (column << 1) | (row << scamp.row_phys_shift[bank]);
         } else {
                 column = (addr >> 1) & ((scamp.ram_mask[bank] << 1) | 1);
-                row = ((addr & 0x1fe000) >> 13) | (((addr & 0x400000) >> 22) << 9);
+                row = ((addr & 0x1fe000) >> 13) | (((addr & 0x400000) >> 22) << 8);
 
                 addr = byte | (column << 1) | (row << (scamp.row_phys_shift[bank] + 1));
         }
