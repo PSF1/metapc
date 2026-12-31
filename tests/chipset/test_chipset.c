@@ -124,6 +124,11 @@
         The registers of the Acer 386SX's chipset (src/models/acer386sx.c)
         when the machine starts are open and clear, whatever they were before.
 
+    test-chipset sis496-shadow
+        The shadow RAM of the SiS 496/497 (src/devices/sis496.c): whatever its
+        registers 44h and 45h had before, a write to either leaves each 32 KB of
+        C0000h-FFFFFh read and written as they say.
+
     test-chipset pam-start
         The PAM registers of the i430LX, i430FX, i430HX, i430VX, i440FX and
         i440BX when the machine starts: the first 22h written to each (reads from the ROM, writes to the
@@ -193,6 +198,7 @@
 #include "agp.h"
 #include "scamp.h"
 #include "acer386sx.h"
+#include "sis496.h"
 #include "scat.h"
 #include "headland.h"
 #include "x86.h"
@@ -294,7 +300,10 @@ enum {
         EV_AGP_BUS,
         EV_MAPPING_SET_HANDLER,
         EV_MAPPING_SET_P,
-        EV_VIDEO
+        EV_VIDEO,
+        EV_PCI_IRQ,
+        EV_PCI_CARD_IRQ,
+        EV_ELCR
 };
 static const char *const event_names[] = {"read",
                                           "mem_set_mem_state",
@@ -339,7 +348,10 @@ static const char *const event_names[] = {"read",
                                           "pci_set_agp_bus",
                                           "mem_mapping_set_handler",
                                           "mem_mapping_set_p",
-                                          "the board's video on/off"};
+                                          "the board's video on/off",
+                                          "pci_set_irq_routing",
+                                          "pci_set_card_routing",
+                                          "pic_init_elcrx"};
 
 typedef struct event_t {
         int kind;
@@ -661,6 +673,12 @@ void pci_add_specific(int card, uint8_t (*read)(int func, int addr, void *priv),
         }
 }
 
+/*Which interrupt each PCI slot's lines go to, and the 8259s' edge/level
+  registers (SiS 496/497).*/
+void pci_set_irq_routing(int pci_int, int irq) { event(EV_PCI_IRQ, pci_int, irq, 0); }
+void pci_set_card_routing(int card, int pci_int) { event(EV_PCI_CARD_IRQ, card, pci_int, 0); }
+void pic_init_elcrx() { event(EV_ELCR, 0, 0, 0); }
+
 /*The AGP side of a chipset (agp.c, pci.c): the bus behind its bridge, the
   aperture and its table.*/
 void pci_set_agp_bus(int secondary) { event(EV_AGP_BUS, secondary, 0, 0); }
@@ -808,6 +826,10 @@ static void scamp_c_start(void) {
 static void acer386sx_c_start(void) {
         c_chipset_enabled = 0;
         acer386sx_init();
+}
+static void sis496_c_start(void) {
+        c_chipset_enabled = 0;
+        sis496_device.init();
 }
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
@@ -1890,6 +1912,52 @@ static int acer386sx_start(void) {
         return failed;
 }
 
+/* ---- The shadow RAM of the SiS 496/497 ---- */
+
+static int sis496_shadow(void) {
+        static const uint8_t areas[] = {0x00, 0x0f, 0xf0, 0xf1, 0xff};
+        static const int states[] = {MEM_READ_EXTERNAL | MEM_WRITE_INTERNAL, MEM_READ_EXTERNAL | MEM_WRITE_EXTERNAL,
+                                     MEM_READ_INTERNAL | MEM_WRITE_INTERNAL, MEM_READ_INTERNAL | MEM_WRITE_EXTERNAL};
+        int from, to, area, c, failed = 0;
+
+        recording = 0;
+        /*a setting: one of areas[] in 44h, and 0 to 3 in 45h*/
+        for (from = 0; from < (int)LEN(areas) * 4; from++) {
+                for (to = 0; to < (int)LEN(areas) * 4; to++) {
+                        int state[8], bad = 0;
+
+                        for (area = 0; area < 8; area++)
+                                state[area] = MEM_READ_EXTERNAL | MEM_WRITE_EXTERNAL;
+                        event_count[recording] = 0;
+                        chipset_ports_clear();
+                        sis496_c_start();
+                        pci_write_fn[5](0, 0x44, areas[from / 4], pci_priv_fn[5]);
+                        pci_write_fn[5](0, 0x45, from % 4, pci_priv_fn[5]);
+                        pci_write_fn[5](0, 0x44, areas[to / 4], pci_priv_fn[5]);
+                        pci_write_fn[5](0, 0x45, to % 4, pci_priv_fn[5]);
+                        for (c = 0; c < event_count[recording]; c++) {
+                                event_t *e = &events[recording][c];
+
+                                if (e->kind == EV_MEM_STATE)
+                                        state[(e->a - 0xc0000) >> 15] = (int)e->c;
+                        }
+                        for (area = 0; area < 8; area++) {
+                                int on = areas[to / 4] & (1 << area);
+
+                                bad |= state[area] != (on ? states[to % 4] : (MEM_READ_EXTERNAL | MEM_WRITE_EXTERNAL));
+                        }
+                        if (bad) {
+                                fprintf(stdout, "44h, 45h: %02X, %02X and then %02X, %02X: the memory is not as they say\n",
+                                        areas[from / 4], from % 4, areas[to / 4], to % 4);
+                                failed = 1;
+                        }
+                }
+        }
+        if (!failed)
+                fprintf(stdout, "SiS 496/497: the shadow RAM is as 44h and 45h say after every change, as expected\n");
+        return failed;
+}
+
 /* ---- DRAM banks of the SCAMP ---- */
 
 /*Every setting of the DRAM (RAMMAP, register 03h) on every amount of RAM,
@@ -2400,6 +2468,8 @@ int main(int argc, char **argv) {
                 return scamp_banks();
         if (argc >= 2 && !strcmp(argv[1], "acer386sx-start"))
                 return acer386sx_start();
+        if (argc >= 2 && !strcmp(argv[1], "sis496-shadow"))
+                return sis496_shadow();
         if (argc >= 2 && !strcmp(argv[1], "pam-start"))
                 return pam_start();
         if (argc >= 2 && !strcmp(argv[1], "port92")) {
@@ -2436,6 +2506,7 @@ int main(int argc, char **argv) {
                         "       test-chipset i430lx-reset-port\n"
                         "       test-chipset scamp-banks\n"
                         "       test-chipset acer386sx-start\n"
+                        "       test-chipset sis496-shadow\n"
                         "       test-chipset pam-start\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset suntac286 [--plugin DIR] [-v]\n"

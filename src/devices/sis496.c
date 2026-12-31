@@ -44,13 +44,13 @@ void sis496_write(int func, int addr, uint8_t val, void *p) {
         // pclog("sis496_write : addr=%02x val=%02x\n", addr, val);
         switch (addr) {
         case 0x44: /*Shadow configure*/
-                if ((sis496->pci_conf[0x44] & val) ^ 0xf0) {
+                if (sis496->pci_conf[0x44] != val) {
                         sis496->pci_conf[0x44] = val;
                         sis496_recalcmapping(sis496);
                 }
                 break;
         case 0x45: /*Shadow configure*/
-                if ((sis496->pci_conf[0x45] & val) ^ 0x01) {
+                if (sis496->pci_conf[0x45] != val) {
                         sis496->pci_conf[0x45] = val;
                         sis496_recalcmapping(sis496);
                 }
