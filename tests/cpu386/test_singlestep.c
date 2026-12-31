@@ -153,6 +153,7 @@ static void set_state(void) {
         loadseg(r[R_SS], &cpu_state.seg_ss);
         loadcs(r[R_CS]);
         cpu_state.pc = r[R_EIP];
+        cpu_state.eaaddr = 0x87654321; /* of the instruction before: nothing may depend on it */
         cpu_state.flags = r[R_FLAGS];
         cpu_state.eflags = 0;
         flags_extract();

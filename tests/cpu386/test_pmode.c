@@ -526,6 +526,40 @@ static void segment_loads(void) {
         go();
         fault(GP, 0, i);
 
+        /* An operand in a register is in no segment */
+        static const struct {
+                const char *name;
+                int n, code[8];
+        } in_register[] = {
+                {"DS, null, and movb $1, %bl", 3, {0xc6, 0xc3, 1}},
+                {"DS, null, and movw $1, %bx", 5, {0x66, 0xc7, 0xc3, 1, 0}},
+                {"DS, null, and movl $1, %ebx", 6, {0xc7, 0xc3, 1, 0, 0, 0}},
+                {"DS, null, and bt %cx, %bx", 4, {0x66, 0x0f, 0xa3, 0xcb}},
+                {"DS, null, and bt %ecx, %ebx", 3, {0x0f, 0xa3, 0xcb}},
+                {"DS, null, and cmpxchg %cl, %bl", 3, {0x0f, 0xb0, 0xcb}},
+                {"DS, null, and cmpxchg %cx, %bx", 4, {0x66, 0x0f, 0xb1, 0xcb}},
+                {"DS, null, and cmpxchg %ecx, %ebx", 3, {0x0f, 0xb1, 0xcb}},
+                {"DS, null, and xadd %cl, %bl", 3, {0x0f, 0xc0, 0xcb}},
+                {"DS, null, and xadd %cx, %bx", 4, {0x66, 0x0f, 0xc1, 0xcb}},
+                {"DS, null, and xadd %ecx, %ebx", 3, {0x0f, 0xc1, 0xcb}},
+        };
+        unsigned r;
+        int a16, k;
+
+        for (r = 0; r < sizeof(in_register) / sizeof(in_register[0]); r++) {
+                for (a16 = 0; a16 < 2; a16++) { /* with 16-bit addresses too */
+                        begin(in_register[r].name, 3, 0);
+                        load_seg(TO_DS, 0);
+                        if (a16)
+                                put(1, 0x67);
+                        for (k = 0; k < in_register[r].n; k++)
+                                put(1, in_register[r].code[k]);
+                        i = here();
+                        go();
+                        at(i, CS3, DS3, start_esp);
+                }
+        }
+
         begin("DS, null with RPL 3 keeps its value", 3, 0);
         i = load_seg(TO_DS, 3);
         go();

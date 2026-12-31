@@ -5,7 +5,8 @@ static int opBT_w_r_a16(uint32_t fetchdat) {
         uint16_t temp;
 
         fetch_ea_16(fetchdat);
-        SEG_CHECK_READ(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_READ(cpu_state.ea_seg);
         cpu_state.eaaddr = (cpu_state.eaaddr + ((int16_t)cpu_state.regs[cpu_reg].w >> 4) * 2) & 0xffff;
         eal_r = 0;
         temp = geteaw();
@@ -25,7 +26,8 @@ static int opBT_w_r_a32(uint32_t fetchdat) {
         uint16_t temp;
 
         fetch_ea_32(fetchdat);
-        SEG_CHECK_READ(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_READ(cpu_state.ea_seg);
         cpu_state.eaaddr += (((int16_t)cpu_state.regs[cpu_reg].w >> 4) * 2);
         eal_r = 0;
         temp = geteaw();
@@ -45,7 +47,8 @@ static int opBT_l_r_a16(uint32_t fetchdat) {
         uint32_t temp;
 
         fetch_ea_16(fetchdat);
-        SEG_CHECK_READ(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_READ(cpu_state.ea_seg);
         cpu_state.eaaddr = (cpu_state.eaaddr + ((int32_t)cpu_state.regs[cpu_reg].l >> 5) * 4) & 0xffff;
         eal_r = 0;
         temp = geteal();
@@ -65,7 +68,8 @@ static int opBT_l_r_a32(uint32_t fetchdat) {
         uint32_t temp;
 
         fetch_ea_32(fetchdat);
-        SEG_CHECK_READ(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_READ(cpu_state.ea_seg);
         cpu_state.eaaddr += (((int32_t)cpu_state.regs[cpu_reg].l >> 5) * 4);
         eal_r = 0;
         temp = geteal();

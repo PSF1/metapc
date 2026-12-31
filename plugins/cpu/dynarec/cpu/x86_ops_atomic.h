@@ -21,7 +21,8 @@ static int opCMPXCHG_b_a16(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_16(fetchdat);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteab();
         if (cpu_state.abrt)
                 return 1;
@@ -48,7 +49,8 @@ static int opCMPXCHG_b_a32(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_32(fetchdat);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteab();
         if (cpu_state.abrt)
                 return 1;
@@ -76,7 +78,8 @@ static int opCMPXCHG_w_a16(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_16(fetchdat);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteaw();
         if (cpu_state.abrt)
                 return 1;
@@ -103,7 +106,8 @@ static int opCMPXCHG_w_a32(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_32(fetchdat);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteaw();
         if (cpu_state.abrt)
                 return 1;
@@ -131,7 +135,8 @@ static int opCMPXCHG_l_a16(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_16(fetchdat);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteal();
         if (cpu_state.abrt)
                 return 1;
@@ -158,7 +163,8 @@ static int opCMPXCHG_l_a32(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_32(fetchdat);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteal();
         if (cpu_state.abrt)
                 return 1;
@@ -271,7 +277,8 @@ static int opXADD_b_a16(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_16(fetchdat);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteab();
         if (cpu_state.abrt)
                 return 1;
@@ -298,7 +305,8 @@ static int opXADD_b_a32(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_32(fetchdat);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteab();
         if (cpu_state.abrt)
                 return 1;
@@ -326,7 +334,8 @@ static int opXADD_w_a16(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_16(fetchdat);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteaw();
         if (cpu_state.abrt)
                 return 1;
@@ -353,7 +362,8 @@ static int opXADD_w_a32(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_32(fetchdat);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteaw();
         if (cpu_state.abrt)
                 return 1;
@@ -381,7 +391,8 @@ static int opXADD_l_a16(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_16(fetchdat);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteal();
         if (cpu_state.abrt)
                 return 1;
@@ -408,7 +419,8 @@ static int opXADD_l_a32(uint32_t fetchdat) {
                 return 1;
         }
         fetch_ea_32(fetchdat);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteal();
         if (cpu_state.abrt)
                 return 1;

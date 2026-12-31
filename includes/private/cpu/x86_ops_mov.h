@@ -175,12 +175,15 @@ static int opMOV_b_imm_a16(uint32_t fetchdat) {
         uint8_t temp;
         fetch_ea_16(fetchdat);
         ILLEGAL_ON((rmdat & 0x38) != 0);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = readmemb(cs, cpu_state.pc);
         cpu_state.pc++;
         if (cpu_state.abrt)
                 return 1;
-        CHECK_WRITE(cpu_state.ea_seg, cpu_state.eaaddr, cpu_state.eaaddr);
+        if (cpu_mod != 3) {
+                CHECK_WRITE(cpu_state.ea_seg, cpu_state.eaaddr, cpu_state.eaaddr);
+        }
         seteab(temp);
         CLOCK_CYCLES(timing_rr);
         PREFETCH_RUN(timing_rr, 3, rmdat, 0, 0, (cpu_mod == 3) ? 1 : 0, 0, 0);
@@ -190,7 +193,8 @@ static int opMOV_b_imm_a32(uint32_t fetchdat) {
         uint8_t temp;
         fetch_ea_32(fetchdat);
         ILLEGAL_ON((rmdat & 0x38) != 0);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = getbyte();
         if (cpu_state.abrt)
                 return 1;
@@ -204,7 +208,8 @@ static int opMOV_w_imm_a16(uint32_t fetchdat) {
         uint16_t temp;
         fetch_ea_16(fetchdat);
         ILLEGAL_ON((rmdat & 0x38) != 0);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = getword();
         if (cpu_state.abrt)
                 return 1;
@@ -217,7 +222,8 @@ static int opMOV_w_imm_a32(uint32_t fetchdat) {
         uint16_t temp;
         fetch_ea_32(fetchdat);
         ILLEGAL_ON((rmdat & 0x38) != 0);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = getword();
         if (cpu_state.abrt)
                 return 1;
@@ -230,7 +236,8 @@ static int opMOV_l_imm_a16(uint32_t fetchdat) {
         uint32_t temp;
         fetch_ea_16(fetchdat);
         ILLEGAL_ON((rmdat & 0x38) != 0);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = getlong();
         if (cpu_state.abrt)
                 return 1;
@@ -243,7 +250,8 @@ static int opMOV_l_imm_a32(uint32_t fetchdat) {
         uint32_t temp;
         fetch_ea_32(fetchdat);
         ILLEGAL_ON((rmdat & 0x38) != 0);
-        SEG_CHECK_WRITE(cpu_state.ea_seg);
+        if (cpu_mod != 3)
+                SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = getlong();
         if (cpu_state.abrt)
                 return 1;
