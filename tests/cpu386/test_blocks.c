@@ -213,6 +213,7 @@ static int check_programs(exec_fn_t exec, int dynarec) {
                         {"a page mapped elsewhere", BLOCKS_REMAP, 1, 0x1000},
                         /* blocks with the same place in codeblock_hash[] */
                         {"a page mapped 128 KB away", BLOCKS_REMAP, 1, 0x20000},
+                        {"a page that goes away", BLOCKS_FAULT, 1},
                         {"other segments", BLOCKS_SEGMENTS, 0},   {"16 and 32-bit code", BLOCKS_16BIT, 0},
                         {"the top of the FPU stack", BLOCKS_FPU_TOP, 0}, {"over the end of a page", BLOCKS_PAGES, 0},
                         {"the same with paging", BLOCKS_PAGES, 1}};

@@ -191,6 +191,20 @@ blocks_remap:
         jnz     1b
         jmp     .
 
+/* Code in a page that is not in the TLB, and in the end not there at all: a page fault. */
+blocks_fault:
+        movl    $3000, %ecx
+        movl    $0x20000, %esi
+        movl    %cr3, %eax
+1:      movl    %eax, %cr3
+        call    *%esi
+        decl    %ecx
+        jnz     1b
+        andl    $~1, 0x5080
+        movl    %eax, %cr3
+        call    *%esi
+        hlt
+
 /* A function called with DS flat and not, which a block takes for granted; and reached through two
    code segments, at the same linear address: it adds up the return addresses' selectors and the
    offsets it runs at. */

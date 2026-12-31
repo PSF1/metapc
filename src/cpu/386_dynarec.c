@@ -309,12 +309,19 @@ static void __attribute__((noinline)) exec_recompiler(void) {
 
 #ifdef CODEGEN_BACKEND_HAS_DISPATCHER
         /*Most of the times the block is ready, and so are those that follow. If not (0), what waits
-          before a block has been looked at, and the block is not a simple one.*/
-        if (!cpu_state.abrt && codegen_enter(NULL))
-                return;
+          before a block has been looked at. The block may only lack its page in the TLB (after a
+          change of CR3): once it is there, get_phys() keeps the page.*/
+        while (!cpu_state.abrt) {
+                if (codegen_enter(NULL))
+                        return;
+                lin_addr = cs + cpu_state.pc;
+                if (!((lin_addr ^ get_phys_virt) & ~0xfff))
+                        break;
+                get_phys(lin_addr);
+        }
         lin_addr = cs + cpu_state.pc;
-#endif
-
+        phys_addr = get_phys(lin_addr);
+#else
         /*get_phys(), with no call for the page of the last block or one lately read*/
         if (!((lin_addr ^ get_phys_virt) & ~0xfff))
                 phys_addr = get_phys_phys | (lin_addr & 0xfff);
@@ -324,6 +331,7 @@ static void __attribute__((noinline)) exec_recompiler(void) {
                 get_phys_phys = phys_addr & ~0xfff;
         } else
                 phys_addr = get_phys(lin_addr);
+#endif
         hash = HASH(phys_addr);
         block = &codeblock[codeblock_hash[hash]];
 
