@@ -74,7 +74,6 @@ uint32_t ropF6(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetch
                 if ((fetchdat & 0xc0) != 0xc0)
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, reg);
 
-                codegen_flags_changed = 1;
                 return op_pc + 1;
 
         case 0x18: /*NEG*/
@@ -139,7 +138,6 @@ uint32_t ropF7_16(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
                 if ((fetchdat & 0xc0) != 0xc0)
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, reg);
 
-                codegen_flags_changed = 1;
                 return op_pc + 1;
 
         case 0x18: /*NEG*/
@@ -203,7 +201,6 @@ uint32_t ropF7_32(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
                 if ((fetchdat & 0xc0) != 0xc0)
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, reg);
 
-                codegen_flags_changed = 1;
                 return op_pc + 1;
 
         case 0x18: /*NEG*/
