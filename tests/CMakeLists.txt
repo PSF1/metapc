@@ -183,6 +183,8 @@ add_test(NAME cpu386-c-dynarec COMMAND test-386 hash int --core dynarec --slices
 add_test(NAME cpu386-c-interpreter COMMAND test-386 hash int --core interp --slices 2)
 # Code past the end of RAM: the dynarec interprets it (issue #6)
 add_test(NAME cpu386-c-dynarec-outside-ram COMMAND test-386 check outside-ram --core dynarec)
+# A change in one memory mapping leaves the others as they were
+add_test(NAME memory-mappings COMMAND test-386 check mappings)
 # Which NaN FADD, FMUL, FYL2X, PFADD, PFMUL, ... give, and FABS, do not depend on the compiler (issue #5)
 add_test(NAME cpu386-c-dynarec-nans COMMAND test-386 check nans --core dynarec)
 add_test(NAME cpu386-c-interpreter-nans COMMAND test-386 check nans --core interp)

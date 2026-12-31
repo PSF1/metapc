@@ -861,10 +861,45 @@ static int call_stack(exec_fn_t exec, int slice) {
         return 0;
 }
 
+/*Two mappings over a bigger one, as two EMS pages over the RAM below them:
+  a change in the higher one leaves the lower one where it was.*/
+static uint8_t whose_rb(uint32_t addr, void *p) { return *(uint8_t *)p; }
+
+static int check_mappings(void) {
+        static uint8_t big = 1, low = 2, high = 3;
+        static mem_mapping_t big_map, low_map, high_map;
+        const uint32_t base = 0xe0000000;
+        int failed = 0, c;
+        static const struct {
+                uint32_t offset;
+                uint8_t want;
+        } wants[] = {{0x0000, 1}, {0x4000, 2}, {0x8000, 1}, {0xc000, 3}, {0x10000, 1}};
+
+        test_boot(TEST_PROGRAM_ENTRY);
+        mem_mapping_add(&big_map, base, 0x20000, whose_rb, NULL, NULL, NULL, NULL, NULL, NULL, MEM_MAPPING_EXTERNAL, &big);
+        mem_mapping_add(&low_map, base + 0x4000, 0x4000, whose_rb, NULL, NULL, NULL, NULL, NULL, NULL, MEM_MAPPING_EXTERNAL,
+                        &low);
+        mem_mapping_add(&high_map, base + 0xc000, 0x4000, whose_rb, NULL, NULL, NULL, NULL, NULL, NULL, MEM_MAPPING_EXTERNAL,
+                        &high);
+        mem_mapping_disable(&high_map);
+        mem_mapping_enable(&high_map);
+        for (c = 0; c < (int)(sizeof(wants) / sizeof(wants[0])); c++) {
+                uint8_t got = mem_readb_phys(base + wants[c].offset);
+
+                if (got != wants[c].want) {
+                        printf("%08x: mapping %d answers, not %d\n", base + wants[c].offset, got, wants[c].want);
+                        failed = 1;
+                }
+        }
+        if (!failed)
+                printf("ok\n");
+        return failed;
+}
+
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core CORE] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|pmode|models [--core CORE]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|mappings|pmode|models [--core CORE]\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "CORE is dynarec (the default), interp, c or c-interp: c runs the C plugin in\n"
@@ -920,6 +955,8 @@ int main(int argc, char **argv) {
                 return mmx(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "fist"))
                 return fist(exec, slice);
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "mappings"))
+                return check_mappings();
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "io-time"))
                 return io_time(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "loaded-code"))

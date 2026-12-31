@@ -1254,12 +1254,11 @@ static void mem_mapping_recalc(uint64_t base, uint64_t size) {
                 /*In range?*/
                 if (mapping->enable && (uint64_t)mapping->base < ((uint64_t)base + (uint64_t)size) &&
                     ((uint64_t)mapping->base + (uint64_t)mapping->size) > (uint64_t)base) {
-                        uint64_t start = (mapping->base < base) ? mapping->base : base;
+                        /*Only within the range: below it, what is mapped over this mapping stays*/
+                        uint64_t start = (mapping->base > base) ? mapping->base : base;
                         uint64_t end = (((uint64_t)mapping->base + (uint64_t)mapping->size) < (base + size))
                                                ? ((uint64_t)mapping->base + (uint64_t)mapping->size)
                                                : (base + size);
-                        if (start < mapping->base)
-                                start = mapping->base;
 
                         for (c = start; c < end; c += 0x4000) {
                                 if ((mapping->read_b || mapping->read_w || mapping->read_l) &&
