@@ -632,7 +632,7 @@ static int loaded_code(exec_fn_t exec, int slice) {
         static const uint8_t loop_loader[] = LC_LOADER(sizeof(loop));
         static const uint8_t smc_loader[] = LC_LOADER(sizeof(smc));
         uint32_t res, zero = 0;
-        int s, failed = 0;
+        int c, s, failed = 0;
 
         /* case 1: the loaded loop */
         test_boot(TEST_PROGRAM_ENTRY);
@@ -667,6 +667,41 @@ static int loaded_code(exec_fn_t exec, int slice) {
         if (res != 3000) {
                 printf("patched loop: sum %u, should be 3000 (1000 x 1, then 1000 x 2)\n", res);
                 failed = 1;
+        }
+
+        /* case 3: a loop whose immediate a bus master writes (straight into RAM,
+           then mem_invalidate_range()), also once the CPU wrote it before and the
+           recompiler watches the code by the byte. After each write the sum has to
+           be of the new number. */
+        for (c = 0; c < 4; c++) {
+                static const uint8_t code[] = {
+                        0xb8, 0x01, 0x00, 0x00, 0x00, /* 1: movl $1, %eax (the immediate at + 1) */
+                        0x01, 0x05, LC_ADDR(LC_RES),  /* addl %eax, res */
+                        0xeb, 0xf3,                   /* jmp 1b */
+                };
+                int w;
+
+                test_boot(LC_CODE);
+                memcpy(&ram[LC_CODE], code, sizeof(code));
+                exec(slice);
+                for (w = 0; w < 3; w++) {
+                        /* c: which of the first two writes are the CPU's */
+                        if (w < 2 && (c & (1 << w)))
+                                mem_writeb_phys(LC_CODE + 1, w + 2);
+                        else {
+                                ram[LC_CODE + 1] = w == 2 ? 0 : w + 2;
+                                mem_invalidate_range(LC_CODE + 1, LC_CODE + 1);
+                        }
+                        exec(slice);
+                        memcpy(&ram[LC_RES], &zero, 4);
+                        exec(slice);
+                        memcpy(&res, &ram[LC_RES], 4);
+                        if (w == 2 ? res != 0 : !res || res % (w + 2)) {
+                                printf("writes %d, write %d: the loop runs with an old number (sum %u)\n", c, w, res);
+                                failed = 1;
+                                break;
+                        }
+                }
         }
 #undef LC_LOADER
 #undef LC_ADDR

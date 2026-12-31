@@ -1176,6 +1176,25 @@ void mem_write_nullw(uint32_t addr, uint16_t val, void *p) {}
 void mem_write_nulll(uint32_t addr, uint32_t val, void *p) {}
 
 static void mem_invalidate_range_cpu(uint32_t start_addr, uint32_t end_addr, int own) {
+        uint32_t addr;
+
+        /*The bytes written, for the code that is watched by the byte (CODEBLOCK_BYTE_MASK)*/
+        for (addr = start_addr & ~63; addr <= end_addr; addr += 64) {
+                page_t *p = &pages[addr >> 12];
+                int byte_offset = (addr >> PAGE_BYTE_MASK_SHIFT) & PAGE_BYTE_MASK_OFFSET_MASK;
+                uint64_t byte_mask = ~0ull;
+
+                if (addr < start_addr)
+                        byte_mask &= ~0ull << (start_addr - addr);
+                if (end_addr - addr < 63)
+                        byte_mask &= ~0ull >> (63 - (end_addr - addr));
+                if (!p->byte_dirty_mask) /*no RAM*/
+                        continue;
+                mark_mask(&p->byte_dirty_mask[byte_offset], byte_mask);
+                if ((p->byte_code_present_mask[byte_offset] & byte_mask) && own && !page_in_evict_list(p))
+                        page_add_to_evict_list(p);
+        }
+
         start_addr &= ~PAGE_MASK_MASK;
         end_addr = (end_addr + PAGE_MASK_MASK) & ~PAGE_MASK_MASK;
 
