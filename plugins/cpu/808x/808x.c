@@ -998,6 +998,7 @@ void execx86(int cycs) {
         int8_t offset;
         int tempws;
         int64_t quotient;
+        int rep_prefix; /*after one, MUL, IMUL and IDIV change the sign of the result*/
         uint32_t templ;
         int c;
         int tempi;
@@ -1020,6 +1021,7 @@ void execx86(int cycs) {
                 //        if (output) printf("CLOCK %i %i\n",cycdiff,cycles);
                 fetchclocks = 0;
                 cpu_state.oldpc = cpu_state.pc;
+                rep_prefix = 0;
         opcodestart:
                 opcode = FETCH();
                 tempc = cpu_state.flags & C_FLAG;
@@ -3284,11 +3286,13 @@ void execx86(int cycs) {
                         goto opcodestart;
 
                 case 0xF2: /*REPNE*/
+                        rep_prefix = 1;
                         opcode = rep(0);
                         if (opcode)
                                 goto decoded;
                         break;
                 case 0xF3: /*REPE*/
+                        rep_prefix = 1;
                         opcode = rep(1);
                         if (opcode)
                                 goto decoded;
@@ -3338,6 +3342,8 @@ void execx86(int cycs) {
                         case 0x20: /*MUL AL,b*/
                                 setznp8(AL);
                                 AX = AL * temp;
+                                if (rep_prefix)
+                                        AX = -AX;
                                 if (AX)
                                         cpu_state.flags &= ~Z_FLAG;
                                 else
@@ -3351,6 +3357,8 @@ void execx86(int cycs) {
                         case 0x28: /*IMUL AL,b*/
                                 setznp8(AL);
                                 tempws = (int)((int8_t)AL) * (int)((int8_t)temp);
+                                if (rep_prefix)
+                                        tempws = -tempws;
                                 AX = tempws & 0xFFFF;
                                 if (AX)
                                         cpu_state.flags &= ~Z_FLAG;
@@ -3375,6 +3383,8 @@ void execx86(int cycs) {
                                 tempws = (int)(int16_t)AX; /*AX is signed here*/
                                 /*-80h does not fit either: the 8088 divides the absolute values*/
                                 quotient = temp ? tempws / (int8_t)temp : 0;
+                                if (rep_prefix)
+                                        quotient = -quotient;
                                 if (temp && quotient >= -0x7F && quotient <= 0x7F) {
                                         AH = tempws % (int8_t)temp;
                                         AL = quotient;
@@ -3409,6 +3419,8 @@ void execx86(int cycs) {
                         case 0x20: /*MUL AX,w*/
                                 setznp16(AX);
                                 templ = AX * tempw;
+                                if (rep_prefix)
+                                        templ = -templ;
                                 //                                if (output) printf("%04X*%04X=%08X\n",AX,tempw,templ);
                                 AX = templ & 0xFFFF;
                                 DX = templ >> 16;
@@ -3426,6 +3438,8 @@ void execx86(int cycs) {
                                 setznp16(AX);
                                 //                                printf("IMUL %i %i ",(int)((int16_t)AX),(int)((int16_t)tempw));
                                 tempws = (int)((int16_t)AX) * (int)((int16_t)tempw);
+                                if (rep_prefix)
+                                        tempws = -tempws;
                                 if ((tempws >> 15) && ((tempws >> 15) != -1))
                                         cpu_state.flags |= (C_FLAG | V_FLAG);
                                 else
@@ -3456,6 +3470,8 @@ void execx86(int cycs) {
                                 tempws = (int)(((uint32_t)DX << 16) | AX);
                                 /*64-bit so that 0x80000000 / -1 does not trap on the host*/
                                 quotient = tempw ? (int64_t)tempws / (int16_t)tempw : 0;
+                                if (rep_prefix)
+                                        quotient = -quotient;
                                 /*-8000h does not fit either: the 8088 divides the absolute values*/
                                 if (tempw && quotient >= -0x7FFF && quotient <= 0x7FFF) {
                                         DX = (int64_t)tempws % (int16_t)tempw;

@@ -109,11 +109,9 @@ if(PCEM_TINYCC AND ZLIB_FOUND)
                 target_link_libraries(test-88 PRIVATE m)
         endif()
         add_test(NAME cpu808x-c-core-singlestep
-                COMMAND test-88 ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/data --core c
-                --known ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/known-8088.txt)
+                COMMAND test-88 ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/data --core c)
         add_test(NAME cpu808x-c-plugin-singlestep
-                COMMAND test-88 ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/data --core plugin
-                --known ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/known-8088.txt)
+                COMMAND test-88 ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/data --core plugin)
 
         # The NEC V20/V30 core (plugins/cpu/nec), on the SingleStepTests V20
         # suite (cpunec/data: see cpunec/README.md) and on scenarios, its
