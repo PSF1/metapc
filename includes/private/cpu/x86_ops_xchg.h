@@ -283,6 +283,7 @@ static int opXCHG_EAX_ESP(uint32_t fetchdat) {
 
 #define opBSWAP(reg)                                                                                                             \
         static int opBSWAP_##reg(uint32_t fetchdat) {                                                                            \
+                ILLEGAL_ON(!is486);                                                                                              \
                 reg = (reg >> 24) | ((reg >> 8) & 0xff00) | ((reg << 8) & 0xff0000) | ((reg << 24) & 0xff000000);                \
                 CLOCK_CYCLES(1);                                                                                                 \
                 PREFETCH_RUN(1, 1, -1, 0, 0, 0, 0, 0);                                                                           \

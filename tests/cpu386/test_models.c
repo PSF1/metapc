@@ -105,6 +105,66 @@ static const char *vendor(int type) {
         return "GenuineIntel";
 }
 
+static int is_intel(int type) {
+        return type == CPU_i486SX || type == CPU_i486DX || type == CPU_iDX4 || type == CPU_PENTIUM || type == CPU_PENTIUMMMX ||
+               (type >= CPU_PENTIUMPRO && type <= CPU_CELERON_A);
+}
+
+/* The signatures (family and models) that https://www.sandpile.org/x86/cpuid.htm
+   lists for each CPU. It gives none for the Celerons, the Am486SX2 and the 6x86L;
+   the other types that are not here have no CPUID. */
+static const struct {
+        int type, family;
+        const char *models;
+} signatures[] = {
+        {CPU_i486SX, 4, "25"}, /* 486SX, SX2 */
+        {CPU_i486DX, 4, "01347"}, /* DX, DX-50, DX2, SL, DX2WB */
+        {CPU_iDX4, 4, "89"},
+        {CPU_Am486DX, 4, "3789EF"}, /* DX2, DX4, 5x86 */
+        {CPU_Cx5x86, 4, "9"},
+        {CPU_PENTIUM, 5, "1237"}, /* P5, P54C, P24T */
+        {CPU_PENTIUMMMX, 5, "48"}, /* P55C */
+        {CPU_Cx6x86, 5, "2"},
+        {CPU_Cx6x86MX, 6, "0"},
+        {CPU_CxGX1, 5, "4"},
+        {CPU_K6, 5, "67"},
+        {CPU_K6_2, 5, "8"},
+        {CPU_K6_3, 5, "9"},
+        {CPU_K6_2P, 5, "CD"},
+        {CPU_K6_3P, 5, "D"},
+        {CPU_WINCHIP, 5, "4"},
+        {CPU_WINCHIP2, 5, "8"},
+        {CPU_PENTIUMPRO, 6, "1"},
+        {CPU_PENTIUM_2, 6, "356"}, /* Klamath, Deschutes, Dixon */
+        {CPU_CYRIX_III, 6, "56789"},
+};
+
+static void signature_test(const char *table, CPU *c) {
+        unsigned n;
+        char what[64], model[2];
+
+        if (!c->cpuid_model)
+                return;
+        snprintf(model, sizeof(model), "%X", (c->cpuid_model >> 4) & 15);
+        for (n = 0; n < sizeof(signatures) / sizeof(signatures[0]); n++) {
+                if (signatures[n].type != c->cpu_type)
+                        continue;
+                check(table, c, "the family of the signature", (c->cpuid_model >> 8) & 15, signatures[n].family);
+                snprintf(what, sizeof(what), "model %s is one of %s", model, signatures[n].models);
+                check(table, c, what, strchr(signatures[n].models, model[0]) != NULL, 1);
+        }
+}
+
+/* The instructions that Intel's manual says no processor before the Intel486
+   has: BSWAP, XADD, CMPXCHG, INVLPG and WBINVD ("IA-32 Architecture
+   Compatibility" in each one's page, https://www.felixcloutier.com/x86/).
+   Asked of the 386 and of Intel's from the 486 on, which are the ones it is about. */
+static const uint8_t from_486[][6] = {
+        {2, 0x0f, 0xc8}, {3, 0x0f, 0xc0, 0xc0}, {3, 0x0f, 0xb0, 0xc0}, {5, 0x0f, 0x01, 0x3e, 0, 0x09}, {2, 0x0f, 0x09},
+};
+static const char *const from_486_names[] = {"BSWAP runs", "XADD runs", "CMPXCHG runs", "INVLPG runs", "WBINVD runs"};
+#define FROM_486 (sizeof(from_486) / sizeof(from_486[0]))
+
 static uint64_t rdmsr(uint32_t n) {
         ECX = n;
         EAX = EDX = 0;
@@ -174,7 +234,7 @@ static void model_test(const char *table, CPU *c, const char *fpu_name, void (*e
                                           0xbc, 0x00, 0xe0,       /* movw $0xe000, %sp */
                                           0xff, 0xe6};            /* jmp *%si */
         int id, no_cpuid, leaf0[4], leaf1[2], ext0, ext1, no_tsc, no_msr, no_cx8, no_cmov, no_emms, no_femms, fpu;
-        int no_cr4, vme, pse, r;
+        int no_cr4, vme, pse, r, no_486[FROM_486];
         uint32_t edx, ext = 0;
         char name[13], spec[96];
 
@@ -183,6 +243,7 @@ static void model_test(const char *table, CPU *c, const char *fpu_name, void (*e
         test_boot_real();
         cpu_set_edx();
         check(table, c, "DX after a reset", EDX, c->edx_reset);
+        signature_test(table, c);
 
         if (c->cpu_type == CPU_Cx6x86) {
                 /* CPUID is off until CCR4.CPUIDEN is set */
@@ -228,6 +289,8 @@ static void model_test(const char *table, CPU *c, const char *fpu_name, void (*e
         INVALID(no_cmov, 0x0f, 0x44, 0xc0);
         INVALID(no_emms, 0x0f, 0x77);
         INVALID(no_femms, 0x0f, 0x0e);
+        for (r = 0; r < (int)FROM_486; r++)
+                no_486[r] = invalid(&from_486[r][1], from_486[r][0]);
         CODE(0x66, 0x31, 0xc0);
         INVALID(no_cr4, 0x0f, 0x22, 0xe0); /* movl %eax, %cr4 */
         CODE(0x66, 0xb8, 1, 0, 0, 0);
@@ -250,6 +313,12 @@ static void model_test(const char *table, CPU *c, const char *fpu_name, void (*e
         if (check(table, c, "where the program ended", cpu_state.pc, pos - 2))
                 return;
 
+        for (r = 0; r < (int)FROM_486; r++) {
+                if (c->cpu_type == CPU_386SX || c->cpu_type == CPU_386DX)
+                        check(table, c, from_486_names[r], !result(no_486[r]), 0);
+                else if (is_intel(c->cpu_type))
+                        check(table, c, from_486_names[r], !result(no_486[r]), 1);
+        }
         check(table, c, "EFLAGS.ID changes", result(id) != 0, !result(no_cpuid));
         check(table, c, "CPUID runs", !result(no_cpuid), c->cpuid_model != 0);
         check(table, c, "the FPU answers", result(fpu) == 0, fpu_type != FPU_NONE);
