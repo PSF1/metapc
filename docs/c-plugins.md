@@ -58,6 +58,7 @@ The plugins:
 | [`plugins/chipset/sis496`](../plugins/chipset/sis496/README.md) | the SiS 496/497 chipset (Award SiS 496/497): a copy of MetaPC's C code |
 | [`plugins/chipset/dells200`](../plugins/chipset/dells200/README.md) | the chipset registers of the Dell System 200: a copy of MetaPC's C code |
 | [`plugins/chipset/intel_board`](../plugins/chipset/intel_board/README.md) | the board registers (switches, port 92h, a timer) of the Intel Premiere/PCI, Advanced/EV and Advanced/ZP, and the Packard Bell PB520R, PB570 and Itautec Infoway Multimidia: a copy of MetaPC's C code |
+| [`plugins/chipset/piix`](../plugins/chipset/piix/README.md) | the Intel PIIX, PIIX3 and PIIX4 south bridges (the boards with an Intel 430FX, 430HX, 430VX, 440FX or 440BX): a copy of MetaPC's C code |
 | [`plugins/chipset/scat`](../plugins/chipset/scat/README.md) | the C&T SCAT and SCATsx chipsets (Award 286, GW-286CT, Hyundai Super-286TR, Samsung SPC-4200P/4216P/4620P, Goldstar GDC-212M, KMX-C-02): a copy of MetaPC's C code |
 | [`plugins/chipset/headland`](../plugins/chipset/headland/README.md) | the Headland HT18 chipset (Trigem 286M, Arche AMA-932J, AMI 386SX): a copy of MetaPC's C code |
 
@@ -326,6 +327,23 @@ defines everything else itself.
   A chipset with a reset port of its own resets the PC with `resetx86()`,
   `keyboard_at_reset()` and `ide_reset_devices()`, or the CPU alone with
   `softresetx86()`.
+  A south bridge (PIIX) sets the IRQs of the four PCI interrupts with
+  `pci_set_irq_routing()`, turns the IDE channels on and off
+  (`ide_pri_enable()`, `ide_sec_enable()`, ...), asks for a system management
+  interrupt with `x86_smi_trigger()`, turns the PC off with
+  `stop_emulation_now()`, and has the IDE bus master of MetaPC
+  ([`ide_sff8038i.h`](../includes/private/ide/ide_sff8038i.h)) on an
+  `sff_busmaster_t[2]` of its own: `sff_bus_master_init()` has the drives'
+  transfers go through it, and `sff_bus_master_read()` and
+  `sff_bus_master_write()` are the handlers of its ports. A power management
+  timer counts `tsc` against `cpu_get_speed()`. A PCI chip that boards wire
+  differently finds its card number in `chipset_pci_card`, and what of
+  the north bridge its reset port resets in `chipset_pci_reset` (to call),
+  both set by its C code just before the start
+  ([`c-plugins.h`](../includes/private/cplugin/c-plugins.h)); the slots'
+  interrupts are set by the C code. On a board whose CPUs run at the same time
+  only one CPU at a time is in a port or PCI handler, and the timers and the
+  drives' transfers run while they all wait: a chipset plugin needs no locks.
   Memory of the board's own, with handlers of the chipset's, is added with
   `mem_mapping_add()`; its handlers note the pages they reach as RAM
   accesses do (`addreadlookup()`, `addwritelookup()` with
@@ -594,7 +612,7 @@ compares everything the chipset does: each value read, each memory state it
 sets, each change to the caches, the A20 gate and CPU resets of port 92h, the
 memory remapping, and the board's devices it turns on and off (floppy, IDE,
 serial and parallel ports). The OPTi 82C495, ACC, ALi M1429, CS8230,
-NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq, i430FX, i430LX, i430HX, i430VX, i440FX, i440BX, MVP3, SCAMP, Acer 386SX, SiS 496/497, Dell System 200, Intel board, SCAT and Headland plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
+NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq, i430FX, i430LX, i430HX, i430VX, i440FX, i440BX, MVP3, PIIX, SCAMP, Acer 386SX, SiS 496/497, Dell System 200, Intel board, SCAT and Headland plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
 as on that board, where they share their ports; the ALi M1429's programs
 also reset the PC without starting the machine again, and half of them run
 with a Cyrix CPU; the CS8230's run with several amounts of RAM, as it maps
@@ -633,6 +651,8 @@ tests/test-chipset diff i430fx 500                            # PCI, PCI bus res
 tests/test-chipset diff i430hx 500                            # also i430vx, i440fx
 tests/test-chipset diff i440bx 500                            # also mvp3: their AGP bridge and aperture too
 tests/test-chipset diff i430lx 500                            # PCI, its reset port, SMRAM
+tests/test-chipset diff piix 500                              # also piix4: south bridges, IDE bus master
+tests/test-chipset piix4-pm                                   # its power management, on both
 tests/test-chipset diff scamp 500                             # ports, EMS and RAM mappings
 tests/test-chipset scamp-banks                                # its DRAM settings, on the C code
 tests/test-chipset diff acer386sx 500                         # also with a Cyrix CPU

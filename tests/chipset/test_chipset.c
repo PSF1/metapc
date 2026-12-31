@@ -89,6 +89,14 @@
                     and Advanced/ZP: port 92h and the timer at 78h of the
                     first, with time going by between accesses, and the
                     switches the others read at 79h, which depend on the CPU
+          piix      plugins/chipset/piix against src/models/piix.c and
+          piix4     piix_pm.c: PCI interrupt routing, the reset port, the
+                    IDE bus master (transfers through it, by the real
+                    src/ide/ide_sff8038i.c, and the RAM they leave) and
+                    its ports, system management interrupts; the PIIX4
+                    with its power management ports, timer and SMBus. Both
+                    are started by the C code (piix_init(), piix4_init()),
+                    which tells the plugin how the board wires the chip
           scat      plugins/chipset/scat against src/models/scat.c (the SCAT),
           scatsx    and the SCATsx; besides the ports, the programs read
                     and write through the RAM mappings the chipset has on
@@ -143,6 +151,11 @@
         The PAM registers of the i430LX, i430FX, i430HX, i430VX, i440FX and
         i440BX when the machine starts: the first 22h written to each (reads from the ROM, writes to the
         RAM, as a BIOS copies itself) sets both of its areas.
+
+    test-chipset piix4-pm [--plugin DIR]
+        The PIIX4's power management registers, on the C code and on the
+        plugin, as tests/piix does with the C code alone: GPEN and PMEN are
+        two registers, and the timer runs at 3.579545 MHz.
 
     test-chipset banks [--plugin DIR] [-v]
         The DRAM banks of the OPTi 82C802G plugin (register 24h): for
@@ -206,6 +219,7 @@
 #include "i440bx.h"
 #include "mvp3.h"
 #include "agp.h"
+#include "piix.h"
 #include "scamp.h"
 #include "acer386sx.h"
 #include "sis496.h"
@@ -318,7 +332,10 @@ enum {
         EV_PCI_IRQ,
         EV_PCI_CARD_IRQ,
         EV_ELCR,
-        EV_CYCLES
+        EV_CYCLES,
+        EV_SMI,
+        EV_POWER_OFF,
+        EV_INVALIDATE
 };
 static const char *const event_names[] = {"read",
                                           "mem_set_mem_state",
@@ -351,12 +368,12 @@ static const char *const event_names[] = {"read",
                                           "fdc_update_is_nsc",
                                           "fdc_update_densel_polarity",
                                           "fdd_swap",
-                                          "ide_sec_disable",
+                                          "ide_sec_enable/disable",
                                           "serial1_set_has_fifo",
                                           "picint",
                                           "timer_enable",
                                           "write to the mouse",
-                                          "hard reset (1 CPU, 2 keyboard controller, 3 IDE drives)",
+                                          "hard reset (1 CPU, 2 keyboard controller, 3 IDE drives, 4 PCI bus)",
                                           "agp_gart_init",
                                           "agp_gart_set_aperture",
                                           "agp_gart_set_table",
@@ -367,7 +384,10 @@ static const char *const event_names[] = {"read",
                                           "pci_set_irq_routing",
                                           "pci_set_card_routing",
                                           "pic_init_elcrx",
-                                          "the CPU's cycles"};
+                                          "the CPU's cycles",
+                                          "x86_smi_trigger",
+                                          "stop_emulation_now",
+                                          "mem_invalidate_range"};
 
 typedef struct event_t {
         int kind;
@@ -637,6 +657,7 @@ void lpt2_remove() { event(EV_LPT_REMOVE, 2, 0, 0); }
 void ide_pri_enable() { event(EV_IDE_PRI, 1, 0, 0); }
 void ide_pri_disable() { event(EV_IDE_PRI, 0, 0, 0); }
 void ide_sec_disable() { event(EV_IDE_SEC, 0, 0, 0); }
+void ide_sec_enable() { event(EV_IDE_SEC, 1, 0, 0); }
 void serial1_set_has_fifo(int has_fifo) { event(EV_SERIAL_FIFO, has_fifo, 0, 0); }
 void picint(uint16_t num) { event(EV_PICINT, num, 0, 0); }
 
@@ -705,7 +726,7 @@ void pci_add_specific(int card, uint8_t (*read)(int func, int addr, void *priv),
 }
 
 /*Which interrupt each PCI slot's lines go to, and the 8259s' edge/level
-  registers (SiS 496/497).*/
+  registers (SiS 496/497, south bridges).*/
 void pci_set_irq_routing(int pci_int, int irq) { event(EV_PCI_IRQ, pci_int, irq, 0); }
 void pci_set_card_routing(int card, int pci_int) { event(EV_PCI_CARD_IRQ, card, pci_int, 0); }
 void pic_init_elcrx() { event(EV_ELCR, 0, 0, 0); }
@@ -716,6 +737,27 @@ void pci_set_agp_bus(int secondary) { event(EV_AGP_BUS, secondary, 0, 0); }
 void agp_gart_init(uint32_t valid_mask) { event(EV_GART_INIT, valid_mask, 0, 0); }
 void agp_gart_set_aperture(uint32_t base, uint32_t size, int open) { event(EV_GART_APERTURE, base, size, open != 0); }
 void agp_gart_set_table(uint32_t base) { event(EV_GART_TABLE, base, 0, 0); }
+
+/*What a south bridge does besides (piix.c): system management interrupts,
+  the power switch, and the IDE controller's transfers through its bus master (ide.c calls these).*/
+void x86_smi_trigger(void) { event(EV_SMI, 0, 0, 0); }
+void stop_emulation_now(void) { event(EV_POWER_OFF, 0, 0, 0); }
+int cpu_get_speed() { return 233333333; }
+void mem_invalidate_range(uint32_t start_addr, uint32_t end_addr) { event(EV_INVALIDATE, start_addr, end_addr, 0); }
+static int (*bus_master_read_data)(int channel, uint8_t *data, int size, void *p);
+static int (*bus_master_write_data)(int channel, uint8_t *data, int size, void *p);
+static void (*bus_master_set_irq)(int channel, void *p);
+static void *bus_master_p;
+void ide_set_bus_master(int (*read_data)(int channel, uint8_t *data, int size, void *p),
+                        int (*write_data)(int channel, uint8_t *data, int size, void *p),
+                        void (*set_irq)(int channel, void *p), void *p) {
+        bus_master_read_data = read_data;
+        bus_master_write_data = write_data;
+        bus_master_set_irq = set_irq;
+        bus_master_p = p;
+}
+/*The north bridge's part of a reset of the PCI bus.*/
+static void pci_reset_standin(void) { event(EV_HARD_RESET, 4, 0, 0); }
 
 /*What the chipset does when the CPU enters and leaves System Management
   Mode (i430FX); the programs of a PCI chipset call them now and then.*/
@@ -878,6 +920,10 @@ static void intel_zappa_c_start(void) {
         c_chipset_enabled = 0;
         intel_zappa_init();
 }
+/*The south bridges: their C code is given how the board wires them, and
+  passes it to the plugin.*/
+static void piix_board_start(void) { piix_init(7, 0x0c, 0x0b, 0x0a, 0x09, pci_reset_standin); }
+static void piix4_board_start(void) { piix4_init(7, 0x08, 0x09, 0x0a, 0x0b, pci_reset_standin); }
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
         scat_init();
@@ -1060,6 +1106,19 @@ static const uint8_t mvp3_indexes[] = {0x00, 0x03, 0x04, 0x04, 0x05, 0x06, 0x07,
 static const uint8_t i430hx_indexes[] = {0x00, 0x04, 0x05, 0x06, 0x07, 0x07, 0x08, 0x0c, 0x0d, 0x0e, 0x10, 0x4e, 0x4f,
                                          0x50, 0x51, 0x52, 0x56, 0x59, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f,
                                          0x5f, 0x60, 0x68, 0x72, 0x72, 0x72, 0x72, 0x72, 0x73, 0xff};
+/*The PIIX and PIIX4 (card 7): the interrupt routing and the system
+  management interrupt registers of function 0, the command, bus master
+  address and timing registers of function 1 (IDE), and the addresses of the
+  power management, trap and SMBus ports of function 3. The ports: the reset
+  port, 92h and the APM ones; piix_step() goes through the others.*/
+static const uint8_t piix_indexes[] = {0x00, 0x03, 0x04, 0x04, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x20, 0x21,
+                                       0x22, 0x40, 0x40, 0x41, 0x41, 0x42, 0x43, 0x43, 0x4b, 0x4c, 0x4e, 0x58, 0x59, 0x5a, 0x5b, 0x5c,
+                                       0x60, 0x60, 0x61, 0x61, 0x62, 0x62, 0x63, 0x63, 0x70, 0x71, 0x72, 0x90, 0x91, 0xa0, 0xa0, 0xa2,
+                                       0xa2, 0xaa, 0xaa, 0xab, 0xff};
+static const uint16_t piix_data[] = {0xcf9, 0xb2, 0xb3, 0x92, 0xb2};
+static const uint8_t piix_values[] = {0x00, 0x01, 0x02, 0x04, 0x06, 0x07};
+static const int south_cards[] = {7};
+static void piix_step(uint32_t v, uint32_t w);
 /*The i430LX has the same registers at the same places, and the reset port:
   a reset takes a 0 and then a 1 in bit 2.*/
 static const uint16_t i430lx_data[] = {0xcf9};
@@ -1169,6 +1228,12 @@ typedef struct chipset_t {
         /*The Intel boards: their programs run with each of intel_cpus[], and
           time goes by between their accesses.*/
         int intel_board;
+        /*A chipset whose C code is told how the board wires it: that start of
+          the C code, which also starts the plugin (in place of c_start).*/
+        void (*board_start)(void);
+        /*What only a PCI program of this chipset does, one access in four.*/
+        void (*step)(uint32_t v, uint32_t w);
+        int pci_funcs; /*how many functions are read at the end (0: 2)*/
 } chipset_t;
 
 #define LEN(a) (sizeof(a) / sizeof(a[0]))
@@ -1229,6 +1294,12 @@ static const chipset_t chipsets[] = {
         {"mvp3", "mvp3", {"mvp3"}, mvp3_c_start, 0, LIST(mvp3_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0, LIST(i440bx_cards)},
         {"i430lx", "i430lx", {"i430lx"}, i430lx_c_start, 0, LIST(i430fx_indexes), LIST(i430lx_data), 1,
          .values = i430lx_values, .value_count = LEN(i430lx_values), .pci_cards = i430fx_cards, .pci_card_count = 1},
+        {"piix", "piix", {"piix"}, NULL, 0, LIST(piix_indexes), LIST(piix_data), 1, .values = piix_values,
+         .value_count = LEN(piix_values), .pci_cards = south_cards, .pci_card_count = 1, .board_start = piix_board_start,
+         .step = piix_step, .pci_funcs = 4},
+        {"piix4", "piix", {"piix4"}, NULL, 0, LIST(piix_indexes), LIST(piix_data), 1, .values = piix_values,
+         .value_count = LEN(piix_values), .pci_cards = south_cards, .pci_card_count = 1, .board_start = piix4_board_start,
+         .step = piix_step, .pci_funcs = 4},
         {"compaq", "compaq", {"compaq"}, compaq_c_start, 0, NULL, 0, NULL, 0, 0, NULL, 0, 0, NULL, 0, NULL, 0, NULL, 0, 1},
         {"scamp", "scamp", {"scamp"}, scamp_c_start, 0xec, LIST(scamp_indexes), LIST(scamp_data), 1, NULL, 0, 1,
          .ram_mappings = 1, .mem_sizes = scamp_mem_sizes, .mem_size_count = LEN(scamp_mem_sizes),
@@ -1403,7 +1474,14 @@ static void chipset_ports_clear(void) {
 /*Start the chipset as a machine start does.*/
 static void start(const chipset_t *chip, int on_plugin) {
         chipset_ports_clear();
-        if (on_plugin) {
+        if (chip->board_start) {
+                c_chipset_enabled = on_plugin;
+                chip->board_start();
+                if (on_plugin && !c_chipset_reset(chip->starts[0])) {
+                        fprintf(stdout, "the C plugin did not set %s up (run with -v to see why)\n", chip->starts[0]);
+                        exit(1);
+                }
+        } else if (on_plugin) {
                 int c;
 
                 c_chipset_enabled = 1;
@@ -1599,6 +1677,148 @@ static uint8_t pci_read(int card, int func, int addr) {
         return pci_read_fn[card] ? pci_read_fn[card](func, addr, pci_priv_fn[card]) : 0xff;
 }
 
+static void pci_write(int card, int func, int addr, uint8_t val) {
+        if (pci_write_fn[card])
+                pci_write_fn[card](func, addr, val, pci_priv_fn[card]);
+}
+
+/*A transfer of an IDE drive of up to 4 KB through the bus master of a south
+  bridge (function 1 of its card, whose registers 20h-21h have its address),
+  a sector at a time, to or from one or two pieces of the RAM, and all of the
+  bus master's registers.*/
+#define PRD_TABLE 0x1000
+#define DMA_BUFFER 0x10000
+static void bus_master_step(int card, uint32_t v, uint32_t w) {
+        uint8_t sector[512];
+        uint32_t prd[4], sum = 0;
+        int channel = v & 1, to_ram = (v >> 1) & 1, sectors = 1 + ((v >> 2) & 7), size = sectors * 512;
+        int first = 2 * (1 + (w >> 8) % (size / 2)), split = first < size;
+        uint16_t base = 0xf000 | ((v >> 1) & 0x30), port = base + channel * 8;
+        int c, d;
+
+        pci_write(card, 1, 0x20, base & 0xff);
+        pci_write(card, 1, 0x21, base >> 8);
+        pci_write(card, 1, 0x04, 0x05);
+        for (c = 0; c < size; c++)
+                ram[DMA_BUFFER + c] = to_ram ? 0 : (uint8_t)(w + c * 7);
+        prd[0] = DMA_BUFFER;
+        prd[1] = first | (split ? 0 : 0x80000000u);
+        prd[2] = DMA_BUFFER + first;
+        prd[3] = (size - first) | 0x80000000u;
+        memcpy(&ram[PRD_TABLE], prd, sizeof(prd));
+        outb(port, 0);
+        outb(port + 2, 6);
+        for (c = 0; c < 4; c++)
+                outb(port + 4 + c, PRD_TABLE >> (c * 8));
+        outb(port, (to_ram ? 8 : 0) | 1);
+        for (c = 0; c <= sectors; c++) { /*one more than there are: refused*/
+                int refused;
+
+                for (d = 0; d < 512; d++)
+                        sector[d] = to_ram ? (uint8_t)(w + c * 13 + d) : 0;
+                refused = (to_ram ? bus_master_read_data : bus_master_write_data)(channel, sector, 512, bus_master_p);
+                for (d = 0; d < 512; d++)
+                        sum = sum * 31 + sector[d];
+                event(EV_READ, 0x60000000 | c, refused, sum);
+                event(EV_READ, port + 2, inb(port + 2), 0);
+        }
+        bus_master_set_irq(channel, bus_master_p);
+        for (c = 0; c < 16; c++)
+                event(EV_READ, base + c, inb(base + c), 0);
+        for (c = 0, sum = 0; c < size; c++)
+                sum = sum * 31 + ram[DMA_BUFFER + c];
+        event(EV_READ, 0x60001000, sum, 0);
+        outb(port, 0);
+        outb(port + 2, w & 0x66);
+        event(EV_READ, port + 2, inb(port + 2), 0);
+}
+
+/*Not where the steps below have other ports, whose writes would start it on
+  any address.*/
+static void bus_master_away(int card) {
+        if ((pci_read(card, 1, 0x21) & 0xf0) == 0x40)
+                pci_write(card, 1, 0x21, 0xf0);
+}
+
+/*What only a program of the PIIX and PIIX4 does; the PIIX has no function 3,
+  and nothing at its ports.*/
+static void piix_step(uint32_t v, uint32_t w) {
+        uint16_t port;
+        int c;
+
+        tsc += w >> 8;
+        bus_master_away(7);
+        switch ((v >> 8) % 8) {
+        case 0:
+                bus_master_step(7, v >> 12, w);
+                break;
+        case 1: /*the power management and SMBus ports, and the port that is trapped, moved*/
+                pci_write(7, 3, 0x40, w);
+                pci_write(7, 3, 0x41, 0x40);
+                pci_write(7, 3, 0x90, (w >> 16) & 0x3f);
+                pci_write(7, 3, 0x91, 0x42);
+                pci_write(7, 3, 0x70, w >> 10);
+                pci_write(7, 3, 0x71, 0x44);
+                pci_write(7, 3, 0x72, w >> 24);
+                pci_write(7, 3, 0x04, (w & 7) != 0);
+                break;
+        case 2: /*system management interrupts of the APM port on or off*/
+                pci_write(7, 3, 0x5b, w);
+                pci_write(7, 0, 0xa0, w >> 8);
+                pci_write(7, 0, 0xa2, w >> 16);
+                outb(0xb2, w >> 24);
+                event(EV_READ, 0xaa, pci_read(7, 0, 0xaa), 0);
+                break;
+        case 3: /*the trapped port, and its status*/
+                port = pci_read(7, 3, 0x70) | (pci_read(7, 3, 0x71) << 8);
+                if ((port & 0xff00) != 0x4400)
+                        break;
+                port += (w >> 8) & 0x1f;
+                if (w & 1)
+                        outb(port, w >> 16);
+                else
+                        event(EV_READ, port, inb(port), 0);
+                break;
+        case 4: /*all of the power management and SMBus ports, on; the timer is at 08h*/
+                pci_write(7, 3, 0x40, 0x00);
+                pci_write(7, 3, 0x41, 0x40);
+                pci_write(7, 3, 0x90, 0x00);
+                pci_write(7, 3, 0x91, 0x42);
+                pci_write(7, 3, 0x04, 0x01);
+                if ((w & 3) == 0)
+                        outb(0x4005, (w & 4) ? 0x20 : 0x24); /*off, and not (another state)*/
+                for (port = 0; port < 0x40; port++)
+                        event(EV_READ, 0x4000 | port, inb(0x4000 | port), 0);
+                for (port = 0; port < 0x10; port++)
+                        event(EV_READ, 0x4200 | port, inb(0x4200 | port), 0);
+                break;
+        case 5: /*the trapped port with its interrupt on (device control bit 25), and its status*/
+                outb(0x402f, w);
+                pci_write(7, 3, 0x70, w >> 8);
+                pci_write(7, 3, 0x71, 0x44);
+                pci_write(7, 3, 0x72, 0x10 | (w >> 16));
+                port = 0x4400 | ((w >> 8) & 0xff);
+                if (w & 1)
+                        outb(port, v);
+                else
+                        event(EV_READ, port, inb(port), 0);
+                event(EV_READ, 0x401f, inb(0x401f), 0);
+                break;
+        default: /*eight power management ports, or SMBus ones, at one of the places above*/
+                for (c = 0; c < 8; c++, w = next_rand()) {
+                        if ((w & 0x30) == 0x30)
+                                port = 0x4200 | ((w >> 4) & 0x30) | ((w >> 12) & 0x0f);
+                        else
+                                port = 0x4000 | ((w & 0x40) ? (w >> 4) & 0xc0 : 0) | ((w >> 12) & 0x3f);
+                        if (w & 1)
+                                event(EV_READ, port, inb(port), 0);
+                        else
+                                outb(port, w >> 24);
+                }
+                break;
+        }
+}
+
 static void run_pci_program(const chipset_t *chip, int seed, int on_plugin) {
         int c;
 
@@ -1608,6 +1828,7 @@ static void run_pci_program(const chipset_t *chip, int seed, int on_plugin) {
         mem_a20_alt = 0;
         cpu_iscyrix = 0;
         cpu_cur_status = 0;
+        tsc = 0;
         mem_size = 4096;
         rng = 0x9e3779b9u ^ (uint32_t)(seed * 2654435761u);
         if (!rng)
@@ -1620,7 +1841,9 @@ static void run_pci_program(const chipset_t *chip, int seed, int on_plugin) {
                 int addr = (v & 0x300) ? chip->indexes[(v & 0xff) % chip->index_count] : (int)(v & 0xff);
                 uint8_t val = (v >> 10) & 0xff;
 
-                if (chip->data_count && (v >> 28) < 3) {
+                if (chip->step && (v >> 28) >= 12) {
+                        chip->step(v, next_rand());
+                } else if (chip->data_count && (v >> 28) < 3) {
                         uint32_t w = next_rand();
                         uint16_t port = chip->data[(w >> 16) % chip->data_count];
 
@@ -1655,11 +1878,11 @@ static void run_pci_program(const chipset_t *chip, int seed, int on_plugin) {
                         start(chip, on_plugin);
                 }
         }
-        /*the state at the end: every register of every card, functions 0 and 1*/
+        /*the state at the end: every register of every card's functions*/
         for (c = 0; c < chip->pci_card_count; c++) {
                 int func, addr;
 
-                for (func = 0; func < 2; func++)
+                for (func = 0; func < (chip->pci_funcs ? chip->pci_funcs : 2); func++)
                         for (addr = 0; addr < 0x100; addr++)
                                 event(EV_READ, (chip->pci_cards[c] << 16) | (func << 8) | addr,
                                       pci_read(chip->pci_cards[c], func, addr), 0);
@@ -2500,6 +2723,47 @@ static int load(const char *dir) {
         return 0;
 }
 
+/*The PIIX4's power management registers.*/
+static int piix4_pm(void) {
+        const chipset_t *chip = find_chipset("piix4");
+        int on_plugin, fails = 0;
+
+        for (on_plugin = 0; on_plugin < 2; on_plugin++) {
+                const char *who = on_plugin ? "plugin" : "C code";
+                uint32_t timer;
+
+#define PM_CHECK(ok, what)                                                                                                       \
+        if (!(ok)) {                                                                                                             \
+                fprintf(stdout, "PIIX4, %s: %s\n", who, what);                                                                   \
+                fails++;                                                                                                         \
+        }
+                recording = 0;
+                event_count[0] = 0;
+                tsc = 0;
+                start(chip, on_plugin);
+                pci_write(7, 3, 0x40, 0x00);
+                pci_write(7, 3, 0x41, 0x40);
+                pci_write(7, 3, 0x04, 0x01);
+                PM_CHECK(inw(0x4002) == 0 && inw(0x400e) == 0, "nothing enabled at first");
+                outw(0x4002, 0x0120);
+                PM_CHECK(inw(0x4002) == 0x0120, "PMEN keeps what is written");
+                PM_CHECK(inw(0x400e) == 0, "a write to PMEN leaves GPEN alone");
+                outw(0x400e, 0x0a01);
+                PM_CHECK(inw(0x400e) == 0x0a01, "GPEN keeps what is written");
+                PM_CHECK(inw(0x4002) == 0x0120, "a write to GPEN leaves PMEN alone");
+                outw(0x4002, 0);
+                PM_CHECK(inw(0x400e) == 0x0a01, "clearing PMEN leaves GPEN alone");
+                timer = inl(0x4008);
+                tsc += cpu_get_speed() / 10; /*a tenth of a second*/
+                timer = inl(0x4008) - timer;
+                PM_CHECK(timer >= 357954 && timer <= 357955, "the timer runs at 3.579545 MHz");
+#undef PM_CHECK
+        }
+        if (!fails)
+                fprintf(stdout, "PIIX4: the power management registers are right on the C code and the plugin\n");
+        return fails;
+}
+
 int main(int argc, char **argv) {
         const char *plugin = NULL, *expectation = NULL;
         char path[1024];
@@ -2530,6 +2794,12 @@ int main(int argc, char **argv) {
                 if (load(plugin ? plugin : path))
                         return 1;
                 return banks();
+        }
+        if (argc >= 2 && !strcmp(argv[1], "piix4-pm")) {
+                snprintf(path, sizeof(path), "%s/piix", TEST_C_PLUGIN_DIR);
+                if (load(plugin ? plugin : path))
+                        return 1;
+                return piix4_pm();
         }
         if (argc >= 2 && !strcmp(argv[1], "suntac286")) {
                 snprintf(path, sizeof(path), "%s/suntac286", TEST_C_PLUGIN_DIR);
@@ -2589,7 +2859,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp|acer386sx|sis496|dells200|intel_batman|intel_endeavor|intel_zappa COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp|acer386sx|sis496|dells200|intel_batman|intel_endeavor|intel_zappa|piix|piix4 COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"
@@ -2601,6 +2871,7 @@ int main(int argc, char **argv) {
                         "       test-chipset acer386sx-start\n"
                         "       test-chipset sis496-shadow\n"
                         "       test-chipset pam-start\n"
+                        "       test-chipset piix4-pm [--plugin DIR] [-v]\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset suntac286 [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");

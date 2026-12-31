@@ -25,6 +25,8 @@
 #include "fdc.h"
 #include "fdd.h"
 #include "ide.h"
+#include "ide_sff8038i.h"
+#include "c-plugins.h"
 #include "lpt.h"
 #include "pci.h"
 #include "agp.h"
@@ -80,6 +82,9 @@ enum {
         /*PCI*/                                                                                                                  \
         F(pci_add_specific) D(smram_enable) D(smram_disable) F(resetx86) F(keyboard_at_reset) F(ide_reset_devices)               \
         F(pci_set_agp_bus) F(agp_gart_init) F(agp_gart_set_aperture) F(agp_gart_set_table) D(cpu_cur_status)                     \
+        /*South bridges*/                                                                                                        \
+        D(chipset_pci_card) D(chipset_pci_reset) F(ide_sec_enable) F(sff_bus_master_init) F(sff_bus_master_read)                 \
+        F(sff_bus_master_write) F(x86_smi_trigger) F(stop_emulation_now) F(cpu_get_speed)                                        \
         /*Memory of the board's own*/                                                                                            \
         F(mem_mapping_add) F(addreadlookup) F(addwritelookup) D(mem_logical_addr) F(mem_write_ramb_page)                         \
         F(mem_write_ramw_page) F(mem_write_raml_page) D(pages)                                                                   \

@@ -301,7 +301,9 @@ endif()
 # against src/models/acer386sx.c; the SiS 496/497 plugin (plugins/chipset/sis496)
 # against src/devices/sis496.c; the Dell System 200 plugin (plugins/chipset/dells200)
 # against src/models/dells200.c; the plugin of the Intel boards' registers
-# (plugins/chipset/intel_board) against src/models/intel.c; the SCAT
+# (plugins/chipset/intel_board) against src/models/intel.c; the PIIX and
+# PIIX4 plugin (plugins/chipset/piix) against
+# src/models/piix.c and piix_pm.c, with their IDE bus master; the SCAT
 # plugin (plugins/chipset/scat) against src/models/scat.c and the Headland plugin
 # (plugins/chipset/headland) against src/models/headland.c (ports and the RAM they
 # map themselves); and the chipset plugin API (plugins that are refused or
@@ -356,6 +358,9 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/devices/sis496.c
                 ${CMAKE_SOURCE_DIR}/src/models/dells200.c
                 ${CMAKE_SOURCE_DIR}/src/models/intel.c
+                ${CMAKE_SOURCE_DIR}/src/models/piix.c
+                ${CMAKE_SOURCE_DIR}/src/models/piix_pm.c
+                ${CMAKE_SOURCE_DIR}/src/ide/ide_sff8038i.c
                 ${CMAKE_SOURCE_DIR}/src/models/scat.c
                 ${CMAKE_SOURCE_DIR}/src/models/headland.c
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
@@ -382,7 +387,7 @@ if(PCEM_TINYCC)
         endif()
         add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
-        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 fdc37c665 fdc37c932fr pc87306 pc87307 w83877f w83877tf w83977tf i82091aa f82c710 um8881f compaq i430fx i430lx i430hx i430vx i440fx i440bx mvp3 scamp acer386sx sis496 dells200 intel_batman intel_endeavor intel_zappa scat scatsx headland)
+        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 fdc37c665 fdc37c932fr pc87306 pc87307 w83877f w83877tf w83977tf i82091aa f82c710 um8881f compaq i430fx i430lx i430hx i430vx i440fx i440bx mvp3 scamp acer386sx sis496 dells200 intel_batman intel_endeavor intel_zappa piix piix4 scat scatsx headland)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)
@@ -396,6 +401,7 @@ if(PCEM_TINYCC)
         add_test(NAME chipset-acer386sx-start COMMAND test-chipset acer386sx-start)
         add_test(NAME chipset-sis496-shadow COMMAND test-chipset sis496-shadow)
         add_test(NAME chipset-pam-start COMMAND test-chipset pam-start)
+        add_test(NAME chipset-piix4-power-management COMMAND test-chipset piix4-pm)
         add_test(NAME chipset-opti802g-banks COMMAND test-chipset banks)
         # no C code to compare with: against its manual
         add_test(NAME chipset-suntac286 COMMAND test-chipset suntac286)

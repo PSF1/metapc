@@ -251,6 +251,20 @@ C_PLUGIN_DATA(smram_disable)
 C_PLUGIN_FUNC(resetx86)
 C_PLUGIN_FUNC(keyboard_at_reset)
 C_PLUGIN_FUNC(ide_reset_devices)
+/* south bridges and IDE controllers: how the board wires the chip
+   (c-plugins.h), the secondary IDE channel (ide.h) and the IDE bus master
+   (ide_sff8038i.h, on the plugin's own sff_busmaster_t), system management
+   interrupts, the power switch, and the CPU's speed for a timer that counts
+   tsc */
+C_PLUGIN_DATA(chipset_pci_card)
+C_PLUGIN_DATA(chipset_pci_reset)
+C_PLUGIN_FUNC(ide_sec_enable)
+C_PLUGIN_FUNC(sff_bus_master_init)
+C_PLUGIN_FUNC(sff_bus_master_read)
+C_PLUGIN_FUNC(sff_bus_master_write)
+C_PLUGIN_FUNC(x86_smi_trigger)
+C_PLUGIN_FUNC(stop_emulation_now)
+C_PLUGIN_FUNC(cpu_get_speed)
 /* chipsets that map all of the RAM and the BIOS themselves: the mappings
    MetaPC sets (ram_low_mapping, ram_high_mapping, bios_mapping), turned
    on and off, the BIOS read through the usual handlers (rom, biosmask),

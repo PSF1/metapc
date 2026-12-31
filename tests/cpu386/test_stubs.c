@@ -21,6 +21,7 @@
 #include "model.h"
 #include "fdc.h"
 #include "ide.h"
+#include "ide_sff8038i.h"
 #include "lpt.h"
 #include "serial.h"
 
@@ -149,6 +150,11 @@ void pci_set_irq_routing(int pci_int, int irq) {}
 void pci_set_card_routing(int card, int pci_int) {}
 void pic_init_elcrx() {}
 uint64_t PITCONST;
+void ide_sec_enable() {}
+void sff_bus_master_init(sff_busmaster_t *busmaster) {}
+uint8_t sff_bus_master_read(uint16_t port, void *p) { return 0xff; }
+void sff_bus_master_write(uint16_t port, uint8_t val, void *p) {}
+void stop_emulation_now(void) {}
 
 /* The interrupt a test raised (test_irq_vector, with pic_intpending set),
    which the core takes by calling picinterrupt(): unless test_irq_refuse()

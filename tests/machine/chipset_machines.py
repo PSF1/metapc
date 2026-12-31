@@ -40,6 +40,7 @@ as build/dist/bin/pcem.exe). Exit status 0 when every case passed.
 """
 import argparse
 import os
+import random
 import shutil
 import sys
 import tempfile
@@ -90,6 +91,12 @@ def pci2(dev, regs, func=0):
 # checks of its own.
 CASES = []
 
+# The south bridge of a board, on a plugin of its own in both runs of the
+# board's other cases (chipset: plugin).
+SOUTH_BRIDGES = {**dict.fromkeys(("zappa", "infowaym", "endeavor", "pb570", "430vx", "p55va", "p55tvp4", "p55t2p4", "s1564d", "vs440fx"),
+                                 {"piix": "piix"}),
+                 "ga686bx": {"piix4": "piix"}}
+
 
 def case(name, board, cpu, mem, chipsets, plugin, walk, gfx="cga", builtin=True, prologue=(), extra_probes=(),
          check=None, bus24=False, sense=(), preboot=(), steps=(), config=None, others=None,
@@ -97,7 +104,9 @@ def case(name, board, cpu, mem, chipsets, plugin, walk, gfx="cga", builtin=True,
     CASES.append(dict(name=name, board=board, cpu=cpu, mem=mem, chipsets=chipsets, plugin=plugin, walk=walk,
                       gfx=gfx, builtin=builtin, prologue=list(prologue), extra_probes=list(extra_probes),
                       check=check, bus24=bus24, sense=list(sense), preboot=list(preboot), steps=list(steps),
-                      config=config or {}, others=others or {}, sections=sections or {}))
+                      config=config or {}, sections=sections or {},
+                      others={**{c: p for c, p in SOUTH_BRIDGES.get(board, {}).items() if c not in chipsets},
+                              **(others or {})}))
 
 
 # Ports read at each step where the chipset moves the board's serial ports
@@ -489,6 +498,104 @@ def i430lx_check(m, problems):
     ram_window(m, problems, "i430LX 72h=20h after a reset, A0000h RAM", 0xA0010, True)
     reg(0x72, 0x00)()
     ram_window(m, problems, "i430LX 72h=00h, A0000h not RAM", 0xA0010, False)
+
+
+# The disk of the south bridges' cases, in the machine's own folder.
+IDE_DISK = {"hdd_controller": "ide", "hdc_cylinders": 100, "hdc_heads": 4, "hdc_sectors": 17, "hdc_fn": "disk.img"}
+
+
+def make_disk(path):
+    with open(path, "wb") as f:
+        f.write(random.Random(55).getrandbits(100 * 4 * 17 * 512 * 8).to_bytes(100 * 4 * 17 * 512, "little"))
+
+
+def ide_dma(m, base, lba, sectors, addr, to_ram):
+    """A transfer of the first drive through the bus master at base, to or from
+    two pieces of the RAM at addr, the first one 6 bytes short of a sector.
+    Returns the bus master's and the drive's status (bits 7 and 0: busy, error)."""
+    table, size = 0x200000, sectors * 512
+    prd = b"".join(v.to_bytes(4, "little") for v in (addr, 506, addr + 506, (size - 506) | 0x80000000))
+    m.c.tool("write_memory", address=table, bytes=list(prd))
+    m.out(base, 0x00)
+    m.out(base + 2, 0x06)
+    for i in range(4):
+        m.out(base + 4 + i, table >> i * 8 & 0xFF)
+    for i, v in enumerate((sectors, lba & 0xFF, lba >> 8 & 0xFF, lba >> 16 & 0xFF, 0xE0, 0xC8 if to_ram else 0xCA)):
+        m.out(0x1F2 + i, v)
+    m.out(base, 0x09 if to_ram else 0x01)
+    m.c.tool("run_for", ms=100)
+    status = m.inp(base + 2), m.inp(0x1F7)
+    m.out(base, 0x00)
+    return status
+
+
+def ide_dma_check(m, problems, label, dev, turn_on):
+    """Sectors read and written through the bus master of function 1 of the
+    device: its ports, the RAM, and what the disk has."""
+    base = 0xF000
+    if m.inp(base + 2) != 0xFF:
+        problems.append(f"{label}: something at {base + 2:X}h before the bus master is there")
+    for r, v in turn_on + [(0x20, base & 0xFF), (0x21, base >> 8), (0x04, 0x05)]:
+        m.pci_write(0, dev, 1, r, v)
+    for name, lba, sectors, addr, to_ram in [("read", 1234, 8, 0x210000, True), ("write", 2000, 4, 0x210000, False),
+                                             ("read back", 2000, 4, 0x220000, True)]:
+        bm, drive = ide_dma(m, base, lba, sectors, addr, to_ram)
+        if bm & 0x07 != 0x04 or drive & 0x81:
+            problems.append(f"{label}: IDE DMA {name}: bus master status {bm:02X}h, drive status {drive:02X}h")
+    with open(m.disk, "rb") as f:
+        f.seek(1234 * 512)
+        want = f.read(4096)
+    if m.read(0x210000, 4096) != want:
+        problems.append(f"{label}: IDE DMA: sectors read into the RAM are not the disk's")
+    if m.read(0x220000, 2048) != want[:2048]:
+        problems.append(f"{label}: IDE DMA: sectors written and read back are not the RAM's")
+    # command register bit 0 off: no bus master, no drive
+    m.pci_write(0, dev, 1, 0x04, 0x00)
+    if (m.inp(base + 2), m.inp(0x1F7)) != (0xFF, 0xFF):
+        problems.append(f"{label}: 04h bit 0 clear leaves the bus master or the drive there")
+
+
+def piix_check(name, pam):
+    """pam: what the north bridge's 59h is after a reset of the PCI bus."""
+    def check(m, problems):
+        def reg(r, v, func=0):
+            m.pci_write(0, 7, func, r, v)
+        ide_dma_check(m, problems, name, 7, [(0x40, 0x00), (0x41, 0x80), (0x42, 0x00), (0x43, 0x80)])
+        # the APM port: what is written, and with A2h bit 7 set, AAh bit 7 (the interrupt itself off, A0h bit 0)
+        reg(0xA0, 0x08)
+        reg(0xAA, 0x00)
+        got = []
+        for enable in (0x00, 0x80):
+            reg(0xA2, enable)
+            m.out(0xB2, 0x35)
+            m.out(0xB3, 0xCA)
+            got.append((m.inp(0xB2), m.inp(0xB3), m.pci_read(0, 7, 0, 0xAA)))
+        reg(0xA2, 0x00)
+        if got != [(0x35, 0xCA, 0x00), (0x35, 0xCA, 0x80)]:
+            problems.append(f"{name}: the APM ports and AAh give {got}")
+        if name == "PIIX4":
+            # the power management ports: the timer, at 3.579545 MHz
+            reg(0x41, 0x40, 3)
+            reg(0x40, 0x00, 3)
+            reg(0x04, 0x01, 3)
+            before = m.inp(0x4008, 32)
+            m.c.tool("run_for", ms=100)
+            ticks = (m.inp(0x4008, 32) - before) & 0xFFFFFFFF
+            if not 340000 < ticks < 376000:
+                problems.append(f"PIIX4: the power management timer counts {ticks} in 100 ms, not 357954")
+        # a hard reset through CF9h: the north bridge's too, the CPU at its start
+        m.pci_write(0, 0, 0, 0x59, 0x30)
+        m.out(0xCF9, 0x02)
+        m.out(0xCF9, 0x06)
+        if m.inp(0xCF9) != 0x02:
+            problems.append(f"{name}: CF9h does not read back 02h")
+        if m.pci_read(0, 0, 0, 0x59) != pam:
+            problems.append(f"{name}: a hard reset through CF9h leaves the north bridge's 59h at "
+                            f"{m.pci_read(0, 0, 0, 0x59):02X}h, not {pam:02X}h")
+        regs = m.c.tool("read_registers").upper()
+        if "F000" not in regs or "FFF0" not in regs:
+            problems.append(f"{name}: after a hard reset through CF9h the CPU is not at F000:FFF0: {regs}")
+    return check
 
 
 def um8669f_check(m, problems):
@@ -913,6 +1020,30 @@ MVP3_BRIDGE_REGS = [0x00, 0x02, 0x04, 0x07, 0x0e, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 
                     0x27, 0x3e, 0x40, 0x42]
 case("mvp3", "fic_va503p", (0, 0), 16384, ["mvp3"], "mvp3", pci(0, MVP3_REGS) + pci(1, MVP3_BRIDGE_REGS),
      check=mvp3_check, extra_probes=[0xA0010, 0xA8010], others={"w83877tf": "w83877"})
+# South bridges, with an IDE disk: the PCI-to-ISA bridge, the IDE controller
+# (the ports of both channels in sense, and the bus master's), and the PIIX4's
+# power management. The steps turn the IDE channels on, one and both, and the
+# PIIX4's ports, and give its trapped ports an address.
+PIIX_REGS = (pci(7, [0x04, 0x07, 0x0e, 0x4b, 0x4c, 0x4e, 0x60, 0x61, 0x62, 0x63, 0x69, 0x70, 0x76, 0x78, 0xa0, 0xa2, 0xa3, 0xa8,
+                     0xaa, 0xab])
+             + pci(7, [0x02, 0x04, 0x07, 0x0d, 0x20, 0x21, 0x22, 0x40, 0x41, 0x42, 0x43], func=1))
+PIIX4_PM_REGS = pci(7, [0x02, 0x04, 0x40, 0x41, 0x58, 0x5b, 0x5c, 0x70, 0x71, 0x72, 0x90, 0x91], func=3)
+PIIX_IDE = {r: ("pci", 0, 7, 1, r) for r in (0x04, 0x20, 0x21, 0x41, 0x43)}
+PIIX_STEPS = [[(PIIX_IDE[0x41], pri), (PIIX_IDE[0x43], sec), (PIIX_IDE[0x21], 0xF0), (PIIX_IDE[0x04], cmd)]
+              for pri in (0x00, 0x80) for sec in (0x00, 0x80) for cmd in (0x00, 0x05)]
+PIIX4_PM = {r: ("pci", 0, 7, 3, r) for r in (0x04, 0x40, 0x41, 0x70, 0x71, 0x72, 0x90, 0x91)}
+PIIX4_STEPS = [[(PIIX4_PM[0x41], 0x40), (PIIX4_PM[0x40], pm), (PIIX4_PM[0x91], 0x42), (PIIX4_PM[0x90], smb),
+                (PIIX4_PM[0x71], 0x44), (PIIX4_PM[0x72], dev13), (PIIX4_PM[0x04], 1)]
+               for pm, smb, dev13 in [(0x00, 0x00, 0x00), (0x40, 0x10, 0x10), (0x00, 0x10, 0x13)]]
+PIIX_SENSE = [0x1F7, 0x177, 0x3F6, 0xF002, 0xF00A, 0xB2, 0xB3, 0xCF9]
+for name, board, others in [("piix", "zappa", {"i430fx": "i430fx", "pc87306": "pc87306"}),
+                            ("piix-p55t2p4", "p55t2p4", {"i430hx": "i430hx", "w83877f": "w83877"}),
+                            ("piix-s1564d", "s1564d", {"i430hx": "i430hx", "fdc37c669_370": "fdc37c669"})]:
+    case(name, board, (0, 0), 16384, ["piix"], "piix", PIIX_REGS, check=piix_check("PIIX", 0x0F), sense=PIIX_SENSE,
+         steps=PIIX_STEPS, others=others, config=IDE_DISK)
+case("piix4", "ga686bx", (0, 0), 16384, ["piix4"], "piix", PIIX_REGS + PIIX4_PM_REGS, check=piix_check("PIIX4", 0x0F),
+     sense=PIIX_SENSE + [0x4000, 0x4006, 0x4034, 0x4035, 0x4074, 0x4200, 0x4202, 0x4212, 0x4400, 0x4403, 0x92],
+     steps=PIIX_STEPS + PIIX4_STEPS, others={"i440bx": "i440bx", "w83977tf": "w83977tf"}, config=IDE_DISK)
 # i430LX: 72h last, as its bit 3 locks it until a reset (the check opens the
 # SMRAM after one).
 I430LX_REGS = [0x04, 0x05, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
@@ -1280,9 +1411,12 @@ def run_one(exe, bios, work, c, on_plugin, timeout_ms, plugin_dir=None):
         shutil.copytree(plugin_dir, os.path.join(data, "plugins", "c", c["plugin"]))
     cfg = os.path.join(data, f"{run}.cfg")
     write_config(cfg, c, bios)
+    if "hdc_fn" in c["config"]:
+        make_disk(os.path.join(data, c["config"]["hdc_fn"]))
     log = open(os.path.join(data, "stderr.txt"), "w")
     client = McpClient([exe, "--config", cfg, "--data-dir", data, "--mcp", "--mcp-paused"], log)
     m = Machine(client)
+    m.disk = os.path.join(data, "disk.img")
     problems, res, seen, screen = [], None, None, ""
     try:
         client.start()

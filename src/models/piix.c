@@ -15,6 +15,9 @@
 #include "pic.h"
 #include "piix.h"
 #include "piix_pm.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 enum { TYPE_PIIX = 0, TYPE_PIIX3, TYPE_PIIX4 };
 
@@ -245,7 +248,7 @@ static void piix_apm_write(uint16_t port, uint8_t val, void *p) {
         }
 }
 
-static void piix_common_init(int card, int pci_a, int pci_b, int pci_c, int pci_d, void (*nb_reset)()) {
+static void piix_common_init(int card, void (*nb_reset)()) {
         memset(&piix, 0, sizeof(piix_t));
 
         pci_add_specific(card, piix_read, piix_write, NULL);
@@ -301,11 +304,6 @@ static void piix_common_init(int card, int pci_a, int pci_b, int pci_c, int pci_
 
         sff_bus_master_init(piix_busmaster);
 
-        pci_set_card_routing(pci_a, PCI_INTA);
-        pci_set_card_routing(pci_b, PCI_INTB);
-        pci_set_card_routing(pci_c, PCI_INTC);
-        pci_set_card_routing(pci_d, PCI_INTD);
-
         ide_pri_disable();
         ide_sec_disable();
 
@@ -317,14 +315,39 @@ static void piix_common_init(int card, int pci_a, int pci_b, int pci_c, int pci_
         piix.type = TYPE_PIIX3;
 }
 
-void piix_init(int card, int pci_a, int pci_b, int pci_c, int pci_d, void (*nb_reset)()) {
-        piix_common_init(card, pci_a, pci_b, pci_c, pci_d, nb_reset);
+/*The board's part, on the plugin too: its slots' interrupts, the chip's card
+  number, and what the PCI bus's reset does to the north bridge. Returns
+  non-zero when the plugin has set the chip up.*/
+static int piix_board_init(const char *name, int card, int pci_a, int pci_b, int pci_c, int pci_d, void (*nb_reset)()) {
+        pci_set_card_routing(pci_a, PCI_INTA);
+        pci_set_card_routing(pci_b, PCI_INTB);
+        pci_set_card_routing(pci_c, PCI_INTC);
+        pci_set_card_routing(pci_d, PCI_INTD);
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/piix*/
+        chipset_pci_card = card;
+        chipset_pci_reset = nb_reset;
+        return c_chipset_start(name);
+#else
+        return 0;
+#endif
+}
+
+static void piix_c_init(int card, void (*nb_reset)()) {
+        piix_common_init(card, nb_reset);
 
         io_sethandler(0x00b2, 0x0002, piix_apm_read, NULL, NULL, piix_apm_write, NULL, NULL, &piix);
 }
 
+void piix_init(int card, int pci_a, int pci_b, int pci_c, int pci_d, void (*nb_reset)()) {
+        if (!piix_board_init("piix", card, pci_a, pci_b, pci_c, pci_d, nb_reset))
+                piix_c_init(card, nb_reset);
+}
+
 void piix4_init(int card, int pci_a, int pci_b, int pci_c, int pci_d, void (*nb_reset)()) {
-        piix_init(card, pci_a, pci_b, pci_c, pci_d, nb_reset);
+        if (piix_board_init("piix4", card, pci_a, pci_b, pci_c, pci_d, nb_reset))
+                return;
+        piix_c_init(card, nb_reset);
 
         piix.type = TYPE_PIIX4;
 

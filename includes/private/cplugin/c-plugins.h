@@ -93,6 +93,14 @@ extern int c_chipset_enabled;
   a plugin compiles it.*/
 int c_chipset_start(const char *name);
 
+/*How the board wires a PCI chip that is not the same on every board, set by the
+  chip's C code just before c_chipset_start(), for the plugin to read in its
+  metapc_chipset_start(): the chip's PCI card number (pci_add_specific()), and
+  what of the north bridge a reset of the PCI bus resets (a south bridge
+  with the reset port CF9h).*/
+extern int chipset_pci_card;
+extern void (*chipset_pci_reset)(void);
+
 /*Called by the C code of chipset name where it resets the chipset without
   the machine starting again (ali1429_reset(), on every reset of the PC;
   i430fx_reset(), i430hx_reset(), i430vx_reset(), i440fx_reset() and

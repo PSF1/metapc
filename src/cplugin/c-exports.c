@@ -35,6 +35,7 @@
 #include "fdc.h"
 #include "fdd.h"
 #include "ide.h"
+#include "ide_sff8038i.h"
 #include "lpt.h"
 #include "pci.h"
 #include "agp.h"
@@ -44,6 +45,7 @@
 #include "keyboard_at.h"
 #include "acer386sx.h"
 #include "pit.h"
+#include "c-plugins.h"
 
 #include "c-exports-table.h"
 
