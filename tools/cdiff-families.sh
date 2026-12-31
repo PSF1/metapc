@@ -3,7 +3,8 @@
 # programs) for the CPUs of tools/cdiff-cpus.txt, JOBS at a time, each on
 # the plugin that runs it (plugins/cpu/dynarec,plugins/cpu/PLUGIN). Prints each
 # CPU's summary line as it ends, and the whole output of those that failed;
-# exits 1 if any did.
+# exits 1 if any did. Before them, test-386 check ops on each CPU (every
+# recompiled instruction against the interpreter), on both cores.
 #
 #   tools/cdiff-families.sh TEST386 [WHICH] [FIRST_SEED] [COUNT] [SLICES]
 #
@@ -47,6 +48,16 @@ one() {
         rest=${line#*|}
         cpu=${rest%%|*}
         fpu=${rest#*|}
+        # first the instructions one by one against the interpreter, on both cores
+        for core in dynarec c; do
+                if ! "$TEST386" check ops --cpu "$cpu" --fpu "$fpu" --core "$core" \
+                        --cplugin "$ROOT/plugins/cpu/dynarec,$ROOT/plugins/cpu/$plugin" > "$WORK/ops.$n" 2>&1; then
+                        touch "$WORK/failed.$n"
+                        cat "$WORK/ops.$n" > "$WORK/out.$n"
+                        echo "FAILED: $cpu, check ops on $core: $(tail -n 1 "$WORK/ops.$n")"
+                        return
+                fi
+        done
         if CDIFF_CPU=$cpu CDIFF_FPU=$fpu sh "$HERE/cdiff-suite.sh" "$TEST386" \
                 "$ROOT/plugins/cpu/dynarec,$ROOT/plugins/cpu/$plugin" "$FIRST" "$COUNT" "$SLICES" > "$WORK/out.$n" 2>&1; then
                 tail -n 1 "$WORK/out.$n"

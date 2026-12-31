@@ -215,6 +215,10 @@ add_test(NAME cpu386-c-interpreter-pmode COMMAND test-386 check pmode --core int
 # Every CPU model: its signature, CPUID and the instructions it has (test_models.c)
 add_test(NAME cpu386-c-dynarec-models COMMAND test-386 check models --core dynarec)
 add_test(NAME cpu386-c-interpreter-models COMMAND test-386 check models --core interp)
+# Every instruction the dynarec recompiles, in a recompiled block, against the
+# interpreter (test_ops.c, issue #33)
+add_test(NAME cpu386-c-dynarec-ops COMMAND test-386 check ops --core dynarec)
+add_test(NAME cpu386-c-dynarec-ops-486 COMMAND test-386 check ops --core dynarec --cpu i486:i486DX2/66 --fpu builtin)
 # The CPU plugins of the 386 to the P6 (plugins/cpu/386, 486, cyrix, winchip,
 # pentium, k6, p6), all built on the dynarec plugin (plugins/cpu/dynarec, a
 # copy of the C dynarec with its x86-64 and arm64 backends): each runs the
@@ -244,6 +248,10 @@ if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
                 COMMAND test-386 check call-stack --core c --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-interp-prefix-chain
                 COMMAND test-386 check prefix-chain --core c-interp --cplugin ${K6_PLUGIN})
+        add_test(NAME cpu386-c-plugin-k6-ops
+                COMMAND test-386 check ops --core c --cplugin ${K6_PLUGIN})
+        add_test(NAME cpu386-c-plugin-k6-interp-ops
+                COMMAND test-386 check ops --core c-interp --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-pmode
                 COMMAND test-386 check pmode --core c --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-interp-pmode
