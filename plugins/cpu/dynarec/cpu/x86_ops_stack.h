@@ -469,7 +469,7 @@ static int opENTER_l(uint32_t fetchdat) {
                         uint32_t templ;
 
                         EBP -= 4;
-                        templ = readmeml(ss, EBP);
+                        templ = readmeml(ss, stack32 ? EBP : BP);
                         if (cpu_state.abrt) {
                                 ESP = tempESP;
                                 EBP = tempEBP;
