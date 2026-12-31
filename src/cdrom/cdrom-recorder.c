@@ -506,6 +506,8 @@ static int create_disc(const char *path, int media, int minutes, const char *oth
         /* Files of these names that are not of a disc being replaced are somebody else's. */
         if (!recorder_is_image(path) && (file_exists(data) || (!is_sheet(path) && file_exists(sheet))))
                 return -1;
+        if (rec.loaded && !strcmp(rec.path, path))
+                recorder_close(); /* or it would save the state of the old disc over the new one's when it is ejected */
         f = fopen(path, "wb");
         if (!f)
                 return -1;

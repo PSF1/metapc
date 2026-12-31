@@ -2177,6 +2177,15 @@ static void test_dvd_double_sided(void) {
         recorder_close();
         CHECK(file_size("./" DVD) == 32 * 2048 && file_size(side_b) == 16 * 2048, "the images are not plain");
 
+        /* Made again with side B in the drive: what the old one was does not go to the new one. */
+        load(side_b);
+        CHECK(!recorder_create_blank_sides("./" DVD, CD_MEDIA_DVDPR, 0), "can't make the disc again");
+        load(side_b);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x00 && file_size(side_b) == 0, "the new side B is not blank: %02x", din[2]);
+        load("./" DVD);
+        burn_session(32, 6);
+        recorder_close();
+
         /* The other side is not there any more: a disc like any other. */
         remove_disc(side_b);
         CHECK(!recorder_other_side("./" DVD, name, sizeof(name)), "a side that is not there");
