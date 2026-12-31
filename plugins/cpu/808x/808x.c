@@ -98,6 +98,8 @@ static uint8_t readmembf(uint32_t a) {
 static uint16_t readmemw(uint32_t s, uint16_t a) {
         if (a != (cs + cpu_state.pc))
                 memcycs += (8 >> is8086);
+        if (a == 0xFFFF) /*the high byte is at offset 0 of the segment*/
+                return readmembf(s + 0xFFFF) | (readmembf(s) << 8);
         if ((readlookup2[((s) + (a)) >> 12] == -1 || (s) == 0xFFFFFFFF))
                 return readmemwl(s + a);
         else
@@ -120,16 +122,22 @@ void refreshread() { /*pclog("Refreshread\n"); */
                         fetcheal();                                                                                              \
         }
 
-static void writememb(uint32_t a, uint8_t v) {
-        memcycs += 4;
+static void writemembf(uint32_t a, uint8_t v) {
         if (writelookup2[(a) >> 12] == -1)
                 writemembl(a, v);
         else
                 *(uint8_t *)(writelookup2[a >> 12] + a) = v;
 }
+static void writememb(uint32_t a, uint8_t v) {
+        memcycs += 4;
+        writemembf(a, v);
+}
 static void writememw(uint32_t s, uint32_t a, uint16_t v) {
         memcycs += (8 >> is8086);
-        if (writelookup2[((s) + (a)) >> 12] == -1 || (s) == 0xFFFFFFFF)
+        if ((a & 0xFFFF) == 0xFFFF) { /*the high byte goes to offset 0 of the segment*/
+                writemembf(s + 0xFFFF, v & 0xFF);
+                writemembf(s, v >> 8);
+        } else if (writelookup2[((s) + (a)) >> 12] == -1 || (s) == 0xFFFFFFFF)
                 writememwl(s + a, v);
         else
                 *(uint16_t *)(writelookup2[(s + a) >> 12] + s + a) = v;
@@ -164,7 +172,7 @@ static inline uint8_t FETCH() {
                 fetchclocks += (4 - (fetchcycles & 3));
                 fetchcycles = 4;
                 temp = readmembf(cs + cpu_state.pc);
-                prefetchpc = cpu_state.pc = cpu_state.pc + 1;
+                prefetchpc = cpu_state.pc = (cpu_state.pc + 1) & 0xFFFF; /*IP wraps within the segment*/
                 //                if (output) printf("   FETCH %04X:%04X %02X %04X %04X
                 //                %i\n",CS,pc-1,temp,pc,prefetchpc,prefetchw);
                 if (is8086 && (cpu_state.pc & 1)) {
@@ -185,7 +193,7 @@ static inline uint8_t FETCH() {
                 //                if (output) printf("PREFETCH %04X:%04X %02X %04X %04X %i\n",CS,pc,temp,pc,prefetchpc,prefetchw);
                 fetchcycles -= 4;
                 //                fetchclocks+=4;
-                cpu_state.pc++;
+                cpu_state.pc = (cpu_state.pc + 1) & 0xFFFF;
         }
         //        if (output) printf("%i\n",fetchcycles);
         return temp;
