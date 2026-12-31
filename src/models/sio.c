@@ -7,6 +7,9 @@
 #include "pci.h"
 
 #include "sio.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 typedef struct sio_t {
         struct {
@@ -144,6 +147,22 @@ static void sio_apm_write(uint16_t port, uint8_t val, void *p) {
 }
 
 void sio_init(int card, int pci_a, int pci_b, int pci_c, int pci_d) {
+        /*The board's part, on the plugin too: its slots' interrupts, and the chip's card number*/
+        if (pci_a)
+                pci_set_card_routing(pci_a, PCI_INTA);
+        if (pci_b)
+                pci_set_card_routing(pci_b, PCI_INTB);
+        if (pci_c)
+                pci_set_card_routing(pci_c, PCI_INTC);
+        if (pci_d)
+                pci_set_card_routing(pci_d, PCI_INTD);
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/sio*/
+        chipset_pci_card = card;
+        if (c_chipset_start("sio"))
+                return;
+#endif
+
         memset(&sio, 0, sizeof(sio_t));
 
         pci_add_specific(card, sio_read, sio_write, NULL);
@@ -186,15 +205,6 @@ void sio_init(int card, int pci_a, int pci_b, int pci_c, int pci_d) {
         card_sio[0x81] = 0x00;
         card_sio[0xa0] = 0x08;
         card_sio[0xa8] = 0x0f;
-
-        if (pci_a)
-                pci_set_card_routing(pci_a, PCI_INTA);
-        if (pci_b)
-                pci_set_card_routing(pci_b, PCI_INTB);
-        if (pci_c)
-                pci_set_card_routing(pci_c, PCI_INTC);
-        if (pci_d)
-                pci_set_card_routing(pci_d, PCI_INTD);
 
         io_sethandler(0x00b2, 0x0002, sio_apm_read, NULL, NULL, sio_apm_write, NULL, NULL, &sio);
 }

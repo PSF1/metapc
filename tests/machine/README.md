@@ -467,6 +467,7 @@ read on the plugin must be what the built-in code gives (the machine's
 | `piix`, `piix-p55t2p4`, `piix-s1564d` | Intel Advanced/ZP, ASUS P/I-P55T2P4, Tyan S1564D | PIIX and PIIX3 (`piix`) | PCI, functions 0 and 1; sectors of an IDE disk read and written through the bus master, the APM ports and a hard reset through CF9h checked outright |
 | `piix4` | Gigabyte GA-686BX | PIIX4 (`piix`) | the same, and function 3; the speed of the power management timer |
 | `vt82c586b` | FIC VA-503+ | VT82C586B (`vt82c586b`) | PCI, its four functions; sectors of an IDE disk read and written through the bus master, the power management timer and command, and a CPU reset checked outright |
+| `sio`, `sio-pb520r` | Intel Premiere/PCI, Packard Bell PB520R | 82378IB SIO (`sio`) | PCI (mechanism 2); the APM ports and what they ask for checked outright |
 | `i430lx`, `i430lx-pb520r` | Intel Premiere/PCI, Packard Bell PB520R | i430LX (`i430lx`) | PCI (mechanism 2); PAM shadow, SMRAM and its lock, a hard reset through CF9h |
 | `um8669f` | Shuttle HOT-557 | UM8669F (`um866x`) | Plug and Play: serial port 1 moved to 2E8h and back |
 | `fdc37c669` | FIC VA-503+ | FDC37C669 (`fdc37c669`) | at 3F0h: serial port 1 moved to 2E8h and back, floppy controller off and on |

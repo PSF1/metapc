@@ -96,7 +96,9 @@ CASES = []
 SOUTH_BRIDGES = {**dict.fromkeys(("zappa", "infowaym", "endeavor", "pb570", "430vx", "p55va", "p55tvp4", "p55t2p4", "s1564d", "vs440fx"),
                                  {"piix": "piix"}),
                  "ga686bx": {"piix4": "piix"},
-                 "fic_va503p": {"vt82c586b": "vt82c586b"}}
+                 "fic_va503p": {"vt82c586b": "vt82c586b"},
+                 "revenge": {"sio": "sio"},
+                 "pb520r": {"sio": "sio"}}
 
 
 def case(name, board, cpu, mem, chipsets, plugin, walk, gfx="cga", builtin=True, prologue=(), extra_probes=(),
@@ -625,6 +627,22 @@ def vt82c586b_check(m, problems):
         problems.append(f"{label}: 47h=81h does not reset the CPU: {regs}")
 
 
+def sio_check(m, problems):
+    """The APM ports keep what is written; with A2h bit 7 set, a write to B2h sets
+    AAh bit 7, which only a 0 clears. Last, as the CPU has an interrupt to take."""
+    got = []
+    for enable, val in ((0x00, 0x35), (0x80, 0x53)):
+        m.pci2_write(2, 0, 0xA2, enable)
+        m.out(0xB2, val)
+        m.out(0xB3, val ^ 0xFF)
+        got.append((m.inp(0xB2), m.inp(0xB3), m.pci2_read(2, 0, 0xAA)))
+    for val in (0xFF, 0x7F):
+        m.pci2_write(2, 0, 0xAA, val)
+        got.append(m.pci2_read(2, 0, 0xAA))
+    if got != [(0x35, 0xCA, 0x00), (0x53, 0xAC, 0x80), 0x80, 0x00]:
+        problems.append(f"SIO: the APM ports and AAh give {got}")
+
+
 def um8669f_check(m, problems):
     """The Super I/O moves serial port 1 (logical device 1) to 2E8h as a BIOS's
     Plug and Play setup does: its scratch register (base + 7) answers there."""
@@ -1084,6 +1102,11 @@ case("vt82c586b", "fic_va503p", (0, 0), 16384, ["vt82c586b"], "vt82c586b",
      + pci(7, [0x02, 0x04, 0x0d, 0x40, 0x41, 0x42, 0x47, 0x49, 0x50, 0x53], func=3),
      check=vt82c586b_check, sense=[0x1F7, 0x177, 0x3F6, 0xF002, 0xF00A, 0x92, 0x4000, 0x4004, 0x402F, 0x4310, 0x4330, 0x4334],
      steps=VIA_STEPS, others={"mvp3": "mvp3", "w83877tf": "w83877"}, config=IDE_DISK)
+for name, board, superio in [("sio", "revenge", "fdc37c665"), ("sio-pb520r", "pb520r", "i82091aa")]:
+    case(name, board, (0, 0), 16384, ["sio"], "sio",
+         pci2(2, [0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0d, 0x0e, 0x40, 0x4b, 0x4c, 0x4d, 0x4e, 0x54, 0x60, 0x61, 0x62, 0x63,
+                  0x80, 0xa0, 0xa2, 0xa8, 0xaa, 0xab]),
+         check=sio_check, sense=[0xB2, 0xB3], others={"i430lx": "i430lx", superio: superio})
 # i430LX: 72h last, as its bit 3 locks it until a reset (the check opens the
 # SMRAM after one).
 I430LX_REGS = [0x04, 0x05, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
