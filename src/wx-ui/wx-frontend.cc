@@ -575,14 +575,13 @@ static void insert_blank_cdrom(wxWindow *hwnd, int media) {
                               "MetaPC", wxOK | wxICON_INFORMATION);
 }
 
-/* A blank DVD for a DVD recorder model: DVD-R, DVD-RW, DVD+R or DVD+RW, single layer (4.7 GB). */
+/* A blank DVD for a DVD recorder model, of one layer (4.7 GB) or two (8.5 GB). */
 static void insert_blank_dvd(wxWindow *hwnd) {
-        static const int media[] = {CD_MEDIA_DVDR, CD_MEDIA_DVDRW, CD_MEDIA_DVDPR, CD_MEDIA_DVDPRW};
+        static const int media[] = {CD_MEDIA_DVDR,   CD_MEDIA_DVDRW,    CD_MEDIA_DVDPR,
+                                    CD_MEDIA_DVDPRW, CD_MEDIA_DVDPR_DL, CD_MEDIA_DVDR_DL};
         wxArrayString kinds;
-        kinds.Add("DVD-R (4.7 GB)");
-        kinds.Add("DVD-RW (4.7 GB)");
-        kinds.Add("DVD+R (4.7 GB)");
-        kinds.Add("DVD+RW (4.7 GB, unformatted)");
+        for (int m : media)
+                kinds.Add(wxString(recorder_media_title(m)) + (m == CD_MEDIA_DVDPRW ? ", unformatted" : ""));
         int sel = wxGetSingleChoiceIndex("Disc:", "Blank DVD", kinds, hwnd, wxDefaultCoord, wxDefaultCoord, true,
                                          wxCHOICE_WIDTH, wxCHOICE_HEIGHT, 2);
         if (sel < 0)
@@ -599,9 +598,12 @@ static void insert_blank_dvd(wxWindow *hwnd) {
                 return;
         }
         load_cdrom_image(file, true);
-        if (!cd_model_writes_dvd(cd_model))
-                wx_messagebox(hwnd, "The CD-ROM drive of this machine can't burn DVDs: choose a DVD recorder model in Settings "
-                                    "to write to this disc.",
+        if (!cd_model_writes(cd_model, media[sel]))
+                wx_messagebox(hwnd, CD_MEDIA_IS_DL(media[sel])
+                                            ? "The CD-ROM drive of this machine can't burn dual layer DVDs: choose a recorder "
+                                              "model that does in Settings to write to this disc."
+                                            : "The CD-ROM drive of this machine can't burn DVDs: choose a DVD recorder model in "
+                                              "Settings to write to this disc.",
                               "MetaPC", wxOK | wxICON_INFORMATION);
 }
 

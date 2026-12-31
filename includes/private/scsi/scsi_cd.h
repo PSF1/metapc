@@ -10,7 +10,7 @@ extern int cd_speed;
 /* Recorder models: writes take the time they would at the write speed. */
 extern int cd_write_pacing;
 
-#define MAX_CD_MODEL 15
+#define MAX_CD_MODEL 16
 
 #define CD_MODEL_INTERFACE_ALL                                                                                                   \
         0 // even when controller is not IDE and not SCSI (to always have the PCemCD model as default, even when not selectable)
@@ -26,10 +26,12 @@ int cd_get_model_speed(int i);
 int cd_get_model_write_speed(int i);
 /* The most a DVD recorder model writes DVDs at, in x of 1385 kB/s; 0 for a drive that writes no DVDs. */
 int cd_get_model_dvd_write_speed(int i);
+/* The same for dual layer discs. */
+int cd_get_model_dl_write_speed(int i);
 /* 1 if the model named (as cd_model) is a recorder. */
 int cd_model_is_recorder(char *model);
-/* 1 if the model named (as cd_model) is a DVD recorder. */
-int cd_model_writes_dvd(char *model);
+/* 1 if the model named (as cd_model) is a recorder of that media (CD_MEDIA_*). */
+int cd_model_writes(char *model, int media);
 char *cd_model_to_config(char *model);
 char *cd_model_from_config(char *config);
 

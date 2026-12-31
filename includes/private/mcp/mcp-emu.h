@@ -138,7 +138,7 @@ typedef struct mcp_media_op_t {
         int eject;
         const char *path;
         int result;
-        /* CD-ROM: cd_blank, a CD_MEDIA_* (CD-R, CD-RW, DVD-R, DVD-RW, DVD+R, DVD+RW), puts a new blank disc (of
+        /* CD-ROM: cd_blank, a CD_MEDIA_* (CD-R, CD-RW, DVD-R, DVD-RW, DVD+R, DVD+RW, dual layer DVD+R and DVD-R), puts a new blank disc (of
            cd_minutes for a CD) at path, overwriting it; cd_rewritable makes the image at path a CD-RW (or a DVD+RW
            when no CD holds it). For a recorder model. */
         int cd_blank, cd_minutes, cd_rewritable;

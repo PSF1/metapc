@@ -49,8 +49,8 @@ typedef struct ATAPI {
         int (*writesectors)(const uint8_t *b, uint32_t lba, int count, const struct cd_write_mode_t *mode);
         /* SEND CUE SHEET: the layout of the session at once to be written, len bytes in entries of 8. */
         int (*send_cue_sheet)(const uint8_t *b, int len);
-        /* RESERVE TRACK: opens the next track with a fixed size in sectors. */
-        int (*reserve_track)(uint32_t size);
+        /* RESERVE TRACK: opens the next track with a fixed size in sectors, to be written in that mode. */
+        int (*reserve_track)(uint32_t size, const struct cd_write_mode_t *mode);
         int (*close_track)(void);
         /* Closes the session and, unless next_session (another one may follow), the disc. */
         int (*close_session)(int next_session);
@@ -62,6 +62,12 @@ typedef struct ATAPI {
         int (*format)(int format_type, uint32_t blocks, int restart);
         /* SYNCHRONIZE CACHE: brings the disc's state file up to date. */
         void (*sync)(void);
+        /* SEND DVD STRUCTURE of a dual layer disc: 0x20 the sectors of layer 0 (DVD+R DL); 0x21 the same of a DVD-R DL,
+           where its middle area is shifted to; 0x22 a jump interval; 0x23 the address of the next jump; 0x24 where anchor
+           point number (1 to 4) is read from. */
+        int (*send_structure)(int format, int number, uint32_t value);
+        /* Where that anchor point is read from, 0 if it is not remapped. */
+        uint32_t (*anchor)(int number);
 } ATAPI;
 
 #define CD_DISC_NONE 0
@@ -77,8 +83,13 @@ typedef struct ATAPI {
 #define CD_MEDIA_DVDRW 4  /* DVD-RW: sequential, or restricted overwrite once formatted */
 #define CD_MEDIA_DVDPR 5  /* DVD+R */
 #define CD_MEDIA_DVDPRW 6 /* DVD+RW: blank until formatted */
+#define CD_MEDIA_DVDPR_DL 7 /* DVD+R dual layer */
+#define CD_MEDIA_DVDR_DL 8  /* DVD-R dual layer: sequential, or layer jump recording */
+#define CD_MEDIA_LAST CD_MEDIA_DVDR_DL
 
 #define CD_MEDIA_IS_DVD(m) ((m) >= CD_MEDIA_DVDR)
+#define CD_MEDIA_IS_DVDPR(m) ((m) == CD_MEDIA_DVDPR || (m) == CD_MEDIA_DVDPR_DL)
+#define CD_MEDIA_IS_DL(m) ((m) == CD_MEDIA_DVDPR_DL || (m) == CD_MEDIA_DVDR_DL)
 #define CD_MEDIA_IS_ERASABLE(m) ((m) == CD_MEDIA_CDRW || (m) == CD_MEDIA_DVDRW || (m) == CD_MEDIA_DVDPRW)
 
 #define CD_WDISC_BLANK 0
@@ -105,7 +116,26 @@ typedef struct cd_recordable_t {
                               complete) */
         uint32_t next_start; /* where it starts */
         int32_t next_writable; /* where the next WRITE goes: next_start, or the pregap before it once there is a cue sheet */
+
+        /* A dual layer disc */
+        uint32_t layer_break; /* sectors of layer 0: the first one of layer 1 */
+        int break_set;        /* chosen by the host, and no longer to be changed */
+        int layer_jump;       /* CD_JUMP_*: how its last track, or the next one, jumps. Of a blank disc, once it is written in
+                                 layer jump recording */
+        uint32_t jump_interval; /* sectors, 0 if none was given */
+        uint32_t jump_address;  /* the last sector on layer 0 before the jump asked for, 0 if none */
+        uint32_t next_jump;     /* the last sector before the next jump, in the track open or the next one */
+        uint32_t last_jump;     /* the same of the last jump done; 0: none */
+        uint32_t jump_writable; /* next writable address of the open track; 0 once it is full */
+        uint32_t jump_free;     /* sectors left from there */
 } cd_recordable_t;
+
+/* Layer jump recording of a DVD-R DL: the layers are written in turns, so that a drive that is no recorder never finds a
+   blank one over what it reads. The values are those of READ TRACK INFORMATION. */
+#define CD_JUMP_NONE 0
+#define CD_JUMP_UNSPECIFIED 1 /* nobody said where to jump yet */
+#define CD_JUMP_MANUAL 2      /* at the addresses the host gives, one at a time */
+#define CD_JUMP_REGULAR 3     /* every so many sectors */
 
 #define CD_TRACK_AUDIO 0
 #define CD_TRACK_MODE1 1
@@ -118,6 +148,7 @@ typedef struct cd_track_t {
         int open;       /* not closed yet */
         uint32_t start; /* its INDEX 01 */
         uint32_t end;   /* after its last sector */
+        uint32_t last_jump; /* in layer jump recording, its last sector on layer 0 */
 } cd_track_t;
 
 #define CD_TRACK_DATA 4 /* control: a data track */
@@ -127,6 +158,7 @@ typedef struct cd_track_t {
 #define CD_WRITE_TAO 1 /* track at once */
 #define CD_WRITE_SAO 2 /* session at once: what is in each sector comes in a cue sheet */
 #define CD_WRITE_RAW 3 /* the whole session as it goes on the disc, sub-channels, lead-in and lead-out included */
+#define CD_WRITE_JUMP 4 /* layer jump recording, of a DVD-R DL */
 
 /* Data block types of the same page. */
 #define CD_BLOCK_RAW 0       /* 2352 bytes */

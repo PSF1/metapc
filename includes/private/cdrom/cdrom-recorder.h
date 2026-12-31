@@ -5,7 +5,7 @@
 
    A recordable disc is an image and, next to it, a small text file, the image
    name plus ".burn", with the state of the disc: media (CD-R, CD-RW, DVD-R,
-   DVD-RW, DVD+R or DVD+RW), capacity, blank / appendable / complete, its
+   DVD-RW, DVD+R, DVD+RW and the dual layer DVD+R DL and DVD-R DL), capacity, blank / appendable / complete, its
    sessions and tracks and whether a DVD+RW or DVD-RW is formatted. A disc
    ejected half burnt keeps its state there and can be continued.
 
@@ -22,7 +22,9 @@
    DVD-R, DVD-RW or DVD+R takes tracks and sessions until it is finalized: its
    image is always one flat file with every sector at its address, those between
    the sessions as zeroes, and once it has several sessions the image name plus
-   ".cue" is a sheet with a track for each. A formatted DVD+RW (or a DVD-RW in restricted
+   ".cue" is a sheet with a track for each. So it is on a dual layer disc: the
+   sectors of layer 1 follow those of layer 0. In layer jump recording (DVD-R DL)
+   what is not written yet reads as zeroes, and there is no sheet. A formatted DVD+RW (or a DVD-RW in restricted
    overwrite) is written anywhere: its image holds the sectors up to the last
    one written, and reads zeroes past it. */
 
@@ -46,13 +48,20 @@ extern "C" {
 #define RECORDER_DVD_MINUS_SECTORS 2298496
 #define RECORDER_DVD_PLUS_SECTORS 2295104
 
+/* Dual layer 8.5 GB DVDs. DVD+R DL: two layers up to physical sector 22D7FFh (ECMA-364). DVD-R DL: ECMA-382 leaves the size
+   of its layers to the maker of the disc; the usual total is 4171712 (https://en.wikipedia.org/wiki/DVD_recordable). */
+#define RECORDER_DVD_PLUS_DL_SECTORS 4173824
+#define RECORDER_DVD_MINUS_DL_SECTORS 4171712
+
 /* Sectors a CD of that many minutes holds (start of its last possible lead-out). */
 uint32_t recorder_capacity_for_minutes(int minutes);
 /* Sectors a blank disc of that media (CD_MEDIA_*) holds; minutes only count for CDs. */
 uint32_t recorder_capacity(int media, int minutes);
-/* The media named "cd-r", "cd-rw", "dvd-r", "dvd-rw", "dvd+r" or "dvd+rw" (CD_MEDIA_*), 0 if none; and back. */
+/* The media named "cd-r", "cd-rw", "dvd-r", "dvd-rw", "dvd+r", "dvd+rw", "dvd+r-dl" or "dvd-r-dl" (CD_MEDIA_*), 0 if none; and back. */
 int recorder_media_from_name(const char *name);
 const char *recorder_media_name(int media);
+/* What to call it in front of people: "DVD+R DL (8.5 GB)"; a CD's size is not its own. */
+const char *recorder_media_title(int media);
 
 /* Makes a blank disc of media (CD_MEDIA_*): an empty image at path and its state file. Overwrites both, and the
    .bin and .cue files of the disc that was there; fails if files of those names are there and no such disc.

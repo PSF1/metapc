@@ -10,6 +10,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <winioctl.h>
+#endif
 
 #include "ibm.h"
 #include "ide.h"
@@ -24,6 +28,7 @@ extern ATAPI image_atapi;
 #define ERR_INVALID_PARAMETER CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, 0x26, 0x00)
 #define ERR_SEQUENCE CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, 0x2c, 0x00)     /* COMMAND SEQUENCE ERROR */
 #define ERR_ADDRESS CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, 0x21, 0x02)      /* INVALID ADDRESS FOR WRITE */
+#define ERR_LAYER_JUMP CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, 0x21, 0x03)   /* INVALID WRITE CROSSING LAYER JUMP */
 #define ERR_END_OF_DISC CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, 0x21, 0x00)  /* LOGICAL BLOCK ADDRESS OUT OF RANGE */
 #define ERR_INCOMPATIBLE CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, 0x30, 0x00) /* INCOMPATIBLE MEDIUM INSTALLED */
 #define ERR_CANNOT_WRITE CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, 0x30, 0x05) /* CANNOT WRITE MEDIUM - INCOMPATIBLE FORMAT */
@@ -58,6 +63,11 @@ extern ATAPI image_atapi;
 /* The border-out of a DVD-R starts here at the earliest (ECMA-359, annex M). */
 #define DVD_MINUS_BORDER_PSN 0x3ff00
 
+/* A DVD+R DL whose layer break is before this sector (a radius of 30 mm) is finalized with its first session (MMC-5). */
+#define DVD_PLUS_DL_MIN_BREAK 0x40000
+
+#define TRACK_FULL 0xffffffffu
+
 typedef struct {
         int session;
         int kind;       /* CD_TRACK_* */
@@ -85,6 +95,21 @@ typedef struct {
         int tracks;
         track_t track[MAX_TRACKS];
         char catalog[14];
+
+        /* A dual layer disc */
+        uint32_t layer_break; /* sectors of layer 0 */
+        int break_set;
+
+        /* Layer jump recording. The sectors of layer 1 count from the outside in: over sector n of layer 0 is sector
+           2 * layer_break - 1 - n. A track is written in blocks: some sectors of layer 0 and those over them. The end of a
+           track_t is here its end on layer 0. */
+        int layer_jump;         /* CD_JUMP_* */
+        uint32_t jump_interval; /* what the host asked for, 0 if it did not */
+        uint32_t jump_address;
+        uint32_t jump_start; /* the block being written in the open track: its first and last sector on layer 0 */
+        uint32_t jump_end;
+        uint32_t jump_nwa; /* TRACK_FULL: the track is full */
+        uint32_t remap[4]; /* where the anchor points are read from, 0: where they are */
 } disc_t;
 
 /* A session at once: what the cue sheet says of the sectors from lba to the next entry's. */
@@ -137,6 +162,10 @@ uint32_t recorder_capacity(int media, int minutes) {
         case CD_MEDIA_DVDPR:
         case CD_MEDIA_DVDPRW:
                 return RECORDER_DVD_PLUS_SECTORS;
+        case CD_MEDIA_DVDPR_DL:
+                return RECORDER_DVD_PLUS_DL_SECTORS;
+        case CD_MEDIA_DVDR_DL:
+                return RECORDER_DVD_MINUS_DL_SECTORS;
         }
         return recorder_capacity_for_minutes(minutes);
 }
@@ -208,6 +237,19 @@ static int file_truncate(FILE *f, int64_t size) {
 #endif
 }
 
+/* An image of which only what is written takes room on the host's disk: a DVD may be written far from its start. */
+static void make_sparse(const char *path) {
+#ifdef _WIN32
+        HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        DWORD got;
+
+        if (h == INVALID_HANDLE_VALUE)
+                return;
+        DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &got, NULL); /* not every file system has them */
+        CloseHandle(h);
+#endif
+}
+
 static uint32_t file_sectors(FILE *f, int sector_size) {
         int64_t size;
 
@@ -219,7 +261,7 @@ static uint32_t file_sectors(FILE *f, int sector_size) {
 /* ---- The state of the disc ---- */
 
 /* By CD_MEDIA_* - 1. */
-static const char *media_names[] = {"cd-r", "cd-rw", "dvd-r", "dvd-rw", "dvd+r", "dvd+rw"};
+static const char *media_names[] = {"cd-r", "cd-rw", "dvd-r", "dvd-rw", "dvd+r", "dvd+rw", "dvd+r-dl", "dvd-r-dl"};
 static const char *disc_names[] = {"blank", "appendable", "complete"};
 static const char *track_names[] = {"none", "open", "closed"};
 /* By CD_TRACK_*. */
@@ -234,11 +276,18 @@ static int name_index(const char *v, const char **names, int n) {
 }
 
 int recorder_media_from_name(const char *name) {
-        int i = name ? name_index(name, media_names, 6) : -1;
+        int i = name ? name_index(name, media_names, CD_MEDIA_LAST) : -1;
         return i < 0 ? 0 : i + 1;
 }
 
-const char *recorder_media_name(int media) { return (media >= CD_MEDIA_CDR && media <= CD_MEDIA_DVDPRW) ? media_names[media - 1] : "?"; }
+const char *recorder_media_name(int media) { return (media >= CD_MEDIA_CDR && media <= CD_MEDIA_LAST) ? media_names[media - 1] : "?"; }
+
+const char *recorder_media_title(int media) {
+        static const char *titles[] = {"CD-R",           "CD-RW",           "DVD-R (4.7 GB)",    "DVD-RW (4.7 GB)",
+                                       "DVD+R (4.7 GB)", "DVD+RW (4.7 GB)", "DVD+R DL (8.5 GB)", "DVD-R DL (8.5 GB)"};
+
+        return (media >= CD_MEDIA_CDR && media <= CD_MEDIA_LAST) ? titles[media - 1] : "?";
+}
 
 static int disc_is_random(const disc_t *d) { return CD_RECORDABLE_RANDOM(d); }
 
@@ -256,6 +305,8 @@ static int track_state(disc_t *d) {
 /* A disc the first phases of the recorder knew: at most a data track in the image, in the only session. Its state
    file has nothing else. */
 static int is_plain(disc_t *d) {
+        if (d->layer_jump && d->tracks)
+                return 0;
         return disc_is_random(d) || (d->tracks <= 1 && (!d->tracks || d->track[0].in_image) &&
                                      d->sessions == (d->disc == CD_WDISC_COMPLETE) && !d->catalog[0]);
 }
@@ -278,6 +329,14 @@ static int save_state(const char *path, disc_t *d) {
         fprintf(f, "reserved %u\n", d->reserved);
         if (d->media == CD_MEDIA_DVDPRW || d->media == CD_MEDIA_DVDRW)
                 fprintf(f, "formatted %d\n", d->formatted);
+        if (CD_MEDIA_IS_DL(d->media))
+                fprintf(f, "layer-break %u %d\n", d->layer_break, d->break_set);
+        if (d->layer_jump) {
+                /* layer-jump <CD_JUMP_*> <interval> <address asked for> <block being written: first> <last> <next address> */
+                fprintf(f, "layer-jump %d %u %u %u %u %u\n", d->layer_jump, d->jump_interval, d->jump_address, d->jump_start,
+                        d->jump_end, d->jump_nwa);
+                fprintf(f, "remap %u %u %u %u\n", d->remap[0], d->remap[1], d->remap[2], d->remap[3]);
+        }
         if (!is_plain(d)) {
                 fprintf(f, "sessions %d\n", d->sessions);
                 if (d->catalog[0])
@@ -321,6 +380,16 @@ static void load_track_line(disc_t *d, const char *line) {
                 if (n >= 1 && n <= d->tracks && d->track[n - 1].indexes < MAX_INDEXES)
                         d->track[n - 1].index[d->track[n - 1].indexes++] = lba;
         }
+}
+
+/* A line of save_state about a dual layer disc. */
+static void load_layer_line(disc_t *d, const char *line) {
+        if (sscanf(line, "layer-break %u %d", &d->layer_break, &d->break_set) == 2)
+                return;
+        if (sscanf(line, "layer-jump %d %u %u %u %u %u", &d->layer_jump, &d->jump_interval, &d->jump_address, &d->jump_start,
+                   &d->jump_end, &d->jump_nwa) == 6)
+                return;
+        sscanf(line, "remap %u %u %u %u", &d->remap[0], &d->remap[1], &d->remap[2], &d->remap[3]);
 }
 
 /* The only track of a plain disc: data, in the image, from LBA 0. */
@@ -373,14 +442,22 @@ static int load_state(const char *path, disc_t *d) {
                         d->sessions = atoi(val);
                 else if (!strcmp(key, "catalog"))
                         snprintf(d->catalog, sizeof(d->catalog), "%.13s", val);
-                else
+                else {
                         load_track_line(d, line);
+                        load_layer_line(d, line);
+                }
         }
         fclose(f);
         if (!magic || !d->capacity)
                 return -1;
         if (d->media != CD_MEDIA_DVDPRW && d->media != CD_MEDIA_DVDRW)
                 d->formatted = 0;
+        if (!CD_MEDIA_IS_DL(d->media))
+                d->layer_break = d->break_set = 0;
+        else if (!d->layer_break || d->layer_break > d->capacity)
+                d->layer_break = d->capacity / 2;
+        if (d->media != CD_MEDIA_DVDR_DL)
+                d->layer_jump = CD_JUMP_NONE;
         if (d->sessions < 0) /* a plain disc */
                 d->sessions = d->disc == CD_WDISC_COMPLETE;
         if (disc_is_random(d))
@@ -412,7 +489,7 @@ int recorder_create_blank(const char *path, int media, int minutes) {
         char sheet[PATH_SIZE], data[PATH_SIZE];
         FILE *f;
 
-        if (media < CD_MEDIA_CDR || media > CD_MEDIA_DVDPRW || (CD_MEDIA_IS_DVD(media) && is_sheet(path)))
+        if (media < CD_MEDIA_CDR || media > CD_MEDIA_LAST || (CD_MEDIA_IS_DVD(media) && is_sheet(path)))
                 return -1;
         sheet_path(sheet, sizeof(sheet), path);
         data_path(data, sizeof(data), path);
@@ -430,6 +507,10 @@ int recorder_create_blank(const char *path, int media, int minutes) {
         d.media = media;
         d.capacity = recorder_capacity(media, minutes);
         d.disc = CD_WDISC_BLANK;
+        if (CD_MEDIA_IS_DL(media))
+                d.layer_break = d.capacity / 2;
+        if (CD_MEDIA_IS_DVD(media))
+                make_sparse(path);
         return save_state(path, &d);
 }
 
@@ -564,6 +645,8 @@ static int update_reader(int write) {
                 last = &d->track[n];
                 sheet |= !last->in_image || (CD_MEDIA_IS_DVD(d->media) && last->session > 1);
         }
+        if (d->layer_jump) /* no sheet says that the sectors of a session are in two places */
+                sheet = 0;
         sheet_path(name, sizeof(name), rec.path);
         if (!sheet) {
                 if (write && is_sheet(rec.path)) {
@@ -653,7 +736,9 @@ int recorder_open(const char *path) {
         } else if (rec.d.open) {
                 track_t *t = last_track(&rec.d);
 
-                if (t->in_image) {
+                if (rec.d.layer_jump)
+                        ; /* the image is no measure of it: the state file is saved at every write */
+                else if (t->in_image) {
                         uint32_t sectors = file_sectors(f, 2048);
 
                         /* A later session of a DVD may have no sector yet */
@@ -717,6 +802,8 @@ static int last_closed_track(const disc_t *d) {
 static uint32_t track_end(void) {
         if (is_random())
                 return rec.d.capacity;
+        if (rec.d.layer_jump && rec.d.tracks) /* the last sector is over the first */
+                return 2 * rec.d.layer_break;
         if (CD_MEDIA_IS_DVD(rec.d.media) && rec.d.tracks) {
                 int n = last_closed_track(&rec.d);
 
@@ -779,7 +866,7 @@ static int get_toc(toc_track_t *toc) {
 
                 if (n && t->session == t[-1].session)
                         toc[count - 1].end = t->end;
-                else if (count < 2 || d->media == CD_MEDIA_DVDPR) {
+                else if (count < 2 || CD_MEDIA_IS_DVDPR(d->media)) {
                         toc[count].session = t->session;
                         toc[count].start = t->start;
                         toc[count++].end = t->end;
@@ -791,6 +878,8 @@ static int get_toc(toc_track_t *toc) {
                         toc[1].end = t->end;
                 }
         }
+        if (d->layer_jump)
+                toc[count - 1].end = toc[0].end = track_end();
         return count;
 }
 
@@ -896,20 +985,55 @@ static uint8_t rec_getcurrentsubchannel(uint8_t *b, int msf) {
         return 0x15; /* no audio status */
 }
 
+/* The sectors past which a DVD has nothing to read. */
+static uint32_t readable_end(void) {
+        disc_t *d = &rec.d;
+
+        return CD_MEDIA_IS_DVD(d->media) && d->tracks && !d->layer_jump ? last_track(d)->end : track_end();
+}
+
+/* The ECC blocks of the anchor points of a DVD-R DL (MMC-5, table 48): sectors 16 and 256, and the last one, and the one 256
+   before it. */
+static uint32_t anchor_block(int number) {
+        uint32_t last = 2 * rec.d.layer_break - 1;
+        uint32_t at[4] = {16, 256, last - 256, last};
+
+        return at[number - 1] & ~(DVD_ECC - 1);
+}
+
 static int rec_readsector(uint8_t *b, int sector, int count) {
         size_t got;
+        int i, n;
+
+        if (rec.d.remap[0] | rec.d.remap[1] | rec.d.remap[2] | rec.d.remap[3]) {
+                /* The anchor points that are somewhere else, one sector at a time. */
+                for (i = 0; i < count; i++)
+                        for (n = 0; n < 4; n++)
+                                if (rec.d.remap[n] && ((uint32_t)(sector + i) & ~(DVD_ECC - 1)) == anchor_block(n + 1)) {
+                                        uint32_t remap[4];
+                                        int at = rec.d.remap[n] + (sector + i) % DVD_ECC, err;
+
+                                        memcpy(remap, rec.d.remap, sizeof(remap));
+                                        memset(rec.d.remap, 0, sizeof(remap));
+                                        err = rec_readsector(b, sector, i) || rec_readsector(b + i * 2048, at, 1);
+                                        memcpy(rec.d.remap, remap, sizeof(remap));
+                                        if (err)
+                                                return -1;
+                                        return rec_readsector(b + (i + 1) * 2048, sector + i + 1, count - i - 1);
+                                }
+        }
 
         if (rec.reader)
                 return image_atapi.readsector(b, sector, count);
         if (!rec.loaded || sector < 0 || count < 0 ||
-            (uint32_t)sector + (uint32_t)count > (CD_MEDIA_IS_DVD(rec.d.media) && rec.d.tracks ? last_track(&rec.d)->end : track_end()))
+            (uint32_t)sector + (uint32_t)count > readable_end())
                 return -1;
         if (file_seek(rec.f, (int64_t)sector * 2048, SEEK_SET))
                 return -1;
         got = fread(b, 1, (size_t)count * 2048, rec.f);
         if (got < (size_t)count * 2048) {
-                /* A disc written anywhere reads zeroes where nothing was written. */
-                if (!is_random())
+                /* A disc written anywhere, or in both layers in turns, reads zeroes where nothing was written. */
+                if (!is_random() && !rec.d.layer_jump)
                         return -1;
                 memset(b + got, 0, (size_t)count * 2048 - got);
         }
@@ -982,6 +1106,13 @@ static uint32_t border_zone(uint32_t lba, int first) {
         return (first ? 2944 : 608) * DVD_ECC;
 }
 
+/* The same on layer 0 of a DVD-R DL (ECMA-382, table L.1), whatever border it is. */
+static uint32_t border_zone_dl(uint32_t lba) {
+        uint32_t psn = lba + DVD_FIRST_PSN;
+
+        return (psn < 0xb2600 ? 1844 : psn < 0x165700 ? 2442 : 2972) * DVD_ECC;
+}
+
 /* The invisible track: where the next one would start. */
 static uint32_t next_track_start(void) {
         disc_t *d = &rec.d;
@@ -994,11 +1125,11 @@ static uint32_t next_track_start(void) {
                 end = (end + DVD_ECC - 1) & ~(DVD_ECC - 1); /* the next ECC block */
                 if (session_begun(d))
                         return end;
-                if (d->media == CD_MEDIA_DVDPR)
+                if (CD_MEDIA_IS_DVDPR(d->media))
                         return end + DVD_PLUS_SESSION_GAP;
                 if (end + DVD_FIRST_PSN < DVD_MINUS_BORDER_PSN)
                         end = DVD_MINUS_BORDER_PSN - DVD_FIRST_PSN;
-                return end + border_zone(end, d->sessions == 1);
+                return end + (d->media == CD_MEDIA_DVDR_DL ? border_zone_dl(end) : border_zone(end, d->sessions == 1));
         }
         if (session_begun(d))
                 return end + TAO_TRACK_GAP;
@@ -1009,7 +1140,43 @@ static uint32_t next_track_start(void) {
 static int may_start_track(void) {
         disc_t *d = &rec.d;
 
+        if (d->layer_jump && next_track_start() >= d->layer_break)
+                return 0;
         return d->disc != CD_WDISC_COMPLETE && !d->open && d->tracks < MAX_TRACKS;
+}
+
+/* What layer jump recording says of the disc: where the next jumps are, and what is left to write. */
+static void jump_info(cd_recordable_t *info) {
+        disc_t *d = &rec.d;
+        uint32_t layer = d->layer_break, start, last;
+
+        if (d->open) {
+                track_t *t = last_track(d);
+
+                if (d->jump_nwa == TRACK_FULL) {
+                        info->last_jump = d->jump_end;
+                        return;
+                }
+                last = d->reserved ? d->jump_end + 1 : layer; /* where the track ends on layer 0 */
+                info->jump_writable = d->jump_nwa;
+                if (d->jump_nwa < layer) {
+                        info->next_jump = d->jump_end;
+                        info->last_jump = d->jump_start > t->start ? d->jump_start - 1 : 0;
+                        info->jump_free = last - d->jump_nwa + last - d->jump_start;
+                } else {
+                        info->next_jump = 2 * layer - 1 - d->jump_start;
+                        info->last_jump = d->jump_end;
+                        info->jump_free = info->next_jump + 1 - d->jump_nwa + 2 * (last - d->jump_end - 1);
+                }
+        } else if (d->disc != CD_WDISC_COMPLETE && (start = next_track_start()) < layer) {
+                info->jump_writable = start;
+                info->jump_free = 2 * (layer - start);
+                info->next_jump = d->jump_address    ? d->jump_address
+                                  : d->jump_interval ? start + d->jump_interval - 1
+                                                     : layer - 1;
+                if (info->next_jump >= layer)
+                        info->next_jump = layer - 1;
+        }
 }
 
 /* Can a session at once start? */
@@ -1030,6 +1197,13 @@ static int rec_recordable(cd_recordable_t *info) {
         info->reserved = d->reserved;
         info->formatted = d->formatted;
         info->has_toc = track_in_toc();
+        info->layer_break = d->layer_break;
+        info->break_set = d->break_set;
+        info->layer_jump = d->layer_jump;
+        info->jump_interval = d->jump_interval;
+        info->jump_address = d->jump_address;
+        if (d->media == CD_MEDIA_DVDR_DL)
+                jump_info(info);
         info->sessions = 1;
         info->first_track = 1;
         info->last_track = 1;
@@ -1074,6 +1248,10 @@ static int rec_track(int number, cd_track_t *track) {
         track->start = t->start;
         track->end = t->end;
         track->open = rec.d.open && number == rec.d.tracks;
+        if (rec.d.layer_jump) { /* its last sector is over its first one */
+                track->last_jump = t->end ? t->end - 1 : 0;
+                track->end = 2 * rec.d.layer_break - t->start;
+        }
         return 1;
 }
 
@@ -1171,6 +1349,196 @@ static int track_block_size(int block_type) {
         }
         return 0;
 }
+
+/* ---- Layer jump recording ---- */
+
+/* The next block of the open track, from start on layer 0. */
+static void jump_begin(uint32_t start) {
+        disc_t *d = &rec.d;
+
+        d->jump_start = d->jump_nwa = start;
+        if (d->reserved)
+                d->jump_end = start + ((d->reserved / 2 + DVD_ECC - 1) & ~(DVD_ECC - 1)) - 1;
+        else if (d->jump_address && d->jump_address >= start)
+                d->jump_end = d->jump_address;
+        else if (d->jump_interval)
+                d->jump_end = start + d->jump_interval - 1;
+        else
+                d->jump_end = d->layer_break - 1;
+        if (d->jump_end >= d->layer_break)
+                d->jump_end = d->layer_break - 1;
+}
+
+/* A sector was written at the next writable address: where is the next one? */
+static void jump_advance(track_t *t) {
+        disc_t *d = &rec.d;
+        uint32_t top = 2 * d->layer_break - 1;
+
+        if (d->jump_nwa < d->layer_break && d->jump_nwa + 1 > t->end)
+                t->end = d->jump_nwa + 1;
+        if (d->jump_nwa == d->jump_end) {
+                d->jump_nwa = top - d->jump_end;
+                d->jump_address = 0; /* done */
+        } else if (d->jump_nwa == top - d->jump_start) {
+                if (d->reserved || d->jump_end + 1 >= d->layer_break)
+                        d->jump_nwa = TRACK_FULL;
+                else
+                        jump_begin(d->jump_end + 1);
+        } else
+                d->jump_nwa++;
+}
+
+/* Opens a track to be written in turns. */
+static track_t *jump_start_track(uint32_t reserved) {
+        disc_t *d = &rec.d;
+        uint32_t start = next_track_start();
+        track_t *t = start_track(CD_TRACK_MODE1, CD_TRACK_DATA, start, 1);
+
+        if (!t)
+                return NULL;
+        d->reserved = reserved;
+        d->layer_jump = reserved           ? CD_JUMP_UNSPECIFIED
+                        : d->jump_interval ? CD_JUMP_REGULAR
+                                           : CD_JUMP_MANUAL;
+        jump_begin(start);
+        return t;
+}
+
+/* The next track jumps where the host will say. */
+static void jump_track_done(void) {
+        rec.d.layer_jump = CD_JUMP_UNSPECIFIED;
+        rec.d.jump_interval = rec.d.jump_address = 0;
+}
+
+static int write_jump(const uint8_t *b, uint32_t lba, int count, const cd_write_mode_t *mode) {
+        disc_t *d = &rec.d;
+        track_t *t = d->open ? last_track(d) : NULL;
+        cd_recordable_t info;
+        int err = 0, i;
+
+        if (mode->write_type != CD_WRITE_JUMP || (d->tracks && !d->layer_jump))
+                return ERR_TRACK_MODE; /* a disc stays in the recording mode it began with */
+        if (!t && !may_start_track())
+                return ERR_ADDRESS;
+        memset(&info, 0, sizeof(info));
+        jump_info(&info);
+        if (!info.jump_free || lba != info.jump_writable)
+                return ERR_ADDRESS;
+        if (count < 0 || (uint32_t)count > info.next_jump + 1 - lba)
+                return ERR_LAYER_JUMP;
+        if (!b || !count)
+                return 0;
+        if (!t && !(t = jump_start_track(0)))
+                return ERR_WRITE_FAULT;
+        for (i = 0; i < count && !err; i++, b += 2048) {
+                if (file_seek(rec.f, (int64_t)(lba + i) * 2048, SEEK_SET) || fwrite(b, 2048, 1, rec.f) != 1)
+                        err = ERR_WRITE_FAULT;
+                else
+                        jump_advance(t);
+        }
+        fflush(rec.f);
+        save_state(rec.path, d);
+        return err;
+}
+
+/* Closes the open track: what is not written of its last block, on both layers, is padded with zeroes, which the image has
+   already. */
+static int close_jump_track(void) {
+        disc_t *d = &rec.d;
+        track_t *t = last_track(d);
+
+        if (t->end == t->first && !d->reserved)
+                return ERR_SEQUENCE;
+        if (d->reserved || d->jump_nwa >= d->layer_break)
+                t->end = d->jump_end + 1;
+        t->end = (t->end + DVD_ECC - 1) & ~(DVD_ECC - 1);
+        d->open = 0;
+        d->reserved = 0;
+        jump_track_done();
+        save_state(rec.path, d);
+        return 0;
+}
+
+/* Is there anything written at lba, by a track in turns? */
+static int jump_written(uint32_t lba) {
+        disc_t *d = &rec.d;
+        uint32_t over = lba < d->layer_break ? lba : 2 * d->layer_break - 1 - lba;
+        int n;
+
+        if (lba >= 2 * d->layer_break)
+                return 0;
+        for (n = 0; n < d->tracks; n++) {
+                const track_t *t = &d->track[n];
+
+                if (over < t->start || over >= t->end)
+                        continue;
+                if (!d->open || n < d->tracks - 1 || over < d->jump_start || d->jump_nwa == TRACK_FULL)
+                        return 1;
+                return lba < d->layer_break || (d->jump_nwa >= d->layer_break && lba < d->jump_nwa);
+        }
+        return 0;
+}
+
+/* SEND DVD STRUCTURE, of the formats of a dual layer disc. */
+static int rec_send_structure(int format, int number, uint32_t value) {
+        disc_t *d = &rec.d;
+        uint32_t used, nwa;
+
+        if (!rec.loaded)
+                return ERR_CANNOT_WRITE;
+        if (d->media != (format == 0x20 ? CD_MEDIA_DVDPR_DL : CD_MEDIA_DVDR_DL))
+                return ERR_INVALID_FIELD;
+        if (d->disc == CD_WDISC_COMPLETE)
+                return ERR_SEQUENCE;
+        nwa = d->layer_jump && d->open ? d->jump_nwa : d->tracks ? last_track(d)->end : 0;
+        used = d->tracks ? (last_track(d)->end + DVD_ECC - 1) & ~(DVD_ECC - 1) : 0;
+        switch (format) {
+        case 0x20: /* the sectors of layer 0 */
+                value = value > d->layer_break ? value : (value + DVD_ECC - 1) & ~(DVD_ECC - 1);
+                /* fall through */
+        case 0x21: /* where the middle area is shifted to: the same thing, in a DVD-R DL */
+                if (!value || (value % DVD_ECC) || value > d->layer_break || value < used || d->break_set || d->sessions)
+                        return ERR_INVALID_PARAMETER;
+                if (format == 0x21 && d->layer_jump && d->tracks && (d->tracks > 1 || !d->open || d->jump_start || nwa >= d->layer_break))
+                        return ERR_INVALID_PARAMETER; /* there are sectors on layer 1, which would change address */
+                d->layer_break = value;
+                d->capacity = 2 * value;
+                d->break_set = 1;
+                if (d->layer_jump) {
+                        if (d->jump_address >= value)
+                                d->jump_address = 0;
+                        if (d->open && d->jump_end >= value)
+                                d->jump_end = value - 1;
+                }
+                break;
+        case 0x22: /* jump every so many sectors: only for the next track */
+                if (value % DVD_ECC || d->open || d->jump_address)
+                        return ERR_INVALID_PARAMETER;
+                d->jump_interval = value;
+                d->layer_jump = value ? CD_JUMP_REGULAR : CD_JUMP_UNSPECIFIED;
+                break;
+        case 0x23: /* jump after that sector */
+                if (value % DVD_ECC != DVD_ECC - 1 || value >= d->layer_break || d->jump_interval || d->jump_address || d->reserved ||
+                    value < (d->open ? (nwa < d->layer_break ? nwa : d->jump_end + 1) : next_track_start()))
+                        return ERR_INVALID_PARAMETER;
+                d->jump_address = value;
+                d->layer_jump = CD_JUMP_MANUAL;
+                if (d->open && nwa < d->layer_break)
+                        d->jump_end = value;
+                break;
+        case 0x24: /* an anchor point is read from another ECC block; back to its own with its own address */
+                if (number < 1 || number > 4 || value % DVD_ECC || !d->layer_jump || !jump_written(value))
+                        return ERR_INVALID_PARAMETER;
+                d->remap[number - 1] = value == anchor_block(number) ? 0 : value;
+                break;
+        default:
+                return ERR_INVALID_FIELD;
+        }
+        save_state(rec.path, d);
+        return 0;
+}
+
+static uint32_t rec_anchor(int number) { return number >= 1 && number <= 4 ? rec.d.remap[number - 1] : 0; }
 
 /* Track at once (and packets, which are not told apart): at the end of the open track, or where the next one starts. */
 static int write_track(const uint8_t *b, uint32_t lba, int count, const cd_write_mode_t *mode) {
@@ -1571,10 +1939,18 @@ static int rec_writesectors(const uint8_t *b, uint32_t lba, int count, const cd_
                 return write_cue_session(b, (int32_t)lba, count, mode);
         if (!CD_MEDIA_IS_DVD(rec.d.media) && mode->write_type == CD_WRITE_RAW)
                 return write_raw_session(b, (int32_t)lba, count, mode);
+        if (mode->write_type == CD_WRITE_JUMP || rec.d.layer_jump) {
+                if (rec.d.media != CD_MEDIA_DVDR_DL)
+                        return ERR_TRACK_MODE;
+                if (rec.d.tracks || mode->write_type == CD_WRITE_JUMP)
+                        return write_jump(b, lba, count, mode);
+                if (b)
+                        rec.d.layer_jump = CD_JUMP_NONE; /* a blank disc, written some other way in the end */
+        }
         return write_track(b, lba, count, mode);
 }
 
-static int rec_reserve_track(uint32_t size) {
+static int rec_reserve_track(uint32_t size, const cd_write_mode_t *mode) {
         uint32_t start;
 
         if (!rec.loaded)
@@ -1584,6 +1960,22 @@ static int rec_reserve_track(uint32_t size) {
         start = next_track_start();
         if (!size || start >= rec.d.capacity || size > rec.d.capacity - start)
                 return ERR_INVALID_FIELD;
+        if (rec.d.media == CD_MEDIA_DVDR_DL) {
+                int jump = mode->write_type == CD_WRITE_JUMP;
+
+                if (rec.d.tracks && jump != (rec.d.layer_jump != CD_JUMP_NONE))
+                        return ERR_TRACK_MODE;
+                if (jump) {
+                        if (size > 2 * (rec.d.layer_break - start))
+                                return ERR_INVALID_FIELD;
+                        jump_track_done();
+                        if (!jump_start_track(size))
+                                return ERR_WRITE_FAULT;
+                        save_state(rec.path, &rec.d);
+                        return 0;
+                }
+                rec.d.layer_jump = CD_JUMP_NONE;
+        }
         /* What it holds, and where it goes, is known at the first write. */
         if (!start_track(CD_TRACK_MODE1, CD_TRACK_DATA, start,
                          CD_MEDIA_IS_DVD(rec.d.media) || (!rec.d.tracks && !is_sheet(rec.path))))
@@ -1601,6 +1993,8 @@ static int rec_close_track(void) {
                 return ERR_CANNOT_WRITE;
         if (!rec.d.open)
                 return 0; /* nothing open: nothing to do */
+        if (rec.d.layer_jump)
+                return close_jump_track();
         t = last_track(&rec.d);
         while (t->end < t->start + rec.d.reserved) { /* A reserved track is padded to its size. */
                 static const uint8_t zero[CD_SECTOR_RAW];
@@ -1637,7 +2031,11 @@ static void merge_session(disc_t *d) {
 static int dvd_takes_session(disc_t *d) {
         uint32_t start = next_track_start(), least = DVD_ECC;
 
-        if (d->media == CD_MEDIA_DVDPR) { /* its intro is before start */
+        if (d->media == CD_MEDIA_DVDPR_DL && d->sessions == 1 && d->layer_break < DVD_PLUS_DL_MIN_BREAK)
+                return 0;
+        if (d->media == CD_MEDIA_DVDR_DL)
+                return d->layer_jump && d->tracks < MAX_TRACKS && start < d->layer_break;
+        if (CD_MEDIA_IS_DVDPR(d->media)) { /* its intro is before start */
                 start -= DVD_PLUS_SESSION_GAP;
                 least = DVD_PLUS_SESSION_GAP + DVD_PLUS_MIN_SESSION;
         }
@@ -1664,10 +2062,15 @@ static int rec_close_session(int next_session) {
                 return 0; /* the last one is closed already */
         d->sessions++;
         d->disc = CD_WDISC_COMPLETE;
-        if (d->media == CD_MEDIA_DVDPR)
+        if (CD_MEDIA_IS_DVDPR(d->media))
                 merge_session(d);
         if (next_session && (!CD_MEDIA_IS_DVD(d->media) || dvd_takes_session(d)))
                 d->disc = CD_WDISC_APPENDABLE;
+        else if (d->media == CD_MEDIA_DVDPR_DL && last_track(d)->end <= d->layer_break) {
+                /* Finalized within layer 0: its middle zone is moved to where the data ends. */
+                d->layer_break = (last_track(d)->end + DVD_ECC - 1) & ~(DVD_ECC - 1);
+                d->break_set = 1;
+        }
         save_state(rec.path, d);
         return update_reader(1) ? ERR_WRITE_FAULT : 0;
 }
@@ -1856,4 +2259,6 @@ ATAPI recorder_atapi = {rec_ready,
                         rec_close_session,
                         rec_blank,
                         rec_format,
-                        rec_sync};
+                        rec_sync,
+                        rec_send_structure,
+                        rec_anchor};

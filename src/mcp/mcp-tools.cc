@@ -639,7 +639,7 @@ static Json tool_insert_cdrom(const Json &args) {
                 return mcp_error_result("path is required.");
         int blank_media = recorder_media_from_name(blank.c_str());
         if (!blank.empty() && !blank_media)
-                return mcp_error_result("blank must be cd-r, cd-rw, dvd-r, dvd-rw, dvd+r or dvd+rw.");
+                return mcp_error_result("blank must be cd-r, cd-rw, dvd-r, dvd-rw, dvd+r, dvd+rw, dvd+r-dl or dvd-r-dl.");
         if (minutes < RECORDER_MIN_MINUTES || minutes > RECORDER_MAX_MINUTES)
                 return mcp_error_result("minutes must be 1-99.");
         if (blank.empty() && !file_exists(path))
@@ -654,11 +654,8 @@ static Json tool_insert_cdrom(const Json &args) {
         if (!op.result)
                 return mcp_error_result("Could not load " + path + " into the CD-ROM drive.");
         if (op.cd_blank && CD_MEDIA_IS_DVD(op.cd_blank))
-                return mcp_text_result(strf("Inserted a blank %s of 4.7 GB (%u sectors, %s) into the CD-ROM drive.",
-                                            blank_media == CD_MEDIA_DVDR      ? "DVD-R"
-                                            : blank_media == CD_MEDIA_DVDRW   ? "DVD-RW"
-                                            : blank_media == CD_MEDIA_DVDPR   ? "DVD+R"
-                                                                              : "unformatted DVD+RW",
+                return mcp_text_result(strf("Inserted a blank %s%s, %u sectors (%s), into the CD-ROM drive.",
+                                            blank_media == CD_MEDIA_DVDPRW ? "unformatted " : "", recorder_media_title(blank_media),
                                             recorder_capacity(blank_media, 0), path.c_str()));
         if (op.cd_blank)
                 return mcp_text_result(strf("Inserted a blank %s of %d minutes (%s) into the CD-ROM drive.",
@@ -1263,16 +1260,17 @@ const McpTool mcp_machine_tools[] = {
          "{\"type\":\"object\",\"properties\":{\"drive\":{\"type\":\"string\",\"enum\":[\"A\",\"B\"]}},\"required\":[\"drive\"]}",
          tool_eject_floppy},
         {"insert_cdrom",
-         "Loads a CD-ROM or DVD image (.iso or .cue) into the CD-ROM drive. For a recorder model (PCemCDRW, PCemDVDRW): "
+         "Loads a CD-ROM or DVD image (.iso or .cue) into the CD-ROM drive. For a recorder model (PCemCDRW, PCemDVDRW, PCemDVDRWDL): "
          "blank puts a new blank disc at path (overwriting it) for the machine to burn: cd-r or cd-rw, and with the DVD "
-         "recorder dvd-r, dvd-rw, dvd+r or dvd+rw (4.7 GB; a DVD+RW comes unformatted, the machine formats it). "
+         "recorder dvd-r, dvd-rw, dvd+r or dvd+rw (4.7 GB; a DVD+RW comes unformatted, the machine formats it), and with one of dual layer discs dvd+r-dl or "
+         "dvd-r-dl (8.5 GB). "
          "rewritable loads the image as a CD-RW (a DVD+RW if bigger than a CD) the machine can blank or format and burn "
          "again. A recordable disc keeps its state in path + \".burn\"; once closed, path is a plain ISO if the disc is "
          "one data track. Audio, more tracks and more sessions go to path + \".bin\", and path + \".cue\" is the sheet of "
          "the whole disc; or give a blank CD a path that ends in .cue: that is the sheet, and the .bin of that name has "
-         "everything.",
+         "everything. A DVD is always one ISO image, with a .cue sheet too once it has several sessions.",
          "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"blank\":{\"type\":\"string\","
-         "\"enum\":[\"cd-r\",\"cd-rw\",\"dvd-r\",\"dvd-rw\",\"dvd+r\",\"dvd+rw\"]},\"minutes\":{\"type\":"
+         "\"enum\":[\"cd-r\",\"cd-rw\",\"dvd-r\",\"dvd-rw\",\"dvd+r\",\"dvd+rw\",\"dvd+r-dl\",\"dvd-r-dl\"]},\"minutes\":{\"type\":"
          "\"integer\",\"description\":\"Size of a blank CD: 74 (650 MB) or 80 (700 MB, the default), 1-99.\"},"
          "\"rewritable\":{\"type\":\"boolean\"}},\"required\":[\"path\"]}",
          tool_insert_cdrom},

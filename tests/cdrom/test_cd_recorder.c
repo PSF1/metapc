@@ -209,6 +209,12 @@ static int track_info(int track) {
         return cmd(cdb, NULL, 0);
 }
 
+/* With what layer jump recording adds at the end. */
+static int track_info_long(int track) {
+        uint8_t cdb[12] = {0x52, 1, 0, 0, 0, track, 0, 0, 48};
+        return cmd(cdb, NULL, 0);
+}
+
 static int read_toc(int format, int len) {
         uint8_t cdb[12] = {0x43, 0, format, 0, 0, 0, 0, len >> 8, len};
         return cmd(cdb, NULL, 0);
@@ -1223,6 +1229,7 @@ static void test_old_discs(void) {
 /* ---------------------------------------------------------------- DVD recorder */
 
 static const char *DVD_RECORDER = "PCemDVDRW (DVD-RW recorder)";
+static const char *DL_RECORDER = "PCemDVDRWDL (DVD-RW recorder, dual layer)";
 #define DVD "cdrec-test-dvd.iso"
 
 static int profile(void) {
@@ -1622,9 +1629,9 @@ static long dvd_sectors(const char *path) {
         return sectors;
 }
 
-/* A new blank DVD in the DVD recorder. */
+/* A new blank DVD in the DVD recorder, or in the one of dual layer discs. */
 static void load_blank_dvd(int media) {
-        use_model(DVD_RECORDER);
+        use_model(CD_MEDIA_IS_DL(media) ? DL_RECORDER : DVD_RECORDER);
         CHECK(!recorder_create_blank(DVD, media, 0), "can't create a blank %s", recorder_media_name(media));
         make_sparse(DVD);
         load(DVD);
@@ -1873,6 +1880,276 @@ static void test_dvd_multisession_far(int media) {
         remove_disc(DVD);
 }
 
+/* A state file as the recorder leaves it after a track of that many sectors, to be anywhere on a disc without writing
+   gigabytes. */
+static void load_written_dvd(int media, uint32_t written) {
+        FILE *f;
+
+        load_blank_dvd(media);
+        recorder_close();
+        f = fopen(DVD RECORDER_STATE_SUFFIX, "w");
+        fprintf(f, "metapc-recordable-disc 1\nmedia %s\ncapacity %u\ndisc appendable\ntrack closed\nwritten %u\nreserved 0\n"
+                   "sessions 0\nentry 1 1 mode1 4 0 0 %u image 0\n",
+                recorder_media_name(media), recorder_capacity(media, 0), written, written);
+        fclose(f);
+        load(DVD);
+}
+
+static int read_dvd_structure_of(int format, int layer, uint32_t addr) {
+        uint8_t cdb[12] = {0xad, 0, addr >> 24, addr >> 16, addr >> 8, addr, layer, format, 0x08, 0x04};
+        return cmd(cdb, NULL, 0);
+}
+
+/* SEND DVD STRUCTURE of the formats of a dual layer disc: a number of sectors or an address. */
+static int send_dvd_structure(int format, uint32_t value) {
+        uint8_t cdb[12] = {0xbf, 0, 0, 0, 0, 0, 0, format, 0, 12};
+        uint8_t b[12] = {0, 10, 0, 0, 0, 0, 0, 0, value >> 24, value >> 16, value >> 8, value};
+        return cmd(cdb, b, sizeof(b));
+}
+
+static uint32_t be24(const uint8_t *b) { return ((uint32_t)b[0] << 16) | (b[1] << 8) | b[2]; }
+
+static int has_profile(int code) {
+        int pos = 12, i;
+
+        if (get_config(0, 0))
+                return 0;
+        for (i = 0; i < din[11] / 4; i++)
+                if (((din[pos + i * 4] << 8) | din[pos + i * 4 + 1]) == code)
+                        return 1;
+        return 0;
+}
+
+/* Sectors of a layer. */
+#define PLUS_DL_LAYER 2086912
+#define MINUS_DL_LAYER 2085856
+
+/* A blank DVD+R DL: what it is, and the layer break set to half the data, as growisofs does. */
+static void test_dvd_plus_r_dl(void) {
+        CHECK(recorder_media_from_name("dvd+r-dl") == CD_MEDIA_DVDPR_DL && recorder_media_from_name("dvd-r-dl") == CD_MEDIA_DVDR_DL,
+              "names of the dual layer media");
+        CHECK(!strcmp(recorder_media_title(CD_MEDIA_DVDPR_DL), "DVD+R DL (8.5 GB)") &&
+                      !strcmp(recorder_media_title(CD_MEDIA_DVDRW), "DVD-RW (4.7 GB)") &&
+                      !strcmp(recorder_media_title(CD_MEDIA_CDR), "CD-R"),
+              "titles: %s", recorder_media_title(CD_MEDIA_DVDPR_DL));
+        load_blank_dvd(CD_MEDIA_DVDPR_DL);
+        state_has(DVD, "media dvd+r-dl");
+        state_has(DVD, "capacity 4173824");
+        CHECK(profile() == 0x002b && has_profile(0x2b) && has_profile(0x15) && has_profile(0x16) && has_profile(0x1b),
+              "DVD+R DL profile %04x", profile());
+        CHECK(feature_current_now(0x003b) == 1 && feature_current_now(0x002b) == 0, "DVD+R DL features");
+        CHECK(get_config(2, 0x003b) == 0 && din[11] == 4 && (din[12] & 1), "the DVD+R DL feature says it does not write");
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0 && be32(&din[20]) == 2 * PLUS_DL_LAYER, "blank: %02x, %u", din[2],
+              be32(&din[20]));
+        CHECK(track_info(1) == 0 && be32(&din[16]) == 2 * PLUS_DL_LAYER, "free %u", be32(&din[16]));
+
+        /* The physical format of both layers: two of them, opposite track path. */
+        CHECK(read_dvd_structure(0) == 0 && din[4] == 0xe1 && din[6] == 0x32, "physical format %02x %02x", din[4], din[6]);
+        CHECK(be24(&din[9]) == 0x30000 && be24(&din[13]) == 0xfcffff && be24(&din[17]) == 0x22d7ff,
+              "data zone %06x to %06x, layer 0 to %06x", be24(&din[9]), be24(&din[13]), be24(&din[17]));
+        CHECK(read_dvd_structure_of(0, 1, 0) == 0 && din[4] == 0xe1 && be24(&din[17]) == 0x22d7ff, "layer 1 is not there");
+        CHECK(read_dvd_structure_of(0, 2, 0) == 2, "there is a layer 2");
+
+        CHECK(read_dvd_structure(0x20) == 0 && din_len == 12 && din[1] == 10 && !(din[4] & 0x80) && be32(&din[8]) == PLUS_DL_LAYER,
+              "layer boundary: %02x, %u", din[4], be32(&din[8]));
+        CHECK(send_dvd_structure(0x20, PLUS_DL_LAYER + 1) == 2 && sense_asc == 0x26, "a break past the end of the layer");
+        CHECK(send_dvd_structure(0x20, 0) == 2 && sense_asc == 0x26, "a break at 0");
+        CHECK(send_dvd_structure(0x21, 1600000) == 2 && sense_asc == 0x24, "a DVD+R DL has no middle zone to shift");
+        CHECK(send_dvd_structure(0x20, 1500001) == 0, "setting the layer break failed: %02x/%02x", sense_asc, sense_ascq);
+        CHECK(read_dvd_structure(0x20) == 0 && (din[4] & 0x80) && be32(&din[8]) == 1500016, "layer break set: %02x, %u", din[4],
+              be32(&din[8]));
+        CHECK(send_dvd_structure(0x20, 1400000) == 2 && sense_asc == 0x26, "the layer break was set twice");
+        CHECK(disc_info() == 0 && be32(&din[20]) == 3000032 && track_info(1) == 0 && be32(&din[16]) == 3000032,
+              "with a smaller layer 0, the disc holds %u", be32(&din[16]));
+        CHECK(read_dvd_structure(0) == 0 && be24(&din[17]) == 0x30000 + 1500016 - 1, "layer 0 ends at %06x", be24(&din[17]));
+        recorder_close();
+        load(DVD);
+        CHECK(read_dvd_structure(0x20) == 0 && (din[4] & 0x80) && be32(&din[8]) == 1500016, "loaded again: %02x, %u", din[4],
+              be32(&din[8]));
+        CHECK(write10(0, 16) == 0 && send_dvd_structure(0x20, 1400000) == 2, "writing with the break set");
+        recorder_close();
+
+        /* Across the layers, finalized. */
+        load_written_dvd(CD_MEDIA_DVDPR_DL, PLUS_DL_LAYER - 16);
+        CHECK(write10(PLUS_DL_LAYER - 16, 32) == 0 && close_function(1) == 0 && close_function(5) == 0,
+              "writing across the layers failed: %02x/%02x", sense_asc, sense_ascq);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e, "finalized: %02x", din[2]);
+        CHECK(read_dvd_structure(0) == 0 && be24(&din[17]) == 0x22d7ff && be24(&din[13]) == 0xdd2800 + 15,
+              "ends at %06x, layer 0 at %06x", be24(&din[13]), be24(&din[17]));
+        CHECK(written_there(PLUS_DL_LAYER) && written_there(PLUS_DL_LAYER - 16) && read_capacity() == PLUS_DL_LAYER + 15,
+              "the layers read back wrong");
+        CHECK(profile() == 0x002b && feature_current_now(0x003b) == 1 && feature_current_now(0x0010) == 1, "finalized: features");
+        CHECK(dvd_sectors(DVD) == PLUS_DL_LAYER + 16, "image of %ld sectors", dvd_sectors(DVD));
+        recorder_close();
+
+        /* Finalized in layer 0: the middle zone comes right after the data. */
+        load_blank_dvd(CD_MEDIA_DVDPR_DL);
+        CHECK(write10(0, 20) == 0 && close_function(1) == 0 && close_function(5) == 0, "a short DL burn failed");
+        CHECK(read_dvd_structure(0) == 0 && be24(&din[17]) == 0x3001f && be24(&din[13]) == 0xfcffe0, "short: %06x, layer 0 %06x",
+              be24(&din[13]), be24(&din[17]));
+        recorder_close();
+        remove_disc(DVD);
+}
+
+/* Sessions on a DVD+R DL, as on a DVD+R; with a break too near the centre, the first one finalizes it. */
+static void test_dvd_plus_r_dl_sessions(void) {
+        load_written_dvd(CD_MEDIA_DVDPR_DL, PLUS_DL_LAYER - 32);
+        CHECK(close_function(2) == 0 && disc_info() == 0 && (din[2] & 0x0f) == 1, "a DVD+R DL is not left appendable: %02x", din[2]);
+        CHECK(burn_session(16, 2) == PLUS_DL_LAYER - 32 + 2048, "the second session, on layer 1");
+        CHECK(read_toc(1, 12) == 0 && din[3] == 2 && be32(&din[8]) == PLUS_DL_LAYER - 32 + 2048, "last session %d at %u", din[3],
+              be32(&din[8]));
+        CHECK(send_dvd_structure(0x20, 1600000) == 2 && sense_asc == 0x26, "the layer break moved after the first session");
+        recorder_close();
+        load_blank_dvd(CD_MEDIA_DVDPR_DL);
+        CHECK(send_dvd_structure(0x20, 0x3fff0) == 0, "break at 3FFF0h refused");
+        burn_session(16, 2);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e, "the layer break is before 30 mm: %02x", din[2]);
+        recorder_close();
+        remove_disc(DVD);
+}
+
+/* A DVD-R DL written sequentially: one session, whatever page 05 says. */
+static void test_dvd_minus_r_dl(void) {
+        load_blank_dvd(CD_MEDIA_DVDR_DL);
+        state_has(DVD, "media dvd-r-dl");
+        state_has(DVD, "capacity 4171712");
+        CHECK(profile() == 0x0015, "DVD-R DL profile %04x", profile());
+        CHECK(feature_current_now(0x0021) == 1 && feature_current_now(0x002f) == 1 && feature_current_now(0x0033) == 0 &&
+                      feature_current_now(0x003b) == 0,
+              "DVD-R DL features");
+        CHECK(get_config(2, 0x002f) == 0 && (din[12] & 0x08), "the DVD-R feature says no dual layer: %02x", din[12]);
+        CHECK(read_dvd_structure(0x10) == 0 && din[4] == 0x26 && din[6] == 0x32 && be24(&din[17]) == 0x30000 + MINUS_DL_LAYER - 1 &&
+                      be24(&din[13]) == 0xfcffff,
+              "lead-in: %02x %02x, %06x", din[4], din[6], be24(&din[17]));
+        CHECK(read_dvd_structure(0x00) == 0 && din[4] == 0x2f && din[6] == 0x32, "physical format: %02x %02x", din[4], din[6]);
+        CHECK(read_dvd_structure(0x20) == 0 && (din[4] & 0x80) && be32(&din[8]) == MINUS_DL_LAYER, "boundary: %02x, %u", din[4],
+              be32(&din[8]));
+        CHECK(send_dvd_structure(0x20, 1600000) == 2, "the boundary of a DVD-R DL was set");
+        CHECK(read_dvd_structure(0x21) == 0 && !(din[4] & 0x80) && be32(&din[8]) == 0, "middle area: %02x, %u", din[4],
+              be32(&din[8]));
+        CHECK(send_dvd_structure(0x21, 1600008) == 2 && sense_asc == 0x26, "a middle area not at an ECC block");
+        CHECK(send_dvd_structure(0x21, 1600000) == 0 && read_dvd_structure(0x21) == 0 && (din[4] & 0x80) && be32(&din[8]) == 1600000,
+              "shifted middle area: %02x, %u", din[4], be32(&din[8]));
+        CHECK(track_info(0xff) == 0 && be32(&din[16]) == 3200000, "with it, free %u", be32(&din[16]));
+        CHECK(send_dvd_structure(0x21, 1500000) == 2 && sense_asc == 0x26, "the middle area was set twice");
+        CHECK(set_dvd_minus_write_params(0, 0) == 0, "page 05 refused");
+        CHECK(track_info(0xff) == 0 && !(din[5] & 0xc0), "layer jump on a sequential disc: %02x", din[5]);
+        burn_session(32, 2);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e, "a sequential DVD-R DL was left appendable: %02x", din[2]);
+        CHECK(profile() == 0x0015 && written_there(0) && written_there(16), "it reads back wrong");
+        recorder_close();
+        remove_disc(DVD);
+}
+
+/* Is track information that of a disc in layer jump recording, in that state? */
+static void check_jump(int track, int ljrs, uint32_t nwa, uint32_t next, uint32_t last, int line) {
+        CHECK(track_info_long(track) == 0 && din_len == 48 && (din[5] >> 6) == ljrs && (din[6] & 0x30) == 0x20,
+              "line %d: %d bytes, layer jump state %d, %02x", line, din_len, din[5] >> 6, din[6]);
+        CHECK(be32(&din[12]) == nwa && be32(&din[40]) == next && be32(&din[44]) == last,
+              "line %d: nwa %u, next jump %u, last jump %u, want %u %u %u", line, be32(&din[12]), be32(&din[40]), be32(&din[44]),
+              nwa, next, last);
+}
+#define JUMP(track, ljrs, nwa, next, last) check_jump(track, ljrs, nwa, next, last, __LINE__)
+
+/* A DVD-R DL in layer jump recording: the next writable address goes from one layer to the other and back. */
+static void test_dvd_layer_jump(void) {
+        const uint32_t end = 2 * MINUS_DL_LAYER; /* the last sector of layer 1 is over sector 0 of layer 0 */
+        uint8_t reserve[12] = {0x53, 0, 0, 0, 0, 0, 0, 0, 64};
+        uint8_t remap[12] = {0, 10, 0, 0, 1};
+        uint8_t send[12] = {0xbf, 0, 0, 0, 0, 0, 0, 0x24, 0, 12};
+        uint8_t want[2048];
+        uint32_t start, border;
+
+        load_blank_dvd(CD_MEDIA_DVDR_DL);
+        CHECK(send_dvd_structure(0x22, 32) == 2, "a jump interval without layer jump recording");
+        CHECK(set_dvd_minus_write_params(4, 0) == 0, "write type 4 refused");
+        CHECK(profile() == 0x0016 && feature_current_now(0x0033) == 1 && feature_current_now(0x0021) == 0 &&
+                      feature_current_now(0x002f) == 0,
+              "layer jump profile %04x", profile());
+        CHECK(get_config(2, 0x0033) == 0 && din[11] == 8 && din[15] == 1 && din[16] == 16, "layer jump feature: %d, link size %d",
+              din[15], din[16]);
+        JUMP(0xff, 1, 0, MINUS_DL_LAYER - 1, 0);
+        CHECK(be32(&din[16]) == end, "free %u", be32(&din[16]));
+
+        /* Every 32 sectors. */
+        CHECK(send_dvd_structure(0x22, 40) == 2 && sense_asc == 0x26, "a jump interval of 40");
+        CHECK(send_dvd_structure(0x22, 32) == 0 && read_dvd_structure(0x22) == 0 && be32(&din[8]) == 32, "jump interval %u",
+              be32(&din[8]));
+        JUMP(0xff, 3, 0, 31, 0);
+        CHECK(write10(0, 48) == 2 && sense_asc == 0x21 && sense_ascq == 3, "a write across the jump: %02x/%02x", sense_asc,
+              sense_ascq);
+        CHECK(write10(0, 32) == 0, "layer 0: %02x/%02x", sense_asc, sense_ascq);
+        JUMP(1, 3, end - 32, end - 1, 31);
+        CHECK(write10(32, 16) == 2 && sense_asc == 0x21, "a write that does not jump");
+        CHECK(write10(end - 32, 16) == 0, "layer 1: %02x/%02x", sense_asc, sense_ascq);
+        recorder_close();
+        load(DVD);
+        CHECK(profile() == 0x0016, "loaded again, profile %04x", profile());
+        JUMP(1, 3, end - 16, end - 1, 31);
+        CHECK(write10(end - 16, 16) == 0, "the end of the block on layer 1");
+        JUMP(1, 3, 32, 63, 31);
+        CHECK(write10(32, 16) == 0 && written_there(0) && written_there(32) && written_there(end - 32) && written_there(end - 16),
+              "reading it back");
+        CHECK(send_dvd_structure(0x22, 64) == 2, "the interval changed in the middle of a track");
+        CHECK(set_dvd_minus_write_params(0, 0) == 0 && write10(48, 16) == 2 && sense_asc == 0x64,
+              "an incremental write on a layer jump disc: %02x", sense_asc);
+        CHECK(set_dvd_minus_write_params(4, 0) == 0 && close_function(1) == 0, "closing the track");
+        JUMP(1, 1, 0, 0, 47);
+        CHECK(be32(&din[24]) == end - 1, "the track ends at %u", be32(&din[24]));
+        /* The next track, jumping where it is told. */
+        CHECK(send_dvd_structure(0x23, 70) == 2 && sense_asc == 0x26, "a jump in the middle of an ECC block");
+        CHECK(send_dvd_structure(0x23, 63) == 0 && read_dvd_structure(0x23) == 0 && be32(&din[8]) == 63, "manual jump");
+        JUMP(0xff, 2, 48, 63, 0);
+        CHECK(write10(48, 16) == 0, "track 2 on layer 0");
+        JUMP(2, 2, end - 64, end - 49, 63);
+        CHECK(read_dvd_structure(0x23) == 0 && be32(&din[8]) == 0, "the jump done is still told");
+        CHECK(write10(end - 64, 16) == 0, "track 2 on layer 1");
+        JUMP(2, 2, 64, MINUS_DL_LAYER - 1, 63);
+
+        /* A border leaves the disc appendable; the first one ends past sector 3FF00h. */
+        CHECK(close_function(1) == 0 && close_function(2) == 0, "closing the border: %02x/%02x", sense_asc, sense_ascq);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 1 && din[4] == 2, "after a border: %02x", din[2]);
+        border = 0xff00 + 1844 * 16;
+        JUMP(0xff, 1, border, MINUS_DL_LAYER - 1, 0);
+        CHECK(cmd(reserve, NULL, 0) == 0, "RESERVE TRACK failed: %02x/%02x", sense_asc, sense_ascq);
+        JUMP(3, 1, border, border + 31, 0);
+        start = end - 32 - border;
+        CHECK(write10(border, 32) == 0 && write10(start, 32) == 0 && write10(border + 32, 16) == 2, "the reserved track: %02x/%02x",
+              sense_asc, sense_ascq);
+        CHECK(set_dvd_minus_last_session() == 0 && close_function(1) == 0 && close_function(2) == 0, "closing the disc");
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e && din[4] == 2, "closed: %02x", din[2]);
+        CHECK(read_toc(1, 12) == 0 && be32(&din[8]) == border && read_capacity() == end - 1, "last session at %u", be32(&din[8]));
+        CHECK(written_there(0) && written_there(32) && written_there(end - 64) && written_there(border) && written_there(start),
+              "it reads back wrong at the end");
+        CHECK(profile() == 0x0016 && file_size(DVD RECORDER_SHEET_SUFFIX) == -1, "closed: profile %04x", profile());
+        recorder_close();
+
+        /* An anchor point read from elsewhere: a file system for the last border. */
+        load_blank_dvd(CD_MEDIA_DVDR_DL);
+        CHECK(set_dvd_minus_write_params(4, 0) == 0 && write10(0, 48) == 0, "burning the anchor");
+        remap[11] = 64;
+        CHECK(cmd(send, remap, sizeof(remap)) == 2 && sense_asc == 0x26, "remapped to a block not written");
+        remap[11] = 32;
+        CHECK(cmd(send, remap, sizeof(remap)) == 0 && read_dvd_structure_of(0x24, 0, 1) == 0 && be32(&din[8]) == 32, "remapping");
+        fill(want, 33, 1);
+        CHECK(read10(17, 1) == 0 && !memcmp(din, want, 2048), "sector 17 is not read from 33");
+        CHECK(written_there(0) && written_there(32), "other sectors were remapped");
+        recorder_close();
+        remove_disc(DVD);
+}
+
+/* A recorder of single layer discs takes no dual layer ones, and says it has no such profiles. */
+static void test_dl_in_sl_recorder(void) {
+        load_blank_dvd(CD_MEDIA_DVDPR_DL);
+        use_model(DVD_RECORDER);
+        CHECK(profile() == 0 && !has_profile(0x2b) && !has_profile(0x15), "profile %04x", profile());
+        CHECK(feature_current_now(0x003b) == -1 && feature_current_now(0x0033) == -1, "dual layer features");
+        CHECK(write10(0, 16) == 2 && sense_asc == 0x30, "a single layer recorder wrote it");
+        CHECK(send_dvd_structure(0x20, 1600000) == 2, "and set its layer break");
+        recorder_close();
+        remove_disc(DVD);
+}
+
 /* A disc past 2 GB: where its sectors are in the image doesn't fit in 31 bits. */
 static void test_dvd_past_2gb(void) {
         uint32_t lba = 1100000;
@@ -1936,6 +2213,11 @@ int main(void) {
         test_dvd_rw_multisession();
         test_dvd_multisession_far(CD_MEDIA_DVDPR);
         test_dvd_multisession_far(CD_MEDIA_DVDR);
+        test_dvd_plus_r_dl();
+        test_dvd_plus_r_dl_sessions();
+        test_dvd_minus_r_dl();
+        test_dvd_layer_jump();
+        test_dl_in_sl_recorder();
         test_dvd_rw();
         test_dvd_in_cd_recorder();
         test_cd_in_dvd_recorder();
