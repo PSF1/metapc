@@ -3931,6 +3931,8 @@ void execx86(int cycs) {
                 if (single_step && (cpu_state.flags & T_FLAG) && !noint) {
                         interrupt(1);
                 } else if (nmi && nmi_enable && nmi_mask) {
+                        if (inhlt) /*it ends HLT, as an interrupt does. (MetaPC)*/
+                                cpu_state.pc++;
                         interrupt(2);
                         nmi_enable = 0;
                 } else if (takeint && !cpu_state.ssegs && !noint) {

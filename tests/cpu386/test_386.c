@@ -21,6 +21,8 @@
 #include "mem.h"
 #include "model.h"
 #include "codegen.h"
+#include "cpu_irq.h"
+#include "nmi.h"
 #include "cpu_plugins.h"
 
 #ifdef TEST_WITH_ZLIB
@@ -899,10 +901,87 @@ static int check_mappings(void) {
         return failed;
 }
 
+/* An interrupt ends HLT: its handler returns to the instruction after it. Also
+   when the interrupt comes between the HLT, which found none waiting, and the
+   core's own look at the end of the block (another CPU's thread or device can
+   send it then), and when it is an NMI, which HLT does not look for. */
+static int hlt_looks, hlt_acks, hlt_nmi;
+static int hlt_irq_pending(void) { return !hlt_nmi && !hlt_acks && ++hlt_looks > 1; }
+static uint8_t hlt_irq_ack(void) {
+        hlt_acks++;
+        return 0x40;
+}
+static int hlt_nmi_pending(void) { return hlt_nmi && !hlt_acks; }
+static void hlt_nmi_ack(void) { hlt_acks++; }
+
+static int hlt(exec_fn_t exec, int slice) {
+        static const uint8_t code[] = {
+                0xfb,       /* 2000:0100: sti */
+                0xf4,       /* hlt */
+                0x43,       /* inc bx */
+                0xeb, 0xfe, /* jmp . */
+        };
+        static const uint8_t handler[] = {0x41, 0xcf}; /* inc cx; iret */
+        static const struct {
+                const char *name;
+                int nmi, hooks;
+        } cases[] = {{"an NMI", 1, 0}, {"an NMI of the APIC", 1, 1}, {"an interrupt after the HLT looked", 0, 1}};
+        int c, s, failed = 0;
+
+        for (c = 0; c < 3; c++) {
+                uint32_t at;
+
+                /* the interpreters, for machines with one CPU, do not ask the APIC */
+                if (cases[c].hooks && !cpu_use_dynarec)
+                        continue;
+                test_boot_real();
+                at = cs + cpu_state.pc;
+                memcpy(&ram[at], code, sizeof(code));
+                memcpy(&ram[0x7f00], handler, sizeof(handler));
+                memcpy(&ram[2 * 4], "\x00\x7f\x00\x00", 4);
+                memcpy(&ram[0x40 * 4], "\x00\x7f\x00\x00", 4);
+                EBX = ECX = 0;
+                idt.base = 0;
+                idt.limit = 0x3ff;
+                hlt_looks = hlt_acks = 0;
+                hlt_nmi = 0;
+                cpu_apic_irq_pending = hlt_irq_pending;
+                cpu_apic_irq_ack = hlt_irq_ack;
+                cpu_apic_nmi_pending = hlt_nmi_pending;
+                cpu_apic_nmi_ack = hlt_nmi_ack;
+                cpu_apic_active = cases[c].hooks;
+                nmi_enable = nmi_mask = 1;
+                nmi = nmi_auto_clear = 0;
+                if (cases[c].nmi) {
+                        /* it comes once the CPU waits */
+                        hlt_looks = -0x40000000;
+                        exec(slice);
+                        if (BX || CX) {
+                                printf("HLT did not wait\n");
+                                failed = 1;
+                        }
+                        cycles = 0; /* as in test_boot() */
+                        hlt_nmi = cases[c].hooks;
+                        nmi = nmi_auto_clear = !cases[c].hooks;
+                }
+                for (s = 0; s < 4; s++)
+                        exec(slice);
+                if (BX != 1 || CX != 1) {
+                        printf("%s: the handler ran %d times and the instruction after HLT %d, should be once each\n",
+                               cases[c].name, CX, BX);
+                        failed = 1;
+                }
+                cpu_apic_active = nmi = nmi_mask = 0;
+        }
+        if (!failed)
+                printf("ok\n");
+        return failed;
+}
+
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core CORE] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|mappings|pmode|models|ops [--core CORE]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|hlt|mappings|pmode|models|ops [--core CORE]\n"
                         "       test-386 singlestep SUITE DATA [--core CORE] [--only NAME] [--known FILE] [--list-failures] [--all]\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
@@ -991,6 +1070,8 @@ int main(int argc, char **argv) {
                 return prefix_chain(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "call-stack"))
                 return call_stack(exec, slice);
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "hlt"))
+                return hlt(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "pmode"))
                 return test_pmode(exec);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "models"))

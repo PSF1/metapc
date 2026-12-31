@@ -15,6 +15,15 @@
 #endif
 #endif
 
+/*(MetaPC) An interrupt the CPU takes ends HLT: it returns to the instruction after it, and not to
+  the HLT, which waits with PC on itself (opHLT()). Called before the interrupt pushes PC.*/
+#define HLT_END()                                                                                                                \
+        do {                                                                                                                     \
+                if (cpu_halted && cs + cpu_state.pc == cpu_halted_pc)                                                            \
+                        cpu_state.pc++;                                                                                          \
+                cpu_halted = 0;                                                                                                  \
+        } while (0)
+
 /*(MetaPC) The host address of a locked instruction's memory operand (XCHG, CMPXCHG, CMPXCHG8B,
   XADD), for writing it with one host atomic while the CPUs run on their own threads
   (smp_lock_ops, cpu_irq.h): another CPU's plain store then never falls between the read and the

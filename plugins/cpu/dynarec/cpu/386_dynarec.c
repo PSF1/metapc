@@ -632,6 +632,7 @@ void exec386_dynarec_run(void) {
                         cpu_state.smi_pending = 0;
                         x86_smi_enter();
                 } else if (cpu_nmi_pending()) {
+                        HLT_END();
                         cpu_state.oldpc = cpu_state.pc;
                         //                                pclog("NMI\n");
                         x86_int(2);
@@ -640,6 +641,7 @@ void exec386_dynarec_run(void) {
                 } else if ((cpu_state.flags & I_FLAG) && cpu_irq_pending()) {
                         temp = cpu_irq_ack();
                         if (temp != 0xFF) {
+                                HLT_END();
                                 cpu_state.oldpc = cpu_state.pc;
                                 x86_int(temp);
                                 //                                        pclog("IRQ %02X %04X:%04X %04X:%04X\n", temp,

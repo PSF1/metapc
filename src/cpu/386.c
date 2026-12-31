@@ -240,6 +240,7 @@ void exec386(int cycs) {
                                         loadcs(readmemw(0, addr + 2));
                                 }
                         } else if (nmi && nmi_enable && nmi_mask) {
+                                HLT_END();
                                 cpu_state.oldpc = cpu_state.pc;
                                 //                        pclog("NMI\n");
                                 x86_int(2);
@@ -251,6 +252,7 @@ void exec386(int cycs) {
                         } else if ((cpu_state.flags & I_FLAG) && pic_intpending) {
                                 temp = picinterrupt();
                                 if (temp != 0xFF) {
+                                        HLT_END();
                                         //                                if (temp == 0x54) pclog("Take int 54\n");
                                         //                                if (output) output=3;
                                         //                                if (temp == 0xd) pclog("Hardware int %02X %i

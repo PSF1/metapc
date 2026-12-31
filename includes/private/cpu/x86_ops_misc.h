@@ -691,8 +691,10 @@ static int opHLT(uint32_t fetchdat) {
                 cpu_state.pc--;
                 cpu_halted = 1; /*the multiprocessor scheduler skips a halted CPU*/
                 cpu_halted_pc = cs + cpu_state.pc;
-        } else
+        } else {
                 CLOCK_CYCLES(5);
+                cpu_halted = 0;
+        }
 
         CPU_BLOCK_END();
         PREFETCH_RUN(100, 1, -1, 0, 0, 0, 0, 0);

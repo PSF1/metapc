@@ -112,6 +112,8 @@ if(PCEM_TINYCC AND ZLIB_FOUND)
                 COMMAND test-88 ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/data --core c)
         add_test(NAME cpu808x-c-plugin-singlestep
                 COMMAND test-88 ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/data --core plugin)
+        add_test(NAME cpu808x-c-core-hlt COMMAND test-88 hlt --core c)
+        add_test(NAME cpu808x-c-plugin-hlt COMMAND test-88 hlt --core plugin)
 
         # The NEC V20/V30 core (plugins/cpu/nec), on the SingleStepTests V20
         # suite (cpunec/data: see cpunec/README.md) and on scenarios, its
@@ -254,6 +256,9 @@ add_test(NAME cpu386-c-interpreter-fist COMMAND test-386 check fist --core inter
 add_test(NAME cpu386-c-dynarec-loaded-code COMMAND test-386 check loaded-code --core dynarec)
 # Loops closed by a backward JMP
 add_test(NAME cpu386-c-dynarec-jmp-loop COMMAND test-386 check jmp-loop --core dynarec)
+# An interrupt ends HLT and returns after it
+add_test(NAME cpu386-c-dynarec-hlt COMMAND test-386 check hlt --core dynarec)
+add_test(NAME cpu386-c-interpreter-hlt COMMAND test-386 check hlt --core interp)
 # One instruction behind 500000 prefixes (issue #69)
 add_test(NAME cpu386-c-dynarec-prefix-chain COMMAND test-386 check prefix-chain --core dynarec)
 add_test(NAME cpu386-c-interpreter-prefix-chain COMMAND test-386 check prefix-chain --core interp)
@@ -293,6 +298,10 @@ if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
                 COMMAND test-386 check loaded-code --core c --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-jmp-loop
                 COMMAND test-386 check jmp-loop --core c --cplugin ${K6_PLUGIN})
+        add_test(NAME cpu386-c-plugin-k6-hlt
+                COMMAND test-386 check hlt --core c --cplugin ${K6_PLUGIN})
+        add_test(NAME cpu386-c-plugin-k6-interp-hlt
+                COMMAND test-386 check hlt --core c-interp --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-prefix-chain
                 COMMAND test-386 check prefix-chain --core c --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-call-stack
