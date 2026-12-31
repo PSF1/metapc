@@ -163,7 +163,8 @@ typedef struct cpu_ctx_t {
         void *codegen_mem_store_byte, *codegen_mem_store_word, *codegen_mem_store_long, *codegen_mem_store_quad;
         void *codegen_mem_store_single, *codegen_mem_store_double;
         void *codegen_fp_round; /*arm32*/
-        void *codegen_gpf_rout, *codegen_exit_rout;
+        void *codegen_gpf_rout, *codegen_exit_rout, *codegen_enter_rout;
+        void *codegen_flags_rout[8]; /*FLAGS_ROUT_* (codegen_backend.h)*/
         int codegen_ready; /*codegen_init() ran for this CPU*/
         int tlb_flush_pending; /*another CPU's thread asked for a flush of the TLB (mem.c)*/
 
@@ -276,6 +277,8 @@ static inline struct page_t *cpu_ctx_pages(cpu_ctx_t *ctx) { return ctx->pages; 
 #define codegen_fp_round (cpu_cur->codegen_fp_round)
 #define codegen_gpf_rout (cpu_cur->codegen_gpf_rout)
 #define codegen_exit_rout (cpu_cur->codegen_exit_rout)
+#define codegen_enter_rout (cpu_cur->codegen_enter_rout)
+#define codegen_flags_rout (cpu_cur->codegen_flags_rout)
 
 #define x86_dynarec_opcodes (cpu_cur->ops.x86_dynarec_opcodes)
 #define x86_dynarec_opcodes_0f (cpu_cur->ops.x86_dynarec_opcodes_0f)

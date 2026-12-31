@@ -22,7 +22,6 @@
 
 #define CPU_BLOCK_END() cpu_block_end = 1
 
-int inrecomp = 0;
 /*cpu_recomp_blocks, cpu_recomp_full_ins, cpu_new_blocks: per CPU (cpu_ctx.h)*/
 int cpu_recomp_blocks_latched, cpu_recomp_ins_latched, cpu_recomp_full_ins_latched, cpu_new_blocks_latched;
 
@@ -308,6 +307,14 @@ static void __attribute__((noinline)) exec_recompiler(void) {
         codeblock_t *block;
         int valid_block = 0;
 
+#ifdef CODEGEN_BACKEND_HAS_DISPATCHER
+        /*Most of the times the block is ready, and so are those that follow. If not (0), what waits
+          before a block has been looked at, and the block is not a simple one.*/
+        if (!cpu_state.abrt && codegen_enter(NULL))
+                return;
+        lin_addr = cs + cpu_state.pc;
+#endif
+
         /*get_phys(), with no call for the page of the last block or one lately read*/
         if (!((lin_addr ^ get_phys_virt) & ~0xfff))
                 phys_addr = get_phys_phys | (lin_addr & 0xfff);
@@ -320,6 +327,7 @@ static void __attribute__((noinline)) exec_recompiler(void) {
         hash = HASH(phys_addr);
         block = &codeblock[codeblock_hash[hash]];
 
+#ifndef CODEGEN_BACKEND_HAS_DISPATCHER
         /*(MetaPC) Most of the times: a recompiled block, within one page, that nothing wrote to and
           that is the one wanted (there are none past the end of RAM). The checks are those below, which tell the other cases apart.*/
         if (block->pc == lin_addr && block->phys == phys_addr && !cpu_state.abrt && block->_cs == cs) {
@@ -333,14 +341,13 @@ static void __attribute__((noinline)) exec_recompiler(void) {
                     (!(flags & CODEBLOCK_STATIC_TOP) || block->TOP == (cpu_state.TOP & 7))) {
                         void (*code)() = (void *)&block->data[BLOCK_START];
 
-                        inrecomp = 1;
                         code();
-                        inrecomp = 0;
 
                         cpu_recomp_blocks++;
                         return;
                 }
         }
+#endif
 
         if (!cpu_state.abrt && !phys_in_ram(phys_addr)) {
                 /*Code past the end of RAM has no page to track it with*/
@@ -428,11 +435,12 @@ static void __attribute__((noinline)) exec_recompiler(void) {
                 //                %08x  %016llx %08x\n", CS, pc, AX, BX, CX, DX, SI, DI, ESP, BP, get_phys(cs+pc), block->phys,
                 //                block->page_mask, block->endpc);
 
-                inrecomp = 1;
+#ifdef CODEGEN_BACKEND_HAS_DISPATCHER
+                codegen_enter(code);
+#else
                 code();
-                inrecomp = 0;
-
                 cpu_recomp_blocks++;
+#endif
         } else if (valid_block && !cpu_state.abrt) {
                 uint32_t start_pc = cs + cpu_state.pc;
                 const int max_block_size = (block->flags & CODEBLOCK_BYTE_MASK) ? ((128 - 25) - (start_pc & 0x3f)) : 1000;

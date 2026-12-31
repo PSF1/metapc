@@ -17,6 +17,7 @@
 #include "x86_flags.h"
 #include "386_common.h"
 #include "codegen.h"
+#include "codegen_backend.h"
 #include "codegen_ir.h"
 #include "codegen_ops.h"
 #include "codegen_ops_helpers.h"
@@ -366,7 +367,7 @@ uint32_t ropPUSHF(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
                 return 0;
 
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
-        uop_CALL_FUNC(ir, flags_rebuild);
+        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
         sp_reg = LOAD_SP_WITH_OFFSET(ir, -2);
         uop_MEM_STORE_REG(ir, IREG_SS_base, sp_reg, IREG_flags);
         SUB_SP(ir, 2);
@@ -381,7 +382,7 @@ uint32_t ropPUSHFD(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t f
                 return 0;
 
         uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);
-        uop_CALL_FUNC(ir, flags_rebuild);
+        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
 
         if (cpu_CR4_mask & CR4_VME)
                 uop_AND_IMM(ir, IREG_temp0_W, IREG_eflags, 0x3c);

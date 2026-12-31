@@ -29,6 +29,10 @@
   same page).
 */
 
+/*(MetaPC) The fields read to run a block that is already translated, those up to dirty_mask, are in
+  one 64-byte line of the host's cache: codeblock[] is aligned to it (codeblock_alloc()). The size is
+  a power of two for the dispatchers that the backends emit (codegen_enter_rout).*/
+#define CODEBLOCK_SHIFT 7
 typedef struct codeblock_t {
         uint32_t pc;
         uint32_t _cs;
@@ -56,7 +60,7 @@ typedef struct codeblock_t {
         /*First mem_block_t used by this block. Any subsequent mem_block_ts
           will be in the list starting at head_mem_block->next.*/
         struct mem_block_t *head_mem_block;
-} codeblock_t;
+} __attribute__((aligned(1 << CODEBLOCK_SHIFT))) codeblock_t;
 
 #ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern codeblock_t *codeblock;
@@ -67,6 +71,9 @@ extern uint16_t *codeblock_hash;
 #endif
 
 extern uint8_t *block_write_data;
+
+/*An array of BLOCK_SIZE blocks, cleared*/
+codeblock_t *codeblock_alloc(void);
 
 /*Code block uses FPU*/
 #define CODEBLOCK_HAS_FPU 1

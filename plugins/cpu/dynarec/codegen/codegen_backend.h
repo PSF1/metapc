@@ -28,6 +28,30 @@
 #error Dynamic recompiler not implemented on your platform
 #endif
 
+/*(MetaPC) Runs the block at `code` (NULL: the one at CS:EIP), then those that follow. 1: something
+  waits to be done before the next one; 0: the next one is not found ready to run.*/
+#ifdef CODEGEN_BACKEND_HAS_DISPATCHER
+#define codegen_enter(code) (((int (*)(void *))codegen_enter_rout)(code))
+#endif
+
+/*(MetaPC) The functions of x86_flags.h that recompiled code calls, FLAGS_FUNC(CF_SET): the ones the
+  backend emits, if it does. Those that ask for a flag give 0 or 1.*/
+enum {
+        FLAGS_ROUT_flags_rebuild,
+        FLAGS_ROUT_flags_rebuild_c,
+        FLAGS_ROUT_CF_SET,
+        FLAGS_ROUT_PF_SET,
+        FLAGS_ROUT_ZF_SET,
+        FLAGS_ROUT_NF_SET,
+        FLAGS_ROUT_VF_SET,
+        FLAGS_ROUT_NR
+};
+#ifdef CODEGEN_BACKEND_HAS_FLAGS_ROUTINES
+#define FLAGS_FUNC(f) codegen_flags_rout[FLAGS_ROUT_##f]
+#else
+#define FLAGS_FUNC(f) ((void *)(f))
+#endif
+
 void codegen_backend_init();
 void codegen_backend_prologue(codeblock_t *block);
 void codegen_backend_epilogue(codeblock_t *block);

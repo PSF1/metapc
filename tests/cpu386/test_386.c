@@ -1152,7 +1152,7 @@ static int hlt(exec_fn_t exec, int slice) {
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core CORE] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|hlt|flags|rep|mappings|pmode|models|ops [--core CORE]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|hlt|flags|flag-use|blocks|rep|mappings|pmode|models|ops [--core CORE]\n"
                         "       test-386 singlestep SUITE DATA [--core CORE] [--only NAME] [--known FILE] [--list-failures] [--all]\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
@@ -1243,6 +1243,10 @@ int main(int argc, char **argv) {
                 return call_stack(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "flags"))
                 return flags();
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "flag-use"))
+                return test_flag_use(exec);
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "blocks"))
+                return test_blocks(exec);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "rep"))
                 return rep(exec);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "hlt"))

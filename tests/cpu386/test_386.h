@@ -53,6 +53,11 @@ int test_models(void (*exec)(int cycs));
 /* Every recompiled instruction, against the interpreter (test_ops.c); only: one case, or 0 for all */
 int test_ops(void (*exec)(int cycs), int dynarec, int only);
 
+/* The way from a recompiled block to the next, and the flags they work out
+   (test_blocks.c) */
+int test_blocks(void (*exec)(int cycs));
+int test_flag_use(void (*exec)(int cycs));
+
 /* The tests of singlestep/data/SUITE under data (test_singlestep.c); only: how
    the labels to run start, or NULL; all: print every failure */
 int test_singlestep(void (*exec)(int cycs), int dynarec, const char *data, const char *suite, const char *only, int all);

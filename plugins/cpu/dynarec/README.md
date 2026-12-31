@@ -87,6 +87,13 @@ picks the CPU's, as for the built-in core.
 
 The x86-64 and arm64 backends are here, and each file is compiled only on
 its host, so `plugin.ini` says `hosts = x86_64, arm64`: on other hosts
-MetaPC leaves the plugin out, and those run the built-in core. The arm64
+MetaPC leaves the plugin out, and those run the built-in core. TinyCC does
+not optimize, so what runs between the recompiled blocks is, on x86-64, code
+that the backend writes when the machine starts
+(`codegen/x86-64/codegen_backend_x86-64_routines.c`, as in the C core): it
+looks for what has to be done before the next block, finds that block and
+goes to it, and works the guest's flags out. On arm64 the C of
+`cpu/386_dynarec.c` and `cpu/x86_flags.h` still does it. `test-386 check
+blocks` and `check flag-use` test both. The arm64
 backend is checked on GitHub's ARM runners with the "C plugin diff" workflow
 (`.github/workflows/cdiff.yml`), which runs `tools/cdiff-suite.sh`.

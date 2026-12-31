@@ -23,8 +23,15 @@
 #include "codegen_ops_helpers.h"
 #include "codegen_ops_mov.h"
 
+#ifdef CODEGEN_BACKEND_HAS_FLAGS_ROUTINES
+#define NF_01 FLAGS_FUNC(NF_SET)
+#define VF_01 FLAGS_FUNC(VF_SET)
+#else
 static int NF_SET_01() { return NF_SET() ? 1 : 0; }
 static int VF_SET_01() { return VF_SET() ? 1 : 0; }
+#define NF_01 NF_SET_01
+#define VF_01 VF_SET_01
+#endif
 
 static int ropJO_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t next_pc) {
         int jump_uop;
@@ -53,7 +60,7 @@ static int ropJO_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, u
 
         case FLAGS_UNKNOWN:
         default:
-                uop_CALL_FUNC_RESULT(ir, IREG_temp0, VF_SET);
+                uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(VF_SET));
                 jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp0, 0);
                 break;
         }
@@ -91,7 +98,7 @@ static int ropJNO_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, 
 
         case FLAGS_UNKNOWN:
         default:
-                uop_CALL_FUNC_RESULT(ir, IREG_temp0, VF_SET);
+                uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(VF_SET));
                 jump_uop = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
                 break;
         }
@@ -135,7 +142,7 @@ static int ropJB_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, u
 
         case FLAGS_UNKNOWN:
         default:
-                uop_CALL_FUNC_RESULT(ir, IREG_temp0, CF_SET);
+                uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(CF_SET));
                 if (do_unroll)
                         jump_uop = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
                 else
@@ -183,7 +190,7 @@ static int ropJNB_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, 
 
         case FLAGS_UNKNOWN:
         default:
-                uop_CALL_FUNC_RESULT(ir, IREG_temp0, CF_SET);
+                uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(CF_SET));
                 if (do_unroll)
                         jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp0, 0);
                 else
@@ -201,7 +208,7 @@ static int ropJE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, u
 
         if (ZF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr)) {
                 if (!codegen_flags_changed || !flags_res_valid()) {
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                         jump_uop = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
                 } else {
                         jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_flags_res, 0);
@@ -212,7 +219,7 @@ static int ropJE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, u
                 return 1;
         } else {
                 if (!codegen_flags_changed || !flags_res_valid()) {
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                         jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp0, 0);
                 } else {
                         jump_uop = uop_CMP_IMM_JNZ_DEST(ir, IREG_flags_res, 0);
@@ -228,7 +235,7 @@ int ropJNE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_
 
         if (!ZF_SET() && codegen_can_unroll(block, ir, next_pc, dest_addr)) {
                 if (!codegen_flags_changed || !flags_res_valid()) {
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                         jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp0, 0);
                 } else {
                         jump_uop = uop_CMP_IMM_JNZ_DEST(ir, IREG_flags_res, 0);
@@ -239,7 +246,7 @@ int ropJNE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_
                 return 1;
         } else {
                 if (!codegen_flags_changed || !flags_res_valid()) {
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                         jump_uop = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
                 } else {
                         jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_flags_res, 0);
@@ -288,14 +295,14 @@ static int ropJBE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, 
         case FLAGS_UNKNOWN:
         default:
                 if (do_unroll) {
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, CF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(CF_SET));
                         jump_uop2 = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                         jump_uop = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
                 } else {
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, CF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(CF_SET));
                         jump_uop2 = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                         jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp0, 0);
                 }
                 break;
@@ -353,14 +360,14 @@ static int ropJNBE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr,
         case FLAGS_UNKNOWN:
         default:
                 if (do_unroll) {
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, CF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(CF_SET));
                         jump_uop2 = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                         jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp0, 0);
                 } else {
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, CF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(CF_SET));
                         jump_uop = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                         jump_uop2 = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
                 }
                 break;
@@ -431,7 +438,7 @@ static int ropJS_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, u
 
         case FLAGS_UNKNOWN:
         default:
-                uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_SET);
+                uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(NF_SET));
                 if (do_unroll)
                         jump_uop = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
                 else
@@ -492,7 +499,7 @@ static int ropJNS_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, 
 
         case FLAGS_UNKNOWN:
         default:
-                uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_SET);
+                uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(NF_SET));
                 if (do_unroll)
                         jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp0, 0);
                 else
@@ -508,7 +515,7 @@ static int ropJNS_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, 
 static int ropJP_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t next_pc) {
         int jump_uop;
 
-        uop_CALL_FUNC_RESULT(ir, IREG_temp0, PF_SET);
+        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(PF_SET));
         jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_temp0, 0);
         uop_MOV_IMM(ir, IREG_pc, dest_addr);
         uop_JMP(ir, codegen_exit_rout);
@@ -518,7 +525,7 @@ static int ropJP_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, u
 static int ropJNP_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, uint32_t next_pc) {
         int jump_uop;
 
-        uop_CALL_FUNC_RESULT(ir, IREG_temp0, PF_SET);
+        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(PF_SET));
         jump_uop = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
         uop_MOV_IMM(ir, IREG_pc, dest_addr);
         uop_JMP(ir, codegen_exit_rout);
@@ -575,8 +582,8 @@ static int ropJL_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, u
 
         case FLAGS_UNKNOWN:
         default:
-                uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_SET_01);
-                uop_CALL_FUNC_RESULT(ir, IREG_temp1, VF_SET_01);
+                uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_01);
+                uop_CALL_FUNC_RESULT(ir, IREG_temp1, VF_01);
                 if (do_unroll)
                         jump_uop = uop_CMP_JNZ_DEST(ir, IREG_temp0, IREG_temp1);
                 else
@@ -640,8 +647,8 @@ static int ropJNL_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, 
 
         case FLAGS_UNKNOWN:
         default:
-                uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_SET_01);
-                uop_CALL_FUNC_RESULT(ir, IREG_temp1, VF_SET_01);
+                uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_01);
+                uop_CALL_FUNC_RESULT(ir, IREG_temp1, VF_01);
                 if (do_unroll)
                         jump_uop = uop_CMP_JZ_DEST(ir, IREG_temp0, IREG_temp1);
                 else
@@ -688,16 +695,16 @@ static int ropJLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr, 
         case FLAGS_UNKNOWN:
         default:
                 if (do_unroll) {
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                         jump_uop2 = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_SET_01);
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp1, VF_SET_01);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_01);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp1, VF_01);
                         jump_uop = uop_CMP_JNZ_DEST(ir, IREG_temp0, IREG_temp1);
                 } else {
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                         jump_uop2 = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_SET_01);
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp1, VF_SET_01);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_01);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp1, VF_01);
                         jump_uop = uop_CMP_JZ_DEST(ir, IREG_temp0, IREG_temp1);
                 }
                 break;
@@ -749,16 +756,16 @@ static int ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr,
         case FLAGS_UNKNOWN:
         default:
                 if (do_unroll) {
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                         jump_uop2 = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_SET_01);
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp1, VF_SET_01);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_01);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp1, VF_01);
                         jump_uop = uop_CMP_JZ_DEST(ir, IREG_temp0, IREG_temp1);
                 } else {
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                         jump_uop2 = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_SET_01);
-                        uop_CALL_FUNC_RESULT(ir, IREG_temp1, VF_SET_01);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp0, NF_01);
+                        uop_CALL_FUNC_RESULT(ir, IREG_temp1, VF_01);
                         jump_uop = uop_CMP_JNZ_DEST(ir, IREG_temp0, IREG_temp1);
                 }
                 break;
@@ -895,7 +902,7 @@ uint32_t ropLOOPE(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
                 jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_CX, 0);
         }
         if (!codegen_flags_changed || !flags_res_valid()) {
-                uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                 jump_uop2 = uop_CMP_IMM_JZ_DEST(ir, IREG_temp0, 0);
         } else {
                 jump_uop2 = uop_CMP_IMM_JNZ_DEST(ir, IREG_flags_res, 0);
@@ -925,7 +932,7 @@ uint32_t ropLOOPNE(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t f
                 jump_uop = uop_CMP_IMM_JZ_DEST(ir, IREG_CX, 0);
         }
         if (!codegen_flags_changed || !flags_res_valid()) {
-                uop_CALL_FUNC_RESULT(ir, IREG_temp0, ZF_SET);
+                uop_CALL_FUNC_RESULT(ir, IREG_temp0, FLAGS_FUNC(ZF_SET));
                 jump_uop2 = uop_CMP_IMM_JNZ_DEST(ir, IREG_temp0, 0);
         } else {
                 jump_uop2 = uop_CMP_IMM_JZ_DEST(ir, IREG_flags_res, 0);

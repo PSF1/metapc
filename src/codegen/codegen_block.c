@@ -215,6 +215,15 @@ static codeblock_t *block_free_list_get() {
         return block;
 }
 
+codeblock_t *codeblock_alloc(void) {
+        size_t align = sizeof(codeblock_t);
+        uint8_t *p = malloc((BLOCK_SIZE + 1) * sizeof(codeblock_t));
+
+        p += (align - ((uintptr_t)p & (align - 1))) & (align - 1);
+        memset(p, 0, BLOCK_SIZE * sizeof(codeblock_t));
+        return (codeblock_t *)p;
+}
+
 void codegen_init() {
         int c;
 

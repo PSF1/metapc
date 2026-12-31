@@ -182,6 +182,7 @@ add_executable(test-386
         cpu386/test_pmode.c
         cpu386/test_models.c
         cpu386/test_ops.c
+        cpu386/test_blocks.c
         cpu386/test_386.c
         )
 target_include_directories(test-386 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu386)
@@ -261,6 +262,10 @@ add_test(NAME cpu386-flags COMMAND test-386 check flags)
 # REP MOVS and STOS many elements at once, against one by one
 add_test(NAME cpu386-c-dynarec-rep COMMAND test-386 check rep --core dynarec)
 add_test(NAME cpu386-c-interpreter-rep COMMAND test-386 check rep --core interp)
+# From a recompiled block to the next: what has to stop there, and which block
+# comes; and the flags the blocks work out (issue #67, test_blocks.c)
+add_test(NAME cpu386-c-dynarec-blocks COMMAND test-386 check blocks --core dynarec)
+add_test(NAME cpu386-c-dynarec-flag-use COMMAND test-386 check flag-use --core dynarec)
 # An interrupt ends HLT and returns after it
 add_test(NAME cpu386-c-dynarec-hlt COMMAND test-386 check hlt --core dynarec)
 add_test(NAME cpu386-c-interpreter-hlt COMMAND test-386 check hlt --core interp)
@@ -305,6 +310,10 @@ if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
                 COMMAND test-386 check jmp-loop --core c --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-rep
                 COMMAND test-386 check rep --core c --cplugin ${K6_PLUGIN})
+        add_test(NAME cpu386-c-plugin-k6-blocks
+                COMMAND test-386 check blocks --core c --cplugin ${K6_PLUGIN})
+        add_test(NAME cpu386-c-plugin-k6-flag-use
+                COMMAND test-386 check flag-use --core c --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-hlt
                 COMMAND test-386 check hlt --core c --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-interp-hlt

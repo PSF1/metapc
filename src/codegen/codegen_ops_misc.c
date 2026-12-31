@@ -4,6 +4,7 @@
 #include "x86_flags.h"
 #include "386_common.h"
 #include "codegen.h"
+#include "codegen_backend.h"
 #include "codegen_ir.h"
 #include "codegen_ops.h"
 #include "codegen_ops_helpers.h"
@@ -243,7 +244,7 @@ static void rebuild_c(ir_data_t *ir) {
         }
 
         if (needs_rebuild) {
-                uop_CALL_FUNC(ir, flags_rebuild_c);
+                uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild_c));
         }
 }
 
@@ -517,17 +518,17 @@ ropLxS(LDS, &cpu_state.seg_ds) ropLxS(LES, &cpu_state.seg_es) ropLxS(LFS, &cpu_s
 
                 uint32_t
         ropCLC(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
-        uop_CALL_FUNC(ir, flags_rebuild);
+        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
         uop_AND_IMM(ir, IREG_flags, IREG_flags, ~C_FLAG);
         return op_pc;
 }
 uint32_t ropCMC(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
-        uop_CALL_FUNC(ir, flags_rebuild);
+        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
         uop_XOR_IMM(ir, IREG_flags, IREG_flags, C_FLAG);
         return op_pc;
 }
 uint32_t ropSTC(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
-        uop_CALL_FUNC(ir, flags_rebuild);
+        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
         uop_OR_IMM(ir, IREG_flags, IREG_flags, C_FLAG);
         return op_pc;
 }

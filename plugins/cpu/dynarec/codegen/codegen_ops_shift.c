@@ -29,14 +29,14 @@ static uint32_t shift_common_8(ir_data_t *ir, uint32_t fetchdat, uint32_t op_pc,
 
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL_IMM(ir, IREG_8(dest_reg), IREG_8(dest_reg), count);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL8);
                         uop_MOVZX(ir, IREG_flags_res, IREG_8(dest_reg));
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR_IMM(ir, IREG_8(dest_reg), IREG_8(dest_reg), count);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR8);
                         uop_MOVZX(ir, IREG_flags_res, IREG_8(dest_reg));
@@ -73,7 +73,7 @@ static uint32_t shift_common_8(ir_data_t *ir, uint32_t fetchdat, uint32_t op_pc,
         } else {
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL_IMM(ir, IREG_temp0_B, IREG_temp0_B, count);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_B);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL8);
@@ -81,7 +81,7 @@ static uint32_t shift_common_8(ir_data_t *ir, uint32_t fetchdat, uint32_t op_pc,
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR_IMM(ir, IREG_temp0_B, IREG_temp0_B, count);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_B);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR8);
@@ -131,14 +131,14 @@ static uint32_t shift_common_16(ir_data_t *ir, uint32_t fetchdat, uint32_t op_pc
 
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL_IMM(ir, IREG_16(dest_reg), IREG_16(dest_reg), count);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL16);
                         uop_MOVZX(ir, IREG_flags_res, IREG_16(dest_reg));
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR_IMM(ir, IREG_16(dest_reg), IREG_16(dest_reg), count);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR16);
                         uop_MOVZX(ir, IREG_flags_res, IREG_16(dest_reg));
@@ -175,7 +175,7 @@ static uint32_t shift_common_16(ir_data_t *ir, uint32_t fetchdat, uint32_t op_pc
         } else {
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL_IMM(ir, IREG_temp0_W, IREG_temp0_W, count);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_W);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL16);
@@ -183,7 +183,7 @@ static uint32_t shift_common_16(ir_data_t *ir, uint32_t fetchdat, uint32_t op_pc
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR_IMM(ir, IREG_temp0_W, IREG_temp0_W, count);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_W);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR16);
@@ -232,14 +232,14 @@ static uint32_t shift_common_32(ir_data_t *ir, uint32_t fetchdat, uint32_t op_pc
 
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL_IMM(ir, IREG_32(dest_reg), IREG_32(dest_reg), count);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL32);
                         uop_MOV(ir, IREG_flags_res, IREG_32(dest_reg));
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR_IMM(ir, IREG_32(dest_reg), IREG_32(dest_reg), count);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR32);
                         uop_MOV(ir, IREG_flags_res, IREG_32(dest_reg));
@@ -276,7 +276,7 @@ static uint32_t shift_common_32(ir_data_t *ir, uint32_t fetchdat, uint32_t op_pc
         } else {
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL_IMM(ir, IREG_temp0, IREG_temp0, count);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL32);
@@ -284,7 +284,7 @@ static uint32_t shift_common_32(ir_data_t *ir, uint32_t fetchdat, uint32_t op_pc
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR_IMM(ir, IREG_temp0, IREG_temp0, count);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR32);
@@ -334,14 +334,14 @@ static uint32_t shift_common_variable_32(ir_data_t *ir, uint32_t fetchdat, uint3
 
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL(ir, IREG_32(dest_reg), IREG_32(dest_reg), count_reg);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL32);
                         uop_MOV(ir, IREG_flags_res, IREG_32(dest_reg));
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR(ir, IREG_32(dest_reg), IREG_32(dest_reg), count_reg);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR32);
                         uop_MOV(ir, IREG_flags_res, IREG_32(dest_reg));
@@ -378,7 +378,7 @@ static uint32_t shift_common_variable_32(ir_data_t *ir, uint32_t fetchdat, uint3
         } else {
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL(ir, IREG_temp0, IREG_temp0, count_reg);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL32);
@@ -386,7 +386,7 @@ static uint32_t shift_common_variable_32(ir_data_t *ir, uint32_t fetchdat, uint3
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR(ir, IREG_temp0, IREG_temp0, count_reg);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR32);
@@ -572,14 +572,14 @@ uint32_t ropD2(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetch
 
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL(ir, IREG_8(dest_reg), IREG_8(dest_reg), IREG_temp2);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL8);
                         uop_MOVZX(ir, IREG_flags_res, IREG_8(dest_reg));
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR(ir, IREG_8(dest_reg), IREG_8(dest_reg), IREG_temp2);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR8);
                         uop_MOVZX(ir, IREG_flags_res, IREG_8(dest_reg));
@@ -623,7 +623,7 @@ uint32_t ropD2(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetch
 
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL(ir, IREG_temp0_B, IREG_temp0_B, IREG_temp2);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_B);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL8);
@@ -631,7 +631,7 @@ uint32_t ropD2(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetch
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR(ir, IREG_temp0_B, IREG_temp0_B, IREG_temp2);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_B);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR8);
@@ -690,14 +690,14 @@ uint32_t ropD3_w(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fet
 
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL(ir, IREG_16(dest_reg), IREG_16(dest_reg), IREG_temp2);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL16);
                         uop_MOVZX(ir, IREG_flags_res, IREG_16(dest_reg));
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR(ir, IREG_16(dest_reg), IREG_16(dest_reg), IREG_temp2);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR16);
                         uop_MOVZX(ir, IREG_flags_res, IREG_16(dest_reg));
@@ -741,7 +741,7 @@ uint32_t ropD3_w(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fet
 
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL(ir, IREG_temp0_W, IREG_temp0_W, IREG_temp2);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_W);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL16);
@@ -749,7 +749,7 @@ uint32_t ropD3_w(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fet
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR(ir, IREG_temp0_W, IREG_temp0_W, IREG_temp2);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_W);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR16);
@@ -808,14 +808,14 @@ uint32_t ropD3_l(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fet
 
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL(ir, IREG_32(dest_reg), IREG_32(dest_reg), IREG_temp2);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL32);
                         uop_MOV(ir, IREG_flags_res, IREG_32(dest_reg));
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR(ir, IREG_32(dest_reg), IREG_32(dest_reg), IREG_temp2);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR32);
                         uop_MOV(ir, IREG_flags_res, IREG_32(dest_reg));
@@ -859,7 +859,7 @@ uint32_t ropD3_l(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fet
 
                 switch (fetchdat & 0x38) {
                 case 0x00: /*ROL*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROL(ir, IREG_temp0, IREG_temp0, IREG_temp2);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROL32);
@@ -867,7 +867,7 @@ uint32_t ropD3_l(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fet
                         break;
 
                 case 0x08: /*ROR*/
-                        uop_CALL_FUNC(ir, flags_rebuild);
+                        uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild));
                         uop_ROR(ir, IREG_temp0, IREG_temp0, IREG_temp2);
                         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0);
                         uop_MOV_IMM(ir, IREG_flags_op, FLAGS_ROR32);

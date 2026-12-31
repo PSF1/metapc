@@ -90,6 +90,7 @@ set(PCEM_SRC ${PCEM_SRC}
 if(${PCEM_CPU_TYPE} STREQUAL "x86_64")
         set(PCEM_SRC ${PCEM_SRC}
                 codegen/x86-64/codegen_backend_x86-64.c
+                codegen/x86-64/codegen_backend_x86-64_routines.c
                 codegen/x86-64/codegen_backend_x86-64_ops.c
                 codegen/x86-64/codegen_backend_x86-64_ops_sse.c
                 codegen/x86-64/codegen_backend_x86-64_uops.c

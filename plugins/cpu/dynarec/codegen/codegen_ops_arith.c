@@ -17,12 +17,13 @@
 #include "x86_flags.h"
 #include "386_common.h"
 #include "codegen.h"
+#include "codegen_backend.h"
 #include "codegen_ir.h"
 #include "codegen_ops.h"
 #include "codegen_ops_arith.h"
 #include "codegen_ops_helpers.h"
 
-static inline void get_cf(ir_data_t *ir, int dest_reg) { uop_CALL_FUNC_RESULT(ir, dest_reg, CF_SET); }
+static inline void get_cf(ir_data_t *ir, int dest_reg) { uop_CALL_FUNC_RESULT(ir, dest_reg, FLAGS_FUNC(CF_SET)); }
 
 uint32_t ropADC_AL_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
         uint8_t imm_data = fastreadb(cs + op_pc);
@@ -2186,7 +2187,7 @@ static void rebuild_c(ir_data_t *ir) {
         }
 
         if (needs_rebuild) {
-                uop_CALL_FUNC(ir, flags_rebuild_c);
+                uop_CALL_FUNC(ir, FLAGS_FUNC(flags_rebuild_c));
         }
 }
 

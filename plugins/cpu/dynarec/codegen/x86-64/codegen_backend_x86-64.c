@@ -50,6 +50,8 @@ void *codegen_mem_store_double;
 
 void *codegen_gpf_rout;
 void *codegen_exit_rout;
+void *codegen_enter_rout;
+void *codegen_flags_rout[FLAGS_ROUT_NR];
 
 host_reg_def_t codegen_host_reg_list[CODEGEN_HOST_REGS] = {
         /*Note: while EAX and EDX are normally volatile registers under x86
@@ -76,8 +78,8 @@ host_reg_def_t codegen_host_fp_reg_list[CODEGEN_HOST_FP_REGS] = {
 
 /*(MetaPC) The stack frame of the translated code: the temporaries (codegen_reg.c, up to 0x38), then
   on Windows x64 XMM6 and XMM7. Windows' calling convention has them kept by the function called,
-  and the code uses them (codegen_host_fp_reg_list[]): the prologue saves them for the C code that
-  calls it, the epilogue and the exit routine put them back. With RSP 16-byte aligned for calls.*/
+  and the code uses them (codegen_host_fp_reg_list[]): the dispatcher saves them for the C code that
+  calls it, and puts them back. With RSP 16-byte aligned for calls.*/
 #if WIN64
 #define CODEGEN_FRAME_SIZE 0x58
 #define CODEGEN_FRAME_XMM6 0x38
@@ -95,6 +97,32 @@ static void codegen_backend_restore_xmm(codeblock_t *block) {
 static void codegen_backend_save_xmm(codeblock_t *block) { (void)block; }
 static void codegen_backend_restore_xmm(codeblock_t *block) { (void)block; }
 #endif
+
+void codegen_backend_save_regs(codeblock_t *block) {
+        host_x86_PUSH(block, REG_RBX);
+        host_x86_PUSH(block, REG_RBP);
+        host_x86_PUSH(block, REG_RSI);
+        host_x86_PUSH(block, REG_RDI);
+        host_x86_PUSH(block, REG_R12);
+        host_x86_PUSH(block, REG_R13);
+        host_x86_PUSH(block, REG_R14);
+        host_x86_PUSH(block, REG_R15);
+        host_x86_SUB64_REG_IMM(block, REG_RSP, CODEGEN_FRAME_SIZE);
+        codegen_backend_save_xmm(block);
+}
+
+void codegen_backend_restore_regs(codeblock_t *block) {
+        codegen_backend_restore_xmm(block);
+        host_x86_ADD64_REG_IMM(block, REG_RSP, CODEGEN_FRAME_SIZE);
+        host_x86_POP(block, REG_R15);
+        host_x86_POP(block, REG_R14);
+        host_x86_POP(block, REG_R13);
+        host_x86_POP(block, REG_R12);
+        host_x86_POP(block, REG_RDI);
+        host_x86_POP(block, REG_RSI);
+        host_x86_POP(block, REG_RBP);
+        host_x86_POP(block, REG_RBX);
+}
 
 static void build_load_routine(codeblock_t *block, int size, int is_float) {
         uint8_t *branch_offset;
@@ -311,10 +339,9 @@ void codegen_backend_init() {
         codeblock_t *block;
         int c;
 
-        codeblock = malloc(BLOCK_SIZE * sizeof(codeblock_t));
+        codeblock = codeblock_alloc();
         codeblock_hash = malloc(HASH_SIZE * sizeof(codeblock_t *));
 
-        memset(codeblock, 0, BLOCK_SIZE * sizeof(codeblock_t));
         memset(codeblock_hash, 0, HASH_SIZE * sizeof(codeblock_t *));
 
         for (c = 0; c < BLOCK_SIZE; c++)
@@ -330,27 +357,7 @@ void codegen_backend_init() {
         block_write_data = codeblock[block_current].data;
         build_loadstore_routines(&codeblock[block_current]);
 
-        codegen_gpf_rout = &codeblock[block_current].data[block_pos];
-#if WIN64
-        host_x86_XOR32_REG_REG(block, REG_ECX, REG_ECX);
-        host_x86_XOR32_REG_REG(block, REG_EDX, REG_EDX);
-#else
-        host_x86_XOR32_REG_REG(block, REG_EDI, REG_EDI);
-        host_x86_XOR32_REG_REG(block, REG_ESI, REG_ESI);
-#endif
-        host_x86_CALL(block, (void *)x86gpf);
-        codegen_exit_rout = &codeblock[block_current].data[block_pos];
-        codegen_backend_restore_xmm(block);
-        host_x86_ADD64_REG_IMM(block, REG_RSP, CODEGEN_FRAME_SIZE);
-        host_x86_POP(block, REG_R15);
-        host_x86_POP(block, REG_R14);
-        host_x86_POP(block, REG_R13);
-        host_x86_POP(block, REG_R12);
-        host_x86_POP(block, REG_RDI);
-        host_x86_POP(block, REG_RSI);
-        host_x86_POP(block, REG_RBP);
-        host_x86_POP(block, REG_RBX);
-        host_x86_RET(block);
+        codegen_backend_build_routines(&codeblock[block_current]);
 
         block_write_data = NULL;
 
@@ -360,19 +367,10 @@ void codegen_backend_init() {
 
 void codegen_set_rounding_mode(int mode) { cpu_state.new_fp_control = (cpu_state.old_fp_control & ~0x6000) | (mode << 13); }
 
+/*(MetaPC) A block starts and ends within the dispatcher (codegen_backend_x86-64_routines.c), which
+  has saved the host's registers and set RBP.*/
 void codegen_backend_prologue(codeblock_t *block) {
         block_pos = BLOCK_START; /*Entry code*/
-        host_x86_PUSH(block, REG_RBX);
-        host_x86_PUSH(block, REG_RBP);
-        host_x86_PUSH(block, REG_RSI);
-        host_x86_PUSH(block, REG_RDI);
-        host_x86_PUSH(block, REG_R12);
-        host_x86_PUSH(block, REG_R13);
-        host_x86_PUSH(block, REG_R14);
-        host_x86_PUSH(block, REG_R15);
-        host_x86_SUB64_REG_IMM(block, REG_RSP, CODEGEN_FRAME_SIZE);
-        codegen_backend_save_xmm(block);
-        host_x86_MOV64_REG_IMM(block, REG_RBP, ((uintptr_t)&cpu_state) + 128);
         if (block->flags & CODEBLOCK_HAS_FPU) {
                 host_x86_MOV32_REG_ABS(block, REG_EAX, &cpu_state.TOP);
                 host_x86_SUB32_REG_IMM(block, REG_EAX, block->TOP);
@@ -382,17 +380,5 @@ void codegen_backend_prologue(codeblock_t *block) {
                 host_x86_MOV64_REG_IMM(block, REG_R12, (uintptr_t)ram);
 }
 
-void codegen_backend_epilogue(codeblock_t *block) {
-        codegen_backend_restore_xmm(block);
-        host_x86_ADD64_REG_IMM(block, REG_RSP, CODEGEN_FRAME_SIZE);
-        host_x86_POP(block, REG_R15);
-        host_x86_POP(block, REG_R14);
-        host_x86_POP(block, REG_R13);
-        host_x86_POP(block, REG_R12);
-        host_x86_POP(block, REG_RDI);
-        host_x86_POP(block, REG_RSI);
-        host_x86_POP(block, REG_RBP);
-        host_x86_POP(block, REG_RBX);
-        host_x86_RET(block);
-}
+void codegen_backend_epilogue(codeblock_t *block) { host_x86_JMP(block, codegen_exit_rout); }
 #endif

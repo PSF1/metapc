@@ -82,5 +82,7 @@ extern void *codegen_mem_store_double;
 
 extern void *codegen_gpf_rout;
 extern void *codegen_exit_rout;
+extern void *codegen_enter_rout;
+extern void *codegen_flags_rout[];
 
 #endif /* _CODEGEN_BACKEND_X86_64_DEFS_H_ */
