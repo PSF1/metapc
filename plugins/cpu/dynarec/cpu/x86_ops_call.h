@@ -166,8 +166,8 @@ static int opFF_w_a16(uint32_t fetchdat) {
                 PREFETCH_FLUSH();
                 break;
         case 0x18: /*CALL far*/
-                if (cpu_mod != 3)
-                        SEG_CHECK_READ(cpu_state.ea_seg);
+                ILLEGAL_ON(cpu_mod == 3);
+                SEG_CHECK_READ(cpu_state.ea_seg);
                 new_pc = readmemw(easeg, cpu_state.eaaddr);
                 new_cs = readmemw(easeg, (cpu_state.eaaddr + 2));
                 if (cpu_state.abrt)
@@ -194,8 +194,8 @@ static int opFF_w_a16(uint32_t fetchdat) {
                 PREFETCH_FLUSH();
                 break;
         case 0x28: /*JMP far*/
-                if (cpu_mod != 3)
-                        SEG_CHECK_READ(cpu_state.ea_seg);
+                ILLEGAL_ON(cpu_mod == 3);
+                SEG_CHECK_READ(cpu_state.ea_seg);
                 old_pc = cpu_state.pc;
                 new_pc = readmemw(easeg, cpu_state.eaaddr);
                 new_cs = readmemw(easeg, cpu_state.eaaddr + 2);
@@ -282,8 +282,8 @@ static int opFF_w_a32(uint32_t fetchdat) {
                 PREFETCH_FLUSH();
                 break;
         case 0x18: /*CALL far*/
-                if (cpu_mod != 3)
-                        SEG_CHECK_READ(cpu_state.ea_seg);
+                ILLEGAL_ON(cpu_mod == 3);
+                SEG_CHECK_READ(cpu_state.ea_seg);
                 new_pc = readmemw(easeg, cpu_state.eaaddr);
                 new_cs = readmemw(easeg, (cpu_state.eaaddr + 2));
                 if (cpu_state.abrt)
@@ -310,8 +310,8 @@ static int opFF_w_a32(uint32_t fetchdat) {
                 PREFETCH_FLUSH();
                 break;
         case 0x28: /*JMP far*/
-                if (cpu_mod != 3)
-                        SEG_CHECK_READ(cpu_state.ea_seg);
+                ILLEGAL_ON(cpu_mod == 3);
+                SEG_CHECK_READ(cpu_state.ea_seg);
                 old_pc = cpu_state.pc;
                 new_pc = readmemw(easeg, cpu_state.eaaddr);
                 new_cs = readmemw(easeg, cpu_state.eaaddr + 2);
@@ -399,8 +399,8 @@ static int opFF_l_a16(uint32_t fetchdat) {
                 PREFETCH_FLUSH();
                 break;
         case 0x18: /*CALL far*/
-                if (cpu_mod != 3)
-                        SEG_CHECK_READ(cpu_state.ea_seg);
+                ILLEGAL_ON(cpu_mod == 3);
+                SEG_CHECK_READ(cpu_state.ea_seg);
                 new_pc = readmeml(easeg, cpu_state.eaaddr);
                 new_cs = readmemw(easeg, (cpu_state.eaaddr + 4));
                 if (cpu_state.abrt)
@@ -427,8 +427,8 @@ static int opFF_l_a16(uint32_t fetchdat) {
                 PREFETCH_FLUSH();
                 break;
         case 0x28: /*JMP far*/
-                if (cpu_mod != 3)
-                        SEG_CHECK_READ(cpu_state.ea_seg);
+                ILLEGAL_ON(cpu_mod == 3);
+                SEG_CHECK_READ(cpu_state.ea_seg);
                 old_pc = cpu_state.pc;
                 new_pc = readmeml(easeg, cpu_state.eaaddr);
                 new_cs = readmemw(easeg, cpu_state.eaaddr + 4);
@@ -517,8 +517,8 @@ static int opFF_l_a32(uint32_t fetchdat) {
                 PREFETCH_FLUSH();
                 break;
         case 0x18: /*CALL far*/
-                if (cpu_mod != 3)
-                        SEG_CHECK_READ(cpu_state.ea_seg);
+                ILLEGAL_ON(cpu_mod == 3);
+                SEG_CHECK_READ(cpu_state.ea_seg);
                 new_pc = readmeml(easeg, cpu_state.eaaddr);
                 new_cs = readmemw(easeg, (cpu_state.eaaddr + 4));
                 if (cpu_state.abrt)
@@ -545,8 +545,8 @@ static int opFF_l_a32(uint32_t fetchdat) {
                 PREFETCH_FLUSH();
                 break;
         case 0x28: /*JMP far*/
-                if (cpu_mod != 3)
-                        SEG_CHECK_READ(cpu_state.ea_seg);
+                ILLEGAL_ON(cpu_mod == 3);
+                SEG_CHECK_READ(cpu_state.ea_seg);
                 old_pc = cpu_state.pc;
                 new_pc = readmeml(easeg, cpu_state.eaaddr);
                 new_cs = readmemw(easeg, cpu_state.eaaddr + 4);
