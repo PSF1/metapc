@@ -944,16 +944,17 @@ static int check_mappings(void) {
 static int rep(exec_fn_t exec) {
         extern int cycles_main;
 #define REP_MEM 0x20000
-#define REP_LEN 0x6000
+#define REP_LEN 0x11000
+#define REP_SEG (REP_MEM + 0x810)
         static uint8_t mem[REP_LEN], seen[REP_LEN];
         uint32_t r = 12345, at_once = 0;
         int seed, c;
 
-        for (seed = 0; seed < 600; seed++) {
+        for (seed = 0; seed < 800; seed++) {
                 uint32_t v[8], regs[2][5], src, dst, count;
                 uint64_t times[2], start;
                 uint8_t code[32];
-                int run, n = 0, size;
+                int run, n = 0, size, addr16;
 
                 for (c = 0; c < 8; c++) {
                         r ^= r << 13;
@@ -969,8 +970,15 @@ static int rep(exec_fn_t exec) {
                         src &= ~3;
                         dst &= ~3;
                 }
-                if (v[4] & 0x40 && !(v[4] & 0x380))
+                addr16 = !(v[4] & 0x300);
+                if (addr16) { /* in a segment at REP_SEG, near its start or its end */
+                        src = (src & 0x1ff) + ((v[4] & 0x800) ? 0xfe00 : 0);
+                        dst = (dst & 0x1ff) + ((v[4] & 0x800) ? 0xfe00 : 0);
+                }
+                if (v[4] & 0x40)
                         code[n++] = 0xfd; /* std */
+                if (addr16)
+                        code[n++] = 0x67;
                 code[n++] = 0xf3;
                 if (size == 1)
                         code[n++] = 0x66;
@@ -979,7 +987,13 @@ static int rep(exec_fn_t exec) {
                 code[n++] = 0xeb; /* jmp 1b */
                 code[n++] = 0xfd;
                 for (run = 0; run < 2; run++) {
-                        test_boot(TEST_PROGRAM_ENTRY);
+                        test_boot(TEST_PROGRAM_ENTRY - 0x100);
+                        ram[TEST_PROGRAM_ENTRY - 0x100] = 0xeb; /* jmp . */
+                        ram[TEST_PROGRAM_ENTRY - 0xff] = 0xfe;
+                        cycles = cycles_main = 0;
+                        timer_target = (uint32_t)tsc + 2000;
+                        exec(2000); /* the boot code */
+                        cpu_state.pc = TEST_PROGRAM_ENTRY;
                         memcpy(&ram[TEST_PROGRAM_ENTRY], code, n);
                         for (c = 0; c < REP_LEN; c++)
                                 ram[REP_MEM + c] = (c * 7) ^ (c >> 8) ^ seed;
@@ -990,6 +1004,13 @@ static int rep(exec_fn_t exec) {
                         EBX = 0;
                         cycles = cycles_main = 0; /* nothing left of the run before */
                         timer_target = (uint32_t)tsc + 100000;
+                        if (addr16) {
+                                cpu_state.seg_ds.base = cpu_state.seg_es.base = REP_SEG;
+                                cpu_cur_status |= CPU_STATUS_NOTFLATDS;
+                                ESI |= 0x55550000;
+                                EDI |= 0xaaaa0000;
+                                ECX |= 0x12340000;
+                        }
                         smp_lock_ops = run;
                         start = tsc;
                         for (c = 0; c < 3; c++)
@@ -1003,7 +1024,7 @@ static int rep(exec_fn_t exec) {
                         times[run] = tsc - start;
                         memcpy(run ? seen : mem, &ram[REP_MEM], REP_LEN);
                 }
-                at_once += ECX == 0;
+                at_once += (addr16 ? CX : ECX) == 0;
                 if (memcmp(mem, seen, REP_LEN) || memcmp(regs[0], regs[1], sizeof(regs[0])) || times[0] != times[1]) {
                         printf("program %d (size %d, count %u, %05x to %05x): at once ESI %08x EDI %08x ECX %u EIP %08x EBX %u time %llu, "
                                "one by one %08x %08x %u %08x %u %llu, memory %s\n",
@@ -1013,7 +1034,7 @@ static int rep(exec_fn_t exec) {
                         return 1;
                 }
         }
-        if (at_once < 580) {
+        if (at_once < 780) {
                 printf("only %u of the programs ended\n", at_once);
                 return 1;
         }

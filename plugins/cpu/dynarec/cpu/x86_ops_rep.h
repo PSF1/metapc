@@ -13,25 +13,44 @@
 */
 #ifndef _X86_OPS_REP_H_
 #define _X86_OPS_REP_H_
-/*(MetaPC) REP MOVS and REP STOS going up: does at once the elements before the end of the pages of
-  RAM the source and the destination are in, of the segment, of the count and of the cycles this
-  run of the instruction has. Returns how many, 0 for those that go one by one: going down,
+/*(MetaPC) REP MOVS and REP STOS: does at once the elements before the end (going down, the start)
+  of the pages of RAM the source and the destination are in, of the segment, of the count and of
+  the cycles this run of the instruction has. Returns how many, 0 for those that go one by one:
   unaligned, over each other, to a page with code or not RAM, or with several CPUs (whose stores
   others see in order). src_off and dst_off are the offsets, wrap 0xffff for 16-bit addresses.*/
 static uint32_t rep_run(int stos, uint32_t src, uint32_t dst, uint32_t src_off, uint32_t dst_off, uint32_t wrap, uint32_t n,
                         uint32_t size, int left, int each) {
-        uint32_t room;
+        int down = cpu_state.flags & D_FLAG;
+        uint32_t room, len;
         uint8_t *d, *s = NULL;
 
-        if (left < each || n < 2 || (cpu_state.flags & D_FLAG) || smp_lock_ops || (dst & (size - 1)) ||
-            writelookup2[dst >> 12] == -1)
+        if (left < each || smp_lock_ops || (dst & (size - 1)) || writelookup2[dst >> 12] == -1)
                 return 0;
-        if ((room = (0x1000 - (dst & 0xfff)) / size) < n)
+        room = down ? (dst & 0xfff) / size + 1 : (0x1000 - (dst & 0xfff)) / size;
+        if (room < n)
                 n = room;
         if ((room = left / each + 1) < n)
                 n = room;
+        if (!stos) {
+                if ((src & (size - 1)) || readlookup2[src >> 12] == -1)
+                        return 0;
+                room = down ? (src & 0xfff) / size + 1 : (0x1000 - (src & 0xfff)) / size;
+                if (room < n)
+                        n = room;
+        }
+        len = n * size;
+        if (down) { /*from the last one on*/
+                uint32_t back = len - size;
+
+                if (dst_off < back || (!stos && src_off < back))
+                        return 0;
+                dst_off -= back;
+                dst -= back;
+                src_off -= back;
+                src -= back;
+        }
         if (dst_off < cpu_state.seg_es.limit_low || dst_off > cpu_state.seg_es.limit_high ||
-            cpu_state.seg_es.limit_high - dst_off < n * size - 1 || wrap - dst_off < n * size - 1)
+            cpu_state.seg_es.limit_high - dst_off < len - 1 || wrap - dst_off < len - 1)
                 return 0;
         d = (uint8_t *)(writelookup2[dst >> 12] + dst);
         if (stos) {
@@ -47,16 +66,12 @@ static uint32_t rep_run(int stos, uint32_t src, uint32_t dst, uint32_t src_off, 
                                 ((uint32_t *)d)[c] = v;
                 }
         } else {
-                if ((src & (size - 1)) || readlookup2[src >> 12] == -1)
-                        return 0;
-                if ((room = (0x1000 - (src & 0xfff)) / size) < n)
-                        n = room;
-                if (wrap - src_off < n * size - 1)
+                if (wrap - src_off < len - 1)
                         return 0;
                 s = (uint8_t *)(readlookup2[src >> 12] + src);
-                if (d > s && d < s + n * size)
+                if (down ? (d < s && s < d + len) : (d > s && d < s + len))
                         return 0;
-                memmove(d, s, n * size);
+                memmove(d, s, len);
         }
         return n;
 }
@@ -267,8 +282,8 @@ static uint32_t rep_run(int stos, uint32_t src, uint32_t dst, uint32_t src_off, 
                                                cycles - cycles_end, (is486 ? 3 : 4));                                            \
                                                                                                                                  \
                         if (run) {                                                                                               \
-                                DEST_REG += run * 1;                                                                             \
-                                SRC_REG += run * 1;                                                                              \
+                                DEST_REG += (cpu_state.flags & D_FLAG) ? -(run * 1) : run * 1;                                   \
+                                SRC_REG += (cpu_state.flags & D_FLAG) ? -(run * 1) : run * 1;                                    \
                                 CNT_REG -= run;                                                                                  \
                                 cycles -= run * (is486 ? 3 : 4);                                                                 \
                                 ins += run;                                                                                      \
@@ -329,8 +344,8 @@ static uint32_t rep_run(int stos, uint32_t src, uint32_t dst, uint32_t src_off, 
                                                cycles - cycles_end, (is486 ? 3 : 4));                                            \
                                                                                                                                  \
                         if (run) {                                                                                               \
-                                DEST_REG += run * 2;                                                                             \
-                                SRC_REG += run * 2;                                                                              \
+                                DEST_REG += (cpu_state.flags & D_FLAG) ? -(run * 2) : run * 2;                                   \
+                                SRC_REG += (cpu_state.flags & D_FLAG) ? -(run * 2) : run * 2;                                    \
                                 CNT_REG -= run;                                                                                  \
                                 cycles -= run * (is486 ? 3 : 4);                                                                 \
                                 ins += run;                                                                                      \
@@ -391,8 +406,8 @@ static uint32_t rep_run(int stos, uint32_t src, uint32_t dst, uint32_t src_off, 
                                                cycles - cycles_end, (is486 ? 3 : 4));                                            \
                                                                                                                                  \
                         if (run) {                                                                                               \
-                                DEST_REG += run * 4;                                                                             \
-                                SRC_REG += run * 4;                                                                              \
+                                DEST_REG += (cpu_state.flags & D_FLAG) ? -(run * 4) : run * 4;                                   \
+                                SRC_REG += (cpu_state.flags & D_FLAG) ? -(run * 4) : run * 4;                                    \
                                 CNT_REG -= run;                                                                                  \
                                 cycles -= run * (is486 ? 3 : 4);                                                                 \
                                 ins += run;                                                                                      \
@@ -452,7 +467,7 @@ static uint32_t rep_run(int stos, uint32_t src, uint32_t dst, uint32_t src_off, 
                                                cycles - cycles_end, (is486 ? 4 : 5));                                            \
                                                                                                                                  \
                         if (run) {                                                                                               \
-                                DEST_REG += run * 1;                                                                             \
+                                DEST_REG += (cpu_state.flags & D_FLAG) ? -(run * 1) : run * 1;                                   \
                                 CNT_REG -= run;                                                                                  \
                                 cycles -= run * (is486 ? 4 : 5);                                                                 \
                                 ins += run;                                                                                      \
@@ -499,7 +514,7 @@ static uint32_t rep_run(int stos, uint32_t src, uint32_t dst, uint32_t src_off, 
                                                cycles - cycles_end, (is486 ? 4 : 5));                                            \
                                                                                                                                  \
                         if (run) {                                                                                               \
-                                DEST_REG += run * 2;                                                                             \
+                                DEST_REG += (cpu_state.flags & D_FLAG) ? -(run * 2) : run * 2;                                   \
                                 CNT_REG -= run;                                                                                  \
                                 cycles -= run * (is486 ? 4 : 5);                                                                 \
                                 ins += run;                                                                                      \
@@ -546,7 +561,7 @@ static uint32_t rep_run(int stos, uint32_t src, uint32_t dst, uint32_t src_off, 
                                                cycles - cycles_end, (is486 ? 4 : 5));                                            \
                                                                                                                                  \
                         if (run) {                                                                                               \
-                                DEST_REG += run * 4;                                                                             \
+                                DEST_REG += (cpu_state.flags & D_FLAG) ? -(run * 4) : run * 4;                                   \
                                 CNT_REG -= run;                                                                                  \
                                 cycles -= run * (is486 ? 4 : 5);                                                                 \
                                 ins += run;                                                                                      \
