@@ -24,6 +24,9 @@
 #include "ide_sff8038i.h"
 #include "lpt.h"
 #include "serial.h"
+#include "apic.h"
+#include "ioapic.h"
+#include "smp.h"
 
 #include "test_386.h"
 
@@ -155,6 +158,18 @@ void sff_bus_master_init(sff_busmaster_t *busmaster) {}
 uint8_t sff_bus_master_read(uint16_t port, void *p) { return 0xff; }
 void sff_bus_master_write(uint16_t port, uint8_t val, void *p) {}
 void stop_emulation_now(void) {}
+
+/* The APICs of a multiprocessor board, which c-exports.c gives to plugins too. */
+const apic_plugin_t *apic_plugin;
+const ioapic_plugin_t *ioapic_plugin;
+int apic_extint_cpus;
+int apic_match(uint8_t dest, int logical) { return 0; }
+void apic_bus_message(uint8_t dest, int logical, int mode, uint8_t vector, int level_triggered, int src_cpu) {}
+void ioapic_eoi(uint8_t vector) {}
+void smp_send_init(int cpu) {}
+void smp_send_startup(int cpu, uint8_t vector) {}
+void smp_send_smi(int cpu) {}
+void timer_disable(pc_timer_t *timer) {}
 
 /* The interrupt a test raised (test_irq_vector, with pic_intpending set),
    which the core takes by calling picinterrupt(): unless test_irq_refuse()

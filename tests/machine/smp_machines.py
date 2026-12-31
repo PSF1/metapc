@@ -24,7 +24,14 @@ first CPU's APIC timer. The test checks what each CPU saw:
 
 The Pentium runs on its C plugin (plugins/cpu/pentium), which then runs both
 CPUs' turns; the -builtin case turns the plugin off (as cplugin_machines.py
-does) and runs them on the built-in dynamic recompiler.
+does) and runs them on the built-in dynamic recompiler. The local APICs and the
+I/O APIC run on their C plugins too (plugins/chipset/apic and ioapic); the
+cases named after what is on its built-in C code turn those off, both or one.
+The log must say which of them set the chips up.
+
+--plugin DIR runs a copy of one of the two APIC plugins (a folder named as its
+folder in plugins/chipset) in place of the installed one, such as one changed on
+purpose, to see that the test finds the change.
 
   python tests/machine/smp_machines.py build/dist/bin/pcem.exe
   python tests/machine/smp_machines.py build/dist/bin/pcem.exe --only s1564d-2 --keep
@@ -41,6 +48,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cplugin_machines import DEFAULT_BIOS, RESULTS, McpClient, parse_results, turn_off, cores_run  # noqa: E402
+from chipset_machines import turn_off as turn_off_chipset  # noqa: E402
 
 SMP_BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "smp.bin")
 PROG = 0x10000                     # where smp.bin goes (1000:0000)
@@ -49,9 +57,14 @@ MAILBOX = OUT + 0x90               # smp.S's mailbox: 3 = the AP spins at the en
 PROG_PTR, PROG_GO = 0x7F0, 0x7F4   # the test BIOS runs a program once done (testbios.S)
 
 PENTIUM_200 = 8                    # index in the S1564D's Intel CPUs (cpus_Pentium)
-# name, processors, plugin that runs them (None: the built-in core), the APs on their own threads
-CASES = [("s1564d-2", 2, "pentium", 0), ("s1564d-2-threads", 2, "pentium", 1), ("s1564d-1", 1, "pentium", 1),
-         ("s1564d-2-builtin", 2, None, 1)]
+APICS = ("apic", "ioapic")          # the APICs' plugins
+# name, processors, plugin that runs them (None: the built-in core), the APs on their own threads, the
+# APICs on their plugins
+CASES = [("s1564d-2", 2, "pentium", 0, APICS), ("s1564d-2-threads", 2, "pentium", 1, APICS),
+         ("s1564d-1", 1, "pentium", 1, APICS), ("s1564d-2-builtin", 2, None, 1, APICS),
+         ("s1564d-2-c-apics", 2, "pentium", 0, ()), ("s1564d-2-threads-c-apics", 2, "pentium", 1, ()),
+         ("s1564d-2-threads-c-apic", 2, "pentium", 1, ("ioapic",)),
+         ("s1564d-2-threads-c-ioapic", 2, "pentium", 1, ("apic",))]
 
 FIELDS = ["bsp_id", "bsp_version", "bsp_cpuid_a", "bsp_cpuid_d", "ap_alive", "ap_id", "ap_cpuid_a", "ap_cpuid_d",
           "ap_spin", "spin_seen", "ioapic_id", "ioapic_ver", "timer_cur", "fails", "ap_ppr", "ap_fist"]
@@ -191,13 +204,18 @@ def check(r, cpus, problems, threads=0):
         expect("steps that waited for the AP and gave up", r["fails"] & ~(1 << 7 | 1 << 10), 0x3b7f)
 
 
-def run_case(exe, bios, work, case, timeout_ms):
-    name, cpus, plugin, threads = case
+def run_case(exe, bios, work, case, timeout_ms, plugin_dir=None):
+    name, cpus, plugin, threads, apics = case
     data = os.path.join(work, name)
     shutil.rmtree(data, ignore_errors=True)
     os.makedirs(data)
     if not plugin:
         turn_off(data, "pentium")
+    for p in APICS:
+        if p not in apics:
+            turn_off_chipset(data, p)
+        elif plugin_dir and os.path.basename(os.path.normpath(plugin_dir)) == p:
+            shutil.copytree(plugin_dir, os.path.join(data, "plugins", "c", p))
     cfg = os.path.join(data, f"{name}.cfg")
     write_config(cfg, cpus, bios, threads)
     log = open(os.path.join(data, "stderr.txt"), "w")
@@ -236,6 +254,9 @@ def run_case(exe, bios, work, case, timeout_ms):
     on_threads = "SMP: the APs run on their own threads" in text
     if on_threads != bool(cpus == 2 and plugin and threads):
         problems.append(f"the APs ran on their own threads: {on_threads}, want {not on_threads}")
+    for p in APICS:
+        if (f"Chipset {p} set up by C plugin {p}\n" in text) != (p in apics):
+            problems.append(f"{p}: the log says the plugin {'did not run' if p in apics else 'ran'}")
     ran = cores_run(data, name)
     if ran != ([plugin] if plugin else []):
         problems.append(f"the C plugins that ran: {ran or 'none'}, want {plugin or 'none'}")
@@ -248,6 +269,7 @@ def main():
     ap.add_argument("--bios", default=DEFAULT_BIOS)
     ap.add_argument("--work", help="folder for the machines' data (default: a temporary one)")
     ap.add_argument("--only", nargs="*", help="cases to run")
+    ap.add_argument("--plugin", help="a copy of the plugin apic or ioapic to run in place of the installed one")
     ap.add_argument("--keep", action="store_true", help="keep the work folder")
     ap.add_argument("--timeout-ms", type=int, default=60000, help="emulated time the test BIOS gets")
     a = ap.parse_args()
@@ -262,8 +284,9 @@ def main():
         if a.only and case[0] not in a.only:
             continue
         print(f"== {case[0]}: Tyan S1564D, {case[1]} Pentium 200 on " +
-              (f"plugin {case[2]}" if case[2] else "the built-in core"), flush=True)
-        problems = run_case(exe, bios, work, case, a.timeout_ms)
+              (f"plugin {case[2]}" if case[2] else "the built-in core") +
+              f", APIC plugins: {', '.join(case[4]) or 'none'}", flush=True)
+        problems = run_case(exe, bios, work, case, a.timeout_ms, a.plugin)
         for p in problems:
             print("   FAIL: " + p)
         if problems:

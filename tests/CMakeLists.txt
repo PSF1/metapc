@@ -319,8 +319,9 @@ endif()
 # src/models/cmd640.c; the SCAT
 # plugin (plugins/chipset/scat) against src/models/scat.c and the Headland plugin
 # (plugins/chipset/headland) against src/models/headland.c (ports and the RAM they
-# map themselves); and the chipset plugin API (plugins that are refused or
-# fail).
+# map themselves); the APIC plugins (plugins/chipset/apic and ioapic) against
+# src/cpu/apic.c and src/models/ioapic.c, with two CPUs; and the chipset plugin
+# API (plugins that are refused or fail).
 if(PCEM_TINYCC)
         add_library(test-chipset-86box OBJECT
                 chipset/86box/opti895.c
@@ -333,9 +334,13 @@ if(PCEM_TINYCC)
                 ${CMAKE_CURRENT_SOURCE_DIR}/chipset/86box
                 ${CMAKE_CURRENT_SOURCE_DIR}/chipset/86box/include
                 )
+        # The APIC's timer is in floating point: the C code as the plugin has it, with no
+        # multiply and add in one step (which gcc makes on Arm).
+        set_source_files_properties(${CMAKE_SOURCE_DIR}/src/cpu/apic.c PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
         add_executable(test-chipset
                 ${CMAKE_SOURCE_DIR}/src/io.c
-                ${CMAKE_SOURCE_DIR}/src/cpu/smp_lock.c
+                ${CMAKE_SOURCE_DIR}/src/cpu/apic.c
+                ${CMAKE_SOURCE_DIR}/src/models/ioapic.c
                 ${CMAKE_SOURCE_DIR}/src/post_card.c
                 ${CMAKE_SOURCE_DIR}/src/models/opti495.c
                 ${CMAKE_SOURCE_DIR}/src/models/acc2036.c
@@ -391,6 +396,7 @@ if(PCEM_TINYCC)
                 TEST_C_PLUGIN_SDK="${CMAKE_SOURCE_DIR}/includes"
                 TEST_C_PLUGIN_TCC="${TINYCC_RUNTIME_DIR}"
                 TEST_C_PLUGIN_DIR="${CMAKE_SOURCE_DIR}/plugins/chipset"
+                TEST_BAD_PLUGIN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/chipset/plugins"
                 )
         target_link_libraries(test-chipset PRIVATE ${TINYCC_LIBRARIES})
         if(NOT APPLE)
@@ -403,7 +409,7 @@ if(PCEM_TINYCC)
         endif()
         add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
-        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 fdc37c665 fdc37c932fr pc87306 pc87307 w83877f w83877tf w83977tf i82091aa f82c710 um8881f compaq i430fx i430lx i430hx i430vx i440fx i440bx mvp3 scamp acer386sx sis496 dells200 intel_batman intel_endeavor intel_zappa piix piix4 vt82c586b sio cmd640 scat scatsx headland)
+        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 fdc37c665 fdc37c932fr pc87306 pc87307 w83877f w83877tf w83977tf i82091aa f82c710 um8881f compaq i430fx i430lx i430hx i430vx i440fx i440bx mvp3 scamp acer386sx sis496 dells200 intel_batman intel_endeavor intel_zappa piix piix4 vt82c586b sio cmd640 scat scatsx headland apic ioapic apics)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)
@@ -418,6 +424,8 @@ if(PCEM_TINYCC)
         add_test(NAME chipset-sis496-shadow COMMAND test-chipset sis496-shadow)
         add_test(NAME chipset-pam-start COMMAND test-chipset pam-start)
         add_test(NAME chipset-piix4-power-management COMMAND test-chipset piix4-pm)
+        add_test(NAME chipset-apic-fallback COMMAND test-chipset apic-fallback)
+        add_test(NAME chipset-apic-reset-race COMMAND test-chipset apic-reset-race)
         add_test(NAME chipset-opti802g-banks COMMAND test-chipset banks)
         # no C code to compare with: against its manual
         add_test(NAME chipset-suntac286 COMMAND test-chipset suntac286)

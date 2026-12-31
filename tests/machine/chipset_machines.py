@@ -91,10 +91,11 @@ def pci2(dev, regs, func=0):
 # checks of its own.
 CASES = []
 
-# The south bridge of a board, on a plugin of its own in both runs of the
-# board's other cases (chipset: plugin).
-SOUTH_BRIDGES = {**dict.fromkeys(("zappa", "infowaym", "endeavor", "pb570", "430vx", "p55va", "p55tvp4", "p55t2p4", "s1564d", "vs440fx"),
+# The south bridge of a board (and the APICs of the S1564D), on a plugin of its
+# own in both runs of the board's other cases (chipset: plugin).
+SOUTH_BRIDGES = {**dict.fromkeys(("zappa", "infowaym", "endeavor", "pb570", "430vx", "p55va", "p55tvp4", "p55t2p4", "vs440fx"),
                                  {"piix": "piix"}),
+                 "s1564d": {"piix": "piix", "apic": "apic", "ioapic": "ioapic"},
                  "ga686bx": {"piix4": "piix"},
                  "fic_va503p": {"vt82c586b": "vt82c586b"},
                  "revenge": {"sio": "sio"},
@@ -661,6 +662,33 @@ def cmd640_check(m, problems):
         problems.append("CMD640: 04h bit 0 clear leaves the drive there")
 
 
+def apic_check(m, problems):
+    # the version, the APIC on, and an interrupt for APIC ID 0 that waits
+    def expect(what, got, want):
+        if got != want:
+            problems.append(f"local APIC: {what} is {got:08X}h, not {want:08X}h")
+    expect("the version", m.apic_read(0x030), 0x00030011)
+    m.write(0xFEE000F1, 0x01)
+    expect("register F0h", m.apic_read(0x0F0), 0x0000010F)
+    m.write(0xFEE00313, 0x00)
+    m.write(0xFEE00300, 0x73)
+    expect("vector 73h's bit in 230h", m.apic_read(0x230) & 0x00080000, 0x00080000)
+    # its timer counts the bus clock, 37.5 MHz for MetaPC's Pentium 75, divided by two
+    m.write(0xFEE00382, 0xFF)
+    m.c.tool("run_for", ms=100)
+    left = m.apic_read(0x390)
+    ticks = 0x00FF0000 - left
+    if not 1860000 < ticks < 1890000:
+        problems.append(f"local APIC: the timer counts {ticks} in 100 ms, not 1875000")
+
+
+def ioapic_check(m, problems):
+    for reg, want in [(0x00, 0x02000000), (0x01, 0x00170011), (0x10, 0x00010000), (0x3F, 0x00000000), (0x40, 0xFFFFFFFF)]:
+        got = m.ioapic_read(reg)
+        if got != want:
+            problems.append(f"I/O APIC: register {reg:02X}h is {got:08X}h, not {want:08X}h")
+
+
 def um8669f_check(m, problems):
     """The Super I/O moves serial port 1 (logical device 1) to 2E8h as a BIOS's
     Plug and Play setup does: its scratch register (base + 7) answers there."""
@@ -1128,6 +1156,21 @@ for name, board, superio in [("sio", "revenge", "fdc37c665"), ("sio-pb520r", "pb
 case("cmd640", "pb520r", (0, 0), 16384, ["cmd640"], "cmd640",
      pci2(1, [0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x3c, 0x3d, 0x50, 0x51, 0x57, 0x59]), check=cmd640_check,
      sense=[0x1F7, 0x177, 0x3F6], others={"i430lx": "i430lx", "i82091aa": "i82091aa"}, config=IDE_DISK)
+# The APICs of the S1564D, one on its built-in code at a time. The walk writes a
+# byte of a register of the local APIC (the MCP server writes bytes), and probes
+# the interrupts that wait (200h-230h) and the priority (0A0h). An interrupt
+# is sent with the APIC on (steps). The I/O APIC's registers take 32 bits
+# at once, so they are only read (smp_machines.py has a CPU write them).
+APIC_WALK = [("apic", r, b) for r, b in [(0x030, 0), (0x080, 0), (0x0B0, 0), (0x0D0, 3), (0x0E0, 3), (0x0F0, 0), (0x0F0, 1), (0x280, 0),
+                                         (0x300, 0), (0x310, 3), (0x320, 0), (0x320, 2), (0x350, 0), (0x350, 1), (0x360, 1),
+                                         (0x360, 2), (0x370, 2), (0x380, 1), (0x390, 0), (0x3E0, 0)]]
+case("apic", "s1564d", (0, 0), 16384, ["apic"], "apic", APIC_WALK, check=apic_check,
+     extra_probes=[0xFEE000A0, 0xFEE00204, 0xFEE00220, 0xFEE00230],
+     steps=[[(("apic", 0x0F0, 1), 0x01), (("apic", 0x080, 0), tpr), (("apic", 0x310, 3), dest), (("apic", 0x300, 0), vector)]
+            for tpr in (0x00, 0x50) for dest in (0x00, 0x01, 0x0F) for vector in (0x05, 0x22, 0x41, 0x73)],
+     others={"i430hx": "i430hx", "fdc37c669_370": "fdc37c669"})
+case("ioapic", "s1564d", (0, 0), 16384, ["ioapic"], "ioapic", [("ioapic", r) for r in range(0x42)], check=ioapic_check,
+     extra_probes=[0xFEC00000, 0xFEC00010, 0xFEC00020], others={"i430hx": "i430hx", "fdc37c669_370": "fdc37c669"})
 # i430LX: 72h last, as its bit 3 locks it until a reset (the check opens the
 # SMRAM after one).
 I430LX_REGS = [0x04, 0x05, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,
@@ -1335,8 +1378,20 @@ class Machine:
         self.idx_write(ip, dp, 0x07, dev)
         return self.idx_read(ip, dp, reg)
 
+    # one byte of a register of the local APIC, all of it read; the bytes are written alone
+    def apic_read(self, reg):
+        return int.from_bytes(self.read(0xFEE00000 + reg, 4), "little")
+
+    def ioapic_read(self, reg):
+        self.write(0xFEC00000, reg)
+        return int.from_bytes(self.read(0xFEC00010, 4), "little")
+
     # a register of a walk
     def reg_read(self, r):
+        if r[0] == "apic":
+            return self.apic_read(r[1])
+        if r[0] == "ioapic":
+            return self.ioapic_read(r[1])
         if r[0] == "idx":
             return self.idx_read(r[1], r[2], r[3])
         if r[0] == "port":
@@ -1350,7 +1405,13 @@ class Machine:
         return self.pnp_read(r[1], r[2])
 
     def reg_write(self, r, v):
-        if r[0] == "idx":
+        if r[0] == "apic":
+            if v > 0xFF:  # all of the register, put back
+                v = v >> 8 * r[2] & 0xFF
+            self.write(0xFEE00000 + r[1] + r[2], v)
+        elif r[0] == "ioapic":  # the register at 10h takes 32 bits at once only
+            self.write(0xFEC00000, v)
+        elif r[0] == "idx":
             self.idx_write(r[1], r[2], r[3], v)
         elif r[0] == "port":
             v &= PORT_MASKS.get(r[1], 0xFFFF)
@@ -1378,6 +1439,10 @@ class Machine:
 
 
 def reg_name(r):
+    if r[0] == "apic":
+        return f"local APIC {r[1]:03X}h, byte {r[2]}"
+    if r[0] == "ioapic":
+        return f"I/O APIC {r[1]:02X}h"
     if r[0] == "idx":
         return f"{r[1]:X}h[{r[3]:02X}h]"
     if r[0] == "port":

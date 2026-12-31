@@ -265,6 +265,28 @@ C_PLUGIN_FUNC(sff_bus_master_write)
 C_PLUGIN_FUNC(x86_smi_trigger)
 C_PLUGIN_FUNC(stop_emulation_now)
 C_PLUGIN_FUNC(cpu_get_speed)
+/* the APICs of a multiprocessor board (apic.h, ioapic.h, smp.h): what the
+   board has, where a plugin puts its functions, the messages between the
+   local APICs and the I/O APIC, the CPU that runs, the I/O lock (the CPUs
+   take interrupts without it), and what an interrupt message does to a CPU */
+C_PLUGIN_DATA(chipset_apic_cpus)
+C_PLUGIN_DATA(chipset_ioapic_base)
+C_PLUGIN_DATA(chipset_ioapic_id)
+C_PLUGIN_DATA(apic_plugin)
+C_PLUGIN_DATA(ioapic_plugin)
+C_PLUGIN_DATA(apic_extint_cpus)
+C_PLUGIN_FUNC(apic_match)
+C_PLUGIN_FUNC(apic_bus_message)
+C_PLUGIN_FUNC(ioapic_eoi)
+C_PLUGIN_DATA(smp_cpu)
+C_PLUGIN_DATA(smp_concurrent)
+C_PLUGIN_FUNC(smp_io_lock)
+C_PLUGIN_FUNC(smp_io_unlock)
+C_PLUGIN_FUNC(smp_send_init)
+C_PLUGIN_FUNC(smp_send_startup)
+C_PLUGIN_FUNC(smp_send_smi)
+C_PLUGIN_FUNC(timer_disable)
+C_PLUGIN_DATA(cpu_busspeed)
 /* chipsets that map all of the RAM and the BIOS themselves: the mappings
    MetaPC sets (ram_low_mapping, ram_high_mapping, bios_mapping), turned
    on and off, the BIOS read through the usual handlers (rom, biosmask),

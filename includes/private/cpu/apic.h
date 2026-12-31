@@ -45,6 +45,20 @@ int apic_cpu_wakeup(int cpu, int if_flag);
   models/ioapic.c.*/
 extern int apic_extint_cpus;
 
+/*(MetaPC) The local APICs on a C plugin (plugins/chipset/apic): what the plugin gives in its
+  start, once it has mapped the registers and set the hooks of cpu_irq.h. The functions here then
+  call the plugin's. NULL: they run on the C code of cpu/apic.c.*/
+typedef struct apic_plugin_t {
+        void (*close)(void);
+        void (*reset_cpu)(int cpu);
+        void (*bus_message)(uint8_t dest, int logical, int mode, uint8_t vector, int level_triggered, int src_cpu);
+        int (*match)(uint8_t dest, int logical);
+        int (*cpu_wakeup)(int cpu, int if_flag);
+        uint32_t (*read_reg)(int cpu, uint32_t reg);
+        void (*write_reg)(int cpu, uint32_t reg, uint32_t val);
+} apic_plugin_t;
+extern const apic_plugin_t *apic_plugin;
+
 /*For the tests: a CPU's register at offset reg (FEE00000h + reg), read and written as that CPU.*/
 uint32_t apic_read_reg(int cpu, uint32_t reg);
 void apic_write_reg(int cpu, uint32_t reg, uint32_t val);

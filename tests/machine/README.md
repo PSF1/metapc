@@ -312,7 +312,12 @@ the Pentium's C plugin (`plugins/cpu/pentium`): the two CPUs taking turns
 on one host thread (`s1564d-2`, the board's `threads = 0`), and each on
 its own host thread (`s1564d-2-threads`, the default); then with two on
 the built-in dynarec (`s1564d-2-builtin`, the plugin turned off as above),
-which always takes turns. Once
+which always takes turns. The local APICs and the I/O APIC run on their
+C plugins (`plugins/chipset/apic` and `ioapic`); four more cases have two CPUs
+with both on the built-in code (`s1564d-2-c-apics`, taking turns, and
+`s1564d-2-threads-c-apics`), or one of them (`s1564d-2-threads-c-apic`,
+`s1564d-2-threads-c-ioapic`). `--plugin DIR` runs a changed copy of one of the
+two plugins, to see that the test finds the change. Once
 the BIOS is done, `smp.bin` (`smp.S`, assembled by `make-smp.sh`) runs on
 the first CPU and does what a multiprocessor operating system does at
 start: INIT and STARTUP IPIs to wake the second CPU, then interrupts
@@ -469,6 +474,8 @@ read on the plugin must be what the built-in code gives (the machine's
 | `vt82c586b` | FIC VA-503+ | VT82C586B (`vt82c586b`) | PCI, its four functions; sectors of an IDE disk read and written through the bus master, the power management timer and command, and a CPU reset checked outright |
 | `sio`, `sio-pb520r` | Intel Premiere/PCI, Packard Bell PB520R | 82378IB SIO (`sio`) | PCI (mechanism 2); the APM ports and what they ask for checked outright |
 | `cmd640` | Packard Bell PB520R | CMD640B (`cmd640`) | PCI (mechanism 2); the IDE channels turned on and off, a sector of a disk read, checked outright |
+| `apic` | Tyan S1564D | local APICs (`apic`) | the registers of the first CPU's, a byte at a time, and interrupts sent to it; the version, a waiting interrupt and the timer's speed checked outright |
+| `ioapic` | Tyan S1564D | 82093AA (`ioapic`) | its registers, read only: they take 32 bits at once, which `smp_machines.py` writes; their values after a reset checked outright |
 | `i430lx`, `i430lx-pb520r` | Intel Premiere/PCI, Packard Bell PB520R | i430LX (`i430lx`) | PCI (mechanism 2); PAM shadow, SMRAM and its lock, a hard reset through CF9h |
 | `um8669f` | Shuttle HOT-557 | UM8669F (`um866x`) | Plug and Play: serial port 1 moved to 2E8h and back |
 | `fdc37c669` | FIC VA-503+ | FDC37C669 (`fdc37c669`) | at 3F0h: serial port 1 moved to 2E8h and back, floppy controller off and on |

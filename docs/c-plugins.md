@@ -62,6 +62,8 @@ The plugins:
 | [`plugins/chipset/vt82c586b`](../plugins/chipset/vt82c586b/README.md) | the VIA VT82C586B south bridge (FIC VA-503+): a copy of MetaPC's C code |
 | [`plugins/chipset/sio`](../plugins/chipset/sio/README.md) | the Intel 82378IB SIO, a PCI-to-ISA bridge (Intel Premiere/PCI, Packard Bell PB520R): a copy of MetaPC's C code |
 | [`plugins/chipset/cmd640`](../plugins/chipset/cmd640/README.md) | the CMD640B IDE controller (Packard Bell PB520R): a copy of MetaPC's C code |
+| [`plugins/chipset/apic`](../plugins/chipset/apic/README.md) | the local APICs of two Pentiums (Tyan S1564D): a copy of MetaPC's C code |
+| [`plugins/chipset/ioapic`](../plugins/chipset/ioapic/README.md) | the Intel 82093AA I/O APIC (Tyan S1564D): a copy of MetaPC's C code |
 | [`plugins/chipset/scat`](../plugins/chipset/scat/README.md) | the C&T SCAT and SCATsx chipsets (Award 286, GW-286CT, Hyundai Super-286TR, Samsung SPC-4200P/4216P/4620P, Goldstar GDC-212M, KMX-C-02): a copy of MetaPC's C code |
 | [`plugins/chipset/headland`](../plugins/chipset/headland/README.md) | the Headland HT18 chipset (Trigem 286M, Arche AMA-932J, AMI 386SX): a copy of MetaPC's C code |
 
@@ -292,7 +294,11 @@ defines everything else itself.
   CPU after the first, the first time that CPU runs: in that copy the
   pointers of the CPU's own variables (`cpu_state`, `cr0`, the lookup tables,
   the opcode table pointers...) point at that CPU's, so the code needs no
-  change, and its own static variables are that CPU's too. So a
+  change, and its own static variables are that CPU's too. A chipset plugin is
+  compiled once, for all the CPUs: there those names (`smp_cpu`, `tsc`,
+  `cpu_state`...) are the running CPU's each time they are used, as in
+  MetaPC's own code (a macro that calls a function, `NAME` →
+  `(*metapc_host_NAME())`). So a
   plugin must not use a listed variable's name for anything else: a field, a
   local, or a parameter. A few are listed under another name for that
   reason: MetaPC's instruction count `ins` is `metapc_ins`, and the dynarec's
@@ -347,6 +353,18 @@ defines everything else itself.
   interrupts are set by the C code. On a board whose CPUs run at the same time
   only one CPU at a time is in a port or PCI handler, and the timers and the
   drives' transfers run while they all wait: a chipset plugin needs no locks.
+  The exception is the plugin of the local APICs, whose part for the CPU core
+  (`cpu_apic_irq_pending`, `cpu_apic_irq_ack`, `cpu_apic_nmi_pending` and
+  `cpu_apic_nmi_ack` of [`cpu_irq.h`](../includes/private/cpu/cpu_irq.h)) is
+  called with no lock: what changes something there takes `smp_io_lock()` while
+  `smp_concurrent` is set. The APICs' plugins give MetaPC their functions in
+  their start, in `apic_plugin` and `ioapic_plugin`
+  ([`apic.h`](../includes/private/cpu/apic.h),
+  [`ioapic.h`](../includes/private/models/ioapic.h)), through which the
+  multiprocessor scheduler, the board and each other call them, on the plugin or
+  on the C code (`apic_bus_message()`, `apic_match()`, `ioapic_eoi()`); what the
+  board has is in `chipset_apic_cpus`, `chipset_ioapic_base` and
+  `chipset_ioapic_id`.
   Memory of the board's own, with handlers of the chipset's, is added with
   `mem_mapping_add()`; its handlers note the pages they reach as RAM
   accesses do (`addreadlookup()`, `addwritelookup()` with
@@ -439,7 +457,8 @@ IBM XT with an 8088, 80188 or V20; 386, 486, Super Socket 7, Socket 8 and
 Slot 1 boards with a model of each kind the seven dynarec plugins run)
 booting the MetaPC test BIOS (`src/testbios`), and compares them with the
 built-in cores on the same machines. `tests/machine/smp_machines.py` runs
-the dual-Pentium Tyan S1564D on the Pentium plugin and on the built-in core.
+the dual-Pentium Tyan S1564D on the Pentium plugin and on the built-in core,
+with its APICs on their plugins and on the built-in code.
 They need an installed MetaPC and no ROMs; see `tests/machine/README.md`.
 
 ## The 80186 and 80188
@@ -620,7 +639,7 @@ compares everything the chipset does: each value read, each memory state it
 sets, each change to the caches, the A20 gate and CPU resets of port 92h, the
 memory remapping, and the board's devices it turns on and off (floppy, IDE,
 serial and parallel ports). The OPTi 82C495, ACC, ALi M1429, CS8230,
-NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq, i430FX, i430LX, i430HX, i430VX, i440FX, i440BX, MVP3, PIIX, VT82C586B, SIO, CMD640, SCAMP, Acer 386SX, SiS 496/497, Dell System 200, Intel board, SCAT and Headland plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
+NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq, i430FX, i430LX, i430HX, i430VX, i440FX, i440BX, MVP3, PIIX, VT82C586B, SIO, CMD640, APIC, I/O APIC, SCAMP, Acer 386SX, SiS 496/497, Dell System 200, Intel board, SCAT and Headland plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
 as on that board, where they share their ports; the ALi M1429's programs
 also reset the PC without starting the machine again, and half of them run
 with a Cyrix CPU; the CS8230's run with several amounts of RAM, as it maps
@@ -661,6 +680,9 @@ tests/test-chipset diff i440bx 500                            # also mvp3: their
 tests/test-chipset diff i430lx 500                            # PCI, its reset port, SMRAM
 tests/test-chipset diff piix 500                              # also piix4, vt82c586b: south bridges, IDE bus master
 tests/test-chipset diff sio 500                               # also cmd640: PCI and the APM ports
+tests/test-chipset diff apic 500                              # also ioapic, and apics: both plugins, two CPUs
+tests/test-chipset apic-reset-race                            # a reset clears an APIC while its CPU asks it, without the lock
+tests/test-chipset apic-cost                                  # not a test: ns for each question for an interrupt
 tests/test-chipset piix4-pm                                   # its power management, on both
 tests/test-chipset diff scamp 500                             # ports, EMS and RAM mappings
 tests/test-chipset scamp-banks                                # its DRAM settings, on the C code

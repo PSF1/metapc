@@ -16,6 +16,9 @@
 #include "apic.h"
 #include "ioapic.h"
 #include "smp.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 #define LVT_MASKED (1 << 16)
 #define LVT_PERIODIC (1 << 17)
@@ -49,6 +52,8 @@ static int lapic_count;
 static mem_mapping_t apic_mapping;
 
 int apic_extint_cpus;
+
+const apic_plugin_t *apic_plugin; /*plugins/chipset/apic, when it runs the local APICs*/
 
 static int highest_bit(const uint32_t *bits) {
         int c;
@@ -182,6 +187,8 @@ static void apic_hook_nmi_ack(void) {
 }
 
 int apic_cpu_wakeup(int cpu, int if_flag) {
+        if (apic_plugin)
+                return apic_plugin->cpu_wakeup(cpu, if_flag);
         if (cpu < 0 || cpu >= lapic_count)
                 return 0;
         return (if_flag && lapic_irq_pending(&lapic[cpu])) || lapic_nmi_pending(&lapic[cpu]);
@@ -266,10 +273,15 @@ static void lapic_deliver(int mask, int mode, uint8_t vector, int level) {
         }
 }
 
-int apic_match(uint8_t dest, int logical) { return lapic_match(dest, logical); }
+int apic_match(uint8_t dest, int logical) {
+        return apic_plugin ? apic_plugin->match(dest, logical) : lapic_match(dest, logical);
+}
 
 void apic_bus_message(uint8_t dest, int logical, int mode, uint8_t vector, int level_triggered, int src_cpu) {
-        (void)src_cpu;
+        if (apic_plugin) {
+                apic_plugin->bus_message(dest, logical, mode, vector, level_triggered, src_cpu);
+                return;
+        }
         lapic_deliver(lapic_match(dest, logical), mode, vector, level_triggered);
 }
 
@@ -501,10 +513,16 @@ static void lapic_write(lapic_t *a, uint32_t reg, uint32_t val) {
         }
 }
 
-uint32_t apic_read_reg(int cpu, uint32_t reg) { return (cpu >= 0 && cpu < lapic_count) ? lapic_read(&lapic[cpu], reg) : 0; }
+uint32_t apic_read_reg(int cpu, uint32_t reg) {
+        if (apic_plugin)
+                return apic_plugin->read_reg(cpu, reg);
+        return (cpu >= 0 && cpu < lapic_count) ? lapic_read(&lapic[cpu], reg) : 0;
+}
 
 void apic_write_reg(int cpu, uint32_t reg, uint32_t val) {
-        if (cpu >= 0 && cpu < lapic_count)
+        if (apic_plugin)
+                apic_plugin->write_reg(cpu, reg, val);
+        else if (cpu >= 0 && cpu < lapic_count)
                 lapic_write(&lapic[cpu], reg, val);
 }
 
@@ -534,6 +552,10 @@ void apic_reset_cpu(int cpu) {
         lapic_t *a;
         uint8_t id;
 
+        if (apic_plugin) {
+                apic_plugin->reset_cpu(cpu);
+                return;
+        }
         if (cpu < 0 || cpu >= lapic_count)
                 return;
         a = &lapic[cpu];
@@ -557,6 +579,13 @@ void apic_reset_cpu(int cpu) {
 void apic_init(int cpus) {
         int c;
 
+        apic_plugin = NULL;
+#ifdef PCEM_TINYCC
+        chipset_apic_cpus = cpus;
+        if (c_chipset_start("apic"))
+                return; /*plugins/chipset/apic*/
+        apic_plugin = NULL; /*a start that failed may have set it*/
+#endif
         memset(lapic, 0, sizeof(lapic));
         lapic_count = cpus;
         apic_extint_cpus = 0;
@@ -579,6 +608,11 @@ void apic_init(int cpus) {
 void apic_close(void) {
         int c;
 
+        if (apic_plugin) {
+                apic_plugin->close();
+                apic_plugin = NULL;
+                return;
+        }
         cpu_apic_active = 0;
         for (c = 0; c < lapic_count; c++)
                 timer_disable(&lapic[c].timer);

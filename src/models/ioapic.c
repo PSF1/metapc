@@ -10,6 +10,9 @@
 #include "mem.h"
 #include "apic.h"
 #include "ioapic.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 /*Redirection entry bits (low dword)*/
 #define RTE_DELIVERY_STATUS (1 << 12)
@@ -30,6 +33,8 @@ static struct {
         int present;
         mem_mapping_t mapping;
 } ioapic;
+
+const ioapic_plugin_t *ioapic_plugin; /*plugins/chipset/ioapic, when it runs the I/O APIC*/
 
 static int rte_mode(int pin) { return (ioapic.rte_lo[pin] >> 8) & 7; }
 
@@ -66,6 +71,10 @@ static void ioapic_send(int pin) {
 }
 
 void ioapic_set_pin(int pin, int state) {
+        if (ioapic_plugin) {
+                ioapic_plugin->set_pin(pin, state);
+                return;
+        }
         if (!ioapic.present || pin < 0 || pin >= IOAPIC_PINS)
                 return;
         if (state == 2) { /*a pulse*/
@@ -90,6 +99,10 @@ void ioapic_set_pin(int pin, int state) {
 void ioapic_eoi(uint8_t vector) {
         int pin;
 
+        if (ioapic_plugin) {
+                ioapic_plugin->eoi(vector);
+                return;
+        }
         if (!ioapic.present)
                 return;
         for (pin = 0; pin < IOAPIC_PINS; pin++) {
@@ -102,6 +115,8 @@ void ioapic_eoi(uint8_t vector) {
 }
 
 uint32_t ioapic_read_reg(uint8_t reg) {
+        if (ioapic_plugin)
+                return ioapic_plugin->read_reg(reg);
         switch (reg) {
         case 0x00:
                 return (uint32_t)ioapic.id << 24;
@@ -119,6 +134,10 @@ uint32_t ioapic_read_reg(uint8_t reg) {
 }
 
 void ioapic_write_reg(uint8_t reg, uint32_t val) {
+        if (ioapic_plugin) {
+                ioapic_plugin->write_reg(reg, val);
+                return;
+        }
         if (reg == 0x00) {
                 ioapic.id = (val >> 24) & 0x0f;
                 return;
@@ -182,6 +201,10 @@ static void ioapic_mem_writeb(uint32_t addr, uint8_t val, void *p) {
 void ioapic_reset(void) {
         int pin;
 
+        if (ioapic_plugin) {
+                ioapic_plugin->reset();
+                return;
+        }
         ioapic.index = 0;
         for (pin = 0; pin < IOAPIC_PINS; pin++) {
                 ioapic.rte_lo[pin] = RTE_MASKED;
@@ -192,6 +215,14 @@ void ioapic_reset(void) {
 }
 
 void ioapic_init(uint32_t base, uint8_t id) {
+        ioapic_plugin = NULL;
+#ifdef PCEM_TINYCC
+        chipset_ioapic_base = base;
+        chipset_ioapic_id = id;
+        if (c_chipset_start("ioapic"))
+                return; /*plugins/chipset/ioapic*/
+        ioapic_plugin = NULL; /*a start that failed may have set it*/
+#endif
         memset(&ioapic, 0, sizeof(ioapic));
         ioapic.base = base;
         ioapic.id = id & 0x0f;
@@ -202,6 +233,11 @@ void ioapic_init(uint32_t base, uint8_t id) {
 }
 
 void ioapic_close(void) {
+        if (ioapic_plugin) {
+                ioapic_plugin->close();
+                ioapic_plugin = NULL;
+                return;
+        }
         ioapic.present = 0;
         apic_extint_cpus = 0;
 }

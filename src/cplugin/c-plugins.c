@@ -402,7 +402,7 @@ static int add_types(c_plugin_t *p) {
   with no C code of its own (opti802g, suntac286) is asked for by the hardware MetaPC
   has for boards with it (model.c), which does not start without the
   plugin.*/
-static const char *const chipset_names[] = {"opti495", "opti802g", "acc2036", "acc2168", "acc3221", "ali1429", "cs8230", "neat", "sl82c460", "vl82c480", "wd76c10", "um8669f", "um8881f", "fdc37c669", "fdc37c669_370", "fdc37c665", "fdc37c932fr", "pc87306", "pc87307", "w83877f", "w83877tf", "w83977tf", "i82091aa", "f82c710", "compaq", "i430fx", "i430lx", "i430hx", "i430vx", "i440fx", "i440bx", "mvp3", "scamp", "acer386sx", "sis496", "dells200", "intel_batman", "intel_endeavor", "intel_zappa", "piix", "piix4", "vt82c586b", "sio", "cmd640", "scat", "scatsx", "headland", "suntac286", NULL};
+static const char *const chipset_names[] = {"opti495", "opti802g", "acc2036", "acc2168", "acc3221", "ali1429", "cs8230", "neat", "sl82c460", "vl82c480", "wd76c10", "um8669f", "um8881f", "fdc37c669", "fdc37c669_370", "fdc37c665", "fdc37c932fr", "pc87306", "pc87307", "w83877f", "w83877tf", "w83977tf", "i82091aa", "f82c710", "compaq", "i430fx", "i430lx", "i430hx", "i430vx", "i440fx", "i440bx", "mvp3", "scamp", "acer386sx", "sis496", "dells200", "intel_batman", "intel_endeavor", "intel_zappa", "piix", "piix4", "vt82c586b", "sio", "cmd640", "scat", "scatsx", "headland", "suntac286", "apic", "ioapic", NULL};
 
 static c_plugin_t *chipset_plugin(const char *name);
 
@@ -869,6 +869,24 @@ static int plugin_files(c_plugin_t *p, name_list_t *dirs, name_list_t *files) {
 /*The address of a variable of MetaPC's (or a table's) for the plugin compiled for CPU cpu.*/
 static void *export_addr(const c_export_t *e, int cpu) { return e->cpu_addr ? e->cpu_addr(&cpu_ctxs[cpu]) : e->addr; }
 
+/*A chipset plugin is compiled once, and runs on the thread of any CPU of the machine: a variable
+  of each CPU (cpu_ctx.h) has to be the running CPU's there, as in MetaPC's own code. Where the
+  variable is in the CPU's context, or -1: one variable for every CPU, or a CPU plugin, which has
+  a copy for each.*/
+static ptrdiff_t running_cpu_offset(const c_plugin_t *p, const c_export_t *e) {
+        ptrdiff_t offset;
+
+        if (strcmp(p->kind, "chipset") || !e->cpu_addr)
+                return -1;
+        offset = (char *)export_addr(e, 0) - (char *)&cpu_ctxs[0];
+        if (offset < 0 || offset >= (ptrdiff_t)sizeof(cpu_ctx_t) || (char *)export_addr(e, 1) != (char *)&cpu_ctxs[1] + offset)
+                return -1;
+        return offset;
+}
+
+/*The running CPU's context, which those plugins call.*/
+static void *running_cpu(void) { return cpu_cur; }
+
 static int compile(c_plugin_t *p) {
         name_list_t dirs = {{0}, 0}, files = {{0}, 0};
         const c_export_t *e;
@@ -916,17 +934,25 @@ static int compile(c_plugin_t *p) {
 
         /*The pointers to MetaPC's variables, on their own (the headers declare
           them with their real types once the macros are in), then a macro for
-          each one.*/
+          each one. A variable of the running CPU (running_cpu_offset()) has a
+          function that gives its address in place of a pointer.*/
         for (e = c_exports; e->name; e++)
                 if (e->kind == C_EXPORT_DATA || e->kind == C_EXPORT_TABLE_PTR)
-                        glue_size += strlen(e->name) + 32;
+                        glue_size += strlen(e->name) + 112;
+        glue_size += 64; /*metapc_running_cpu()*/
         glue = malloc(glue_size);
-        glue[0] = 0;
+        strcpy(glue, "void *metapc_running_cpu(void);\n");
         for (e = c_exports; e->name; e++) {
                 if (e->kind == C_EXPORT_DATA || e->kind == C_EXPORT_TABLE_PTR) {
-                        strcat(glue, "void *metapc_host_");
-                        strcat(glue, e->name);
-                        strcat(glue, ";\n");
+                        ptrdiff_t offset = running_cpu_offset(p, e);
+                        size_t used = strlen(glue);
+
+                        if (offset >= 0)
+                                snprintf(glue + used, glue_size - used,
+                                         "void *metapc_host_%s(void) { return (char *)metapc_running_cpu() + %d; }\n", e->name,
+                                         (int)offset);
+                        else
+                                snprintf(glue + used, glue_size - used, "void *metapc_host_%s;\n", e->name);
                 }
         }
         if (tcc_compile_string(p->tcc, glue) < 0) {
@@ -937,7 +963,8 @@ static int compile(c_plugin_t *p) {
                 if (e->kind == C_EXPORT_DATA || e->kind == C_EXPORT_TABLE_PTR) {
                         char macro[128];
 
-                        snprintf(macro, sizeof(macro), "(*metapc_host_%s)", e->name);
+                        snprintf(macro, sizeof(macro), running_cpu_offset(p, e) >= 0 ? "(*metapc_host_%s())" : "(*metapc_host_%s)",
+                                 e->name);
                         tcc_define_symbol(p->tcc, e->name, macro);
                 }
         }
@@ -957,6 +984,7 @@ static int compile(c_plugin_t *p) {
         for (e = c_exports; e->name; e++)
                 if (e->kind == C_EXPORT_FUNC)
                         tcc_add_symbol(p->tcc, e->name, e->addr);
+        tcc_add_symbol(p->tcc, "metapc_running_cpu", running_cpu);
 #if !defined(_WIN32)
         {
                 char path[1100];
@@ -985,6 +1013,8 @@ static int compile(c_plugin_t *p) {
                         char name[128];
                         void **ptr;
 
+                        if (running_cpu_offset(p, e) >= 0)
+                                continue;
                         snprintf(name, sizeof(name), "metapc_host_%s", e->name);
                         ptr = tcc_get_symbol(p->tcc, name);
                         *ptr = export_addr(e, p->cpu);
@@ -1289,6 +1319,9 @@ void c_cpu_report(void) {
 int c_chipset_enabled = 1;
 
 int chipset_pci_card;
+int chipset_apic_cpus;
+uint32_t chipset_ioapic_base;
+uint8_t chipset_ioapic_id;
 void (*chipset_pci_reset)(void);
 
 /*The port handlers a chipset plugin sets while it starts, taken out again if

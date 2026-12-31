@@ -45,6 +45,9 @@
 #include "keyboard_at.h"
 #include "acer386sx.h"
 #include "pit.h"
+#include "apic.h"
+#include "ioapic.h"
+#include "smp.h"
 #include "c-plugins.h"
 
 #include "c-exports-table.h"

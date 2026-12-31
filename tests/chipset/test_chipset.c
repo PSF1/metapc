@@ -110,6 +110,15 @@
                     RAM at the end is compared
           headland  plugins/chipset/headland against src/models/headland.c, the
                     same way, on three boards
+          apic      plugins/chipset/apic against src/cpu/apic.c, the local
+                    APICs of two CPUs: both CPUs reach their registers, each
+                    with a time of its own, and take interrupts and NMIs (the
+                    hooks of cpu_irq.h), also while the CPUs run at the same
+                    time, when the I/O lock must be held; the I/O APIC, whose
+                    inputs change, is on its C code
+          ioapic    plugins/chipset/ioapic against src/models/ioapic.c, in the
+                    same programs, with the local APICs on their C code
+          apics     both plugins together
 
     test-chipset port92 [--plugin DIR] [-v]
         The port 92h of the OPTi 82C802G plugin: the A20 gate and the CPU
@@ -163,6 +172,21 @@
         plugin, as tests/piix does with the C code alone: GPEN and PMEN are
         two registers, and the timer runs at 3.579545 MHz.
 
+    test-chipset apic-fallback
+        A plugin for the local APICs whose start fails after it has put itself
+        in: they run on the C code.
+
+    test-chipset apic-reset-race [--plugin DIR]
+
+  A reset of the machine clears the local APIC of a CPU while that CPU, on its
+  own thread, asks it for an interrupt, which takes no lock: the question has
+  to end.
+
+    test-chipset apic-cost [--plugin DIR]
+        Not a test: how long the CPU's question after each block of code takes
+        (is there an interrupt or an NMI?), on the C code and on the plugin,
+        with nothing waiting. For a PC that does nothing else.
+
     test-chipset banks [--plugin DIR] [-v]
         The DRAM banks of the OPTi 82C802G plugin (register 24h): for
         several amounts of RAM, sizes the memory as the IBM PS/ValuePoint
@@ -185,6 +209,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <pthread.h>
+#include <unistd.h>
 
 #include "ibm.h"
 #include "cpu.h"
@@ -238,6 +265,10 @@
 #include "pit.h"
 #include "scat.h"
 #include "headland.h"
+#include "apic.h"
+#include "ioapic.h"
+#include "cpu_irq.h"
+#include "smp.h"
 #include "x86.h"
 #include "fdc.h"
 #include "fdd.h"
@@ -344,7 +375,12 @@ enum {
         EV_CYCLES,
         EV_SMI,
         EV_POWER_OFF,
-        EV_INVALIDATE
+        EV_INVALIDATE,
+        EV_IO_LOCK,
+        EV_PIC_ACK,
+        EV_SMP_SEND,
+        EV_TIMER_DISABLE,
+        EV_APIC
 };
 static const char *const event_names[] = {"read",
                                           "mem_set_mem_state",
@@ -396,7 +432,12 @@ static const char *const event_names[] = {"read",
                                           "the CPU's cycles",
                                           "x86_smi_trigger",
                                           "stop_emulation_now",
-                                          "mem_invalidate_range"};
+                                          "mem_invalidate_range",
+                                          "the I/O lock",
+                                          "picinterrupt",
+                                          "INIT, STARTUP or SMI sent",
+                                          "timer_disable",
+                                          "the APICs' state"};
 
 typedef struct event_t {
         int kind;
@@ -685,16 +726,35 @@ int device_get_config_int(char *s) {
 /*The last timer added; a program that uses it runs its callback itself.*/
 uint64_t TIMER_USEC = 1ull << 32;
 static pc_timer_t *added_timer;
+/*All of them, for the APICs: one for each CPU.*/
+#define MAX_TIMERS 16
+static pc_timer_t *timers[MAX_TIMERS];
+static int timer_count;
+static uint32_t timer_number(pc_timer_t *timer) {
+        int c;
+
+        for (c = 0; c < timer_count; c++)
+                if (timers[c] == timer)
+                        return c;
+        return MAX_TIMERS;
+}
 void timer_add(pc_timer_t *timer, void (*callback)(void *p), void *p, int start_timer) {
         memset(timer, 0, sizeof(pc_timer_t));
         timer->callback = callback;
         timer->p = p;
         timer->enabled = start_timer;
         added_timer = timer;
+        if (timer_count < MAX_TIMERS)
+                timers[timer_count++] = timer;
 }
 void timer_enable(pc_timer_t *timer) {
         timer->enabled = 1;
-        event(EV_TIMER, timer->ts_integer, timer->ts_frac, 0);
+        event(EV_TIMER, timer->ts_integer, timer->ts_frac, timer_number(timer));
+}
+void timer_disable(pc_timer_t *timer) {
+        if (timer->enabled)
+                event(EV_TIMER_DISABLE, timer_number(timer), 0, 0);
+        timer->enabled = 0;
 }
 
 /*What an access to the timer of the Intel Premiere/PCI takes from the CPU's
@@ -767,6 +827,44 @@ void ide_set_bus_master(int (*read_data)(int channel, uint8_t *data, int size, v
 }
 /*The north bridge's part of a reset of the PCI bus.*/
 static void pci_reset_standin(void) { event(EV_HARD_RESET, 4, 0, 0); }
+
+/*What the APICs have to do with: the CPUs' interrupts and NMIs (pic.c, nmi.c, the hooks of
+  386_common.c), the multiprocessor scheduler (smp.c), and the I/O lock (smp_lock.c), which one
+  thread takes here: it is an event, with the state of the running CPU's local APIC, so that a
+  change made outside of the lock shows.*/
+int pic_intpending;
+int nmi, nmi_auto_clear;
+extern int cpu_busspeed; /*86box/shim.c*/
+int cpu_apic_active;
+int (*cpu_apic_irq_pending)(void);
+uint8_t (*cpu_apic_irq_ack)(void);
+int (*cpu_apic_nmi_pending)(void);
+void (*cpu_apic_nmi_ack)(void);
+volatile int smp_concurrent;
+static int io_lock_depth;
+static uint32_t apic_state(void) {
+        uint32_t reg, sum = 0;
+
+        for (reg = 0x100; reg < 0x280; reg += 0x10)
+                sum = sum * 31 + apic_read_reg(smp_cpu, reg);
+        return sum * 8 + (nmi ? 4 : 0) + (nmi_auto_clear ? 2 : 0) + (apic_cpu_wakeup(smp_cpu, 0) ? 1 : 0);
+}
+void smp_io_lock(void) {
+        io_lock_depth++;
+        event(EV_IO_LOCK, 1, io_lock_depth, apic_state());
+}
+void smp_io_unlock(void) {
+        event(EV_IO_LOCK, 0, io_lock_depth, apic_state());
+        io_lock_depth--;
+}
+uint8_t picinterrupt() {
+        event(EV_PIC_ACK, io_lock_depth, 0, 0);
+        pic_intpending = 0;
+        return 0x71;
+}
+void smp_send_init(int cpu) { event(EV_SMP_SEND, 1, cpu, 0); }
+void smp_send_startup(int cpu, uint8_t vector) { event(EV_SMP_SEND, 2, cpu, vector); }
+void smp_send_smi(int cpu) { event(EV_SMP_SEND, 3, cpu, 0); }
 
 /*What the chipset does when the CPU enters and leaves System Management
   Mode (i430FX); the programs of a PCI chipset call them now and then.*/
@@ -936,6 +1034,16 @@ static void piix4_board_start(void) { piix4_init(7, 0x08, 0x09, 0x0a, 0x0b, pci_
 static void vt82c586b_board_start(void) { vt82c586b_init(7, 8, 9, 10, 0); }
 static void sio_board_start(void) { sio_init(2, 0x0c, 0x0e, 0x06, 0); }
 static void cmd640_board_start(void) { cmd640b_init(1); }
+/*The APICs of the Tyan S1564D, as s1564d_init() and smp_init() start them after the machine
+  before let them go*/
+static int apic_cpu_count = 2;
+static void apics_board_start(void) {
+        cpu_cur_set(&cpu_ctxs[0]);
+        apic_close();
+        ioapic_close();
+        ioapic_init(IOAPIC_BASE, 2);
+        apic_init(apic_cpu_count);
+}
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
         scat_init();
@@ -1203,6 +1311,9 @@ static const uint16_t um8669f_prologue[] = {0x108, 0xaa, 0x108, 0xc1, 0x109, 0x8
   with, one after another.*/
 static const int ram_sizes[] = {512, 640, 768, 896, 1024, 2048, 16384};
 
+struct chipset_t;
+static void run_apic_program(const struct chipset_t *chip, int seed, int on_plugin);
+
 typedef struct chipset_t {
         const char *name;
         const char *plugin;      /*its directory in plugins/chipset*/
@@ -1266,6 +1377,9 @@ typedef struct chipset_t {
         /*What only a PCI program of this chipset does, one access in four.*/
         void (*step)(uint32_t v, uint32_t w);
         int pci_funcs; /*how many functions are read at the end (0: 2)*/
+        /*A chipset with programs of its own (the APICs).*/
+        void (*program)(const struct chipset_t *chip, int seed, int on_plugin);
+        const char *plugin2; /*another plugin that runs with it (NULL: none)*/
 } chipset_t;
 
 #define LEN(a) (sizeof(a) / sizeof(a[0]))
@@ -1361,6 +1475,10 @@ static const chipset_t chipsets[] = {
         {"headland", "headland", {"headland"}, headland_c_start, 0x1ed, LIST(headland_indexes), LIST(headland_data), 1, NULL,
          1, 1, .romsets = headland_romsets, .romset_count = 3, .ram_mappings = 1, .mem_sizes = headland_mem_sizes,
          .mem_size_count = 10},
+        {"apic", "apic", {"apic"}, .board_start = apics_board_start, .program = run_apic_program},
+        {"ioapic", "ioapic", {"ioapic"}, .board_start = apics_board_start, .program = run_apic_program},
+        {"apics", "apic", {"apic", "ioapic"}, .board_start = apics_board_start, .program = run_apic_program,
+         .plugin2 = "ioapic"},
 };
 
 static const chipset_t *find_chipset(const char *name) {
@@ -1499,6 +1617,7 @@ static void read_logical_devices(const chipset_t *chip) {
 static void chipset_ports_clear(void) {
         io_init();
         added_count = 0; /*mem_init()*/
+        timer_count = 0; /*timer_reset()*/
         ram_low_handled = 0;
         ram_low_mapping.enable = 1;
         ram_low_mapping.base = 0;
@@ -1512,17 +1631,19 @@ static void chipset_ports_clear(void) {
 
 /*Start the chipset as a machine start does.*/
 static void start(const chipset_t *chip, int on_plugin) {
+        int c;
+
         chipset_ports_clear();
         if (chip->board_start) {
                 c_chipset_enabled = on_plugin;
                 chip->board_start();
-                if (on_plugin && !c_chipset_reset(chip->starts[0])) {
-                        fprintf(stdout, "the C plugin did not set %s up (run with -v to see why)\n", chip->starts[0]);
-                        exit(1);
+                for (c = 0; on_plugin && c < 3 && chip->starts[c]; c++) {
+                        if (!c_chipset_reset(chip->starts[c])) {
+                                fprintf(stdout, "the C plugin did not set %s up (run with -v to see why)\n", chip->starts[c]);
+                                exit(1);
+                        }
                 }
         } else if (on_plugin) {
-                int c;
-
                 c_chipset_enabled = 1;
                 for (c = 0; c < 3 && chip->starts[c]; c++) {
                         if (!c_chipset_start(chip->starts[c])) {
@@ -2030,6 +2151,223 @@ static void run_mapping_program(const chipset_t *chip, int seed, int on_plugin) 
         }
 }
 
+/* ---- The local APICs and the I/O APIC ---- */
+
+/*Registers of a local APIC, those with more to them more often.*/
+static const uint16_t apic_regs[] = {0x020, 0x030, 0x080, 0x080, 0x080, 0x090, 0x0a0, 0x0b0, 0x0b0, 0x0b0, 0x0b0, 0x0b0,
+                                     0x0d0, 0x0e0, 0x0f0, 0x0f0, 0x100, 0x120, 0x170, 0x180, 0x1a0, 0x1f0, 0x200, 0x220,
+                                     0x270, 0x280, 0x280, 0x300, 0x300, 0x300, 0x300, 0x300, 0x300, 0x310, 0x310, 0x320,
+                                     0x320, 0x350, 0x360, 0x370, 0x380, 0x380, 0x380, 0x390, 0x390, 0x3e0, 0x3f0};
+static const uint8_t ioapic_regs[] = {0x00, 0x01, 0x02, 0x03, 0x0f, 0x40, 0xff};
+static const int apic_modes[] = {APIC_DM_FIXED, APIC_DM_FIXED, APIC_DM_FIXED, APIC_DM_FIXED, APIC_DM_LOWEST, APIC_DM_LOWEST,
+                                 APIC_DM_SMI, 3, APIC_DM_NMI, APIC_DM_INIT, APIC_DM_STARTUP, APIC_DM_EXTINT};
+static const uint8_t apic_dests[] = {0x00, 0x01, 0x02, 0x03, 0x0f, 0xff, 0x11, 0x12, 0xf1};
+static const int bus_speeds[] = {0, 33333333, 50000000, 60000000, 66666666};
+
+/*A value a system would write to a register (any, one time in eight).*/
+static uint32_t apic_value(uint32_t reg, uint32_t v, uint32_t w) {
+        /*often one of three, sent again as an edge and as a level*/
+        uint32_t vector = (v & 0x800) ? 0x31 + (w % 3) * 0x40 : (v & 0x700) ? 0x10 + (w % 0xf0) : w % 0x20;
+        uint32_t mode = apic_modes[(w >> 8) % LEN(apic_modes)] << 8;
+
+        if (!(v & 7))
+                return w;
+        switch (reg) {
+        case 0x020:
+                return (w & 1) << 24;
+        case 0x080:
+                return (v & 8) ? (w & 0xf0) : (w & 0xcf) | 0x30; /*the class of the three*/
+        case 0x0d0:
+                return apic_dests[w % LEN(apic_dests)] << 24;
+        case 0x0e0:
+                return (v & 0x18) ? 0xffffffff : 0x0fffffff;
+        case 0x0f0:
+                return ((v & 0x78) ? 0x100 : 0) | vector;
+        case 0x300:
+                return vector | mode | (w & 0xc800) | ((w >> 4) & 0xc0000);
+        case 0x310:
+                return apic_dests[w % LEN(apic_dests)] << 24;
+        case 0x320:
+                return vector | ((v & 0x18) ? 0 : 0x10000) | ((v & 0x20) ? 0x20000 : 0);
+        case 0x350:
+        case 0x360:
+        case 0x370:
+                return vector | mode | ((v & 0x18) ? 0 : 0x10000);
+        case 0x380:
+                return w % ((v & 0x18) ? 5000 : 0x40000000);
+        case 0x3e0:
+                return w & 0xb;
+        }
+        return w;
+}
+
+static mem_mapping_t *mapping_at(uint32_t base) {
+        int c;
+
+        for (c = 0; c < added_count; c++)
+                if (added[c]->enable && added[c]->base == base)
+                        return added[c];
+        fprintf(stdout, "nothing is mapped at %08X\n", base);
+        exit(1);
+}
+static void mapping_read(mem_mapping_t *m, uint32_t addr, int size) {
+        event(EV_READ, addr, size == 1 ? m->read_b(addr, m->p) : size == 2 ? m->read_w(addr, m->p) : m->read_l(addr, m->p), size);
+}
+static void mapping_write(mem_mapping_t *m, uint32_t addr, uint32_t val, int size) {
+        if (size == 1)
+                m->write_b(addr, val, m->p);
+        else if (size == 2)
+                m->write_w(addr, val, m->p);
+        else
+                m->write_l(addr, val, m->p);
+}
+
+/*The timers that are due fire, as timer_process() does between the CPUs' periods: on the first
+  CPU's thread.*/
+static void apic_timers(void) {
+        cpu_ctx_t *cur = cpu_cur;
+        int c;
+
+        cpu_cur_set(&cpu_ctxs[0]);
+        for (c = 0; c < timer_count; c++) {
+                if (timers[c]->enabled && (int32_t)(timers[c]->ts_integer - (uint32_t)tsc) <= 0) {
+                        timers[c]->enabled = 0;
+                        event(EV_TIMER, c, 0, 0xffffffff);
+                        timers[c]->callback(timers[c]->p);
+                }
+        }
+        cpu_cur_set(cur);
+}
+
+/*Both CPUs' time goes on, the second one's not quite with the first's.*/
+static void apic_time(uint64_t by, uint32_t skew) {
+        cpu_ctx_t *cur = cpu_cur;
+        uint64_t now;
+
+        cpu_cur_set(&cpu_ctxs[0]);
+        now = tsc += by;
+        cpu_cur_set(&cpu_ctxs[1]);
+        tsc = now + (skew % 3000);
+        cpu_cur_set(cur);
+}
+
+/*A program of the APICs: the two CPUs in turn reach the registers of their local APIC, those of
+  the I/O APIC, and take what waits for them; the I/O APIC's inputs, the 8259 and the NMI line
+  change; time goes by, and the APICs' timers fire.*/
+static void run_apic_program(const chipset_t *chip, int seed, int on_plugin) {
+        int bus_speed = cpu_busspeed;
+        int c, n;
+
+        recording = on_plugin;
+        event_count[recording] = 0;
+        port92_events = 0;
+        mem_size = 4096;
+        rng = 0x9e3779b9u ^ (uint32_t)(seed * 2654435761u);
+        if (!rng)
+                rng = 1;
+        cpu_cur_set(&cpu_ctxs[0]);
+        tsc = 0;
+        apic_time((uint64_t)next_rand() << (seed % 8), next_rand());
+        pic_intpending = nmi = nmi_auto_clear = 0;
+        nmi_mask = 1;
+        smp_concurrent = 0;
+        apic_cpu_count = (seed % 8) ? 2 : 1;
+        cpu_busspeed = bus_speeds[seed % LEN(bus_speeds)];
+        start(chip, on_plugin);
+        for (c = 0; (seed & 3) && c < 2; c++) {
+                /*both APICs on, as a system has them*/
+                apic_write_reg(c, 0x0f0, 0x1ff);
+                apic_write_reg(c, 0x0d0, 0x01000000 << c);
+        }
+        for (n = 0; n < 600; n++) {
+                uint32_t r = next_rand() % 100, v = next_rand(), w = next_rand();
+                int size = (v & 0x7000) ? 4 : (v & 0x8000) ? 2 : 1;
+
+                cpu_cur_set(&cpu_ctxs[apic_cpu_count == 2 ? (v >> 31) : 0]);
+                smp_concurrent = (v >> 30) & 1;
+                if (r < 40) {
+                        uint32_t reg = apic_regs[(v >> 16) % LEN(apic_regs)];
+                        uint32_t addr = APIC_BASE + reg + ((size == 4) ? 0 : (w >> 28) & 3 & ~(size - 1));
+
+                        if (!(v & 0xf00))
+                                addr += 4 * (w & 3); /*between the registers*/
+                        if (v & 0x100000)
+                                mapping_write(mapping_at(APIC_BASE), addr, apic_value(reg, v, w), size);
+                        else
+                                mapping_read(mapping_at(APIC_BASE), addr, size);
+                } else if (r < 55) {
+                        mem_mapping_t *m = mapping_at(IOAPIC_BASE);
+                        uint8_t reg = (v & 0xf0000) ? 0x10 + (v >> 20) % (2 * IOAPIC_PINS) : ioapic_regs[(v >> 20) % LEN(ioapic_regs)];
+
+                        mapping_write(m, IOAPIC_BASE, reg, size);
+                        mapping_read(m, IOAPIC_BASE, size);
+                        if (w & 0x40000000) {
+                                uint32_t val = (reg & 1) ? apic_value(0x310, v, w)
+                                                         : apic_value(0x300, v, w) & ~((v & 0x18) ? 0x10000 : 0);
+
+                                mapping_write(m, IOAPIC_BASE + 0x10, val, (v & 0x80) ? 4 : size);
+                        }
+                        mapping_read(m, IOAPIC_BASE + ((v & 0x60) ? 0x10 : w & 0xfc), size);
+                } else if (r < 70) {
+                        /*(a pin out of range too, now and then)*/
+                        ioapic_set_pin((v & 0xf00) ? (int)((v >> 16) % IOAPIC_PINS) : (int)(w % 40) - 8, (int)((v >> 4) % 3));
+                } else if (r < 85) {
+                        /*the CPU takes an interrupt, an NMI*/
+                        int irq = cpu_irq_pending(), waiting = cpu_nmi_pending();
+
+                        event(EV_APIC, irq, waiting, 0);
+                        if (irq || !(v & 0xf0))
+                                event(EV_APIC, cpu_irq_ack(), 1, 0);
+                        if (waiting || !(v & 0xf00))
+                                cpu_nmi_ack();
+                } else if (r < 89) {
+                        pic_intpending = v & 1;
+                        if (v & 2)
+                                nmi = (v >> 2) & 1;
+                        nmi_auto_clear = nmi && (v & 8);
+                        nmi_mask = (v & 0x30) ? 1 : 0;
+                } else if (r < 97) {
+                        smp_concurrent = 0;
+                        apic_time((v & 0xf00) ? w % 20000 : w, v >> 8);
+                        apic_timers();
+                } else if (r < 98) {
+                        event(EV_APIC, apic_match(w, (v >> 4) & 1), 2, 0);
+                        apic_bus_message(w, (v >> 4) & 1, apic_modes[(w >> 8) % LEN(apic_modes)], w >> 16, (v >> 5) & 1, -1);
+                } else if (r < 99) {
+                        int cpu = (int)(v % 5) - 1;
+
+                        apic_reset_cpu(cpu);
+                        event(EV_APIC, apic_read_reg(cpu, 0x0f0), 3, 0);
+                        apic_write_reg(cpu, 0x0f0, 0x1ff);
+                        if (w & 1)
+                                ioapic_reset();
+                } else if (!(v & 0x300)) {
+                        smp_concurrent = 0;
+                        start(chip, on_plugin);
+                }
+                event(EV_APIC, apic_cpu_wakeup(0, 1) | apic_cpu_wakeup(1, 1) << 1 | apic_cpu_wakeup(0, 0) << 2 |
+                                       apic_cpu_wakeup(1, 0) << 3 | apic_cpu_wakeup((int)(v % 7) - 3, 1) << 4,
+                      apic_extint_cpus, 4);
+                if (io_lock_depth) {
+                        fprintf(stdout, "the I/O lock is still held\n");
+                        exit(1);
+                }
+        }
+        /*the state at the end*/
+        smp_concurrent = 0;
+        for (c = 0; c < 2; c++)
+                for (n = 0; n < 0x400; n += 0x10)
+                        event(EV_READ, (c << 16) | n, apic_read_reg(c, n), 4);
+        for (n = 0; n < 0x44; n++)
+                event(EV_READ, 0x20000 | n, ioapic_read_reg(n), 4);
+        /*the machine stops*/
+        cpu_cur_set(&cpu_ctxs[0]);
+        apic_close();
+        ioapic_close();
+        event(EV_APIC, cpu_apic_active, apic_extint_cpus, apic_match(0xff, 0));
+        cpu_busspeed = bus_speed;
+}
+
 static void print_event(const char *who, event_t *e) {
         fprintf(stdout, "  %s: %s %X %X %X\n", who, event_names[e->kind], e->a, e->b, e->c);
 }
@@ -2038,7 +2376,10 @@ static int diff(const chipset_t *chip, int count) {
         int seed, c, total = 0;
 
         for (seed = 0; seed < count; seed++) {
-                if (chip->mapping) {
+                if (chip->program) {
+                        chip->program(chip, seed, 0);
+                        chip->program(chip, seed, 1);
+                } else if (chip->mapping) {
                         run_mapping_program(chip, seed, 0);
                         run_mapping_program(chip, seed, 1);
                 } else if (chip->pci_card_count) {
@@ -2791,6 +3132,7 @@ static int expect_c(void) {
         return 0;
 }
 
+static char path_buffer[1024];
 static void set_sdk(void) {
         c_plugins_set_sdk_dir(TEST_C_PLUGIN_SDK);
         c_plugins_set_tcc_dir(TEST_C_PLUGIN_TCC);
@@ -2802,6 +3144,102 @@ static int load(const char *dir) {
                 fprintf(stdout, "cannot load %s (run with -v to see why)\n", dir);
                 return 1;
         }
+        return 0;
+}
+
+/*A plugin for the local APICs that puts itself in and then fails to start.*/
+static int apic_fallback(void) {
+        snprintf(path_buffer, sizeof(path_buffer), "%s/apic-start-fails", TEST_BAD_PLUGIN_DIR);
+        if (load(path_buffer))
+                return 1;
+        c_chipset_enabled = 1;
+        recording = 0;
+        event_count[0] = 0;
+        chipset_ports_clear();
+        apics_board_start();
+        if (c_chipset_reset("apic")) {
+                fprintf(stdout, "the plugin was not dropped\n");
+                return 1;
+        }
+        apic_write_reg(1, 0x0f0, 0x1ff);
+        apic_bus_message(1, 0, APIC_DM_FIXED, 0x41, 0, -1);
+        if (!cpu_apic_active || apic_read_reg(1, 0x220) != 2 || !apic_cpu_wakeup(1, 1) || apic_cpu_wakeup(0, 1)) {
+                fprintf(stdout, "the local APICs do not run on their C code\n");
+                return 1;
+        }
+        apic_close();
+        fprintf(stdout, "the local APICs run on the C code, as expected\n");
+        return 0;
+}
+
+/*What cpu_nmi_pending() and cpu_irq_pending() cost with an APIC on, in turns, the best of each.*/
+static volatile int race_stop, race_ended;
+static int race_found;
+
+static void *race_cpu(void *p) {
+        (void)p;
+        cpu_cur_set(&cpu_ctxs[1]);
+        while (!race_stop)
+                race_found += cpu_irq_pending();
+        race_ended = 1;
+        return NULL;
+}
+
+/*CPU 1 asks for interrupts while CPU 0 sends it one and resets its APIC, over and over.*/
+static int apic_reset_race(int on_plugin) {
+        pthread_t thread;
+        int c;
+
+        race_stop = race_ended = race_found = 0;
+        recording = on_plugin;
+        start(find_chipset("apic"), on_plugin);
+        cpu_cur_set(&cpu_ctxs[1]);
+        smp_cpu = 1;
+        cpu_cur_set(&cpu_ctxs[0]);
+        pthread_create(&thread, NULL, race_cpu, NULL);
+        for (c = 0; c < 5000000; c++) {
+                event_count[recording] = 0;
+                apic_write_reg(1, 0x0f0, 0x1ff);
+                apic_bus_message(1, 0, APIC_DM_FIXED, 0x41, 0, -1);
+                apic_reset_cpu(1);
+        }
+        race_stop = 1;
+        for (c = 0; c < 1000 && !race_ended; c++)
+                usleep(10000);
+        if (!race_ended) {
+                fprintf(stdout, "%s: a CPU asks for an interrupt for ever\n", on_plugin ? "plugin" : "C code");
+                fflush(stdout);
+                _exit(1);
+        }
+        pthread_join(thread, NULL);
+        if (!race_found) {
+                fprintf(stdout, "CPU 1 never saw an interrupt: nothing was tested\n");
+                return 1;
+        }
+        fprintf(stdout, "%s: a CPU whose APIC is reset while it asks for an interrupt goes on, as expected\n",
+                on_plugin ? "plugin" : "C code");
+        return 0;
+}
+
+static int apic_cost(void) {
+        double best[2] = {1e9, 1e9};
+        int round, on_plugin, c, found = 0;
+
+        for (round = 0; round < 20; round++) {
+                on_plugin = round & 1;
+                recording = on_plugin;
+                event_count[recording] = 0;
+                start(find_chipset("apic"), on_plugin);
+                apic_write_reg(0, 0x0f0, 0x1ff);
+                nmi_enable = 1;
+                clock_t t0 = clock();
+                for (c = 0; c < 20000000; c++)
+                        found += cpu_nmi_pending() + cpu_irq_pending();
+                double ns = (double)(clock() - t0) * 1e9 / CLOCKS_PER_SEC / c;
+                if (ns < best[on_plugin])
+                        best[on_plugin] = ns;
+        }
+        fprintf(stdout, "an interrupt and an NMI asked for: C code %.1f ns, plugin %.1f ns (%d found)\n", best[0], best[1], found);
         return 0;
 }
 
@@ -2869,6 +3307,9 @@ int main(int argc, char **argv) {
                 snprintf(path, sizeof(path), "%s/%s", TEST_C_PLUGIN_DIR, chip->plugin);
                 if (load(plugin ? plugin : path))
                         return 1;
+                snprintf(path, sizeof(path), "%s/%s", TEST_C_PLUGIN_DIR, chip->plugin2 ? chip->plugin2 : "");
+                if (chip->plugin2 && load(path))
+                        return 1;
                 return diff(chip, atoi(argv[3]));
         }
         if (argc >= 2 && !strcmp(argv[1], "banks")) {
@@ -2882,6 +3323,20 @@ int main(int argc, char **argv) {
                 if (load(plugin ? plugin : path))
                         return 1;
                 return piix4_pm();
+        }
+        if (argc >= 2 && !strcmp(argv[1], "apic-fallback"))
+                return apic_fallback();
+        if (argc >= 2 && !strcmp(argv[1], "apic-reset-race")) {
+                snprintf(path, sizeof(path), "%s/apic", TEST_C_PLUGIN_DIR);
+                if (load(plugin ? plugin : path))
+                        return 1;
+                return apic_reset_race(0) | apic_reset_race(1);
+        }
+        if (argc >= 2 && !strcmp(argv[1], "apic-cost")) {
+                snprintf(path, sizeof(path), "%s/apic", TEST_C_PLUGIN_DIR);
+                if (load(plugin ? plugin : path))
+                        return 1;
+                return apic_cost();
         }
         if (argc >= 2 && !strcmp(argv[1], "suntac286")) {
                 snprintf(path, sizeof(path), "%s/suntac286", TEST_C_PLUGIN_DIR);
@@ -2941,7 +3396,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp|acer386sx|sis496|dells200|intel_batman|intel_endeavor|intel_zappa|piix|piix4|vt82c586b|sio|cmd640 COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp|acer386sx|sis496|dells200|intel_batman|intel_endeavor|intel_zappa|piix|piix4|vt82c586b|sio|cmd640|apic|ioapic|apics COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"
@@ -2954,6 +3409,9 @@ int main(int argc, char **argv) {
                         "       test-chipset sis496-shadow\n"
                         "       test-chipset pam-start\n"
                         "       test-chipset piix4-pm [--plugin DIR] [-v]\n"
+                        "       test-chipset apic-fallback [-v]\n"
+                        "       test-chipset apic-reset-race [--plugin DIR]\n"
+                        "       test-chipset apic-cost [--plugin DIR]\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset suntac286 [--plugin DIR] [-v]\n"
                         "       test-chipset load DIR --expect refused|c [-v]\n");

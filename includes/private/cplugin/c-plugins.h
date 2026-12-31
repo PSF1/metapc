@@ -101,6 +101,12 @@ int c_chipset_start(const char *name);
 extern int chipset_pci_card;
 extern void (*chipset_pci_reset)(void);
 
+/*The same for the APICs of a multiprocessor board (apic_init(), ioapic_init()): how many CPUs
+  have a local APIC, and the address and the ID of the I/O APIC.*/
+extern int chipset_apic_cpus;
+extern uint32_t chipset_ioapic_base;
+extern uint8_t chipset_ioapic_id;
+
 /*Called by the C code of chipset name where it resets the chipset without
   the machine starting again (ali1429_reset(), on every reset of the PC;
   i430fx_reset(), i430hx_reset(), i430vx_reset(), i440fx_reset() and
