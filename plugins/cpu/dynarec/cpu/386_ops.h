@@ -1491,7 +1491,7 @@ OpFn OP_TABLE(386_0f)[1024] = {
         opBSF_w_a16,
         opBSR_w_a16,
         opMOVSX_w_b_a16,
-        ILLEGAL,
+        opMOVSX_w_w_a16,
 
         /*c0*/ opXADD_b_a16,
         opXADD_w_a16,
@@ -2017,7 +2017,7 @@ OpFn OP_TABLE(386_0f)[1024] = {
         opBSF_w_a32,
         opBSR_w_a32,
         opMOVSX_w_b_a32,
-        ILLEGAL,
+        opMOVSX_w_w_a32,
 
         /*c0*/ opXADD_b_a32,
         opXADD_w_a32,
@@ -2545,7 +2545,7 @@ OpFn OP_TABLE(winchip_0f)[1024] = {
         opBSF_w_a16,
         opBSR_w_a16,
         opMOVSX_w_b_a16,
-        ILLEGAL,
+        opMOVSX_w_w_a16,
 
         /*c0*/ opXADD_b_a16,
         opXADD_w_a16,
@@ -3071,7 +3071,7 @@ OpFn OP_TABLE(winchip_0f)[1024] = {
         opBSF_w_a32,
         opBSR_w_a32,
         opMOVSX_w_b_a32,
-        ILLEGAL,
+        opMOVSX_w_w_a32,
 
         /*c0*/ opXADD_b_a32,
         opXADD_w_a32,
@@ -3599,7 +3599,7 @@ OpFn OP_TABLE(winchip2_0f)[1024] = {
         opBSF_w_a16,
         opBSR_w_a16,
         opMOVSX_w_b_a16,
-        ILLEGAL,
+        opMOVSX_w_w_a16,
 
         /*c0*/ opXADD_b_a16,
         opXADD_w_a16,
@@ -4125,7 +4125,7 @@ OpFn OP_TABLE(winchip2_0f)[1024] = {
         opBSF_w_a32,
         opBSR_w_a32,
         opMOVSX_w_b_a32,
-        ILLEGAL,
+        opMOVSX_w_w_a32,
 
         /*c0*/ opXADD_b_a32,
         opXADD_w_a32,
@@ -4653,7 +4653,7 @@ OpFn OP_TABLE(pentium_0f)[1024] = {
         opBSF_w_a16,
         opBSR_w_a16,
         opMOVSX_w_b_a16,
-        ILLEGAL,
+        opMOVSX_w_w_a16,
 
         /*c0*/ opXADD_b_a16,
         opXADD_w_a16,
@@ -5179,7 +5179,7 @@ OpFn OP_TABLE(pentium_0f)[1024] = {
         opBSF_w_a32,
         opBSR_w_a32,
         opMOVSX_w_b_a32,
-        ILLEGAL,
+        opMOVSX_w_w_a32,
 
         /*c0*/ opXADD_b_a32,
         opXADD_w_a32,
@@ -5707,7 +5707,7 @@ OpFn OP_TABLE(c6x86_0f)[1024] = {
         opBSF_w_a16,
         opBSR_w_a16,
         opMOVSX_w_b_a16,
-        ILLEGAL,
+        opMOVSX_w_w_a16,
 
         /*c0*/ opXADD_b_a16,
         opXADD_w_a16,
@@ -6233,7 +6233,7 @@ OpFn OP_TABLE(c6x86_0f)[1024] = {
         opBSF_w_a32,
         opBSR_w_a32,
         opMOVSX_w_b_a32,
-        ILLEGAL,
+        opMOVSX_w_w_a32,
 
         /*c0*/ opXADD_b_a32,
         opXADD_w_a32,
@@ -6761,7 +6761,7 @@ OpFn OP_TABLE(pentiummmx_0f)[1024] = {
         opBSF_w_a16,
         opBSR_w_a16,
         opMOVSX_w_b_a16,
-        ILLEGAL,
+        opMOVSX_w_w_a16,
 
         /*c0*/ opXADD_b_a16,
         opXADD_w_a16,
@@ -7287,7 +7287,7 @@ OpFn OP_TABLE(pentiummmx_0f)[1024] = {
         opBSF_w_a32,
         opBSR_w_a32,
         opMOVSX_w_b_a32,
-        ILLEGAL,
+        opMOVSX_w_w_a32,
 
         /*c0*/ opXADD_b_a32,
         opXADD_w_a32,
@@ -7815,7 +7815,7 @@ OpFn OP_TABLE(c6x86mx_0f)[1024] = {
         opBSF_w_a16,
         opBSR_w_a16,
         opMOVSX_w_b_a16,
-        ILLEGAL,
+        opMOVSX_w_w_a16,
 
         /*c0*/ opXADD_b_a16,
         opXADD_w_a16,
@@ -8341,7 +8341,7 @@ OpFn OP_TABLE(c6x86mx_0f)[1024] = {
         opBSF_w_a32,
         opBSR_w_a32,
         opMOVSX_w_b_a32,
-        ILLEGAL,
+        opMOVSX_w_w_a32,
 
         /*c0*/ opXADD_b_a32,
         opXADD_w_a32,
@@ -8869,7 +8869,7 @@ OpFn OP_TABLE(pentiumpro_0f)[1024] = {
         opBSF_w_a16,
         opBSR_w_a16,
         opMOVSX_w_b_a16,
-        ILLEGAL,
+        opMOVSX_w_w_a16,
 
         /*c0*/ opXADD_b_a16,
         opXADD_w_a16,
@@ -9395,7 +9395,7 @@ OpFn OP_TABLE(pentiumpro_0f)[1024] = {
         opBSF_w_a32,
         opBSR_w_a32,
         opMOVSX_w_b_a32,
-        ILLEGAL,
+        opMOVSX_w_w_a32,
 
         /*c0*/ opXADD_b_a32,
         opXADD_w_a32,
@@ -9923,7 +9923,7 @@ OpFn OP_TABLE(pentium2_0f)[1024] = {
         opBSF_w_a16,
         opBSR_w_a16,
         opMOVSX_w_b_a16,
-        ILLEGAL,
+        opMOVSX_w_w_a16,
 
         /*c0*/ opXADD_b_a16,
         opXADD_w_a16,
@@ -10449,7 +10449,7 @@ OpFn OP_TABLE(pentium2_0f)[1024] = {
         opBSF_w_a32,
         opBSR_w_a32,
         opMOVSX_w_b_a32,
-        ILLEGAL,
+        opMOVSX_w_w_a32,
 
         /*c0*/ opXADD_b_a32,
         opXADD_w_a32,
