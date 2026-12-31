@@ -50,6 +50,9 @@ int test_pmode(void (*exec)(int cycs));
 /* What software sees of every CPU model (test_models.c) */
 int test_models(void (*exec)(int cycs));
 
+/* Every recompiled instruction, against the interpreter (test_ops.c); only: one case, or 0 for all */
+int test_ops(void (*exec)(int cycs), int dynarec, int only);
+
 /* The port accesses since test_io_reset(), as a hash (test_stubs.c) */
 uint64_t test_io_hash(void);
 /* tsc at the last two port writes, and how many there were (test_stubs.c) */

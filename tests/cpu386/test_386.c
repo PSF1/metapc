@@ -899,7 +899,7 @@ static int check_mappings(void) {
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core CORE] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|mappings|pmode|models [--core CORE]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|mappings|pmode|models|ops [--core CORE]\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "CORE is dynarec (the default), interp, c or c-interp: c runs the C plugin in\n"
@@ -971,6 +971,8 @@ int main(int argc, char **argv) {
                 return test_pmode(exec);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "models"))
                 return test_models(exec);
+        if (!strcmp(argv[1], "check") && !strncmp(argv[2], "ops", 3) && (!argv[2][3] || argv[2][3] == ':'))
+                return test_ops(exec, cpu_use_dynarec, argv[2][3] ? atoi(&argv[2][4]) : 0);
         test_boot(entry_of(argv[2]));
 
         if (!strcmp(argv[1], "bench")) {

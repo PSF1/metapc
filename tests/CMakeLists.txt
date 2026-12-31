@@ -151,6 +151,7 @@ add_executable(test-386
         cpu386/test_gen.c
         cpu386/test_pmode.c
         cpu386/test_models.c
+        cpu386/test_ops.c
         cpu386/test_386.c
         )
 target_include_directories(test-386 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu386)
