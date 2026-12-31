@@ -42,6 +42,7 @@
 #include "device.h"
 #include "f82c710_upc.h"
 #include "keyboard_at.h"
+#include "acer386sx.h"
 
 #include "c-exports-table.h"
 

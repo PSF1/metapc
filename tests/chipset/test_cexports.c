@@ -34,6 +34,7 @@
 #include "keyboard_at.h"
 #include "pic.h"
 #include "timer.h"
+#include "acer386sx.h"
 
 #include "c-exports-table.h"
 
@@ -86,7 +87,9 @@ enum {
         F(mem_read_biosl) F(mem_write_null) F(mem_write_nullw) F(mem_write_nulll) D(rom) D(biosmask) D(romset) D(mem_a20_key)    \
         D(cpu_waitstates) F(cpu_get_turbo) F(cpu_set_nonturbo_divider) D(nmi_mask) D(is486) D(cpu_state) F(flushmmucache_cr3)  \
         F(mem_mapping_set_handler) F(mem_mapping_set_p) F(mem_read_ram) F(mem_read_ramw) F(mem_read_raml) F(mem_write_ram)       \
-        F(mem_write_ramw) F(mem_write_raml)
+        F(mem_write_ramw) F(mem_write_raml)                                                                                      \
+        /*The Acer 386SX's video*/                                                                                               \
+        F(acer386sx_video_enable)
 
 /*Each name is in MetaPC's list, with the same kind.*/
 #define F(n) enum { checked_func_##n = listed_func_##n };

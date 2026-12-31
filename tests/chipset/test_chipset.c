@@ -75,6 +75,10 @@
                     SCAMP, on each amount of RAM its DRAMs make; the programs
                     also read and write through the RAM mappings, the low
                     RAM's among them, whose handlers it changes
+          acer386sx plugins/chipset/acer386sx against
+                    src/models/acer386sx.c, the chipset of the Acer 386SX25/N,
+                    with the board's ports that turn the video, serial and
+                    parallel parts on and off; half with a Cyrix CPU
           scat      plugins/chipset/scat against src/models/scat.c (the SCAT),
           scatsx    and the SCATsx; besides the ports, the programs read
                     and write through the RAM mappings the chipset has on
@@ -999,6 +1003,12 @@ static const uint8_t scamp_indexes[] = {0x00, 0x01, 0x02, 0x02, 0x03, 0x03, 0x03
                                         0x0c, 0x0c, 0x0e, 0x0f, 0x10, 0x11, 0x16, 0x17};
 static const uint16_t scamp_data[] = {0xed, 0xe8, 0xea, 0xeb, 0xe8, 0xea, 0xeb, 0x92, 0xee, 0xef};
 static const int scamp_mem_sizes[] = {512, 640, 1024, 1536, 2048, 3072, 4096, 5120, 6144, 8192, 12288, 16384};
+/*The Acer 386SX: the shadow RAM registers, FFh, which FFh written to closes
+  the registers, and those a Cyrix CPU has as its own. 14h and then 09h open
+  them again.*/
+static const uint8_t acer386sx_indexes[] = {0x00, 0x0a, 0x0a, 0x0a, 0x0b, 0x0b, 0x0b, 0x1f, 0x20, 0x21, 0xbf, 0xc0, 0xff};
+static const uint16_t acer386sx_data[] = {0x23, 0x37f, 0x3f3, 0x3f3};
+static const uint8_t acer386sx_values[] = {0x14, 0x09, 0x14, 0x09, 0x14, 0x09, 0xff, 0xff, 0x00, 0x10, 0x20, 0x30};
 static const uint8_t scat_indexes[] = {0x01, 0x40, 0x41, 0x44, 0x45, 0x46, 0x48, 0x48, 0x49, 0x49, 0x4a, 0x4b, 0x4c, 0x4d,
                                        0x4d, 0x4d, 0x4e, 0x4e, 0x4e, 0x4f, 0x4f, 0x4f, 0x60, 0x61, 0x62, 0x63, 0x64, 0xff};
 static const uint16_t scat_data[] = {0x23, 0x92, 0x209, 0x208, 0x20a, 0x219, 0x218, 0x21a};
@@ -1136,6 +1146,8 @@ static const chipset_t chipsets[] = {
         {"scamp", "scamp", {"scamp"}, scamp_c_start, 0xec, LIST(scamp_indexes), LIST(scamp_data), 1, NULL, 0, 1,
          .ram_mappings = 1, .mem_sizes = scamp_mem_sizes, .mem_size_count = LEN(scamp_mem_sizes),
          .scamp_ems = 1},
+        {"acer386sx", "acer386sx", {"acer386sx"}, acer386sx_c_start, 0x22, LIST(acer386sx_indexes), LIST(acer386sx_data), 0,
+         .cyrix = 1, .values = acer386sx_values, .value_count = LEN(acer386sx_values)},
         {"scat", "scat", {"scat"}, scat_c_start, 0x22, LIST(scat_indexes), LIST(scat_data), 1, NULL, 0, 1,
          .romsets = scat_romsets, .romset_count = 2, .ram_mappings = 1},
         {"scatsx", "scat", {"scatsx"}, scatsx_c_start, 0x22, LIST(scat_indexes), LIST(scat_data), 1, NULL, 0, 1,
@@ -2414,7 +2426,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp|acer386sx COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"

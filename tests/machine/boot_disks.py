@@ -49,7 +49,7 @@ FLOPPIES = (("360", 1, 1, 40, 2, 9), ("1200", 2, 2, 80, 2, 15), ("720", 4, 3, 80
 # resources of other cards to it, the BIOS may turn its floppy controller off.
 BOARDS = (("ami386", 0, 2), ("ibmat", 0, 2), ("ami286", 0, 2), ("award286", 0, 2), ("dtk386", 0, 2), ("ami386dx", 0, 2),
           ("mr386dx", 0, 2), ("ami486", 0, 2), ("megapc", 0, 2), ("deskpro386", 0, 2), ("spc6033p", 0, 2),
-          ("cbm_sl386sx25", 0, 2), ("sis496", 0, None),
+          ("cbm_sl386sx25", 0, 2), ("acer386", 0, 2), ("sis496", 0, None),
           ("430vx", 0, None), ("zappa", 0, None), ("endeavor", 0, None), ("p55t2p4", 0, None),
           ("p55tvp4", 0, None), ("p55va", 0, None), ("pb570", 0, None), ("fic_va503p", 0, None), ("vs440fx", 0, None),
           ("ga686bx", 0, None), ("s1564d", 0, None), ("revenge", 0, None), ("pb520r", 0, None))

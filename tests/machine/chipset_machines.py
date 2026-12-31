@@ -351,6 +351,52 @@ def scamp_check(m, problems):
         problems.append("SCAMP: port EEh does not turn the A20 gate off and on")
 
 
+def acer386sx_check(m, problems):
+    def reg(r, v):
+        return lambda: m.idx_write(0x22, 0x23, r, v)
+
+    def scratch(p, v, there, what):
+        m.out(p, v)
+        if (m.inp(p) == v) != there:
+            problems.append(f"Acer 386SX: {what}, but {p:X}h {'does not keep' if there else 'keeps'} {v:02X}h")
+    # 0Bh bits 5-4: F0000h, writes to the RAM and reads from it; 0Ah the same for E0000h
+    old = m.idx_read(0x22, 0x23, 0x0B)
+    bios_shadow_copy(m, problems, "Acer 386SX 0Bh", reg(0x0B, 0x20), reg(0x0B, 0x10))
+    reg(0x0B, old)()
+    old = m.idx_read(0x22, 0x23, 0x0A)
+    reg(0x0A, 0x30)()
+    ram_window(m, problems, "Acer 386SX 0Ah=30h, E0000h RAM", 0xE0010, True)
+    reg(0x0A, 0x00)()
+    ram_window(m, problems, "Acer 386SX 0Ah=00h, E0000h not RAM", 0xE0010, False)
+    # FFh written to FFh closes the registers, 14h and 09h open them
+    reg(0xFF, 0xFF)()
+    reg(0x0A, 0x30)()
+    if m.inp(0x23) != 0xFF:
+        problems.append("Acer 386SX: the registers closed, but 23h still reads")
+    ram_window(m, problems, "Acer 386SX: the registers closed, E0000h not RAM", 0xE0010, False)
+    m.out(0x23, 0x14)
+    m.out(0x23, 0x09)
+    got = m.idx_read(0x22, 0x23, 0x0A)
+    if got != 0x00:
+        problems.append(f"Acer 386SX: the registers open again, but 0Ah reads {got:02X}h, not 00h")
+    reg(0x0A, old)()
+    # 3F3h: the serial and parallel ports; 37Fh bit 2: the video chip off
+    m.out(0x3F3, 0x00)
+    scratch(0x3FF, 0x3C, True, "serial port 1 on")
+    scratch(0x378, 0x5A, True, "the parallel port at 378h")
+    m.out(0x3F3, 0x06)
+    scratch(0x3FF, 0xC3, False, "serial port 1 off")
+    scratch(0x2FF, 0x69, True, "serial port 2 on")
+    scratch(0x278, 0x96, True, "the parallel port at 278h")
+    m.out(0x3F3, 0x00)
+    m.out(0x37F, 0x04)
+    off = m.inp(0x3CC)
+    m.out(0x37F, 0x00)
+    on = m.inp(0x3CC)
+    if off != 0xFF or on == 0xFF:
+        problems.append(f"Acer 386SX: 3CCh of the video chip reads {off:02X}h off and {on:02X}h on")
+
+
 def i430lx_check(m, problems):
     def reg(r, v):
         return lambda: m.pci2_write(0, 0, r, v)
@@ -719,6 +765,11 @@ SCAMP_CASE = dict(chipsets=["scamp"], plugin="scamp",
                          for page in (0, 2, 5, 8) for addr in (0x80, 0x100, 0x117) for rammap in (0x05, 0x15)])
 case("scamp", "spc6033p", (0, 0), 4096, **SCAMP_CASE)
 case("scamp-sl386sx25", "cbm_sl386sx25", (0, 0), 4096, **SCAMP_CASE)
+# The Acer 386SX: the shadow RAM, and the board's ports for its serial,
+# parallel and video parts.
+case("acer386sx", "acer386", (0, 0), 4096, ["acer386sx"], "acer386sx",
+     idx(0x22, 0x23, [0x00, 0x0a, 0x0b, 0x20, 0xc0]) + ports(0x3f3, 0x37f), bus24=True, sense=UART_FDC + [0x3bf, 0x3be, 0x3cc],
+     check=acer386sx_check)
 # Headland: its control registers (1EDh/1EFh), and on the AMI 386SX the
 # registers at 22h/23h (82h: the BIOS's shadow RAM; 87h bit 0 resets the CPU, left out)
 case("headland", "ami386", (0, 0), 4096, ["headland"], "headland",

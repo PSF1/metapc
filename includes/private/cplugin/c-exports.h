@@ -283,6 +283,9 @@ C_PLUGIN_DATA(mem_a20_key)
 C_PLUGIN_DATA(cpu_waitstates)
 C_PLUGIN_FUNC(cpu_get_turbo)
 C_PLUGIN_FUNC(cpu_set_nonturbo_divider)
+/* the video chip on the Acer 386SX's board, turned on and off
+   (acer386sx.h) */
+C_PLUGIN_FUNC(acer386sx_video_enable)
 
 /* ---- The x86 CPU: state ---- */
 C_PLUGIN_DATA(cpu_state)

@@ -8,6 +8,9 @@
 #include "vid_oti067.h"
 
 #include "acer386sx.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static int acer_index = 0;
 static uint8_t acer_regs[256];
@@ -16,6 +19,9 @@ static int acer_locked;
 static void *acer_oti067;
 
 void acer386sx_set_oti067(void *oti067) { acer_oti067 = oti067; }
+
+/*The video chip on the board, turned on and off (also by the C plugin).*/
+void acer386sx_video_enable(int enable) { oti067_enable_disable(acer_oti067, enable); }
 
 void acer386sx_write(uint16_t addr, uint8_t val, void *priv) {
         if (addr & 1) {
@@ -88,10 +94,7 @@ void acer386sx_io_write(uint16_t addr, uint8_t val, void *priv) {
         switch (addr) {
         case 0x37f:
                 acer386sx_37f = val;
-                if (val & 4)
-                        oti067_enable_disable(acer_oti067, 0);
-                else
-                        oti067_enable_disable(acer_oti067, 1);
+                acer386sx_video_enable(!(val & 4));
                 break;
 
         case 0x3f3:
@@ -133,6 +136,11 @@ uint8_t acer386sx_io_read(uint16_t addr, void *priv) {
 }
 
 void acer386sx_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/acer386sx*/
+        if (c_chipset_start("acer386sx"))
+                return;
+#endif
         io_sethandler(0x0022, 0x0002, acer386sx_read, NULL, NULL, acer386sx_write, NULL, NULL, NULL);
         io_sethandler(0x037f, 0x0001, acer386sx_io_read, NULL, NULL, acer386sx_io_write, NULL, NULL, NULL);
         io_sethandler(0x03f3, 0x0001, acer386sx_io_read, NULL, NULL, acer386sx_io_write, NULL, NULL, NULL);
