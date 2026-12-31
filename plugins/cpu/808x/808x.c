@@ -2133,12 +2133,13 @@ void execx86(int cycs) {
                 case 0x9D: /*POPF*/
                         if (cpu_state.ssegs)
                                 ss = oldss;
-                        cpu_state.flags = readmemw(ss, SP) & 0xFFF;
+                        cpu_state.flags = (readmemw(ss, SP) & 0xFD5) | 2;
                         SP += 2;
                         cycles -= 12;
                         break;
                 case 0x9E: /*SAHF*/
-                        cpu_state.flags = (cpu_state.flags & 0xFF00) | AH;
+                        /*bits 1, 3 and 5 are no flags: they always read 1, 0, 0*/
+                        cpu_state.flags = (cpu_state.flags & 0xFF00) | (AH & 0xD5) | 2;
                         cycles -= 4;
                         break;
                 case 0x9F: /*LAHF*/
@@ -2448,7 +2449,7 @@ void execx86(int cycs) {
                         cpu_state.pc = readmemw(ss, SP);
                         //                        printf("CF\n");
                         loadcs(readmemw(ss, ((SP + 2) & 0xFFFF)));
-                        cpu_state.flags = readmemw(ss, ((SP + 4) & 0xFFFF)) & 0xFFF;
+                        cpu_state.flags = (readmemw(ss, ((SP + 4) & 0xFFFF)) & 0xFD5) | 2;
                         SP += 6;
                         cycles -= 44;
                         FETCHCLEAR();
