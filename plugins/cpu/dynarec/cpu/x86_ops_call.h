@@ -169,7 +169,7 @@ static int opFF_w_a16(uint32_t fetchdat) {
                 ILLEGAL_ON(cpu_mod == 3);
                 SEG_CHECK_READ(cpu_state.ea_seg);
                 new_pc = readmemw(easeg, cpu_state.eaaddr);
-                new_cs = readmemw(easeg, (cpu_state.eaaddr + 2));
+                new_cs = readmemw(easeg, (cpu_state.eaaddr + 2) & 0xffff);
                 if (cpu_state.abrt)
                         return 1;
 
@@ -198,7 +198,7 @@ static int opFF_w_a16(uint32_t fetchdat) {
                 SEG_CHECK_READ(cpu_state.ea_seg);
                 old_pc = cpu_state.pc;
                 new_pc = readmemw(easeg, cpu_state.eaaddr);
-                new_cs = readmemw(easeg, cpu_state.eaaddr + 2);
+                new_cs = readmemw(easeg, (cpu_state.eaaddr + 2) & 0xffff);
                 if (cpu_state.abrt)
                         return 1;
                 cpu_state.pc = new_pc;

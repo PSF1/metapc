@@ -66,11 +66,3 @@
 # REP and then LOCK before a string instruction: the REP is lost.
 80286/6C 1420
 80286/AD 900
-
-# A far CALL or JMP with a register.
-80286/FF.3 3650
-80286/FF.5 4550
-
-# RETF with SP = FFFEh.
-80286/CA 950 1800 1900 2250 2650 3300 3450 4450 4750
-80286/CB 2150 3050

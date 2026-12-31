@@ -23,7 +23,7 @@
                 loadcs(readmemw(ss, ESP + 2));                                                                                   \
         } else {                                                                                                                 \
                 cpu_state.pc = readmemw(ss, SP);                                                                                 \
-                loadcs(readmemw(ss, SP + 2));                                                                                    \
+                loadcs(readmemw(ss, (SP + 2) & 0xffff));                                                                         \
         }                                                                                                                        \
         if (cpu_state.abrt)                                                                                                      \
                 return 1;                                                                                                        \
@@ -43,7 +43,7 @@
                 loadcs(readmeml(ss, ESP + 4) & 0xffff);                                                                          \
         } else {                                                                                                                 \
                 cpu_state.pc = readmeml(ss, SP);                                                                                 \
-                loadcs(readmeml(ss, SP + 4) & 0xffff);                                                                           \
+                loadcs(readmeml(ss, (SP + 4) & 0xffff) & 0xffff);                                                                \
         }                                                                                                                        \
         if (cpu_state.abrt)                                                                                                      \
                 return 1;                                                                                                        \
