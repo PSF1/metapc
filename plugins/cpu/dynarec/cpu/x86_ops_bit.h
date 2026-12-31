@@ -220,7 +220,7 @@ opBT(C, ^=) opBT(R, &= ~) opBT(S, |=)
                 SEG_CHECK_WRITE(cpu_state.ea_seg);
 
         temp = geteaw();
-        count = getbyte();
+        count = getbyte() & 15;
         if (cpu_state.abrt)
                 return 1;
         tempc = temp & (1 << count);
@@ -270,7 +270,7 @@ static int opBA_w_a32(uint32_t fetchdat) {
                 SEG_CHECK_WRITE(cpu_state.ea_seg);
 
         temp = geteaw();
-        count = getbyte();
+        count = getbyte() & 15;
         if (cpu_state.abrt)
                 return 1;
         tempc = temp & (1 << count);
@@ -321,7 +321,7 @@ static int opBA_l_a16(uint32_t fetchdat) {
                 SEG_CHECK_WRITE(cpu_state.ea_seg);
 
         temp = geteal();
-        count = getbyte();
+        count = getbyte() & 31;
         if (cpu_state.abrt)
                 return 1;
         tempc = temp & (1 << count);
@@ -371,7 +371,7 @@ static int opBA_l_a32(uint32_t fetchdat) {
                 SEG_CHECK_WRITE(cpu_state.ea_seg);
 
         temp = geteal();
-        count = getbyte();
+        count = getbyte() & 31;
         if (cpu_state.abrt)
                 return 1;
         tempc = temp & (1 << count);
