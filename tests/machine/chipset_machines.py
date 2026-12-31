@@ -424,6 +424,40 @@ def dells200_check(m, problems):
         ram_window(m, problems, f"Dell System 200 A5h={v:02X}h", 0x3F010, True)
 
 
+def intel_batman_check(m, problems):
+    label = "Intel Premiere/PCI"
+    got = m.inp(0x73), m.inp(0x75)
+    if got != (0xFF, 0xDF):
+        problems.append(f"{label}: 73h and 75h read {got[0]:02X}h and {got[1]:02X}h, not FFh and DFh")
+    # the timer at 78h: 40000 us, 10 ms of them gone, and then all
+    m.out(0x78, 40000 & 0xFF)
+    m.out(0x79, 40000 >> 8)
+    m.c.tool("run_for", ms=10)
+    left = m.inp(0x78) | m.inp(0x79) << 8
+    if not 28000 <= left <= 31000:
+        problems.append(f"{label}: the timer set for 40000 us says {left} after 10 ms")
+    m.c.tool("run_for", ms=40)
+    left = m.inp(0x78) | m.inp(0x79) << 8
+    if left:
+        problems.append(f"{label}: the timer set for 40000 us says {left} after 50 ms")
+    # port 92h: bit 0 resets the CPU when it goes from 0 to 1
+    m.out(0x92, 0x02)
+    m.out(0x92, 0x03)
+    regs = m.c.tool("read_registers")
+    if "F000" not in regs.upper() or "FFF0" not in regs.upper():
+        problems.append(f"{label}: after 03h at port 92h the CPU is not at F000:FFF0: {regs}")
+    if m.inp(0x92) != 0x03:
+        problems.append(f"{label}: port 92h reads {m.inp(0x92):02X}h, not 03h")
+
+
+def intel_switches_check(want):
+    """Port 79h says the CPU's speed."""
+    def check(m, problems):
+        if m.inp(0x79) != want:
+            problems.append(f"Intel board: the switches at 79h read {m.inp(0x79):02X}h, not {want:02X}h")
+    return check
+
+
 def i430lx_check(m, problems):
     def reg(r, v):
         return lambda: m.pci2_write(0, 0, r, v)
@@ -993,6 +1027,23 @@ def f82c710_case(name, board, mem, mouse=False, config=None, **more):
 f82c710_case("f82c710-pc5086", "pc5086", 640, mouse=True, config={"mouse": "2-button mouse (PS/2)"})
 f82c710_case("f82c710-super286tr", "super286tr", 4096, others={"scat": "scat"}, bus24=True,
              preboot=[(0x22, 0x4d), (0x23, 0x07)])
+
+# The board registers of the Intel boards, next to their chipset: the timer
+# and port 92h of the Premiere/PCI and PB520R; the switches the others read at
+# 79h, with a CPU of each speed (the first six of the table).
+INTEL_BOARDS = {"revenge": "intel_batman", "pb520r": "intel_batman", "endeavor": "intel_endeavor", "pb570": "intel_endeavor",
+                "zappa": "intel_zappa", "infowaym": "intel_zappa"}
+for c in CASES:
+    if c["board"] in INTEL_BOARDS:
+        c["others"][INTEL_BOARDS[c["board"]]] = "intel_board"
+for name, board, superio in [("intel-batman", "revenge", "fdc37c665"), ("intel-batman-pb520r", "pb520r", "i82091aa")]:
+    case(name, board, (0, 0), 16384, ["intel_batman"], "intel_board", ports(0x92, 0x78, 0x79), check=intel_batman_check,
+         sense=[0x73, 0x75], others={"i430lx": "i430lx", superio: superio})
+for name, board, cpu, switches in [("intel-endeavor", "endeavor", 0, 0xE1), ("intel-endeavor-pb570", "pb570", 1, 0xE9),
+                                   ("intel-zappa", "zappa", 2, 0xE0), ("intel-zappa-p100", "zappa", 3, 0xF1),
+                                   ("intel-zappa-p120", "zappa", 4, 0xE8), ("intel-zappa-infowaym", "infowaym", 5, 0xF0)]:
+    case(name, board, (0, cpu), 16384, [INTEL_BOARDS[board]], "intel_board", [], check=intel_switches_check(switches),
+         sense=[0x78, 0x79], others={"i430fx": "i430fx", "pc87306": "pc87306"})
 
 # The free Bochs BIOS on the OPTi 495 board, to its prompt
 BOCHS_CASES = ["ami386dx-bochs"]

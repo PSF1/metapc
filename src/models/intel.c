@@ -8,6 +8,9 @@
 #include "x86.h"
 
 #include "intel.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static uint8_t batman_port_92;
 
@@ -65,6 +68,11 @@ static uint8_t batman_timer_read(uint16_t addr, void *p) {
 }
 
 void intel_batman_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/intel_board*/
+        if (c_chipset_start("intel_batman"))
+                return;
+#endif
         io_sethandler(0x0073, 0x0001, batman_brdconfig, NULL, NULL, NULL, NULL, NULL, NULL);
         io_sethandler(0x0075, 0x0001, batman_brdconfig, NULL, NULL, NULL, NULL, NULL, NULL);
 
@@ -115,7 +123,14 @@ uint8_t endeavor_brdconfig(uint16_t port, void *p) {
         return 0;
 }
 
-void intel_endeavor_init() { io_sethandler(0x0079, 0x0001, endeavor_brdconfig, NULL, NULL, NULL, NULL, NULL, NULL); }
+void intel_endeavor_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/intel_board*/
+        if (c_chipset_start("intel_endeavor"))
+                return;
+#endif
+        io_sethandler(0x0079, 0x0001, endeavor_brdconfig, NULL, NULL, NULL, NULL, NULL, NULL);
+}
 
 static uint8_t zappa_brdconfig(uint16_t port, void *p) {
         uint8_t temp;
@@ -158,4 +173,11 @@ static uint8_t zappa_brdconfig(uint16_t port, void *p) {
         return 0;
 }
 
-void intel_zappa_init() { io_sethandler(0x0079, 0x0001, zappa_brdconfig, NULL, NULL, NULL, NULL, NULL, NULL); }
+void intel_zappa_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/intel_board*/
+        if (c_chipset_start("intel_zappa"))
+                return;
+#endif
+        io_sethandler(0x0079, 0x0001, zappa_brdconfig, NULL, NULL, NULL, NULL, NULL, NULL);
+}

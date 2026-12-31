@@ -290,6 +290,10 @@ C_PLUGIN_FUNC(acer386sx_video_enable)
 C_PLUGIN_FUNC(pci_set_irq_routing)
 C_PLUGIN_FUNC(pci_set_card_routing)
 C_PLUGIN_FUNC(pic_init_elcrx)
+/* the CPU model the machine has (cpu.h), and the cycles of a PIT clock, in
+   32.32 fixed point (pit.h) */
+C_PLUGIN_DATA(cpu_s)
+C_PLUGIN_DATA(PITCONST)
 
 /* ---- The x86 CPU: state ---- */
 C_PLUGIN_DATA(cpu_state)

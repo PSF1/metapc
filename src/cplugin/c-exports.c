@@ -43,6 +43,7 @@
 #include "f82c710_upc.h"
 #include "keyboard_at.h"
 #include "acer386sx.h"
+#include "pit.h"
 
 #include "c-exports-table.h"
 

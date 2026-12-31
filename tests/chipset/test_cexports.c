@@ -35,6 +35,7 @@
 #include "pic.h"
 #include "timer.h"
 #include "acer386sx.h"
+#include "pit.h"
 
 #include "c-exports-table.h"
 
@@ -91,7 +92,9 @@ enum {
         /*The Acer 386SX's video*/                                                                                               \
         F(acer386sx_video_enable)                                                                                                \
         /*PCI interrupts*/                                                                                                       \
-        F(pci_set_irq_routing) F(pci_set_card_routing) F(pic_init_elcrx)
+        F(pci_set_irq_routing) F(pci_set_card_routing) F(pic_init_elcrx)                                                         \
+        /*The Intel boards: the CPU model, and time*/                                                                            \
+        D(cpu_s) D(PITCONST) D(tsc)
 
 /*Each name is in MetaPC's list, with the same kind.*/
 #define F(n) enum { checked_func_##n = listed_func_##n };

@@ -83,6 +83,12 @@
                     configuration space, the shadow RAM and the PCI interrupts
           dells200  plugins/chipset/dells200 against src/models/dells200.c: the
                     A20 gate, and the RAM above 256 KB turned off
+          intel_batman, intel_endeavor, intel_zappa
+                    plugins/chipset/intel_board against src/models/intel.c,
+                    the board registers of the Intel Premiere/PCI, Advanced/EV
+                    and Advanced/ZP: port 92h and the timer at 78h of the
+                    first, with time going by between accesses, and the
+                    switches the others read at 79h, which depend on the CPU
           scat      plugins/chipset/scat against src/models/scat.c (the SCAT),
           scatsx    and the SCATsx; besides the ports, the programs read
                     and write through the RAM mappings the chipset has on
@@ -204,6 +210,9 @@
 #include "acer386sx.h"
 #include "sis496.h"
 #include "dells200.h"
+#include "intel.h"
+#include "model.h"
+#include "pit.h"
 #include "scat.h"
 #include "headland.h"
 #include "x86.h"
@@ -308,7 +317,8 @@ enum {
         EV_VIDEO,
         EV_PCI_IRQ,
         EV_PCI_CARD_IRQ,
-        EV_ELCR
+        EV_ELCR,
+        EV_CYCLES
 };
 static const char *const event_names[] = {"read",
                                           "mem_set_mem_state",
@@ -356,7 +366,8 @@ static const char *const event_names[] = {"read",
                                           "the board's video on/off",
                                           "pci_set_irq_routing",
                                           "pci_set_card_routing",
-                                          "pic_init_elcrx"};
+                                          "pic_init_elcrx",
+                                          "the CPU's cycles"};
 
 typedef struct event_t {
         int kind;
@@ -656,6 +667,21 @@ void timer_enable(pc_timer_t *timer) {
         event(EV_TIMER, timer->ts_integer, timer->ts_frac, 0);
 }
 
+/*What an access to the timer of the Intel Premiere/PCI takes from the CPU's
+  cycles (pit.c), and the CPUs whose speed the switches of the Intel boards say
+  (the C code finds the machine's in its model): the speeds they tell apart,
+  each with the other's bus too, and one of an OverDrive.*/
+uint64_t PITCONST = 50ull << 32;
+static CPU intel_cpus[] = {{.rspeed = 75000000, .pci_speed = 25000000},   {.rspeed = 75000000, .pci_speed = 30000000},
+                           {.rspeed = 90000000, .pci_speed = 30000000},   {.rspeed = 90000000, .pci_speed = 25000000},
+                           {.rspeed = 100000000, .pci_speed = 25000000},  {.rspeed = 100000000, .pci_speed = 33333333},
+                           {.rspeed = 120000000, .pci_speed = 30000000},  {.rspeed = 120000000, .pci_speed = 33333333},
+                           {.rspeed = 133333333, .pci_speed = 33333333},  {.rspeed = 133333333, .pci_speed = 30000000},
+                           {.rspeed = 150000000, .pci_speed = 30000000}};
+static MODEL intel_model = {.cpu = {{"Intel", intel_cpus}}};
+MODEL *models[ROM_MAX] = {&intel_model};
+int model, cpu, cpu_manufacturer;
+
 /*What the PS/2 mouse sends (keyboard_at.c, mouse_ps2.c), and what it is
   sent.*/
 uint8_t mouse_queue[16];
@@ -839,6 +865,18 @@ static void sis496_c_start(void) {
 static void dells200_c_start(void) {
         c_chipset_enabled = 0;
         dells200_chipset_init();
+}
+static void intel_batman_c_start(void) {
+        c_chipset_enabled = 0;
+        intel_batman_init();
+}
+static void intel_endeavor_c_start(void) {
+        c_chipset_enabled = 0;
+        intel_endeavor_init();
+}
+static void intel_zappa_c_start(void) {
+        c_chipset_enabled = 0;
+        intel_zappa_init();
 }
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
@@ -1049,6 +1087,12 @@ static const int sis496_cards[] = {5};
   taken as one, and the others are its data ports.*/
 static const uint8_t dells200_indexes[] = {0x00, 0x40, 0xbf, 0xff};
 static const uint16_t dells200_data[] = {0xa5, 0xab, 0xaa, 0xac};
+/*The Intel boards: the timer's low byte or the switches taken as an index
+  port.*/
+static const uint8_t intel_batman_indexes[] = {0x00, 0x10, 0x80, 0xff};
+static const uint16_t intel_batman_data[] = {0x92, 0x79, 0x73, 0x75};
+static const uint8_t intel_batman_values[] = {0x00, 0x01, 0x02, 0x03, 0x04};
+static const uint16_t intel_switches_data[] = {0x79, 0x78};
 static const uint8_t scat_indexes[] = {0x01, 0x40, 0x41, 0x44, 0x45, 0x46, 0x48, 0x48, 0x49, 0x49, 0x4a, 0x4b, 0x4c, 0x4d,
                                        0x4d, 0x4d, 0x4e, 0x4e, 0x4e, 0x4f, 0x4f, 0x4f, 0x60, 0x61, 0x62, 0x63, 0x64, 0xff};
 static const uint16_t scat_data[] = {0x23, 0x92, 0x209, 0x208, 0x20a, 0x219, 0x218, 0x21a};
@@ -1122,6 +1166,9 @@ typedef struct chipset_t {
           in 07h, opened by the prologue: its programs also set a device up as a
           BIOS does, and all the devices' registers are read at the end.*/
         int logical_devices;
+        /*The Intel boards: their programs run with each of intel_cpus[], and
+          time goes by between their accesses.*/
+        int intel_board;
 } chipset_t;
 
 #define LEN(a) (sizeof(a) / sizeof(a[0]))
@@ -1191,6 +1238,12 @@ static const chipset_t chipsets[] = {
         {"sis496", "sis496", {"sis496"}, sis496_c_start, 0, LIST(sis496_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0,
          LIST(sis496_cards)},
         {"dells200", "dells200", {"dells200"}, dells200_c_start, 0xa4, LIST(dells200_indexes), LIST(dells200_data), 1},
+        {"intel_batman", "intel_board", {"intel_batman"}, intel_batman_c_start, 0x78, LIST(intel_batman_indexes),
+         LIST(intel_batman_data), 1, .values = intel_batman_values, .value_count = LEN(intel_batman_values), .intel_board = 1},
+        {"intel_endeavor", "intel_board", {"intel_endeavor"}, intel_endeavor_c_start, 0x79, LIST(intel_batman_indexes),
+         LIST(intel_switches_data), 1, .intel_board = 1},
+        {"intel_zappa", "intel_board", {"intel_zappa"}, intel_zappa_c_start, 0x79, LIST(intel_batman_indexes),
+         LIST(intel_switches_data), 1, .intel_board = 1},
         {"scat", "scat", {"scat"}, scat_c_start, 0x22, LIST(scat_indexes), LIST(scat_data), 1, NULL, 0, 1,
          .romsets = scat_romsets, .romset_count = 2, .ram_mappings = 1},
         {"scatsx", "scat", {"scatsx"}, scatsx_c_start, 0x22, LIST(scat_indexes), LIST(scat_data), 1, NULL, 0, 1,
@@ -1280,6 +1333,17 @@ static void scamp_ems_step(uint32_t v, uint32_t w) {
         outb(0xed, (1 << page) & 0xff);
         outb(0xec, 0x0b);
         outb(0xed, 0x80 | (1 << page) >> 8);
+}
+
+/*Time goes by on an Intel board, up to 70 ms: the timer at 78h may run out.*/
+static void intel_board_step(uint32_t v) {
+        tsc += (v >> 8) % ((v & 0x80) ? 70000 : 300);
+        if (added_timer && added_timer->enabled && (int32_t)(added_timer->ts_integer - (uint32_t)tsc) <= 0) {
+                added_timer->enabled = 0;
+                added_timer->callback(added_timer->p);
+        }
+        event(EV_READ, 0x78, inw(0x78), 0);
+        event(EV_CYCLES, cycles, 0, 0);
 }
 
 static void open_registers(const chipset_t *chip) {
@@ -1456,6 +1520,12 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
         serial_irq = (seed & 1) ? 3 : 4;
         mouse_queue_start = mouse_queue_end = mouse_scan = 0;
         added_timer = NULL;
+        if (chip->intel_board) {
+                cpu = seed % (int)LEN(intel_cpus);
+                cpu_s = &intel_cpus[cpu];
+                tsc = 1000;
+                cycles = 0;
+        }
         fdd_swap = seed & 1; /*as the machine before left it*/
         start(chip, on_plugin);
         event(EV_FDD_SWAP, fdd_swap, 0, 0);
@@ -1471,6 +1541,8 @@ static void run_program(const chipset_t *chip, int seed, int on_plugin) {
                         upc_step(v, next_rand());
                 } else if (chip->scamp_ems && (v >> 28) == 6) {
                         scamp_ems_step(v, next_rand());
+                } else if (chip->intel_board && (v >> 28) < 3) {
+                        intel_board_step(next_rand());
                 } else if (chip->logical_devices && (v >> 28) < 2) {
                         logical_device_step(chip, v, next_rand());
                 } else if (r < 30) {
@@ -2517,7 +2589,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp|acer386sx|sis496|dells200 COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp|acer386sx|sis496|dells200|intel_batman|intel_endeavor|intel_zappa COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"

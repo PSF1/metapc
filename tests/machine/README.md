@@ -478,6 +478,8 @@ read on the plugin must be what the built-in code gives (the machine's
 | `i82091aa` | Packard Bell PB520R | 82091AA (`i82091aa`) | serial port 1 and the parallel port moved and back, floppy controller off and on, the second register of each serial port |
 | `f82c710-pc5086` | Amstrad PC5086 | F82C710 (`f82c710`) | serial port 1 and the parallel port moved, floppy controller off and on, its registers closed, a PS/2 mouse that answers a command |
 | `f82c710-super286tr` | Hyundai Super-286TR | F82C710 (`f82c710`), SCAT | the same, without the mouse |
+| `intel-batman`, `intel-batman-pb520r` | Intel Premiere/PCI, Packard Bell PB520R | its board registers (`intel_board`) | the timer at 78h, the settings and the CPU reset of port 92h checked outright |
+| `intel-endeavor`, `intel-endeavor-pb570`, `intel-zappa`, `intel-zappa-p100`, `intel-zappa-p120`, `intel-zappa-infowaym` | Intel Advanced/EV, Packard Bell PB570, Intel Advanced/ZP (three CPUs), Itautec Infoway Multimidia | their board registers (`intel_board`) | the switches at 79h, with a CPU of each speed |
 | `ami386dx-bochs` | AMI 386DX clone | OPTi 82C495 | the free Bochs BIOS to "No bootable device", on both |
 
 The UM8881F (also in `um866x`) is on no board yet, so it has no case here;

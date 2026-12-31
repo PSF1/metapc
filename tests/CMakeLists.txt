@@ -300,7 +300,8 @@ endif()
 # src/models/scamp.c; the Acer 386SX plugin (plugins/chipset/acer386sx)
 # against src/models/acer386sx.c; the SiS 496/497 plugin (plugins/chipset/sis496)
 # against src/devices/sis496.c; the Dell System 200 plugin (plugins/chipset/dells200)
-# against src/models/dells200.c; the SCAT
+# against src/models/dells200.c; the plugin of the Intel boards' registers
+# (plugins/chipset/intel_board) against src/models/intel.c; the SCAT
 # plugin (plugins/chipset/scat) against src/models/scat.c and the Headland plugin
 # (plugins/chipset/headland) against src/models/headland.c (ports and the RAM they
 # map themselves); and the chipset plugin API (plugins that are refused or
@@ -354,6 +355,7 @@ if(PCEM_TINYCC)
                 ${CMAKE_SOURCE_DIR}/src/models/acer386sx.c
                 ${CMAKE_SOURCE_DIR}/src/devices/sis496.c
                 ${CMAKE_SOURCE_DIR}/src/models/dells200.c
+                ${CMAKE_SOURCE_DIR}/src/models/intel.c
                 ${CMAKE_SOURCE_DIR}/src/models/scat.c
                 ${CMAKE_SOURCE_DIR}/src/models/headland.c
                 ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
@@ -380,7 +382,7 @@ if(PCEM_TINYCC)
         endif()
         add_test(NAME chipset-opti495-plugin-vs-c COMMAND test-chipset diff opti495 500)
         add_test(NAME chipset-opti802g-plugin-vs-86box COMMAND test-chipset diff opti802g 500)
-        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 fdc37c665 fdc37c932fr pc87306 pc87307 w83877f w83877tf w83977tf i82091aa f82c710 um8881f compaq i430fx i430lx i430hx i430vx i440fx i440bx mvp3 scamp acer386sx sis496 dells200 scat scatsx headland)
+        foreach(chipset acc2036 acc2168 acc3221 pb410a ali1429 cs8230 neat sl82c460 vl82c480 wd76c10 um8669f fdc37c669 fdc37c669_370 fdc37c665 fdc37c932fr pc87306 pc87307 w83877f w83877tf w83977tf i82091aa f82c710 um8881f compaq i430fx i430lx i430hx i430vx i440fx i440bx mvp3 scamp acer386sx sis496 dells200 intel_batman intel_endeavor intel_zappa scat scatsx headland)
                 add_test(NAME chipset-${chipset}-plugin-vs-c COMMAND test-chipset diff ${chipset} 500)
         endforeach()
         add_test(NAME chipset-opti802g-port92 COMMAND test-chipset port92)

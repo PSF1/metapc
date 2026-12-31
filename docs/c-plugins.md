@@ -57,6 +57,7 @@ The plugins:
 | [`plugins/chipset/acer386sx`](../plugins/chipset/acer386sx/README.md) | the chipset of the Acer 386SX25/N, with the board's ports that turn its parts on and off: a copy of MetaPC's C code |
 | [`plugins/chipset/sis496`](../plugins/chipset/sis496/README.md) | the SiS 496/497 chipset (Award SiS 496/497): a copy of MetaPC's C code |
 | [`plugins/chipset/dells200`](../plugins/chipset/dells200/README.md) | the chipset registers of the Dell System 200: a copy of MetaPC's C code |
+| [`plugins/chipset/intel_board`](../plugins/chipset/intel_board/README.md) | the board registers (switches, port 92h, a timer) of the Intel Premiere/PCI, Advanced/EV and Advanced/ZP, and the Packard Bell PB520R, PB570 and Itautec Infoway Multimidia: a copy of MetaPC's C code |
 | [`plugins/chipset/scat`](../plugins/chipset/scat/README.md) | the C&T SCAT and SCATsx chipsets (Award 286, GW-286CT, Hyundai Super-286TR, Samsung SPC-4200P/4216P/4620P, Goldstar GDC-212M, KMX-C-02): a copy of MetaPC's C code |
 | [`plugins/chipset/headland`](../plugins/chipset/headland/README.md) | the Headland HT18 chipset (Trigem 286M, Arche AMA-932J, AMI 386SX): a copy of MetaPC's C code |
 
@@ -351,6 +352,11 @@ defines everything else itself.
   interrupt line goes to and which line each slot's INTA is
   (`pci_set_irq_routing()`, `pci_set_card_routing()`), and gives the 8259s
   their edge/level registers at 4D0h and 4D1h (`pic_init_elcrx()`).
+  A board's switches that say how fast the CPU is (Intel boards) are read from
+  the CPU model the machine has (`cpu_s`, a `CPU` of `cpu.h`). A timer that a
+  port reads the time left of (`timer_set_delay_u64()` and
+  `timer_get_remaining_us()`, inline in `timer.h`) takes the time of the access
+  from the CPU's `cycles`, as the PIT does (`PITCONST`).
 
 When the plugin is loaded, MetaPC checks that the plugin sees `cpu_state_t`,
 `page_t`, `x86seg` and `CPU` laid out as MetaPC does. A stale SDK, or a copy
@@ -588,7 +594,7 @@ compares everything the chipset does: each value read, each memory state it
 sets, each change to the caches, the A20 gate and CPU resets of port 92h, the
 memory remapping, and the board's devices it turns on and off (floppy, IDE,
 serial and parallel ports). The OPTi 82C495, ACC, ALi M1429, CS8230,
-NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq, i430FX, i430LX, i430HX, i430VX, i440FX, i440BX, MVP3, SCAMP, Acer 386SX, SiS 496/497, Dell System 200, SCAT and Headland plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
+NEAT, SL82C460, VL82C480, WD76C10, UMC, Compaq, i430FX, i430LX, i430HX, i430VX, i440FX, i440BX, MVP3, SCAMP, Acer 386SX, SiS 496/497, Dell System 200, Intel board, SCAT and Headland plugins are compared with MetaPC's C code (`pb410a` runs the ACC 2168 and 3221 together,
 as on that board, where they share their ports; the ALi M1429's programs
 also reset the PC without starting the machine again, and half of them run
 with a Cyrix CPU; the CS8230's run with several amounts of RAM, as it maps
@@ -632,6 +638,7 @@ tests/test-chipset scamp-banks                                # its DRAM setting
 tests/test-chipset diff acer386sx 500                         # also with a Cyrix CPU
 tests/test-chipset diff sis496 500                            # PCI, shadow RAM and interrupts
 tests/test-chipset diff dells200 500
+tests/test-chipset diff intel_batman 500                      # its timer too; also intel_endeavor, intel_zappa
 tests/test-chipset diff scat 500                              # also scatsx, headland: ports and RAM mappings
 tests/test-chipset diff opti802g 500                          # the plugin against 86Box's C code
 tests/test-chipset diff opti802g 500 --plugin path/to/copy    # a changed copy of the plugin
