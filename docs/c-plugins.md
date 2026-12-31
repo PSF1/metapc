@@ -5,9 +5,9 @@ MetaPC compiles with [TinyCC](https://repo.or.cz/tinycc.git) (libtcc) when a
 machine first needs it. Anyone can read a plugin and change it without a
 compiler or a rebuild of MetaPC: edit the files and start the machine again.
 
-CPU cores (`kind = cpu`) and motherboard chipsets (`kind = chipset`) are C
-plugins. Both were Lua plugins at first (MetaPC no longer runs Lua); why C,
-and the measurements behind it:
+CPU cores (`kind = cpu`), motherboard chipsets (`kind = chipset`) and expansion
+cards (`kind = card`) are C plugins. The first two were Lua plugins at first
+(MetaPC no longer runs Lua); why C, and the measurements behind it:
 [c-plugins-research.md](c-plugins-research.md).
 
 The plugins:
@@ -66,6 +66,7 @@ The plugins:
 | [`plugins/chipset/ioapic`](../plugins/chipset/ioapic/README.md) | the Intel 82093AA I/O APIC (Tyan S1564D): a copy of MetaPC's C code |
 | [`plugins/chipset/scat`](../plugins/chipset/scat/README.md) | the C&T SCAT and SCATsx chipsets (Award 286, GW-286CT, Hyundai Super-286TR, Samsung SPC-4200P/4216P/4620P, Goldstar GDC-212M, KMX-C-02): a copy of MetaPC's C code |
 | [`plugins/chipset/headland`](../plugins/chipset/headland/README.md) | the Headland HT18 chipset (Trigem 286M, Arche AMA-932J, AMI 386SX): a copy of MetaPC's C code |
+| [`plugins/card/cms`](../plugins/card/cms/README.md) | the Creative Music System / Game Blaster sound card: a copy of MetaPC's C code |
 
 ## Building
 
@@ -84,7 +85,7 @@ The install step puts these next to the plugins (`bin/plugins/c` on Windows,
 
 | Path | What it is |
 |---|---|
-| `cpu/<name>/`, `chipset/<name>/` | each plugin, in its kind's directory (as `plugins/` in the source tree) |
+| `cpu/<name>/`, `chipset/<name>/`, `card/<name>/` | each plugin, in its kind's directory (as `plugins/` in the source tree) |
 | `include/private`, `include/public` | the plugin SDK: MetaPC's headers, as the build used them |
 | `include/libc` | the C library headers plugins use on Linux and macOS |
 | `tcc/` | TinyCC's own headers and run-time library |
@@ -127,10 +128,10 @@ and on Linux x86_64 for comparison.
 1. `<plugin path>/c/<name>/`: the user's own. A plugin here replaces an
    installed one with the same name, so a changed copy can be tried without
    touching the installed one. A copy with `enabled = 0` turns the installed
-   plugin off: its CPUs run on the built-in cores, its chipsets on their
-   built-in code.
-2. `plugins/c/<kind>/<name>/` next to the executable (`<kind>` is `cpu` or
-   `chipset`), `../share/pcem/plugins/c/<kind>/` on Linux, or the install
+   plugin off: its CPUs run on the built-in cores, its chipsets and cards on
+   their built-in code.
+2. `plugins/c/<kind>/<name>/` next to the executable (`<kind>` is `cpu`,
+   `chipset` or `card`), `../share/pcem/plugins/c/<kind>/` on Linux, or the install
    prefix the build was made for.
 
 A directory is a plugin if it holds a `plugin.ini`. A directory without one
@@ -279,6 +280,87 @@ failed start had set are taken out again. Keep the chipset's registers in the
 plugin's own static variables: start from
 [`plugins/chipset/opti495`](../plugins/chipset/opti495/opti495.c), the smallest one.
 
+### Card plugins
+
+```ini
+name = cms
+kind = card
+api = 5
+enabled = 1
+description = ...
+implements = cms
+```
+
+`kind = card` is for any expansion card: sound, video, or another. `implements`
+lists the cards the plugin runs in place of their C code, by the names in `cards`
+in `src/cplugin/c-plugins.c`. A card plugin needs `api = 5` and has no `types` or
+`model` lines. It defines one function:
+
+| Function | What MetaPC uses it for |
+|---|---|
+| `device_t *metapc_card_device(const char *name)` | The device of card `name`: a `device_t` ([`device.h`](../includes/private/plugin-api/device.h)), as the C code of every card in MetaPC has. NULL if it has none. Required. |
+
+So a card's C file becomes a plugin almost as it is. MetaPC takes these
+functions of the plugin's `device_t`:
+
+| Function | When |
+|---|---|
+| `void *init()` | A machine with the card starts (or starts again): add the card's ports, memory, timers and sound, and return its instance. NULL if it cannot. Required. |
+| `void close(void *p)` | The machine stops, or is about to start again: free the instance. |
+| `void speed_changed(void *p)` | The CPU's speed changed: work the card's timings out again. |
+| `void force_redraw(void *p)` | The window needs the whole picture (a video card). |
+| `void add_status_info(char *s, int max_len, void *p)` | Text for the machine's status window. |
+
+The name, the flags, the settings (`config`) and `available()` are always those of
+the card's C code. The settings dialog lists the cards and shows their settings
+with no plugin compiled, and the machines' configurations are the same whether a
+card runs on its plugin or not. The plugin reads the settings with
+`device_get_config_int()`, as the C code does.
+
+The plugin is compiled the first time a machine with one of its cards starts. If
+it does not compile, has no device for the card, or its `init` returns NULL, it is
+dropped and the card runs on its C code from then on. The port handlers of an
+`init` that fails are taken out again. Nothing else is: an `init` that can fail
+does so before it adds a memory mapping, a timer or a sound handler. Keep the
+card's state in its instance and not in static variables, as the C cards do.
+Include `<stdlib.h>`: TinyCC takes a `malloc()` it has seen no declaration of to
+return an `int`, without a warning, and the instance's address is cut short.
+A card plugin is compiled once for all the CPUs of the machine, and needs no locks
+in its handlers, as a chipset plugin (below).
+
+MetaPC finds the plugin in `device_add()`, by the name of the card's `device_t`.
+To let another card have a plugin, add its name to `cards`; its C code does not
+change. What each kind of card needs from MetaPC, and what is not given to plugins
+yet (add it to `c-exports.h` with the first card that uses it):
+
+| A card's | Functions | Given to plugins |
+|---|---|---|
+| ports | `io_sethandler()`, `io_removehandler()` | yes |
+| memory | `mem_mapping_add()`, `mem_mapping_set_addr()`, `mem_mapping_enable()`, `mem_mapping_disable()`; `mem_mapping_remove()` | all but the last |
+| timers | `timer_add()`, `timer_enable()`, `timer_disable()`, and those inline in `timer.h` | yes |
+| settings | `device_get_config_int()`; `device_get_config_string()` | the first |
+| interrupts | `picint()`; `picintc()` | the first |
+| sound | `sound_add_handler()`, `sound_pos_global` | yes |
+| audio inputs, MIDI, game port | `audio_route.h`, `midi_write()`, `gameport_add()` | no |
+| FM synthesis | `sound_opl.h`: the OPL chips stay in MetaPC | no |
+| DMA | `dma_channel_read()`, `dma_channel_write()` | no |
+| BIOS | `rom_init()` | no |
+| PCI and AGP, MCA | `pci_add()`, `pci_set_irq()`; `mca_add()` | no |
+| screen output | `buffer32`, `video_blit_memtoscreen()`, `updatewindowsize()`, `video_wait_for_buffer()`, the palettes and fonts of `video.h` | no |
+
+Three things to look at before a video card is moved:
+
+- A plugin's code is not optimised (TinyCC), and a video card draws every pixel:
+  measure it, first with a small one (MDA). A card that shares `svga_t` can keep the
+  drawing in MetaPC (`vid_svga.c`, `vid_svga_render.c`) and have only its registers
+  and its blitter in the plugin.
+- Other code calls some cards directly, past their `device_t`: the Acer 386SX's
+  chipset turns its OTI-067 on and off with `oti067_enable_disable()`. Such a call
+  would reach the C code's function with the plugin's instance, so it has to go to
+  the plugin first (as `apic_plugin` does for the APICs).
+- What a card shares with MetaPC by a structure (`svga_t`, `opl_t`) goes in the
+  layout check of `c-plugins.c`, as `device_t` is.
+
 ## What a plugin can use
 
 [`includes/private/cplugin/c-exports.h`](../includes/private/cplugin/c-exports.h)
@@ -309,6 +391,10 @@ defines everything else itself.
   (`x808x`: the prefetch queue and the bus and timer bookkeeping, plus
   `easeg`, `is8086`, the NMI latch...), so either can take over from the
   other, and run the 8087 through `cpu808x_fpu_op(opcode, modrm)`.
+- **Cards** (API 5) use the ports, memory mappings, timers and settings that
+  chipsets use, below, and play their sound with `sound_add_handler()`: MetaPC
+  asks the handler for each buffer of samples, which the card fills up to
+  `sound_pos_global`, the sample being played ([`sound.h`](../includes/private/sound/sound.h)).
 - **Opcode tables.** A plugin may have its own `ops_386`, `dynarec_ops_386`,
   and so on. While the plugin runs, any table pointer (`x86_opcodes`, ...)
   that points at MetaPC's table points at the plugin's table of the same name.
@@ -398,7 +484,7 @@ defines everything else itself.
   from the CPU's `cycles`, as the PIT does (`PITCONST`).
 
 When the plugin is loaded, MetaPC checks that the plugin sees `cpu_state_t`,
-`page_t`, `x86seg` and `CPU` laid out as MetaPC does. A stale SDK, or a copy
+`page_t`, `x86seg`, `CPU` and `device_t` laid out as MetaPC does. A stale SDK, or a copy
 of a header that changed a structure, refuses the plugin.
 
 If a plugin fails to compile or link, MetaPC drops it, logs why (the first
@@ -450,7 +536,8 @@ the parts of the plugin API CPU plugins use (`types`, `model`, `base`,
   (`--core c-interp` against `--core interp`).
 
 `tests/chipset` (`test-chipset`, built with `PCEM_TINYCC`) checks the
-chipset plugins: see [below](#testing-a-chipset-plugin).
+chipset plugins: see [below](#testing-a-chipset-plugin). `tests/card` (`test-card`)
+checks the card plugins: see [below](#testing-a-card-plugin).
 
 `tests/machine/cplugin_machines.py` runs the plugins in whole machines (an
 IBM XT with an 8088, 80188 or V20; 386, 486, Super Socket 7, Socket 8 and
@@ -697,3 +784,22 @@ tests/test-chipset port92
 tests/test-chipset banks -v
 tests/test-chipset load ../tests/chipset/plugins/start-fails --expect c -v
 ```
+
+## Testing a card plugin
+
+`tests/card` runs random programs on a card, once on its C code and once on its
+plugin, and compares every value read from its ports and every sample it plays,
+with the machine started again now and then. It also checks which functions of a
+plugin's `device_t` run and what MetaPC does with a plugin that is refused or fails
+(`tests/card/plugins`). From the build folder:
+
+```
+tests/test-card diff cms 200                                  # the plugin against the C code
+tests/test-card diff cms 200 --plugin path/to/copy            # a changed copy of the plugin
+tests/test-card heard cms                                     # the programs do make sound
+tests/test-card hooks ../tests/card/plugins/hooks -v
+tests/test-card load ../tests/card/plugins/start-fails --expect c -v
+```
+
+`tests/machine/card_machines.py` runs the card in whole machines, on the plugin, on
+the C code and with a plugin that does not compile.

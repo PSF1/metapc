@@ -15,6 +15,11 @@ PCEM_API int model_get_config_int(char *s);
 PCEM_API char *model_get_config_string(char *s);
 PCEM_API device_t *model_getdevice(int model);
 
+/* A card's C plugin (c_card_add() in c-plugins.h; NULL: every device runs on its built-in code).
+   device_add() asks it first: it returns the device to use in place of d, already initialised with
+   its instance in *priv, or NULL when d runs on its built-in code. */
+PCEM_API extern device_t *(*device_card_plugin)(device_t *d, void **priv);
+
 PCEM_API void device_init();
 PCEM_API void device_add(device_t *d);
 PCEM_API void device_close_all();

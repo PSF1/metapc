@@ -5,8 +5,8 @@
   C component plugins: plain C source that MetaPC compiles with TinyCC (libtcc)
   when a machine first needs it. See c-plugins.c and docs/c-plugins.md.
 
-  CPU cores (kind "cpu") and motherboard chipsets (kind "chipset") are C
-  plugins.
+  CPU cores (kind "cpu"), motherboard chipsets (kind "chipset") and expansion
+  cards (kind "card") are C plugins.
 */
 
 /*1: the first version. 2: types and model in plugin.ini; cpu808x_fpu_op()
@@ -15,8 +15,9 @@
   memory states, RAM windows, A20, the external cache). 4: base in
   plugin.ini (a plugin built on another's files); metapc_cpu_run() for multiprocessor
   boards; the CPU interrupt hooks (cpu_irq.h) and the multiprocessor
-  scheduler's variables are exported.*/
-#define C_PLUGIN_API_VERSION 4
+  scheduler's variables are exported. 5: card plugins (kind "card"); a card's
+  sound is exported.*/
+#define C_PLUGIN_API_VERSION 5
 
 /*Find the C plugins and read their manifests (plugin.ini). Nothing is
   compiled yet: a plugin is compiled the first time the machine needs it.*/
@@ -119,5 +120,21 @@ int c_chipset_reset(const char *name);
 
 /*Log which chipsets run on C plugins.*/
 void c_chipset_report(void);
+
+/* ---- Expansion cards (kind "card") ---- */
+
+struct device_t;
+
+/*device_add() calls it for every device (device_card_plugin in device.h, set
+  by pc.c once the plugins are found). When a C plugin has the card d, runs the
+  plugin's init and returns the card's device: d's name, flags, available and
+  config, with the plugin's functions, and in *priv what its init returned.
+  NULL when d runs on its built-in code: it is no card with a plugin, or the
+  plugin failed to compile or to start, and is dropped. The first call for a
+  plugin compiles it.*/
+struct device_t *c_card_add(struct device_t *d, void **priv);
+
+/*Log which cards run on C plugins.*/
+void c_card_report(void);
 
 #endif /* _C_PLUGINS_H_ */

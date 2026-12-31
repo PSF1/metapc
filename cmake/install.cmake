@@ -10,7 +10,7 @@ install(FILES ${PCEM_FREE_BIOS_VIDEO} DESTINATION ${PCEM_SHARE_DIR}/bios/video)
 install(FILES ${PCEM_FREE_BIOS_DOCS} DESTINATION ${PCEM_SHARE_DIR}/bios/licenses)
 if(PCEM_TINYCC)
         # C component plugins ship as source, compiled when a machine needs them,
-        # one directory per kind (plugins/cpu, plugins/chipset).
+        # one directory per kind (plugins/cpu, plugins/chipset, plugins/card).
         install(DIRECTORY ${CMAKE_SOURCE_DIR}/plugins/ DESTINATION ${PCEM_PLUGIN_DIR}/c)
         # The plugin SDK: MetaPC's headers, which the plugins are compiled against.
         install(DIRECTORY ${CMAKE_SOURCE_DIR}/includes/private/ DESTINATION ${PCEM_PLUGIN_DIR}/c/include/private)

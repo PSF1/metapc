@@ -185,4 +185,5 @@ void c_plugins_load(void) {
         }
         c_cpu_report();
         c_chipset_report();
+        c_card_report();
 }

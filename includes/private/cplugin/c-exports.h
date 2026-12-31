@@ -331,6 +331,11 @@ C_PLUGIN_FUNC(pic_init_elcrx)
 C_PLUGIN_DATA(cpu_s)
 C_PLUGIN_DATA(PITCONST)
 
+/* ---- Expansion cards (api 5): with the ports, the memory, the timers and the
+   settings above, the sound a card plays (sound.h) ---- */
+C_PLUGIN_FUNC(sound_add_handler)
+C_PLUGIN_DATA(sound_pos_global)
+
 /* ---- The x86 CPU: state ---- */
 C_PLUGIN_DATA(cpu_state)
 C_PLUGIN_DATA(cgate16)

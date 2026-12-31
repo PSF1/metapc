@@ -572,3 +572,19 @@ copyrighted:
 
 The CGA family, MDA and Hercules have no BIOS, but their text needs a dump of
 the card's character ROM.
+
+# Cards on C plugins
+
+`card_machines.py` boots an IBM XT with a Creative Music System on its C plugin
+(`plugins/card/cms`), on the built-in C code, and with a copy of the plugin that
+does not compile (the card must work on the built-in code). It programs the card
+through its ports and compares every value read and every sample the machine
+plays, before and after a power cycle; the detection ports, and the pitch and side
+of a tone, are checked outright. `--plugin DIR` runs a changed copy of the plugin,
+which the test must notice.
+
+```
+python tests/machine/card_machines.py build/dist/bin/pcem.exe
+```
+
+GitHub Actions runs it on the package.

@@ -304,6 +304,7 @@ void initpc(int argc, char *argv[]) {
         load_plugins();
 #ifdef PCEM_TINYCC
         c_plugins_load();
+        device_card_plugin = c_card_add;
 #endif
         /*The CPU tables are complete now: check the CPU again.*/
         plugins_loaded = 1;

@@ -26,6 +26,7 @@ char *current_device_name = NULL;
 void *device_priv[DEV_MAX];
 
 void (*_sound_speed_changed)();
+device_t *(*device_card_plugin)(device_t *d, void **priv);
 
 device_t *model_getdevice(int model) { return models[model]->device; }
 
@@ -372,6 +373,7 @@ void pcem_add_joystick(joystick_if_t *joystick) {
 void pcem_add_device(device_t *d) {
         int c = 0;
         void *priv = NULL;
+        device_t *plugin = NULL;
 
         while (c < DEV_MAX && devices[c] != NULL)
                 c++;
@@ -382,7 +384,11 @@ void pcem_add_device(device_t *d) {
         current_device = d;
         current_device_name = d->name;
 
-        if (d->init != NULL) {
+        if (device_card_plugin)
+                plugin = device_card_plugin(d, &priv);
+        if (plugin)
+                d = plugin;
+        else if (d->init != NULL) {
                 priv = d->init();
                 if (priv == NULL)
                         fatal("device_add : device init failed\n");

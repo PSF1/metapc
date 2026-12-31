@@ -158,6 +158,8 @@ void sff_bus_master_init(sff_busmaster_t *busmaster) {}
 uint8_t sff_bus_master_read(uint16_t port, void *p) { return 0xff; }
 void sff_bus_master_write(uint16_t port, uint8_t val, void *p) {}
 void stop_emulation_now(void) {}
+void sound_add_handler(void (*get_buffer)(int32_t *buffer, int len, void *p), void *p) {}
+int sound_pos_global;
 
 /* The APICs of a multiprocessor board, which c-exports.c gives to plugins too. */
 const apic_plugin_t *apic_plugin;

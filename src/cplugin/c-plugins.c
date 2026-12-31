@@ -4,7 +4,7 @@
   A plugin is a directory with a manifest, plugin.ini, and C source files:
 
     name = k6                 the plugin's name
-    kind = cpu                what it is: "cpu" or "chipset"
+    kind = cpu                what it is: "cpu", "chipset" or "card"
     api = 1                   the C_PLUGIN_API_VERSION it was written for
     enabled = 1               0 leaves it out (MetaPC uses its built-in code)
     description = ...
@@ -15,7 +15,9 @@
                               core (names as in cpu_plugins.c, or new types);
                               (chipset, api 3) the chipsets it sets up
                               instead of their C code (names in
-                              chipset_names below)
+                              chipset_names below); (card, api 5) the
+                              expansion cards it runs instead of their C code
+                              (names in cards below)
     model = 8088, 8088/8, V20/8, V20
                               (cpu, api 2; one line per model) a new model in
                               the CPU table 8088: a copy of its model 8088/8
@@ -126,6 +128,27 @@
   by its C code (a chipset with no C code of its own is then missing, and
   the BIOS does not start). The port handlers set by a start that fails are
   taken out again.
+
+  Card plugins (api 5) define:
+
+    device_t *metapc_card_device(const char *name)
+                                      the device of card name (required;
+                                      NULL if it has none): a device_t
+                                      (device.h) as the C code of a card has.
+                                      Its init is called each time a machine
+                                      with the card starts, and returns the
+                                      card's instance, which its close (when
+                                      the machine stops or starts again),
+                                      speed_changed, force_redraw and
+                                      add_status_info get
+
+  The card's name, flags, settings (config) and available() are those of its C
+  code, whatever the plugin's device_t says: the settings dialog and the
+  machines' configurations are the same with the plugin or without it. If the
+  plugin fails to compile, has no device for the card, or its init returns
+  NULL, the card runs on its C code from then on. The port handlers set by an
+  init that fails are taken out again; nothing else is, so an init that can
+  fail does so before it adds a memory mapping, a timer or a sound handler.
 */
 #include <stdio.h>
 #include <stdlib.h>
@@ -151,12 +174,13 @@
 #include "mem.h"
 #include "codegen.h"
 #include "cpu_plugins.h"
+#include "device.h"
 #include "io.h"
 #include "mem_window.h"
 #include "c-exports-table.h"
 #include "c-plugins.h"
 
-#define MAX_PLUGINS 64
+#define MAX_PLUGINS 256
 #define MAX_BASE_DEPTH 8 /*plugins built on plugins built on ...*/
 #define MAX_TYPES 64
 #define MAX_FILES 512
@@ -164,7 +188,7 @@
 #define MAX_LOGGED_MESSAGES 40
 #define MAX_MODELS 64
 #define MAX_MODEL_LINES 32
-#define MAX_CHIPSETS 8 /*per plugin*/
+#define MAX_PARTS 8 /*chipsets or cards per plugin*/
 
 typedef struct c_plugin_t {
         char name[64];
@@ -177,8 +201,8 @@ typedef struct c_plugin_t {
         char base[64];  /*base =: the plugin whose files it is built on*/
         int types[MAX_TYPES];
         int type_count;
-        const char *chipsets[MAX_CHIPSETS]; /*kind chipset: what it implements*/
-        int chipset_count;
+        const char *parts[MAX_PARTS]; /*kinds chipset and card: what it implements*/
+        int part_count;
         /*Read from the manifest, put to use once the plugin is taken.*/
         char types_line[512];
         char implements_line[512];
@@ -193,6 +217,7 @@ typedef struct c_plugin_t {
         void (*run)(void);
         int (*chipset_start)(const char *name);
         void (*chipset_reset)(const char *name);
+        device_t *(*card_device)(const char *name);
         struct {
                 void *host, *own;
         } tables[MAX_TABLES];
@@ -404,37 +429,67 @@ static int add_types(c_plugin_t *p) {
   plugin.*/
 static const char *const chipset_names[] = {"opti495", "opti802g", "acc2036", "acc2168", "acc3221", "ali1429", "cs8230", "neat", "sl82c460", "vl82c480", "wd76c10", "um8669f", "um8881f", "fdc37c669", "fdc37c669_370", "fdc37c665", "fdc37c932fr", "pc87306", "pc87307", "w83877f", "w83877tf", "w83977tf", "i82091aa", "f82c710", "compaq", "i430fx", "i430lx", "i430hx", "i430vx", "i440fx", "i440bx", "mvp3", "scamp", "acer386sx", "sis496", "dells200", "intel_batman", "intel_endeavor", "intel_zappa", "piix", "piix4", "vt82c586b", "sio", "cmd640", "scat", "scatsx", "headland", "suntac286", "apic", "ioapic", NULL};
 
-static c_plugin_t *chipset_plugin(const char *name);
+/*The cards a plugin can run, by the names plugins call them, and the name of
+  each one's device_t, by which device_add() finds it (c_card_add()).*/
+#define MAX_CARDS 64
+static const struct {
+        const char *name;
+        const char *device;
+} cards[] = {{"cms", "Creative Music System / Game Blaster"}, {NULL, NULL}};
 
-/*The chipsets of "implements" for a chipset plugin; one another plugin has
-  taken already is left to that plugin.*/
-static int read_chipsets(c_plugin_t *p) {
+/*The name of a chipset or a card (kind) as in the lists above, or NULL.*/
+static const char *known_part(const char *kind, const char *name) {
+        int c;
+
+        if (!strcmp(kind, "card")) {
+                for (c = 0; cards[c].name; c++)
+                        if (!strcmp(cards[c].name, name))
+                                return cards[c].name;
+        } else {
+                for (c = 0; chipset_names[c]; c++)
+                        if (!strcmp(chipset_names[c], name))
+                                return chipset_names[c];
+        }
+        return NULL;
+}
+
+/*The plugin that has chipset or card name, or NULL.*/
+static c_plugin_t *part_plugin(const char *kind, const char *name) {
+        int c, i;
+
+        for (c = 0; c < plugin_count; c++)
+                for (i = 0; i < plugins[c].part_count; i++)
+                        if (!strcmp(plugins[c].kind, kind) && !strcmp(plugins[c].parts[i], name))
+                                return &plugins[c];
+        return NULL;
+}
+
+/*The chipsets or the cards of "implements"; one another plugin has taken
+  already is left to that plugin.*/
+static int read_parts(c_plugin_t *p) {
         char list[sizeof(p->implements_line)];
         char *t;
 
         snprintf(list, sizeof(list), "%s", p->implements_line);
         for (t = strtok(list, ","); t; t = strtok(NULL, ",")) {
-                char *name = trim(t);
-                int c;
+                const char *name = trim(t), *part;
 
                 if (!name[0])
                         continue;
-                for (c = 0; chipset_names[c]; c++)
-                        if (!strcmp(chipset_names[c], name))
-                                break;
-                if (!chipset_names[c] || p->chipset_count >= MAX_CHIPSETS) {
-                        pclog("C plugin %s: unknown chipset '%s'\n", p->name, name);
+                part = known_part(p->kind, name);
+                if (!part || p->part_count >= MAX_PARTS) {
+                        pclog("C plugin %s: unknown %s '%s'\n", p->name, p->kind, name);
                         return -1;
                 }
-                if (chipset_plugin(chipset_names[c])) {
-                        pclog("C plugin %s: chipset %s already runs on plugin %s, not taking it\n", p->name,
-                              chipset_names[c], chipset_plugin(chipset_names[c])->name);
+                if (part_plugin(p->kind, part)) {
+                        pclog("C plugin %s: %s %s already runs on plugin %s, not taking it\n", p->name, p->kind, part,
+                              part_plugin(p->kind, part)->name);
                         continue;
                 }
-                p->chipsets[p->chipset_count++] = chipset_names[c];
+                p->parts[p->part_count++] = part;
         }
-        if (!p->chipset_count) {
-                pclog("C plugin %s: implements no chipset that is free\n", p->name);
+        if (!p->part_count) {
+                pclog("C plugin %s: implements no %s that is free\n", p->name, p->kind);
                 return -1;
         }
         return 0;
@@ -444,8 +499,8 @@ static int read_implements(c_plugin_t *p) {
         char list[sizeof(p->implements_line)];
         char *t;
 
-        if (!strcmp(p->kind, "chipset"))
-                return read_chipsets(p);
+        if (strcmp(p->kind, "cpu"))
+                return read_parts(p);
         snprintf(list, sizeof(list), "%s", p->implements_line);
         for (t = strtok(list, ","); t; t = strtok(NULL, ",")) {
                 char *name = trim(t);
@@ -622,8 +677,8 @@ static int read_manifest(c_plugin_t *p) {
                         pclog("C plugin %s: plugin.ini: unknown key '%s' left out\n", p->dir, key);
         }
         fclose(f);
-        if (!p->name[0] || (strcmp(p->kind, "cpu") && strcmp(p->kind, "chipset"))) {
-                pclog("C plugin %s: plugin.ini needs a name, and kind = cpu or chipset\n", p->dir);
+        if (!p->name[0] || (strcmp(p->kind, "cpu") && strcmp(p->kind, "chipset") && strcmp(p->kind, "card"))) {
+                pclog("C plugin %s: plugin.ini needs a name, and kind = cpu, chipset or card\n", p->dir);
                 return -1;
         }
         if (p->api > C_PLUGIN_API_VERSION) {
@@ -641,6 +696,10 @@ static int read_manifest(c_plugin_t *p) {
         }
         if (!strcmp(p->kind, "chipset") && (p->api < 3 || p->types_line[0] || p->model_line_count)) {
                 pclog("C plugin %s: a chipset plugin needs api = 3, and has no types or model\n", p->name);
+                return -1;
+        }
+        if (!strcmp(p->kind, "card") && (p->api < 5 || p->types_line[0] || p->model_line_count)) {
+                pclog("C plugin %s: a card plugin needs api = 5, and has no types or model\n", p->name);
                 return -1;
         }
         return 0;
@@ -753,12 +812,14 @@ static void tcc_message(void *opaque, const char *msg) {
         "#include \"cpu.h\"\n"                                                                                                   \
         "#include \"x86.h\"\n"                                                                                                   \
         "#include \"mem.h\"\n"                                                                                                   \
+        "#include \"device.h\"\n"                                                                                                \
         "const unsigned metapc_layout[] = {sizeof(cpu_state_t), offsetof(cpu_state_t, ST), offsetof(cpu_state_t, MM),\n"       \
-        "        sizeof(x86seg), sizeof(page_t), offsetof(page_t, dirty_mask), sizeof(CPU)};\n"
+        "        sizeof(x86seg), sizeof(page_t), offsetof(page_t, dirty_mask), sizeof(CPU),\n"                                   \
+        "        sizeof(device_t)};\n"
 
 static const unsigned host_layout[] = {sizeof(cpu_state_t), offsetof(cpu_state_t, ST), offsetof(cpu_state_t, MM),
                                        sizeof(x86seg),      sizeof(page_t),              offsetof(page_t, dirty_mask),
-                                       sizeof(CPU)};
+                                       sizeof(CPU),         sizeof(device_t)};
 
 static void add_sdk_paths(TCCState *s) {
         name_list_t files = {{0}, 0}, dirs = {{0}, 0};
@@ -869,14 +930,14 @@ static int plugin_files(c_plugin_t *p, name_list_t *dirs, name_list_t *files) {
 /*The address of a variable of MetaPC's (or a table's) for the plugin compiled for CPU cpu.*/
 static void *export_addr(const c_export_t *e, int cpu) { return e->cpu_addr ? e->cpu_addr(&cpu_ctxs[cpu]) : e->addr; }
 
-/*A chipset plugin is compiled once, and runs on the thread of any CPU of the machine: a variable
-  of each CPU (cpu_ctx.h) has to be the running CPU's there, as in MetaPC's own code. Where the
-  variable is in the CPU's context, or -1: one variable for every CPU, or a CPU plugin, which has
+/*A chipset or card plugin is compiled once, and runs on the thread of any CPU of the machine: a
+  variable of each CPU (cpu_ctx.h) has to be the running CPU's there, as in MetaPC's own code. Where
+  the variable is in the CPU's context, or -1: one variable for every CPU, or a CPU plugin, which has
   a copy for each.*/
 static ptrdiff_t running_cpu_offset(const c_plugin_t *p, const c_export_t *e) {
         ptrdiff_t offset;
 
-        if (strcmp(p->kind, "chipset") || !e->cpu_addr)
+        if (!strcmp(p->kind, "cpu") || !e->cpu_addr)
                 return -1;
         offset = (char *)export_addr(e, 0) - (char *)&cpu_ctxs[0];
         if (offset < 0 || offset >= (ptrdiff_t)sizeof(cpu_ctx_t) || (char *)export_addr(e, 1) != (char *)&cpu_ctxs[1] + offset)
@@ -1040,6 +1101,12 @@ static int compile(c_plugin_t *p) {
                         pclog("C plugin %s: metapc_chipset_init() refused to start\n", p->name);
                         goto out;
                 }
+        } else if (!strcmp(p->kind, "card")) {
+                p->card_device = (device_t * (*)(const char *)) tcc_get_symbol(p->tcc, "metapc_card_device");
+                if (!p->card_device) {
+                        pclog("C plugin %s: no metapc_card_device()\n", p->name);
+                        goto out;
+                }
         } else {
                 p->exec = (void (*)(int))tcc_get_symbol(p->tcc, "metapc_cpu_exec");
                 p->reset = (void (*)(void))tcc_get_symbol(p->tcc, "metapc_cpu_reset");
@@ -1065,7 +1132,7 @@ static int compile(c_plugin_t *p) {
                 }
         }
         ok = 1;
-        if (p->chipset_start)
+        if (strcmp(p->kind, "cpu"))
                 pclog("C plugin %s: %d files compiled with TinyCC in %.0f ms\n", p->name, files.count,
                       (double)(clock() - t0) * 1000.0 / CLOCKS_PER_SEC);
         else
@@ -1324,8 +1391,8 @@ uint32_t chipset_ioapic_base;
 uint8_t chipset_ioapic_id;
 void (*chipset_pci_reset)(void);
 
-/*The port handlers a chipset plugin sets while it starts, taken out again if
-  the start fails.*/
+/*The port handlers a chipset or card plugin sets while it starts, taken out
+  again if the start fails.*/
 #define MAX_START_HANDLERS 64
 
 typedef struct start_handler_t {
@@ -1342,7 +1409,7 @@ typedef struct start_handler_t {
 
 static start_handler_t start_handlers[MAX_START_HANDLERS];
 static int start_handler_count;
-static int starting; /*a chipset plugin's start is running*/
+static int starting; /*a chipset plugin's start, or a card's init, is running*/
 
 void c_export_io_sethandler(uint16_t base, int size, uint8_t (*inb)(uint16_t addr, void *priv),
                             uint16_t (*inw)(uint16_t addr, void *priv), uint32_t (*inl)(uint16_t addr, void *priv),
@@ -1365,23 +1432,30 @@ void c_export_io_sethandler(uint16_t base, int size, uint8_t (*inb)(uint16_t add
         io_sethandler(base, size, inb, inw, inl, outb, outw, outl, priv);
 }
 
-static c_plugin_t *chipset_plugin(const char *name) {
-        int c, i;
+static void start_handlers_begin(void) {
+        start_handler_count = 0;
+        starting = 1;
+}
 
-        for (c = 0; c < plugin_count; c++)
-                for (i = 0; i < plugins[c].chipset_count; i++)
-                        if (!strcmp(plugins[c].chipsets[i], name))
-                                return &plugins[c];
-        return NULL;
+/*The start is over: if it failed, its port handlers go.*/
+static void start_handlers_end(int failed) {
+        int c;
+
+        starting = 0;
+        for (c = 0; failed && c < start_handler_count; c++) {
+                start_handler_t *h = &start_handlers[c];
+
+                io_removehandler(h->base, h->size, h->inb, h->inw, h->inl, h->outb, h->outw, h->outl, h->priv);
+        }
 }
 
 int c_chipset_start(const char *name) {
         c_plugin_t *p;
-        int c, failed;
+        int failed;
 
         if (!c_chipset_enabled)
                 return 0;
-        p = chipset_plugin(name);
+        p = part_plugin("chipset", name);
         if (!p || p->state < 0)
                 return 0;
         if (!p->state)
@@ -1393,16 +1467,10 @@ int c_chipset_start(const char *name) {
         }
         /*The windows of the machine before (its memory map is gone).*/
         mem_windows_clear();
-        start_handler_count = 0;
-        starting = 1;
+        start_handlers_begin();
         failed = p->chipset_start(name);
-        starting = 0;
+        start_handlers_end(failed);
         if (failed) {
-                for (c = 0; c < start_handler_count; c++) {
-                        start_handler_t *h = &start_handlers[c];
-
-                        io_removehandler(h->base, h->size, h->inb, h->inw, h->inl, h->outb, h->outw, h->outl, h->priv);
-                }
                 mem_windows_clear();
                 p->state = -1;
                 pclog("C chipset plugin %s: metapc_chipset_start() failed, dropped: chipset %s runs on its built-in C "
@@ -1419,7 +1487,7 @@ int c_chipset_reset(const char *name) {
 
         if (!c_chipset_enabled)
                 return 0;
-        p = chipset_plugin(name);
+        p = part_plugin("chipset", name);
         if (!p || p->state <= 0)
                 return 0;
         if (p->chipset_reset)
@@ -1427,18 +1495,69 @@ int c_chipset_reset(const char *name) {
         return 1;
 }
 
-void c_chipset_report(void) {
+static void report_parts(const char *kind) {
         int c, i;
 
         for (c = 0; c < plugin_count; c++) {
                 char list[256] = "";
 
-                if (strcmp(plugins[c].kind, "chipset"))
+                if (strcmp(plugins[c].kind, kind))
                         continue;
-                for (i = 0; i < plugins[c].chipset_count; i++) {
+                for (i = 0; i < plugins[c].part_count; i++) {
                         strncat(list, " ", sizeof(list) - strlen(list) - 1);
-                        strncat(list, plugins[c].chipsets[i], sizeof(list) - strlen(list) - 1);
+                        strncat(list, plugins[c].parts[i], sizeof(list) - strlen(list) - 1);
                 }
-                pclog("C chipset plugin %s (%s) runs:%s\n", plugins[c].name, plugins[c].dir, list);
+                pclog("C %s plugin %s (%s) runs:%s\n", kind, plugins[c].name, plugins[c].dir, list);
         }
 }
+
+void c_chipset_report(void) { report_parts("chipset"); }
+
+/* ---- Expansion cards (kind "card") ---- */
+
+/*The device of each card that runs on a plugin: its C code's, with the
+  plugin's functions.*/
+static device_t card_devices[MAX_CARDS];
+
+device_t *c_card_add(device_t *d, void **priv) {
+        const device_t *own;
+        c_plugin_t *p;
+        int c;
+
+        for (c = 0; cards[c].name; c++)
+                if (!strcmp(cards[c].device, d->name))
+                        break;
+        if (!cards[c].name)
+                return NULL;
+        p = part_plugin("card", cards[c].name);
+        if (!p || p->state < 0)
+                return NULL;
+        if (!p->state)
+                p->state = compile(p) ? -1 : 1;
+        if (p->state < 0) {
+                pclog("C card plugin %s could not be loaded (see above), card %s runs on its built-in C code\n", p->name,
+                      cards[c].name);
+                return NULL;
+        }
+        own = p->card_device(cards[c].name);
+        start_handlers_begin();
+        *priv = own && own->init ? own->init() : NULL;
+        start_handlers_end(!*priv);
+        if (!*priv) {
+                p->state = -1;
+                pclog("C card plugin %s: %s, dropped: card %s runs on its built-in C code\n", p->name,
+                      own && own->init ? "the card's init failed" : "it has no device with an init for the card",
+                      cards[c].name);
+                return NULL;
+        }
+        card_devices[c] = *d;
+        card_devices[c].init = own->init;
+        card_devices[c].close = own->close;
+        card_devices[c].speed_changed = own->speed_changed;
+        card_devices[c].force_redraw = own->force_redraw;
+        card_devices[c].add_status_info = own->add_status_info;
+        pclog("Card %s runs on C plugin %s\n", cards[c].name, p->name);
+        return &card_devices[c];
+}
+
+void c_card_report(void) { report_parts("card"); }

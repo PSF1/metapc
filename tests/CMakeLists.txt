@@ -439,6 +439,51 @@ if(PCEM_TINYCC)
         endforeach()
 endif()
 
+# Expansion cards as C plugins against C code: the Creative Music System plugin
+# (plugins/card/cms) against src/sound/sound_cms.c; and the card plugin API
+# (plugins that are refused or fail, and the functions a card may have).
+if(PCEM_TINYCC)
+        add_executable(test-card
+                ${CMAKE_SOURCE_DIR}/src/io.c
+                ${CMAKE_SOURCE_DIR}/src/post_card.c
+                ${CMAKE_SOURCE_DIR}/src/plugin-api/device.c
+                ${CMAKE_SOURCE_DIR}/src/sound/sound_cms.c
+                ${CMAKE_SOURCE_DIR}/src/cplugin/c-plugins.c
+                card/test_cexports.c
+                card/test_card.c
+                )
+        target_compile_options(test-card PRIVATE -fno-common)
+        target_include_directories(test-card PRIVATE ${TINYCC_INCLUDE_DIR})
+        target_compile_definitions(test-card PRIVATE
+                PCEM_TINYCC
+                TEST_C_PLUGIN_SDK="${CMAKE_SOURCE_DIR}/includes"
+                TEST_C_PLUGIN_TCC="${TINYCC_RUNTIME_DIR}"
+                TEST_C_PLUGIN_DIR="${CMAKE_SOURCE_DIR}/plugins/card"
+                )
+        target_link_libraries(test-card PRIVATE ${TINYCC_LIBRARIES})
+        if(NOT APPLE)
+                target_link_libraries(test-card PRIVATE m)
+        endif()
+        if(${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
+                # libtcc.dll next to the test, so that it can start.
+                add_custom_command(TARGET test-card POST_BUILD
+                        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TINYCC_LIBRARY} $<TARGET_FILE_DIR:test-card>)
+        endif()
+        foreach(card cms)
+                add_test(NAME card-${card}-plugin-vs-c COMMAND test-card diff ${card} 200)
+                add_test(NAME card-${card}-programs-heard COMMAND test-card heard ${card})
+        endforeach()
+        add_test(NAME c-card-plugin-api-hooks COMMAND test-card hooks ${CMAKE_CURRENT_SOURCE_DIR}/card/plugins/hooks)
+        foreach(plugin bad-name chipset-name old-api)
+                add_test(NAME c-card-plugin-api-${plugin}
+                        COMMAND test-card load ${CMAKE_CURRENT_SOURCE_DIR}/card/plugins/${plugin} --expect refused)
+        endforeach()
+        foreach(plugin no-device start-fails does-not-compile)
+                add_test(NAME c-card-plugin-api-${plugin}
+                        COMMAND test-card load ${CMAKE_CURRENT_SOURCE_DIR}/card/plugins/${plugin} --expect c)
+        endforeach()
+endif()
+
 # The MCP server's JSON, loopback HTTP and port access log (src/mcp/). Driving a machine
 # through it needs an installed MetaPC: tests/mcp/boot_test.py boots one on
 # the free Bochs BIOS, after the build, on the package (.github/workflows).

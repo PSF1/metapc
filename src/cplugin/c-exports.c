@@ -48,6 +48,7 @@
 #include "apic.h"
 #include "ioapic.h"
 #include "smp.h"
+#include "sound.h"
 #include "c-plugins.h"
 
 #include "c-exports-table.h"
