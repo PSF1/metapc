@@ -700,7 +700,10 @@ static int opHLT(uint32_t fetchdat) {
         return 0;
 }
 
-static int opLOCK(uint32_t fetchdat) {
+/*rep: the instructions a REP prefix before the LOCK repeats, or NULL*/
+static int lock_with(uint32_t fetchdat, const OpFn *rep) {
+        OpFn op;
+
         fetchdat = fastreadl(cs + cpu_state.pc);
         if (cpu_state.abrt)
                 return 0;
@@ -715,6 +718,10 @@ static int opLOCK(uint32_t fetchdat) {
         } else
                 ILLEGAL_ON((fetchdat & 0xff) == 0x90);
 
+        op = x86_opcodes[(fetchdat & 0xff) | cpu_state.op32];
+        if (rep && rep[(fetchdat & 0xff) | cpu_state.op32])
+                op = rep[(fetchdat & 0xff) | cpu_state.op32];
+
         CLOCK_CYCLES(4);
         PREFETCH_PREFIX();
         if (smp_lock_ops) {
@@ -727,7 +734,7 @@ static int opLOCK(uint32_t fetchdat) {
                 smp_bus_lock();
                 for (;;) {
                         cpu_lock_rmw.state = 1;
-                        ret = prefix_next_whole(x86_opcodes[(fetchdat & 0xff) | cpu_state.op32], fetchdat >> 8);
+                        ret = prefix_next_whole(op, fetchdat >> 8);
                         if (cpu_lock_rmw.state != 2 || cpu_state.abrt || lock_rmw_commit())
                                 break;
                         cpu_state = saved;
@@ -736,8 +743,12 @@ static int opLOCK(uint32_t fetchdat) {
                 smp_bus_unlock();
                 return ret;
         }
-        return prefix_next(x86_opcodes[(fetchdat & 0xff) | cpu_state.op32], fetchdat >> 8);
+        return prefix_next(op, fetchdat >> 8);
 }
+static int opLOCK(uint32_t fetchdat) { return lock_with(fetchdat, NULL); }
+/*REP, then LOCK: the REP still holds*/
+static int opLOCK_REPE(uint32_t fetchdat) { return lock_with(fetchdat, x86_opcodes_REPE); }
+static int opLOCK_REPNE(uint32_t fetchdat) { return lock_with(fetchdat, x86_opcodes_REPNE); }
 
 static int opBOUND_w_a16(uint32_t fetchdat) {
         int16_t low, high;
