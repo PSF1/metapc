@@ -273,6 +273,7 @@ static int opPUSH_imm_bl(uint32_t fetchdat) {
 static int opPOPW_a16(uint32_t fetchdat) {
         uint16_t temp;
 
+        ILLEGAL_ON((fetchdat & 0x38) != 0);
         temp = POP_W();
         if (cpu_state.abrt)
                 return 1;
@@ -300,6 +301,7 @@ static int opPOPW_a16(uint32_t fetchdat) {
 static int opPOPW_a32(uint32_t fetchdat) {
         uint16_t temp;
 
+        ILLEGAL_ON((fetchdat & 0x38) != 0);
         temp = POP_W();
         if (cpu_state.abrt)
                 return 1;
@@ -328,6 +330,7 @@ static int opPOPW_a32(uint32_t fetchdat) {
 static int opPOPL_a16(uint32_t fetchdat) {
         uint32_t temp;
 
+        ILLEGAL_ON((fetchdat & 0x38) != 0);
         temp = POP_L();
         if (cpu_state.abrt)
                 return 1;
@@ -355,6 +358,7 @@ static int opPOPL_a16(uint32_t fetchdat) {
 static int opPOPL_a32(uint32_t fetchdat) {
         uint32_t temp;
 
+        ILLEGAL_ON((fetchdat & 0x38) != 0);
         temp = POP_L();
         if (cpu_state.abrt)
                 return 1;

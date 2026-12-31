@@ -267,6 +267,8 @@ uint32_t ropMOV_b_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_
         x86seg *target_seg;
         uint8_t imm;
 
+        if (fetchdat & 0x38)
+                return 0; /*not a MOV: an invalid opcode, for the interpreter*/
         codegen_mark_code_present(block, cs + op_pc, 1);
         if ((fetchdat & 0xc0) == 0xc0) {
                 int dest_reg = fetchdat & 7;
@@ -288,6 +290,8 @@ uint32_t ropMOV_w_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_
         x86seg *target_seg;
         uint16_t imm;
 
+        if (fetchdat & 0x38)
+                return 0; /*not a MOV: an invalid opcode, for the interpreter*/
         codegen_mark_code_present(block, cs + op_pc, 1);
         if ((fetchdat & 0xc0) == 0xc0) {
                 int dest_reg = fetchdat & 7;
@@ -309,6 +313,8 @@ uint32_t ropMOV_l_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_
         x86seg *target_seg;
         uint32_t imm;
 
+        if (fetchdat & 0x38)
+                return 0; /*not a MOV: an invalid opcode, for the interpreter*/
         codegen_mark_code_present(block, cs + op_pc, 1);
         if ((fetchdat & 0xc0) == 0xc0) {
                 int dest_reg = fetchdat & 7;

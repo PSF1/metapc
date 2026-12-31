@@ -1,6 +1,7 @@
 #ifndef _X86_OPS_MOV_SEG_H_
 #define _X86_OPS_MOV_SEG_H_
 static int opMOV_w_seg_a16(uint32_t fetchdat) {
+        ILLEGAL_ON((fetchdat & 0x38) > (is386 ? 0x28 : 0x18));
         fetch_ea_16(fetchdat);
         if (cpu_mod != 3) {
                 SEG_CHECK_WRITE(cpu_state.ea_seg);
@@ -33,6 +34,7 @@ static int opMOV_w_seg_a16(uint32_t fetchdat) {
         return cpu_state.abrt;
 }
 static int opMOV_w_seg_a32(uint32_t fetchdat) {
+        ILLEGAL_ON((fetchdat & 0x38) > (is386 ? 0x28 : 0x18));
         fetch_ea_32(fetchdat);
         if (cpu_mod != 3) {
                 SEG_CHECK_WRITE(cpu_state.ea_seg);
@@ -66,6 +68,7 @@ static int opMOV_w_seg_a32(uint32_t fetchdat) {
 }
 
 static int opMOV_l_seg_a16(uint32_t fetchdat) {
+        ILLEGAL_ON((fetchdat & 0x38) > (is386 ? 0x28 : 0x18));
         fetch_ea_16(fetchdat);
         if (cpu_mod != 3) {
                 SEG_CHECK_WRITE(cpu_state.ea_seg);
@@ -116,6 +119,7 @@ static int opMOV_l_seg_a16(uint32_t fetchdat) {
         return cpu_state.abrt;
 }
 static int opMOV_l_seg_a32(uint32_t fetchdat) {
+        ILLEGAL_ON((fetchdat & 0x38) > (is386 ? 0x28 : 0x18));
         fetch_ea_32(fetchdat);
         if (cpu_mod != 3) {
                 SEG_CHECK_WRITE(cpu_state.ea_seg);
@@ -169,6 +173,7 @@ static int opMOV_l_seg_a32(uint32_t fetchdat) {
 static int opMOV_seg_w_a16(uint32_t fetchdat) {
         uint16_t new_seg;
 
+        ILLEGAL_ON((fetchdat & 0x38) == 0x08 || (fetchdat & 0x38) > (is386 ? 0x28 : 0x18));
         fetch_ea_16(fetchdat);
         if (cpu_mod != 3)
                 SEG_CHECK_READ(cpu_state.ea_seg);
@@ -212,6 +217,7 @@ static int opMOV_seg_w_a16(uint32_t fetchdat) {
 static int opMOV_seg_w_a32(uint32_t fetchdat) {
         uint16_t new_seg;
 
+        ILLEGAL_ON((fetchdat & 0x38) == 0x08 || (fetchdat & 0x38) > (is386 ? 0x28 : 0x18));
         fetch_ea_32(fetchdat);
         if (cpu_mod != 3)
                 SEG_CHECK_READ(cpu_state.ea_seg);

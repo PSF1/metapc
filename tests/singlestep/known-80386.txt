@@ -1,22 +1,6 @@
 # The tests of data/80386 that MetaPC is known to fail, and why: see README.md. The numbers are the ones the
 # tests have in their suite. @interp: on the interpreter only; @dynarec: on the dynarec only.
 
-# An invalid opcode (exception 6): LOCK before an instruction that cannot take it, or a form the instruction does not have.
-80386/668E 300 860
-80386/668F 0 660
-80386/66C7@dynarec 1400 1450
-80386/67668E 300 860
-80386/67668F 0 660
-80386/6766C7@dynarec 1400 1450
-80386/678E 300 860
-80386/678F 0 660
-80386/67C6@dynarec 50
-80386/67C7@dynarec 1400 1450
-80386/8E 300 860
-80386/8F 0 660
-80386/C6@dynarec 50
-80386/C7@dynarec 1400 1450
-
 # A word, a doubleword or an instruction that crosses the end of its segment, or an address above FFFFh:
 # exception 12 or 13. The core does not check the limit of 64 KB that segments have in real mode.
 80386/0B 400
