@@ -603,71 +603,61 @@ static int opD3_l_a32(uint32_t fetchdat) {
 
 #define SHLD_w()                                                                                                                 \
         if (count) {                                                                                                             \
-                uint16_t tempw = geteaw();                                                                                       \
+                uint16_t temp_orig = geteaw(), temp;                                                                             \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
-                int tempc = ((tempw << (count - 1)) & (1 << 15)) ? 1 : 0;                                                        \
-                uint32_t templ = (tempw << 16) | cpu_state.regs[cpu_reg].w;                                                      \
+                uint32_t templ = ((uint32_t)temp_orig << 16) | cpu_state.regs[cpu_reg].w;                                        \
                 if (count <= 16)                                                                                                 \
-                        tempw = templ >> (16 - count);                                                                           \
+                        temp = templ >> (16 - count);                                                                            \
                 else                                                                                                             \
-                        tempw = (templ << count) >> 16;                                                                          \
-                seteaw(tempw);                                                                                                   \
+                        temp = (templ << count) >> 16;                                                                           \
+                seteaw(temp);                                                                                                    \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
-                setznp16(tempw);                                                                                                 \
-                flags_rebuild();                                                                                                 \
-                if (tempc)                                                                                                       \
-                        cpu_state.flags |= C_FLAG;                                                                               \
+                set_flags_shift(FLAGS_SHL16, temp_orig, count, temp);                                                            \
         }
 
 #define SHLD_l()                                                                                                                 \
         if (count) {                                                                                                             \
-                uint32_t templ = geteal();                                                                                       \
+                uint32_t temp_orig = geteal(), temp;                                                                             \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
-                int tempc = ((templ << (count - 1)) & (1 << 31)) ? 1 : 0;                                                        \
-                templ = (templ << count) | (cpu_state.regs[cpu_reg].l >> (32 - count));                                          \
-                seteal(templ);                                                                                                   \
+                temp = (temp_orig << count) | (cpu_state.regs[cpu_reg].l >> (32 - count));                                       \
+                seteal(temp);                                                                                                    \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
-                setznp32(templ);                                                                                                 \
-                flags_rebuild();                                                                                                 \
-                if (tempc)                                                                                                       \
-                        cpu_state.flags |= C_FLAG;                                                                               \
+                set_flags_shift(FLAGS_SHL32, temp_orig, count, temp);                                                            \
         }
 
 #define SHRD_w()                                                                                                                 \
         if (count) {                                                                                                             \
-                uint16_t tempw = geteaw();                                                                                       \
+                uint16_t temp_orig = geteaw(), temp;                                                                             \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
-                int tempc = (tempw >> (count - 1)) & 1;                                                                          \
-                uint32_t templ = tempw | (cpu_state.regs[cpu_reg].w << 16);                                                      \
-                tempw = templ >> count;                                                                                          \
-                seteaw(tempw);                                                                                                   \
+                uint32_t templ = temp_orig | ((uint32_t)cpu_state.regs[cpu_reg].w << 16);                                        \
+                temp = templ >> count;                                                                                           \
+                seteaw(temp);                                                                                                    \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
-                setznp16(tempw);                                                                                                 \
-                flags_rebuild();                                                                                                 \
-                if (tempc)                                                                                                       \
-                        cpu_state.flags |= C_FLAG;                                                                               \
+                /*OF, for a count of one, is whether the sign changed*/                                                          \
+                if (count == 1)                                                                                                  \
+                        temp_orig ^= temp & 0x8000;                                                                              \
+                set_flags_shift(FLAGS_SHR16, temp_orig, count, temp);                                                            \
         }
 
 #define SHRD_l()                                                                                                                 \
         if (count) {                                                                                                             \
-                uint32_t templ = geteal();                                                                                       \
+                uint32_t temp_orig = geteal(), temp;                                                                             \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
-                int tempc = (templ >> (count - 1)) & 1;                                                                          \
-                templ = (templ >> count) | (cpu_state.regs[cpu_reg].l << (32 - count));                                          \
-                seteal(templ);                                                                                                   \
+                temp = (temp_orig >> count) | (cpu_state.regs[cpu_reg].l << (32 - count));                                       \
+                seteal(temp);                                                                                                    \
                 if (cpu_state.abrt)                                                                                              \
                         return 1;                                                                                                \
-                setznp32(templ);                                                                                                 \
-                flags_rebuild();                                                                                                 \
-                if (tempc)                                                                                                       \
-                        cpu_state.flags |= C_FLAG;                                                                               \
+                /*OF, for a count of one, is whether the sign changed*/                                                          \
+                if (count == 1)                                                                                                  \
+                        temp_orig ^= temp & 0x80000000;                                                                          \
+                set_flags_shift(FLAGS_SHR32, temp_orig, count, temp);                                                            \
         }
 
 #define opSHxD(operation)                                                                                                        \

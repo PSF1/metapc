@@ -911,6 +911,13 @@ uint32_t ropD3_l(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fet
         return op_pc + 1;
 }
 
+/*OF after SHRD by one is whether the sign changed; FLAGS_SHRx takes it from the
+  first operand's top bit*/
+static void shrd_overflow(ir_data_t *ir, uint32_t sign) {
+        uop_AND_IMM(ir, IREG_temp1, IREG_flags_res, sign);
+        uop_XOR(ir, IREG_flags_op1, IREG_flags_op1, IREG_temp1);
+}
+
 uint32_t ropSHLD_16_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
         x86seg *target_seg = NULL;
         int src_reg = (fetchdat >> 3) & 7;
@@ -931,9 +938,13 @@ uint32_t ropSHLD_16_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint3
                 int dest_reg = fetchdat & 7;
 
                 uop_MOVZX(ir, IREG_flags_op1, IREG_16(dest_reg));
-                uop_SHL_IMM(ir, IREG_temp0_W, IREG_16(dest_reg), imm);
-                uop_SHR_IMM(ir, IREG_temp1_W, IREG_16(src_reg), 16 - imm);
-                uop_OR(ir, IREG_16(dest_reg), IREG_temp0_W, IREG_temp1_W);
+                if (imm > 16) /*undefined; as the interpreter*/
+                        uop_SHL_IMM(ir, IREG_16(dest_reg), IREG_16(src_reg), imm - 16);
+                else {
+                        uop_SHL_IMM(ir, IREG_temp0_W, IREG_16(dest_reg), imm);
+                        uop_SHR_IMM(ir, IREG_temp1_W, IREG_16(src_reg), 16 - imm);
+                        uop_OR(ir, IREG_16(dest_reg), IREG_temp0_W, IREG_temp1_W);
+                }
                 uop_MOV_IMM(ir, IREG_flags_op2, imm);
                 uop_MOV_IMM(ir, IREG_flags_op, FLAGS_SHL16);
                 uop_MOVZX(ir, IREG_flags_res, IREG_16(dest_reg));
@@ -941,9 +952,13 @@ uint32_t ropSHLD_16_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint3
                 codegen_check_seg_write(block, ir, target_seg);
                 uop_MEM_LOAD_REG(ir, IREG_temp2_W, ireg_seg_base(target_seg), IREG_eaaddr);
 
-                uop_SHL_IMM(ir, IREG_temp0_W, IREG_temp2_W, imm);
-                uop_SHR_IMM(ir, IREG_temp1_W, IREG_16(src_reg), 16 - imm);
-                uop_OR(ir, IREG_temp0_W, IREG_temp0_W, IREG_temp1_W);
+                if (imm > 16) /*undefined; as the interpreter*/
+                        uop_SHL_IMM(ir, IREG_temp0_W, IREG_16(src_reg), imm - 16);
+                else {
+                        uop_SHL_IMM(ir, IREG_temp0_W, IREG_temp2_W, imm);
+                        uop_SHR_IMM(ir, IREG_temp1_W, IREG_16(src_reg), 16 - imm);
+                        uop_OR(ir, IREG_temp0_W, IREG_temp0_W, IREG_temp1_W);
+                }
                 uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_W);
 
                 uop_MOVZX(ir, IREG_flags_op1, IREG_temp2_W);
@@ -1017,23 +1032,35 @@ uint32_t ropSHRD_16_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint3
                 int dest_reg = fetchdat & 7;
 
                 uop_MOVZX(ir, IREG_flags_op1, IREG_16(dest_reg));
-                uop_SHR_IMM(ir, IREG_temp0_W, IREG_16(dest_reg), imm);
-                uop_SHL_IMM(ir, IREG_temp1_W, IREG_16(src_reg), 16 - imm);
-                uop_OR(ir, IREG_16(dest_reg), IREG_temp0_W, IREG_temp1_W);
+                if (imm > 16) /*undefined; as the interpreter*/
+                        uop_SHR_IMM(ir, IREG_16(dest_reg), IREG_16(src_reg), imm - 16);
+                else {
+                        uop_SHR_IMM(ir, IREG_temp0_W, IREG_16(dest_reg), imm);
+                        uop_SHL_IMM(ir, IREG_temp1_W, IREG_16(src_reg), 16 - imm);
+                        uop_OR(ir, IREG_16(dest_reg), IREG_temp0_W, IREG_temp1_W);
+                }
                 uop_MOV_IMM(ir, IREG_flags_op2, imm);
                 uop_MOV_IMM(ir, IREG_flags_op, FLAGS_SHR16);
                 uop_MOVZX(ir, IREG_flags_res, IREG_16(dest_reg));
+                if (imm == 1)
+                        shrd_overflow(ir, 0x8000);
         } else {
                 codegen_check_seg_write(block, ir, target_seg);
                 uop_MEM_LOAD_REG(ir, IREG_temp2_W, ireg_seg_base(target_seg), IREG_eaaddr);
 
-                uop_SHR_IMM(ir, IREG_temp0_W, IREG_temp2_W, imm);
-                uop_SHL_IMM(ir, IREG_temp1_W, IREG_16(src_reg), 16 - imm);
-                uop_OR(ir, IREG_temp0_W, IREG_temp0_W, IREG_temp1_W);
+                if (imm > 16) /*undefined; as the interpreter*/
+                        uop_SHR_IMM(ir, IREG_temp0_W, IREG_16(src_reg), imm - 16);
+                else {
+                        uop_SHR_IMM(ir, IREG_temp0_W, IREG_temp2_W, imm);
+                        uop_SHL_IMM(ir, IREG_temp1_W, IREG_16(src_reg), 16 - imm);
+                        uop_OR(ir, IREG_temp0_W, IREG_temp0_W, IREG_temp1_W);
+                }
                 uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_W);
 
                 uop_MOVZX(ir, IREG_flags_op1, IREG_temp2_W);
                 uop_MOVZX(ir, IREG_flags_res, IREG_temp0_W);
+                if (imm == 1)
+                        shrd_overflow(ir, 0x8000);
                 uop_MOV_IMM(ir, IREG_flags_op2, imm);
                 uop_MOV_IMM(ir, IREG_flags_op, FLAGS_SHR16);
         }
@@ -1066,6 +1093,8 @@ uint32_t ropSHRD_32_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint3
                 uop_MOV_IMM(ir, IREG_flags_op2, imm);
                 uop_MOV_IMM(ir, IREG_flags_op, FLAGS_SHR32);
                 uop_MOV(ir, IREG_flags_res, IREG_32(dest_reg));
+                if (imm == 1)
+                        shrd_overflow(ir, 0x80000000);
         } else {
                 codegen_check_seg_write(block, ir, target_seg);
                 uop_MEM_LOAD_REG(ir, IREG_temp2, ireg_seg_base(target_seg), IREG_eaaddr);
@@ -1077,6 +1106,8 @@ uint32_t ropSHRD_32_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint3
 
                 uop_MOV(ir, IREG_flags_op1, IREG_temp2);
                 uop_MOV(ir, IREG_flags_res, IREG_temp0);
+                if (imm == 1)
+                        shrd_overflow(ir, 0x80000000);
                 uop_MOV_IMM(ir, IREG_flags_op2, imm);
                 uop_MOV_IMM(ir, IREG_flags_op, FLAGS_SHR32);
         }
