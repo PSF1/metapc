@@ -397,6 +397,23 @@ def acer386sx_check(m, problems):
         problems.append(f"Acer 386SX: 3CCh of the video chip reads {off:02X}h off and {on:02X}h on")
 
 
+def sis496_check(m, problems):
+    def regs(r44, r45):
+        def write():
+            m.pci_write(0, 5, 0, 0x45, r45)
+            m.pci_write(0, 5, 0, 0x44, r44)
+        return write
+    # 44h bit 6: F0000h-F7FFFh; 45h: 0 read from the ROM and written to the RAM, 3 read from the RAM
+    old = m.pci_read(0, 5, 0, 0x44), m.pci_read(0, 5, 0, 0x45)
+    bios_shadow_copy(m, problems, "SiS 496/497 44h=F0h", regs(0xF0, 0x00), regs(0xF0, 0x03))
+    # bit 0: C0000h-C7FFFh, also when F0h was there before
+    regs(0xF1, 0x02)()
+    ram_window(m, problems, "SiS 496/497 44h=F1h, C0000h RAM", 0xC0010, True)
+    regs(0xF0, 0x02)()
+    ram_window(m, problems, "SiS 496/497 44h=F0h, C0000h not RAM", 0xC0010, False)
+    regs(*old)()
+
+
 def i430lx_check(m, problems):
     def reg(r, v):
         return lambda: m.pci2_write(0, 0, r, v)
@@ -770,6 +787,12 @@ case("scamp-sl386sx25", "cbm_sl386sx25", (0, 0), 4096, **SCAMP_CASE)
 case("acer386sx", "acer386", (0, 0), 4096, ["acer386sx"], "acer386sx",
      idx(0x22, 0x23, [0x00, 0x0a, 0x0b, 0x20, 0xc0]) + ports(0x3f3, 0x37f), bus24=True, sense=UART_FDC + [0x3bf, 0x3be, 0x3cc],
      check=acer386sx_check)
+# The SiS 496/497, PCI device 5: the shadow RAM and the PCI interrupts; the
+# steps, each way of reading and writing the areas of the BIOS and others.
+SIS496 = lambda r: pci(5, [r])[0]
+case("sis496", "sis496", (0, 0), 8192, ["sis496"], "sis496",
+     pci(5, [0x00, 0x04, 0x07, 0x40, 0x44, 0x45, 0xc0, 0xc1, 0xc2, 0xc3]) + ports(0x4d0, 0x4d1), check=sis496_check,
+     steps=[[(SIS496(0x45), how), (SIS496(0x44), areas)] for how in range(4) for areas in (0x01, 0x0f, 0xf0, 0xf5, 0xff)])
 # Headland: its control registers (1EDh/1EFh), and on the AMI 386SX the
 # registers at 22h/23h (82h: the BIOS's shadow RAM; 87h bit 0 resets the CPU, left out)
 case("headland", "ami386", (0, 0), 4096, ["headland"], "headland",

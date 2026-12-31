@@ -7,6 +7,9 @@
 #include "pic.h"
 
 #include "sis496.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 typedef struct sis496_t {
         uint8_t pci_conf[256];
@@ -100,6 +103,11 @@ void *sis496_init() {
         sis496_t *sis496 = malloc(sizeof(sis496_t));
         memset(sis496, 0, sizeof(sis496_t));
 
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/sis496*/
+        if (c_chipset_start("sis496"))
+                return sis496;
+#endif
         pci_add_specific(5, sis496_read, sis496_write, sis496);
 
         sis496->pci_conf[0x00] = 0x39; /*SiS*/

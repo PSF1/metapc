@@ -286,6 +286,10 @@ C_PLUGIN_FUNC(cpu_set_nonturbo_divider)
 /* the video chip on the Acer 386SX's board, turned on and off
    (acer386sx.h) */
 C_PLUGIN_FUNC(acer386sx_video_enable)
+/* the PCI interrupts (pci.h) and the 8259s' edge/level registers (pic.h) */
+C_PLUGIN_FUNC(pci_set_irq_routing)
+C_PLUGIN_FUNC(pci_set_card_routing)
+C_PLUGIN_FUNC(pic_init_elcrx)
 
 /* ---- The x86 CPU: state ---- */
 C_PLUGIN_DATA(cpu_state)

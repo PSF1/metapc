@@ -145,6 +145,9 @@ void agp_gart_init(uint32_t valid_mask) {}
 void agp_gart_set_aperture(uint32_t base, uint32_t size, int open) {}
 void agp_gart_set_table(uint32_t base) {}
 void acer386sx_video_enable(int enable) {}
+void pci_set_irq_routing(int pci_int, int irq) {}
+void pci_set_card_routing(int card, int pci_int) {}
+void pic_init_elcrx() {}
 
 /* The interrupt a test raised (test_irq_vector, with pic_intpending set),
    which the core takes by calling picinterrupt(): unless test_irq_refuse()

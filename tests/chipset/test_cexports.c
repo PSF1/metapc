@@ -89,7 +89,9 @@ enum {
         F(mem_mapping_set_handler) F(mem_mapping_set_p) F(mem_read_ram) F(mem_read_ramw) F(mem_read_raml) F(mem_write_ram)       \
         F(mem_write_ramw) F(mem_write_raml)                                                                                      \
         /*The Acer 386SX's video*/                                                                                               \
-        F(acer386sx_video_enable)
+        F(acer386sx_video_enable)                                                                                                \
+        /*PCI interrupts*/                                                                                                       \
+        F(pci_set_irq_routing) F(pci_set_card_routing) F(pic_init_elcrx)
 
 /*Each name is in MetaPC's list, with the same kind.*/
 #define F(n) enum { checked_func_##n = listed_func_##n };
