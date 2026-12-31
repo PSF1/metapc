@@ -283,6 +283,41 @@ static int heard(const card_t *card) {
         return on < 10000 || apart < 10000 || values < 100;
 }
 
+/*The Game Blaster: a voice's volume has a half for each side, for its noise as
+  for its tone.*/
+static int cms_sides(void) {
+        static const char *const cores[] = {"C code", "plugin"};
+        int on_plugin, noise, side, c, failed = 0;
+
+        for (on_plugin = 0; on_plugin < 2; on_plugin++)
+                for (noise = 0; noise < 2; noise++)
+                        for (side = 0; side < 2; side++) {
+                                const uint8_t regs[][2] = {{0x1c, 1},    {0x00, side ? 0xf0 : 0x0f}, {0x08, 0x80}, {0x10, 4},
+                                                           {0x14, !noise}, {0x15, noise}, {0x16, 0}};
+                                int heard_at[2] = {0, 0};
+
+                                recording = on_plugin;
+                                seen[recording].read_count = seen[recording].sample_count = 0;
+                                sound_pos_global = 0;
+                                if (start(&cards[0], on_plugin) != on_plugin)
+                                        fatal("the card is not on the %s\n", cores[on_plugin]);
+                                for (c = 0; c < (int)(sizeof(regs) / sizeof(regs[0])); c++) {
+                                        outb(0x221, regs[c][0]);
+                                        outb(0x220, regs[c][1]);
+                                }
+                                play(FRAME * 8);
+                                for (c = 0; c < seen[recording].sample_count * 2; c++)
+                                        heard_at[c & 1] += seen[recording].samples[c] != 0;
+                                if (!heard_at[side] || heard_at[!side]) {
+                                        fprintf(stdout, "%s: %s on the %s: %d samples on the left, %d on the right\n",
+                                                cores[on_plugin], noise ? "noise" : "a tone", side ? "right" : "left",
+                                                heard_at[0], heard_at[1]);
+                                        failed = 1;
+                                }
+                        }
+        return failed;
+}
+
 /* ---- Plugins MetaPC does not use, or stops using ---- */
 
 static int expect_c(void) {
@@ -380,7 +415,7 @@ int main(int argc, char **argv) {
                 snprintf(path, sizeof(path), "%s/%s", TEST_C_PLUGIN_DIR, card->name);
                 if (load(plugin ? plugin : path))
                         return 1;
-                return !strcmp(argv[1], "diff") ? diff(card, atoi(argv[3])) : heard(card);
+                return !strcmp(argv[1], "diff") ? diff(card, atoi(argv[3])) : heard(card) || (card == cards && cms_sides());
         }
         if (argc >= 3 && !strcmp(argv[1], "hooks"))
                 return load(argv[2]) || hooks();

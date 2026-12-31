@@ -101,7 +101,7 @@ static void cms_update(cms_t *cms) {
                                                 if (cms->noise[c][d / 3] & 1)
                                                         out_l += (cms->vol[c][d][0] * 90);
                                                 if (cms->noise[c][d / 3] & 1)
-                                                        out_r += (cms->vol[c][d][0] * 90);
+                                                        out_r += (cms->vol[c][d][1] * 90);
                                         }
                                 }
                                 for (d = 0; d < 2; d++) {
