@@ -26,7 +26,7 @@ static int opFSTSW_AX(uint32_t fetchdat) {
         cpu_state.pc++;
         if (fplog)
                 pclog("FSTSW\n");
-        AX = cpu_state.npxs;
+        AX = (cpu_state.npxs & 0xC7FF) | ((cpu_state.TOP & 7) << 11);
         CLOCK_CYCLES(x87_timings.fstcw_sw);
         return 0;
 }

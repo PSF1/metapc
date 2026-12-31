@@ -79,6 +79,18 @@ uint32_t ropFSTCW(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
 
         return op_pc + 1;
 }
+/*The status word, with TOP, in IREG_temp0_W*/
+static void fpu_status_word(codeblock_t *block, ir_data_t *ir) {
+        uop_AND_IMM(ir, IREG_temp0_W, IREG_NPXS, 0xC7FF);
+        if (block->flags & CODEBLOCK_STATIC_TOP)
+                uop_OR_IMM(ir, IREG_temp0_W, IREG_temp0_W, (cpu_state.TOP & 7) << 11);
+        else {
+                uop_AND_IMM(ir, IREG_temp1, IREG_FPU_TOP, 7);
+                uop_SHL_IMM(ir, IREG_temp1, IREG_temp1, 11);
+                uop_OR(ir, IREG_temp0_W, IREG_temp0_W, IREG_temp1_W);
+        }
+}
+
 uint32_t ropFSTSW(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
         x86seg *target_seg;
 
@@ -87,13 +99,15 @@ uint32_t ropFSTSW(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
         op_pc--;
         target_seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, &op_pc, op_32, 0);
         codegen_check_seg_write(block, ir, target_seg);
-        uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_NPXS);
+        fpu_status_word(block, ir);
+        uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_W);
 
         return op_pc + 1;
 }
 uint32_t ropFSTSW_AX(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
         uop_FP_ENTER(ir);
-        uop_MOV(ir, IREG_AX, IREG_NPXS);
+        fpu_status_word(block, ir);
+        uop_MOV(ir, IREG_AX, IREG_temp0_W);
 
         return op_pc;
 }
