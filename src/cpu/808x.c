@@ -2808,8 +2808,14 @@ void execx86(int cycs) {
                                         cpu_state.flags &= ~V_FLAG;
                                 cycles -= ((cpu_mod == 3) ? 2 : 23);
                                 break;
-                        case 0x20:
-                        case 0x30: /*SHL b,1*/
+                        case 0x30: /*SETMO b,1 (undocumented): every bit set*/
+                                temp = 0xFF;
+                                seteab(temp);
+                                setznp8(temp);
+                                cpu_state.flags &= ~(C_FLAG | V_FLAG | A_FLAG);
+                                cycles -= ((cpu_mod == 3) ? 2 : 23);
+                                break;
+                        case 0x20: /*SHL b,1*/
                                 if (temp & 0x80)
                                         cpu_state.flags |= C_FLAG;
                                 else
@@ -2930,8 +2936,14 @@ void execx86(int cycs) {
                                         cpu_state.flags &= ~V_FLAG;
                                 cycles -= ((cpu_mod == 3) ? 2 : 23);
                                 break;
-                        case 0x20:
-                        case 0x30: /*SHL w,1*/
+                        case 0x30: /*SETMO w,1 (undocumented): every bit set*/
+                                tempw = 0xFFFF;
+                                seteaw(tempw);
+                                setznp16(tempw);
+                                cpu_state.flags &= ~(C_FLAG | V_FLAG | A_FLAG);
+                                cycles -= ((cpu_mod == 3) ? 2 : 23);
+                                break;
+                        case 0x20: /*SHL w,1*/
                                 if (tempw & 0x8000)
                                         cpu_state.flags |= C_FLAG;
                                 else
@@ -3078,8 +3090,15 @@ void execx86(int cycs) {
                                         cpu_state.flags &= ~V_FLAG;
                                 cycles -= ((cpu_mod == 3) ? 8 : 28);
                                 break;
-                        case 0x20:
-                        case 0x30: /*SHL b,CL*/
+                        case 0x30: /*SETMO b,CL (undocumented): every bit set*/
+                                temp = 0xFF;
+                                seteab(temp);
+                                setznp8(temp);
+                                cpu_state.flags &= ~(C_FLAG | V_FLAG | A_FLAG);
+                                cycles -= (c * 4);
+                                cycles -= ((cpu_mod == 3) ? 8 : 28);
+                                break;
+                        case 0x20: /*SHL b,CL*/
                                 if (c > 8) {
                                         temp = 0;
                                         cpu_state.flags &= ~C_FLAG;
@@ -3223,8 +3242,15 @@ void execx86(int cycs) {
                                 cycles -= ((cpu_mod == 3) ? 8 : 28);
                                 break;
 
-                        case 0x20:
-                        case 0x30: /*SHL w,CL*/
+                        case 0x30: /*SETMO w,CL (undocumented): every bit set*/
+                                tempw = 0xFFFF;
+                                seteaw(tempw);
+                                setznp16(tempw);
+                                cpu_state.flags &= ~(C_FLAG | V_FLAG | A_FLAG);
+                                cycles -= (c * 4);
+                                cycles -= ((cpu_mod == 3) ? 8 : 28);
+                                break;
+                        case 0x20: /*SHL w,CL*/
                                 if (c > 16) {
                                         tempw = 0;
                                         cpu_state.flags &= ~C_FLAG;
@@ -3798,7 +3824,10 @@ void execx86(int cycs) {
                                 FETCHCLEAR();
                                 break;
                         case 0x30: /*PUSH w*/
+                        case 0x38: /*PUSH w alias*/
                                 tempw = geteaw();
+                                if (cpu_mod == 3 && cpu_rm == 4) /*PUSH SP: the new SP, as opcode 54h*/
+                                        tempw -= 2;
                                 //                                if (output) printf("PUSH %04X %i %02X %04X %04X %02X
                                 //                                %02X\n",tempw,cpu_rm,rmdat,easeg,eaaddr,ram[0x22340+0x5638],ram[0x22340+0x5639]);
                                 if (cpu_state.ssegs)
