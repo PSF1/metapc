@@ -508,9 +508,10 @@ static int codegen_FABS(codeblock_t *block, uop_t *uop) {
         int dest_size = IREG_GET_SIZE(uop->dest_reg_a_real), src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
 
         if (REG_IS_D(dest_size) && REG_IS_D(src_size_a) && dest_reg == src_reg_a) {
-                host_x86_PXOR_XREG_XREG(block, REG_XMM_TEMP, REG_XMM_TEMP);
-                host_x86_SUBSD_XREG_XREG(block, REG_XMM_TEMP, dest_reg);
-                host_x86_MAXSD_XREG_XREG(block, dest_reg, REG_XMM_TEMP);
+                /*Clears the sign, of a NaN too*/
+                host_x86_PCMPEQD_XREG_XREG(block, REG_XMM_TEMP, REG_XMM_TEMP);
+                host_x86_PSRLQ_XREG_IMM(block, REG_XMM_TEMP, 1);
+                host_x86_PAND_XREG_XREG(block, dest_reg, REG_XMM_TEMP);
         }
 #ifdef RECOMPILER_DEBUG
         else
@@ -523,9 +524,12 @@ static int codegen_FCHS(codeblock_t *block, uop_t *uop) {
         int dest_size = IREG_GET_SIZE(uop->dest_reg_a_real), src_size_a = IREG_GET_SIZE(uop->src_reg_a_real);
 
         if (REG_IS_D(dest_size) && REG_IS_D(src_size_a)) {
-                host_x86_MOVQ_XREG_XREG(block, REG_XMM_TEMP, src_reg_a);
-                host_x86_PXOR_XREG_XREG(block, dest_reg, dest_reg);
-                host_x86_SUBSD_XREG_XREG(block, dest_reg, REG_XMM_TEMP);
+                /*Changes the sign, of a zero and a NaN too: 0 - x does not*/
+                if (dest_reg != src_reg_a)
+                        host_x86_MOVQ_XREG_XREG(block, dest_reg, src_reg_a);
+                host_x86_PCMPEQD_XREG_XREG(block, REG_XMM_TEMP, REG_XMM_TEMP);
+                host_x86_PSLLQ_XREG_IMM(block, REG_XMM_TEMP, 63);
+                host_x86_PXOR_XREG_XREG(block, dest_reg, REG_XMM_TEMP);
         }
 #ifdef RECOMPILER_DEBUG
         else
