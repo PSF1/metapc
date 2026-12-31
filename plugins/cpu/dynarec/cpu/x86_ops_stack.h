@@ -399,7 +399,7 @@ static int opPOPL_a32(uint32_t fetchdat) {
 
 static int opENTER_w(uint32_t fetchdat) {
         uint16_t offset = getwordf();
-        int count = (fetchdat >> 16) & 0xff;
+        int count = (fetchdat >> 16) & 31; /*the nesting level, modulo 32*/
         cpu_state.pc++;
         uint32_t tempEBP = EBP, tempESP = ESP, frame_ptr;
         int reads = 0, writes = 1, instr_cycles = 0;
@@ -454,7 +454,7 @@ static int opENTER_w(uint32_t fetchdat) {
 }
 static int opENTER_l(uint32_t fetchdat) {
         uint16_t offset = getwordf();
-        int count = (fetchdat >> 16) & 0xff;
+        int count = (fetchdat >> 16) & 31; /*the nesting level, modulo 32*/
         cpu_state.pc++;
         uint32_t tempEBP = EBP, tempESP = ESP, frame_ptr;
         int reads = 0, writes = 1, instr_cycles = 0;
