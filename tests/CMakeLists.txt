@@ -207,6 +207,29 @@ if(PCEM_TINYCC)
                         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TINYCC_LIBRARY} $<TARGET_FILE_DIR:test-386>)
         endif()
 endif()
+# Tests captured from a real 80286 and a real 80386EX (singlestep/data: see
+# singlestep/README.md), with the differences known.
+if(ZLIB_FOUND)
+        target_sources(test-386 PRIVATE cpu386/test_singlestep.c singlestep/moo.c)
+        target_include_directories(test-386 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/singlestep)
+        target_compile_definitions(test-386 PRIVATE TEST_WITH_ZLIB)
+        target_link_libraries(test-386 PRIVATE ZLIB::ZLIB)
+        set(SINGLESTEP_286 singlestep 80286 ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/data
+                --cpu 286:286/12 --known ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/known-80286.txt)
+        set(SINGLESTEP_386 singlestep 80386 ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/data
+                --cpu i386DX:i386DX/33 --known ${CMAKE_CURRENT_SOURCE_DIR}/singlestep/known-80386.txt)
+        add_test(NAME cpu286-c-interpreter-singlestep COMMAND test-386 ${SINGLESTEP_286} --core interp)
+        add_test(NAME cpu386-c-interpreter-singlestep COMMAND test-386 ${SINGLESTEP_386} --core interp)
+        add_test(NAME cpu386-c-dynarec-singlestep COMMAND test-386 ${SINGLESTEP_386} --core dynarec)
+        if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
+                set(I386_PLUGIN ${CMAKE_SOURCE_DIR}/plugins/cpu/dynarec,${CMAKE_SOURCE_DIR}/plugins/cpu/386)
+                add_test(NAME cpu386-c-plugin-386-singlestep
+                        COMMAND test-386 ${SINGLESTEP_386} --core c --cplugin ${I386_PLUGIN})
+                add_test(NAME cpu386-c-plugin-386-interp-singlestep
+                        COMMAND test-386 ${SINGLESTEP_386} --core c-interp --cplugin ${I386_PLUGIN})
+        endif()
+endif()
+
 # The programs boot and run on both C cores.
 add_test(NAME cpu386-c-dynarec COMMAND test-386 hash int --core dynarec --slices 2)
 add_test(NAME cpu386-c-interpreter COMMAND test-386 hash int --core interp --slices 2)

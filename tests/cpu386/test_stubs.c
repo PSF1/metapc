@@ -75,11 +75,16 @@ void test_io_reset(void) {
 
 uint64_t test_io_hash(void) { return io_hash; }
 
+/* Set: nothing on the bus, every read gives FFh (singlestep) */
+int test_io_ff;
+
 /* As src/io.c: a device sees the time of the instruction that accesses it. */
 uint8_t inb(uint16_t port) {
         uint8_t v;
 
         timer_sync_tsc();
+        if (test_io_ff)
+                return 0xff;
         v = (uint8_t)((port * 0x9e3779b1u + io_count++ * 0x85ebca6bu) >> 13);
         io_event('i', port, v);
         return v;

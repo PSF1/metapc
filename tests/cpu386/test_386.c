@@ -23,6 +23,9 @@
 #include "codegen.h"
 #include "cpu_plugins.h"
 
+#ifdef TEST_WITH_ZLIB
+#include "moo.h"
+#endif
 #include "test_386.h"
 #include "programs.h"
 #ifdef TEST_WITH_TINYCC
@@ -900,6 +903,7 @@ static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core CORE] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
                         "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|mappings|pmode|models|ops [--core CORE]\n"
+                        "       test-386 singlestep SUITE DATA [--core CORE] [--only NAME] [--known FILE] [--list-failures] [--all]\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "CORE is dynarec (the default), interp, c or c-interp: c runs the C plugin in\n"
@@ -921,6 +925,14 @@ static const char *arg(int argc, char **argv, const char *name, const char *def)
                 if (!strcmp(argv[c], name))
                         return argv[c + 1];
         return def;
+}
+
+static int has_arg(int argc, char **argv, const char *name) {
+        int c;
+        for (c = 3; c < argc; c++)
+                if (!strcmp(argv[c], name))
+                        return 1;
+        return 0;
 }
 
 int main(int argc, char **argv) {
@@ -945,6 +957,18 @@ int main(int argc, char **argv) {
                 return test_cdiff_compare(argv[2], argv[3]);
 #endif
         exec = core_by_name(arg(argc, argv, "--core", "dynarec"));
+#ifdef TEST_WITH_ZLIB
+        if (!strcmp(argv[1], "singlestep") && argc >= 4) {
+                const char *known = arg(argc, argv, "--known", NULL);
+
+                /* "NAME@CORE" in the list is for one core: the dynarec or the interpreter, a plugin's or not */
+                if (known && known_load(known, cpu_use_dynarec ? "dynarec" : "interp"))
+                        return 2;
+                known_list_failures = has_arg(argc, argv, "--list-failures");
+                return test_singlestep(exec, cpu_use_dynarec, argv[3], argv[2], arg(argc, argv, "--only", NULL),
+                                       has_arg(argc, argv, "--all"));
+        }
+#endif
         /* As runpc() does: 1/100 of a second of emulated time per call. */
         slice = cpu_s->rspeed / 100;
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "outside-ram"))

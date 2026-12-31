@@ -18,15 +18,21 @@ The tests in the suite's revocation list (tests its author withdrew) are left
 out. A file's masks of undefined flags (RMSK, RM32), whether for the whole
 file or for one test, and the exception a test ends in (EXCP) are kept.
 
+The 80386 suite gives the undefined flags of its two-byte opcodes (BSF, BT,
+SHLD, IMUL...) only in its table 80386.csv: with it as the last argument, a
+file that has no mask gets its instruction's (f_umask).
+
 Usage:
-  sample.py SUITE_DIR OUT_DIR COUNT [REVOCATION_LIST]
+  sample.py SUITE_DIR OUT_DIR COUNT [REVOCATION_LIST [80386.csv]]
 
 SUITE_DIR holds the suite's *.MOO.gz files. The files are someone else's data:
 run this with python3 -I, and not from inside SUITE_DIR.
 """
 
+import csv
 import gzip
 import os
+import re
 import struct
 import sys
 
@@ -60,7 +66,17 @@ def spread(tests, count):
     return [tests[i * len(tests) // count] for i in range(count)]
 
 
-def sample(src, dst, count, revoked):
+def csv_masks(path):
+    """The flag masks of the 80386 suite's table, by opcode ("0FBC", "F7.4")."""
+    masks = {}
+    with open(path, newline="") as f:
+        for row in csv.DictReader(f):
+            if row["f_umask"]:
+                masks[row["op"] + ("." + row["ex"] if row["ex"] else "")] = int(row["f_umask"], 16)
+    return masks
+
+
+def sample(src, dst, count, revoked, masks):
     with gzip.open(src, "rb") as f:
         data = f.read()
     head, tests = [], []
@@ -71,6 +87,11 @@ def sample(src, dst, count, revoked):
         hashes = [p for t, p in chunks(payload, 4) if t == b"HASH"]
         if not any(h.hex() in revoked for h in hashes):
             tests.append(payload)
+    if masks and not any(ctype == b"RM32" for ctype, _ in head):
+        # the opcode without its size prefixes; register 17 of an RM32 is EFLAGS
+        opcode = re.sub("^(67)?(66)?", "", os.path.basename(src).split(".MOO")[0])
+        if opcode in masks:
+            head.append((b"RM32", struct.pack("<II", 1 << 17, 0xFFFF0000 | masks[opcode])))
     # The 8088 suite's files hold 5000 random tests, and some of them more tests
     # after those, written for one special case each: both kinds are sampled.
     tests = spread(tests[:RANDOM_TESTS], count) + spread(tests[RANDOM_TESTS:], count)
@@ -99,9 +120,10 @@ def main():
     if len(sys.argv) > 4:
         with open(sys.argv[4]) as f:
             revoked = {line.strip().lower() for line in f if line.strip() and line[0] != "#"}
+    masks = csv_masks(sys.argv[5]) if len(sys.argv) > 5 else {}
     os.makedirs(dst, exist_ok=True)
     files = sorted(f for f in os.listdir(src) if f.endswith(".MOO.gz"))
-    total = sum(sample(os.path.join(src, f), os.path.join(dst, f), count, revoked) for f in files)
+    total = sum(sample(os.path.join(src, f), os.path.join(dst, f), count, revoked, masks) for f in files)
     print("%s: %d tests in %d files" % (dst, total, len(files)))
 
 

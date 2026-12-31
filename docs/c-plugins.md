@@ -514,6 +514,10 @@ the parts of the plugin API CPU plugins use (`types`, `model`, `base`,
   code that was written over. An instruction added to the recompiler without
   a case fails the test. `check ops:N` runs case N and says what it does.
   See `tests/cpu386/test_ops.c`.
+- `test-386 singlestep 80386 tests/singlestep/data --core dynarec|interp|c|c-interp`: 47,000
+  single-instruction tests captured from a real 386EX, and `singlestep 80286` 32,600 from a real 80286.
+  `--known` gives the list of differences known, with their reasons. See
+  [`tests/singlestep/README.md`](../tests/singlestep/README.md).
 - `test-386 cdiff-run SEED FILE --core dynarec|c|interp|c-interp [--cplugin DIR]` runs one
   random program on one core and writes the state after every slice of
   emulated time (the whole CPU state, the cycle count included) and the RAM

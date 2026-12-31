@@ -162,18 +162,21 @@ src/networking/ne2000.c, from ne2k.cc of the Bochs emulator. Licensed under
 the GNU Lesser General Public License 2.0 or (at your option) any later
 version.
 
-SingleStepTests (8086, 8088 and V20 CPU test suites)
-====================================================
+SingleStepTests (8086, 8088, 80286, 80386 and V20 CPU test suites)
+==================================================================
 Copyright (c) 2024-2025 Daniel Balsom
 Copyright (c) 2024 SingleStepTests (8088)
 https://github.com/SingleStepTests/8086
 https://github.com/SingleStepTests/8088
+https://github.com/SingleStepTests/80286
+https://github.com/SingleStepTests/80386
 https://github.com/SingleStepTests/v20
 
 tests/cpu186/data holds a selection of the tests of these suites (see
 tests/cpu186/README.md), used to test the 80186/80188 CPU core, and
 tests/singlestep/data one of others (see tests/singlestep/README.md). They are
-licensed under the MIT License (also in the LICENSE of each directory):
+licensed under the MIT License (also in the LICENSE of each directory); the data
+files of the 80386 suite are in the public domain:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

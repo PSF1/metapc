@@ -53,6 +53,12 @@ int test_models(void (*exec)(int cycs));
 /* Every recompiled instruction, against the interpreter (test_ops.c); only: one case, or 0 for all */
 int test_ops(void (*exec)(int cycs), int dynarec, int only);
 
+/* The tests of singlestep/data/SUITE under data (test_singlestep.c); only: how
+   the labels to run start, or NULL; all: print every failure */
+int test_singlestep(void (*exec)(int cycs), int dynarec, const char *data, const char *suite, const char *only, int all);
+/* Port reads give FFh (test_stubs.c) */
+extern int test_io_ff;
+
 /* The port accesses since test_io_reset(), as a hash (test_stubs.c) */
 uint64_t test_io_hash(void);
 /* tsc at the last two port writes, and how many there were (test_stubs.c) */
