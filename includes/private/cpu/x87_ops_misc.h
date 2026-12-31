@@ -472,6 +472,8 @@ static int opFTST(uint32_t fetchdat) {
                 cpu_state.npxs |= C3;
         else if (ST(0) < 0.0)
                 cpu_state.npxs |= C0;
+        else if (!(ST(0) > 0.0)) /*a NaN*/
+                cpu_state.npxs |= C0 | C2 | C3;
         CLOCK_CYCLES(x87_timings.ftst);
         return 0;
 }

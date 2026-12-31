@@ -230,6 +230,8 @@ static inline uint16_t x87_compare(double a, double b) {
                 out |= C3;
         else if (a < b)
                 out |= C0;
+        else if (!(a > b)) /*unordered*/
+                out |= C0 | C2 | C3;
 
         return out;
 #endif
@@ -261,6 +263,8 @@ static inline uint16_t x87_ucompare(double a, double b) {
                 out |= C3;
         else if (a < b)
                 out |= C0;
+        else if (!(a > b)) /*unordered*/
+                out |= C0 | C2 | C3;
 
         return out;
 #endif

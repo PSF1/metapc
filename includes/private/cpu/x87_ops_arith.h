@@ -188,10 +188,7 @@ static int opFCOM(uint32_t fetchdat) {
         if (fplog)
                 pclog("FCOM\n");
         cpu_state.npxs &= ~(C0 | C2 | C3);
-        if (ST(0) == ST(fetchdat & 7))
-                cpu_state.npxs |= C3;
-        else if (ST(0) < ST(fetchdat & 7))
-                cpu_state.npxs |= C0;
+        cpu_state.npxs |= x87_compare(ST(0), ST(fetchdat & 7));
         CLOCK_CYCLES(x87_timings.fadd);
         return 0;
 }
