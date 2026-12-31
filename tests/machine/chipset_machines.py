@@ -98,7 +98,7 @@ SOUTH_BRIDGES = {**dict.fromkeys(("zappa", "infowaym", "endeavor", "pb570", "430
                  "ga686bx": {"piix4": "piix"},
                  "fic_va503p": {"vt82c586b": "vt82c586b"},
                  "revenge": {"sio": "sio"},
-                 "pb520r": {"sio": "sio"}}
+                 "pb520r": {"sio": "sio", "cmd640": "cmd640"}}
 
 
 def case(name, board, cpu, mem, chipsets, plugin, walk, gfx="cga", builtin=True, prologue=(), extra_probes=(),
@@ -643,6 +643,24 @@ def sio_check(m, problems):
         problems.append(f"SIO: the APM ports and AAh give {got}")
 
 
+def cmd640_check(m, problems):
+    """04h bit 0 turns the IDE channels on: a sector of the disk is read through
+    its ports; and off: nothing answers."""
+    m.pci2_write(1, 0, 0x04, 0x01)
+    for port, val in ((0x1F2, 1), (0x1F3, 1234 & 0xFF), (0x1F4, 1234 >> 8), (0x1F5, 0), (0x1F6, 0xE0), (0x1F7, 0x20)):
+        m.out(port, val)
+    m.c.tool("run_for", ms=50)
+    status = m.inp(0x1F7)
+    data = b"".join(m.inp(0x1F0, 16).to_bytes(2, "little") for _ in range(256))
+    with open(m.disk, "rb") as f:
+        f.seek(1234 * 512)
+        if data != f.read(512):
+            problems.append(f"CMD640: the sector read (drive status {status:02X}h) is not the disk's")
+    m.pci2_write(1, 0, 0x04, 0x00)
+    if m.inp(0x1F7) != 0xFF:
+        problems.append("CMD640: 04h bit 0 clear leaves the drive there")
+
+
 def um8669f_check(m, problems):
     """The Super I/O moves serial port 1 (logical device 1) to 2E8h as a BIOS's
     Plug and Play setup does: its scratch register (base + 7) answers there."""
@@ -1107,6 +1125,9 @@ for name, board, superio in [("sio", "revenge", "fdc37c665"), ("sio-pb520r", "pb
          pci2(2, [0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0d, 0x0e, 0x40, 0x4b, 0x4c, 0x4d, 0x4e, 0x54, 0x60, 0x61, 0x62, 0x63,
                   0x80, 0xa0, 0xa2, 0xa8, 0xaa, 0xab]),
          check=sio_check, sense=[0xB2, 0xB3], others={"i430lx": "i430lx", superio: superio})
+case("cmd640", "pb520r", (0, 0), 16384, ["cmd640"], "cmd640",
+     pci2(1, [0x02, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x3c, 0x3d, 0x50, 0x51, 0x57, 0x59]), check=cmd640_check,
+     sense=[0x1F7, 0x177, 0x3F6], others={"i430lx": "i430lx", "i82091aa": "i82091aa"}, config=IDE_DISK)
 # i430LX: 72h last, as its bit 3 locks it until a reset (the check opens the
 # SMRAM after one).
 I430LX_REGS = [0x04, 0x05, 0x0d, 0x4f, 0x50, 0x52, 0x57, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63,

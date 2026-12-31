@@ -4,6 +4,9 @@
 #include "cmd640.h"
 #include "ide.h"
 #include "pci.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static uint8_t card_cmd640[256];
 
@@ -40,6 +43,12 @@ static uint8_t cmd640_read(int func, int addr, void *p) {
 }
 
 void cmd640b_init(int card) {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/cmd640*/
+        chipset_pci_card = card;
+        if (c_chipset_start("cmd640"))
+                return;
+#endif
         pci_add_specific(card, cmd640_read, cmd640_write, NULL);
 
         memset(card_cmd640, 0, 256);

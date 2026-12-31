@@ -101,6 +101,8 @@
                     the same for the VIA south bridge, with its USB ports
           sio       plugins/chipset/sio against src/models/sio.c: PCI
                     interrupt routing and the APM ports' interrupts
+          cmd640    plugins/chipset/cmd640 against src/models/cmd640.c: an IDE
+                    controller, whose channels it turns on and off
           scat      plugins/chipset/scat against src/models/scat.c (the SCAT),
           scatsx    and the SCATsx; besides the ports, the programs read
                     and write through the RAM mappings the chipset has on
@@ -226,6 +228,7 @@
 #include "piix.h"
 #include "vt82c586b.h"
 #include "sio.h"
+#include "cmd640.h"
 #include "scamp.h"
 #include "acer386sx.h"
 #include "sis496.h"
@@ -932,6 +935,7 @@ static void piix_board_start(void) { piix_init(7, 0x0c, 0x0b, 0x0a, 0x09, pci_re
 static void piix4_board_start(void) { piix4_init(7, 0x08, 0x09, 0x0a, 0x0b, pci_reset_standin); }
 static void vt82c586b_board_start(void) { vt82c586b_init(7, 8, 9, 10, 0); }
 static void sio_board_start(void) { sio_init(2, 0x0c, 0x0e, 0x06, 0); }
+static void cmd640_board_start(void) { cmd640b_init(1); }
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
         scat_init();
@@ -1144,6 +1148,9 @@ static const uint8_t sio_indexes[] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 
                                       0xa2, 0xa3, 0xaa, 0xaa, 0xaa, 0xab, 0xab, 0xff};
 static const uint16_t sio_data[] = {0xb2, 0xb3};
 static const int sio_cards[] = {2};
+/*The CMD640 (card 1): the three registers it takes, and some it does not.*/
+static const uint8_t cmd640_indexes[] = {0x00, 0x03, 0x04, 0x04, 0x05, 0x06, 0x07, 0x08, 0x3c, 0x3d, 0x50, 0x51, 0x57, 0x59, 0xff};
+static const int cmd640_cards[] = {1};
 /*The i430LX has the same registers at the same places, and the reset port:
   a reset takes a 0 and then a 1 in bit 2.*/
 static const uint16_t i430lx_data[] = {0xcf9};
@@ -1330,6 +1337,8 @@ static const chipset_t chipsets[] = {
          .pci_funcs = 4},
         {"sio", "sio", {"sio"}, NULL, 0, LIST(sio_indexes), LIST(sio_data), 1, .pci_cards = sio_cards, .pci_card_count = 1,
          .board_start = sio_board_start},
+        {"cmd640", "cmd640", {"cmd640"}, NULL, 0, LIST(cmd640_indexes), .pci_cards = cmd640_cards, .pci_card_count = 1,
+         .board_start = cmd640_board_start},
         {"compaq", "compaq", {"compaq"}, compaq_c_start, 0, NULL, 0, NULL, 0, 0, NULL, 0, 0, NULL, 0, NULL, 0, NULL, 0, 1},
         {"scamp", "scamp", {"scamp"}, scamp_c_start, 0xec, LIST(scamp_indexes), LIST(scamp_data), 1, NULL, 0, 1,
          .ram_mappings = 1, .mem_sizes = scamp_mem_sizes, .mem_size_count = LEN(scamp_mem_sizes),
@@ -2932,7 +2941,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp|acer386sx|sis496|dells200|intel_batman|intel_endeavor|intel_zappa|piix|piix4|vt82c586b|sio COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp|acer386sx|sis496|dells200|intel_batman|intel_endeavor|intel_zappa|piix|piix4|vt82c586b|sio|cmd640 COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"
