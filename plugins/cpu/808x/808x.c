@@ -1367,21 +1367,18 @@ void execx86(int cycs) {
                         //                        break;
 
                 case 0x27: /*DAA*/
+                        /*the high digit is judged on AL as it was, against 9Fh if AF was set*/
+                        tempi = (cpu_state.flags & C_FLAG) || (AL > ((cpu_state.flags & A_FLAG) ? 0x9F : 0x99));
                         if ((cpu_state.flags & A_FLAG) || ((AL & 0xF) > 9)) {
-                                tempi = ((uint16_t)AL) + 6;
                                 AL += 6;
                                 cpu_state.flags |= A_FLAG;
-                                if (tempi & 0x100)
-                                        cpu_state.flags |= C_FLAG;
-                        }
-                        //                        else
-                        //                           flags&=~A_FLAG;
-                        if ((cpu_state.flags & C_FLAG) || (AL > 0x9F)) {
+                        } else
+                                cpu_state.flags &= ~A_FLAG;
+                        if (tempi) {
                                 AL += 0x60;
                                 cpu_state.flags |= C_FLAG;
-                        }
-                        //                        else
-                        //                           flags&=~C_FLAG;
+                        } else
+                                cpu_state.flags &= ~C_FLAG;
                         setznp8(AL);
                         cycles -= 4;
                         break;
@@ -1438,21 +1435,18 @@ void execx86(int cycs) {
                         cycles -= 4;
                         goto opcodestart;
                 case 0x2F: /*DAS*/
+                        /*the high digit is judged on AL as it was, against 9Fh if AF was set*/
+                        tempi = (cpu_state.flags & C_FLAG) || (AL > ((cpu_state.flags & A_FLAG) ? 0x9F : 0x99));
                         if ((cpu_state.flags & A_FLAG) || ((AL & 0xF) > 9)) {
-                                tempi = ((uint16_t)AL) - 6;
                                 AL -= 6;
                                 cpu_state.flags |= A_FLAG;
-                                if (tempi & 0x100)
-                                        cpu_state.flags |= C_FLAG;
-                        }
-                        //                        else
-                        //                           flags&=~A_FLAG;
-                        if ((cpu_state.flags & C_FLAG) || (AL > 0x9F)) {
+                        } else
+                                cpu_state.flags &= ~A_FLAG;
+                        if (tempi) {
                                 AL -= 0x60;
                                 cpu_state.flags |= C_FLAG;
-                        }
-                        //                        else
-                        //                           flags&=~C_FLAG;
+                        } else
+                                cpu_state.flags &= ~C_FLAG;
                         setznp8(AL);
                         cycles -= 4;
                         break;
