@@ -2,8 +2,10 @@
 #define _X86_OPS_MOV_SEG_H_
 static int opMOV_w_seg_a16(uint32_t fetchdat) {
         fetch_ea_16(fetchdat);
-        if (cpu_mod != 3)
+        if (cpu_mod != 3) {
                 SEG_CHECK_WRITE(cpu_state.ea_seg);
+                CHECK_WRITE(cpu_state.ea_seg, cpu_state.eaaddr, cpu_state.eaaddr + 1);
+        }
 
         switch (rmdat & 0x38) {
         case 0x00: /*ES*/
@@ -32,8 +34,10 @@ static int opMOV_w_seg_a16(uint32_t fetchdat) {
 }
 static int opMOV_w_seg_a32(uint32_t fetchdat) {
         fetch_ea_32(fetchdat);
-        if (cpu_mod != 3)
+        if (cpu_mod != 3) {
                 SEG_CHECK_WRITE(cpu_state.ea_seg);
+                CHECK_WRITE(cpu_state.ea_seg, cpu_state.eaaddr, cpu_state.eaaddr + 1);
+        }
 
         switch (rmdat & 0x38) {
         case 0x00: /*ES*/
@@ -63,8 +67,10 @@ static int opMOV_w_seg_a32(uint32_t fetchdat) {
 
 static int opMOV_l_seg_a16(uint32_t fetchdat) {
         fetch_ea_16(fetchdat);
-        if (cpu_mod != 3)
+        if (cpu_mod != 3) {
                 SEG_CHECK_WRITE(cpu_state.ea_seg);
+                CHECK_WRITE(cpu_state.ea_seg, cpu_state.eaaddr, cpu_state.eaaddr + 1);
+        }
 
         switch (rmdat & 0x38) {
         case 0x00: /*ES*/
@@ -111,8 +117,10 @@ static int opMOV_l_seg_a16(uint32_t fetchdat) {
 }
 static int opMOV_l_seg_a32(uint32_t fetchdat) {
         fetch_ea_32(fetchdat);
-        if (cpu_mod != 3)
+        if (cpu_mod != 3) {
                 SEG_CHECK_WRITE(cpu_state.ea_seg);
+                CHECK_WRITE(cpu_state.ea_seg, cpu_state.eaaddr, cpu_state.eaaddr + 1);
+        }
 
         switch (rmdat & 0x38) {
         case 0x00: /*ES*/
