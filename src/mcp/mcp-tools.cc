@@ -1276,9 +1276,11 @@ const McpTool mcp_machine_tools[] = {
          "{\"type\":\"object\",\"properties\":{\"drive\":{\"type\":\"string\",\"enum\":[\"A\",\"B\"]}},\"required\":[\"drive\"]}",
          tool_eject_floppy},
         {"insert_cdrom",
-         "Loads a CD-ROM or DVD image (.iso or .cue) into the CD-ROM drive. For a recorder model (PCemCDRW, PCemDVDRW, PCemDVDRWDL): "
+         "Loads a CD-ROM or DVD image (.iso or .cue) into the CD-ROM drive. For a recorder model (PCemCDRW, PCemDVDRW, "
+         "PCemDVDRWDL, or one of a real recorder): "
          "blank puts a new blank disc at path (overwriting it) for the machine to burn: cd-r or cd-rw, and with the DVD "
-         "recorder dvd-r, dvd-rw, dvd+r or dvd+rw (4.7 GB; a DVD+RW comes unformatted, the machine formats it), and with one of dual layer discs dvd+r-dl or "
+         "recorder dvd-r, dvd-rw, dvd+r or dvd+rw (4.7 GB; a DVD+RW comes unformatted, the machine formats it), and "
+         "with one of dual layer discs dvd+r-dl or "
          "dvd-r-dl (8.5 GB). double_sided makes a blank DVD of two sides, each a disc with an image of its own: the second "
          "one is path with .side-b before the extension, and flip_cdrom turns the disc over. "
          "rewritable loads the image as a CD-RW (a DVD+RW if bigger than a CD) the machine can blank or format and burn "

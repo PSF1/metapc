@@ -238,6 +238,7 @@ typedef struct scsi_cd_data_t {
         uint8_t write_params[2 + 0x32]; /* Mode page 05h */
         int cur_write_speed;     /* CDs, in x of 176 kB/s */
         int cur_dvd_write_speed; /* DVDs, in x of 1385 kB/s */
+        int asked_kbps;          /* a model with a list of write speeds: the last one asked, 0 for the most */
         uint32_t wr_lba, wr_left, wr_chunk; /* WRITE in progress */
         int wr_block_size;                  /* bytes of a block of that WRITE */
         int test_writing;                   /* a test write goes on, past its first WRITE */
@@ -249,7 +250,7 @@ typedef struct scsi_cd_data_t {
 /* Recorders: wait at the write speed while writing (else writes take no time). */
 int cd_write_pacing = 0;
 
-/* Buffer a recorder says it has, in KB. */
+/* Buffer a generic recorder says it has, in KB. */
 #define CD_BUFFER_KB 2048
 
 static scsi_cd_data_t *cd_data = NULL;
@@ -293,6 +294,57 @@ void cd_set_speed(int speed) {
         }
 }
 
+/* What a real recorder writes: its speeds on each media, in x10, fastest first; no speed, not that media. */
+typedef struct {
+        int buffer_kb;
+        uint16_t speeds[CD_MEDIA_LAST + 1][8];
+} cd_writer_t;
+
+/* The models of real recorders. They are told apart by their INQUIRY and IDENTIFY strings, buffer, media and write
+   speeds, all from the sources named here; what else they say, and do, is what the generic recorders do. The
+   commands of their makers, and whatever they do that the generic ones don't (DVD-RAM...), are not there. Their
+   serial numbers are blank: none of the sources has one. */
+
+/* INQUIRY: "PLEXTOR CD-R PX-W1210A" in the PlexWriter 12/10/32A Operation Manual (model PX-W1210TA), with the
+   spaces that Linux shows for the PX-W8432T and the PX-W2410A, and firmware 1.07 of
+   https://www.cdrinfo.com/d7/content/plexwriter-px-w1210a-cd-rw?page=1; speeds and buffer from that manual,
+   https://theretroweb.com/storage/documentation/121032a-68cd0858cd55f265645227.pdf */
+static const cd_writer_t plextor_w1210a = {
+        2048, {[CD_MEDIA_CDR] = {120, 80, 40, 10}, [CD_MEDIA_CDRW] = {100, 80, 40, 20}}};
+
+/* INQUIRY from the kernel log in https://www.cs.helsinki.fi/linux/linux-kernel/2002-01/0774.html; CD-R speeds and
+   buffer from https://www.cdrinfo.com/d7/node/1152, CD-RW and reading from the press release in
+   https://www.cdrinfo.com/d7/node/3638 */
+static const cd_writer_t plextor_w2410a = {
+        4096, {[CD_MEDIA_CDR] = {240, 200, 160, 120, 40, 10}, [CD_MEDIA_CDRW] = {100}}};
+
+/* https://www.cdrinfo.com/d7/node/1190 (name, firmware, media, speeds, buffer), with the "_NEC" that FreeBSD shows
+   for the ND-3500AG in https://lists.freebsd.org/pipermail/freebsd-hardware/2004-September/001925.html. The review
+   has only the top speed of most media. No DVD-R DL. */
+static const cd_writer_t nec_3520a = {2048,
+                                      {[CD_MEDIA_CDR] = {480},
+                                       [CD_MEDIA_CDRW] = {240},
+                                       [CD_MEDIA_DVDR] = {160},
+                                       [CD_MEDIA_DVDRW] = {60},
+                                       [CD_MEDIA_DVDPR] = {160},
+                                       [CD_MEDIA_DVDPRW] = {80},
+                                       [CD_MEDIA_DVDPR_DL] = {40, 24}}};
+
+/* Speeds (tables 20 and 21, for the fastest media) and buffer (table 29) from Pioneer's "R11 Series Drive Command
+   Reference Manual", version 1.00,
+   https://archive.org/details/manualsonline-id-99a11826-2632-474f-ab20-80781189efaf; INQUIRY from the kernel log in
+   https://lkml.iu.edu/hypermail/linux/kernel/0910.0/01003.html. The 111D is the one that writes no DVD-RAM
+   (https://www.cdrinfo.com/d7/node/1228). */
+static const cd_writer_t pioneer_111d = {2000,
+                                         {[CD_MEDIA_CDR] = {400, 320, 240, 160, 100, 40},
+                                          [CD_MEDIA_CDRW] = {320, 240, 200, 160, 100},
+                                          [CD_MEDIA_DVDR] = {160, 120, 80, 60, 40},
+                                          [CD_MEDIA_DVDRW] = {60, 40, 20},
+                                          [CD_MEDIA_DVDPR] = {160, 120, 80, 60, 40},
+                                          [CD_MEDIA_DVDPRW] = {80, 60, 33},
+                                          [CD_MEDIA_DVDPR_DL] = {80, 60, 40, 24},
+                                          [CD_MEDIA_DVDR_DL] = {80, 60, 40, 20}}};
+
 static struct {
         // suffix numbers are sizes from the specs
         char *vendor_8;
@@ -314,6 +366,7 @@ static struct {
         int write_speed; // CD-R/RW recorder (0 = read only): the most it writes CDs at, in x
         int dvd_write_speed; // DVD recorder (0 = writes no DVDs): the most it writes DVDs at, in x of 1385 kB/s
         int dl_write_speed; // and dual layer DVDs (0 = writes none)
+        const cd_writer_t *writer; // a real recorder: what it writes (NULL = as the speeds above say)
 } const cd_models[] = {
         {
                 // Generic PCem CD
@@ -593,7 +646,90 @@ static struct {
                 16,
                 8,
         },
+        {
+                // A CD-RW recorder from Plextor
+                "PLEXTOR",
+                "PLEXTOR CD-R   PX-W1210A 1.07",
+                "",
+                "CD-R   PX-W1210A",
+                "1.07",
 
+                "",
+                "1.07",
+                "PLEXTOR CD-R   PX-W1210A",
+                "Plextor PX-W1210A (12/10/32X recorder)",
+                "px-w1210a",
+                CD_MODEL_INTERFACE_IDE,
+                32,
+                0,
+                12,
+                0,
+                0,
+                &plextor_w1210a,
+        },
+        {
+                // A CD-RW recorder from Plextor
+                "PLEXTOR",
+                "PLEXTOR CD-R   PX-W2410A 1.02",
+                "",
+                "CD-R   PX-W2410A",
+                "1.02",
+
+                "",
+                "1.02",
+                "PLEXTOR CD-R   PX-W2410A",
+                "Plextor PX-W2410A (24/10/40X recorder)",
+                "px-w2410a",
+                CD_MODEL_INTERFACE_IDE,
+                40,
+                0,
+                24,
+                0,
+                0,
+                &plextor_w2410a,
+        },
+        {
+                // A DVD recorder from NEC
+                "_NEC",
+                "_NEC DVD_RW ND-3520A 1.04",
+                "",
+                "DVD_RW ND-3520A",
+                "1.04",
+
+                "",
+                "1.04",
+                "_NEC DVD_RW ND-3520A",
+                "NEC ND-3520A (16X DVD recorder, +R DL)",
+                "nd-3520a",
+                CD_MODEL_INTERFACE_IDE,
+                48,
+                1,
+                48,
+                16,
+                4,
+                &nec_3520a,
+        },
+        {
+                // A DVD recorder from Pioneer
+                "PIONEER",
+                "PIONEER DVD-RW  DVR-111D 1.29",
+                "",
+                "DVD-RW  DVR-111D",
+                "1.29",
+
+                "",
+                "1.29",
+                "PIONEER DVD-RW  DVR-111D",
+                "Pioneer DVR-111D (16X DVD recorder, DL)",
+                "dvr-111d",
+                CD_MODEL_INTERFACE_IDE,
+                40,
+                1,
+                40,
+                16,
+                8,
+                &pioneer_111d,
+        },
 };
 
 char *cd_model = NULL;
@@ -622,6 +758,7 @@ void cd_set_model(char *model) {
                 cd_data->cur_model = c;
                 cd_data->cur_write_speed = cd_models[c].write_speed;
                 cd_data->cur_dvd_write_speed = cd_models[c].dvd_write_speed;
+                cd_data->asked_kbps = 0;
                 write_params_reset(cd_data);
         }
 }
@@ -638,6 +775,8 @@ int cd_get_model_dl_write_speed(int i) { return cd_models[i].dl_write_speed; }
 
 /* Does the recorder of that model write that media (CD_MEDIA_*)? */
 static int model_writes_media(int c, int media) {
+        if (cd_models[c].writer)
+                return cd_models[c].writer->speeds[media][0] > 0;
         if (CD_MEDIA_IS_DL(media))
                 return cd_models[c].dl_write_speed > 0;
         return (CD_MEDIA_IS_DVD(media) ? cd_models[c].dvd_write_speed : cd_models[c].write_speed) > 0;
@@ -1015,6 +1154,12 @@ static int is_recorder_model(scsi_cd_data_t *data) { return cd_models[data->cur_
 
 static int is_dvd_writer(scsi_cd_data_t *data) { return cd_models[data->cur_model].dvd_write_speed > 0; }
 
+static int buffer_kb(scsi_cd_data_t *data) {
+        const cd_writer_t *w = cd_models[data->cur_model].writer;
+
+        return w ? w->buffer_kb : CD_BUFFER_KB;
+}
+
 static int is_dl_writer(scsi_cd_data_t *data) { return cd_models[data->cur_model].dl_write_speed > 0; }
 
 /* Does the drive write that media (CD_MEDIA_*)? */
@@ -1143,7 +1288,7 @@ static int write_params_ok(scsi_cd_data_t *data, int type, int block_type) {
         if (type == CD_WRITE_RAW)
                 return block_type >= CD_BLOCK_RAW_PQ && block_type <= CD_BLOCK_RAW_PW;
         if (type == CD_WRITE_JUMP)
-                return is_dl_writer(data) && block_type == CD_BLOCK_MODE1;
+                return writes_media(data, CD_MEDIA_DVDR_DL) && block_type == CD_BLOCK_MODE1;
         return type <= CD_WRITE_SAO && (track_block || (type == CD_WRITE_SAO && block_type == CD_BLOCK_RAW_PW));
 }
 
@@ -1439,6 +1584,7 @@ static int read_atip(scsi_cd_data_t *data, int alloc_length) {
 #define WRITE_CHUNK MAX_NR_SECTORS
 
 static int cur_dvd_speed(scsi_cd_data_t *data);
+static int cur_write_kbps(scsi_cd_data_t *data);
 
 /* WRITE (10) and WRITE (12): the data goes to the disc, which knows where it can be written. The whole command
    waits first, at the write speed, when writes are paced; then the data comes in chunks. */
@@ -1482,7 +1628,9 @@ static int cd_write(scsi_cd_data_t *data, uint8_t *cdb) {
                 drivesnd_cd_read(lba);
                 if (cd_write_pacing) {
                         /* A DVD at 1x takes about the time of a CD at 9x. */
-                        int speed = dvd ? cur_dvd_speed(data) * 9 : data->cur_write_speed;
+                        int speed = cd_models[data->cur_model].writer
+                                            ? (dvd ? cur_write_kbps(data) * 9 / DVD_KBPS : cur_write_kbps(data) / 176)
+                                            : (dvd ? cur_dvd_speed(data) * 9 : data->cur_write_speed);
                         uint64_t time = (((uint64_t)SECTOR_TIME * TIMER_USEC) / speed) * (uint64_t)len;
 
                         data->cmd_pos = CMD_POS_WAIT;
@@ -1637,15 +1785,17 @@ static int get_configuration(scsi_cd_data_t *data, uint8_t *cdb) {
         }
         if (dvd_writer) {
                 /* DVD-R/-RW Write: buffer underrun free, dual layer, test write, DVD-RW. */
-                uint8_t minus[4] = {0x40 | (is_dl_writer(data) ? 0x08 : 0) | 0x04 | 0x02, 0, 0, 0};
+                uint8_t minus[4] = {0x40 | (writes_media(data, CD_MEDIA_DVDR_DL) ? 0x08 : 0) | 0x04 | 0x02, 0, 0, 0};
                 len = add_feature(b, len, rt, start, 0x002f, 1, 0,
                                   seq_writable && (media == CD_MEDIA_DVDR || media == CD_MEDIA_DVDRW ||
                                                    (media == CD_MEDIA_DVDR_DL && !jump)),
                                   minus, sizeof(minus));
         }
-        if (is_dl_writer(data)) {
+        if (writes_media(data, CD_MEDIA_DVDR_DL)) {
                 uint8_t layer_jump[8] = {0, 0, 0, 1, 16, 0, 0, 0}; /* one link size */
                 len = add_feature(b, len, rt, start, 0x0033, 0, 0, seq_writable && jump, layer_jump, sizeof(layer_jump));
+        }
+        if (writes_media(data, CD_MEDIA_DVDPR_DL)) {
                 uint8_t plus_r_dl[4] = {0x01, 0, 0, 0}; /* writes */
                 len = add_feature(b, len, rt, start, 0x003b, 0, 0, media == CD_MEDIA_DVDPR_DL, plus_r_dl, sizeof(plus_r_dl));
         }
@@ -1688,13 +1838,46 @@ static int max_dvd_speed(scsi_cd_data_t *data) {
 
 static int cur_dvd_speed(scsi_cd_data_t *data) { return MIN(data->cur_dvd_write_speed, max_dvd_speed(data)); }
 
+/* The write speeds of a real recorder for the disc loaded, or for a CD-R if there is none it writes; NULL for the
+   generic ones. */
+static const uint16_t *listed_speeds(scsi_cd_data_t *data, int *media) {
+        const cd_writer_t *w = cd_models[data->cur_model].writer;
+        cd_recordable_t info;
+
+        *media = drive_recordable(data, &info) ? info.media : CD_MEDIA_CDR;
+        return w ? w->speeds[*media] : NULL;
+}
+
+/* A speed of those lists in kB/s: a DVD's 1x is 1385, a CD's 176.4. */
+static int listed_kbps(int media, int x10) { return CD_MEDIA_IS_DVD(media) ? x10 * 1385 / 10 : x10 * 1764 / 100; }
+
+/* The fastest that is not over the one asked (give or take what programs round: 48x176 is 19 under 48x), or the slowest. */
+static int listed_cur_kbps(scsi_cd_data_t *data, const uint16_t *speeds, int media) {
+        int i = 0;
+
+        if (data->asked_kbps)
+                while (speeds[i + 1] && listed_kbps(media, speeds[i]) > data->asked_kbps + 32)
+                        i++;
+        return listed_kbps(media, speeds[i]);
+}
+
 static int max_write_kbps(scsi_cd_data_t *data) {
+        int media;
+        const uint16_t *speeds = listed_speeds(data, &media);
+
+        if (speeds)
+                return listed_kbps(media, speeds[0]);
         if (loaded_dvd(data))
                 return max_dvd_speed(data) * DVD_KBPS;
         return cd_models[data->cur_model].write_speed * 176;
 }
 
 static int cur_write_kbps(scsi_cd_data_t *data) {
+        int media;
+        const uint16_t *speeds = listed_speeds(data, &media);
+
+        if (speeds)
+                return listed_cur_kbps(data, speeds, media);
         if (loaded_dvd(data))
                 return cur_dvd_speed(data) * DVD_KBPS;
         return data->cur_write_speed * 176;
@@ -1702,6 +1885,7 @@ static int cur_write_kbps(scsi_cd_data_t *data) {
 
 /* SET CD SPEED, SET STREAMING: the write speed asked, in kB/s, for the disc loaded. */
 static void set_write_kbps(scsi_cd_data_t *data, int kbps) {
+        data->asked_kbps = MAX(kbps, 1);
         if (loaded_dvd(data)) {
                 int max = max_dvd_speed(data);
 
@@ -1818,7 +2002,7 @@ static int get_performance(scsi_cd_data_t *data, uint8_t *cdb) {
         int read_kbps = dvd ? cd_models[data->cur_model].dvd_write_speed * DVD_KBPS : data->max_speed * 176;
         int len = 8, n, i;
 
-        memset(b, 0, 8 + 16 * 4);
+        memset(b, 0, 8 + 16 * 8);
         if (type == 0x00) { /* Performance: one descriptor for the whole disc */
                 int write = cdb[1] & 0x04;
                 int kbps = write ? cur_write_kbps(data) : data->cur_speed * (dvd ? DVD_KBPS / 9 : 176);
@@ -1834,10 +2018,15 @@ static int get_performance(scsi_cd_data_t *data, uint8_t *cdb) {
         } else if (type == 0x03) { /* Write speed descriptors, fastest first */
                 int max = dvd ? max_dvd_speed(data) : cd_models[data->cur_model].write_speed;
                 int unit = dvd ? DVD_KBPS : 176;
-                int speeds[4];
+                int speeds[8], media;
+                const uint16_t *list = listed_speeds(data, &media);
 
-                for (n = 0; n < 4 && max >= 1; n++, max /= 2)
-                        speeds[n] = max * unit;
+                if (list)
+                        for (n = 0; n < 8 && list[n]; n++)
+                                speeds[n] = listed_kbps(media, list[n]);
+                else
+                        for (n = 0; n < 4 && max >= 1; n++, max /= 2)
+                                speeds[n] = max * unit;
                 for (i = 0; i < n && i < max_desc; i++) {
                         put32(&b[len + 4], end);
                         put32(&b[len + 8], read_kbps);
@@ -1927,10 +2116,10 @@ static int recorder_command(scsi_cd_data_t *data, uint8_t *cdb) {
                 data->data_in[1] = 10;
                 if (cdb[1] & 1) { /* Block: available buffer in blocks */
                         data->data_in[4] = 0;
-                        put32(&data->data_in[8], CD_BUFFER_KB / 2);
+                        put32(&data->data_in[8], buffer_kb(data) / 2);
                 } else {
-                        put32(&data->data_in[4], CD_BUFFER_KB * 1024);
-                        put32(&data->data_in[8], CD_BUFFER_KB * 1024); /* All of it free: writes go straight through */
+                        put32(&data->data_in[4], buffer_kb(data) * 1024);
+                        put32(&data->data_in[8], buffer_kb(data) * 1024); /* All of it free: writes go straight through */
                 }
                 data->bytes_expected = data->data_pos_write = MIN(alloc_length, 12);
                 data->cmd_pos = CMD_POS_IDLE;
@@ -2163,8 +2352,8 @@ static uint32_t ide_atapi_mode_sense(scsi_cd_data_t *data, uint32_t pos, uint8_t
                 buf[pos++] = (uint8_t)(data->max_speed * 176); /* Maximum speed */
                 buf[pos++] = 1;
                 buf[pos++] = 0; /* Number of audio levels - on and off only */
-                buf[pos++] = recorder ? (CD_BUFFER_KB >> 8) : 0;
-                buf[pos++] = recorder ? (CD_BUFFER_KB & 0xff) : 0; /* Buffer size in KB */
+                buf[pos++] = recorder ? (buffer_kb(data) >> 8) : 0;
+                buf[pos++] = recorder ? (buffer_kb(data) & 0xff) : 0; /* Buffer size in KB */
                 buf[pos++] = (uint8_t)((data->cur_speed * 176) >> 8);
                 buf[pos++] = (uint8_t)(data->cur_speed * 176); /* Current speed */
                 buf[pos++] = 0;                                /* Reserved */

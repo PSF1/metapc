@@ -161,6 +161,8 @@ static void settle(void) {
         cmd(tur, NULL, 0);
 }
 
+static int be16(const uint8_t *b) { return (b[0] << 8) | b[1]; }
+
 static uint32_t be32(const uint8_t *b) { return ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | b[3]; }
 
 static void fill(uint8_t *b, uint32_t lba, int count) {
@@ -2205,6 +2207,128 @@ static void test_dvd_double_sided(void) {
         remove_disc(DVD);
 }
 
+/* A model of a real recorder: what programs know it by. What it writes, and at what speed, is in x10. */
+typedef struct {
+        const char *model, *vendor, *product, *revision, *identify;
+        int read_kbps, buffer_kb, speeds[CD_MEDIA_LAST + 1][6];
+} real_model_t;
+
+static const real_model_t real_models[] = {
+        {"Plextor PX-W1210A (12/10/32X recorder)", "PLEXTOR ", "CD-R   PX-W1210A", "1.07",
+         "PLEXTOR CD-R   PX-W1210A", 32 * 176, 2048,
+         {[CD_MEDIA_CDR] = {120, 80, 40, 10}, [CD_MEDIA_CDRW] = {100, 80, 40, 20}}},
+        {"Plextor PX-W2410A (24/10/40X recorder)", "PLEXTOR ", "CD-R   PX-W2410A", "1.02",
+         "PLEXTOR CD-R   PX-W2410A", 40 * 176, 4096,
+         {[CD_MEDIA_CDR] = {240, 200, 160, 120, 40, 10}, [CD_MEDIA_CDRW] = {100}}},
+        {"NEC ND-3520A (16X DVD recorder, +R DL)", "_NEC    ", "DVD_RW ND-3520A ", "1.04",
+         "_NEC DVD_RW ND-3520A", 48 * 176, 2048,
+         {[CD_MEDIA_CDR] = {480}, [CD_MEDIA_CDRW] = {240}, [CD_MEDIA_DVDR] = {160}, [CD_MEDIA_DVDRW] = {60},
+          [CD_MEDIA_DVDPR] = {160}, [CD_MEDIA_DVDPRW] = {80}, [CD_MEDIA_DVDPR_DL] = {40, 24}}},
+        {"Pioneer DVR-111D (16X DVD recorder, DL)", "PIONEER ", "DVD-RW  DVR-111D", "1.29",
+         "PIONEER DVD-RW  DVR-111D", 40 * 176, 2000,
+         {[CD_MEDIA_CDR] = {400, 320, 240, 160, 100, 40}, [CD_MEDIA_CDRW] = {320, 240, 200, 160, 100},
+          [CD_MEDIA_DVDR] = {160, 120, 80, 60, 40}, [CD_MEDIA_DVDRW] = {60, 40, 20}, [CD_MEDIA_DVDPR] = {160, 120, 80, 60, 40},
+          [CD_MEDIA_DVDPRW] = {80, 60, 33}, [CD_MEDIA_DVDPR_DL] = {80, 60, 40, 24}, [CD_MEDIA_DVDR_DL] = {80, 60, 40, 20}}},
+};
+
+static int real_kbps(int media, int x10) {
+        return x10 * (CD_MEDIA_IS_DVD(media) ? 1385 : 1764) / (CD_MEDIA_IS_DVD(media) ? 10 : 100);
+}
+
+static void test_real_model(const real_model_t *m) {
+        static const int profiles[CD_MEDIA_LAST + 1] = {0,    0x09, 0x0a, 0x11, 0x14, 0x1b, 0x1a, 0x2b, 0x15};
+        uint8_t inq[12] = {0x12, 0, 0, 0, 36}, perf[12] = {0xac, 0, 0, 0, 0, 0, 0, 0, 0, 16, 3};
+        uint8_t speed[12] = {0xbb, 0, 0xff, 0xff}, capacity[12] = {0x5c, 0, 0, 0, 0, 0, 0, 0, 12};
+        uint16_t id[256];
+        char text[41];
+        int media, i, p, dvd = m->speeds[CD_MEDIA_DVDR][0] > 0;
+
+        for (i = 0; i < MAX_CD_MODEL && strcmp(cd_get_model(i), m->model);)
+                i++;
+        CHECK(i < MAX_CD_MODEL && cd_get_model_speed(i) * 176 == m->read_kbps, "%s: no model that reads at that speed", m->model);
+        if (i == MAX_CD_MODEL)
+                return;
+        use_model(m->model);
+        cd_set_speed(cd_get_model_speed(i));
+        CHECK(!strcmp(cd_model_from_config(cd_model_to_config((char *)m->model)), m->model), "%s is not in the list", m->model);
+        cmd(inq, NULL, 0);
+        CHECK(!memcmp(&din[8], m->vendor, 8) && !memcmp(&din[16], m->product, 16) && !memcmp(&din[32], m->revision, 4),
+              "%s: INQUIRY \"%.28s\"", m->model, &din[8]);
+        scsi_cd.atapi_identify(id, dev);
+        for (i = 0; i < 20; i++)
+                text[i * 2] = id[27 + i] >> 8, text[i * 2 + 1] = id[27 + i] & 0xff;
+        text[40] = 0;
+        CHECK(!strncmp(text, m->identify, strlen(m->identify)) && text[strlen(m->identify)] == ' ', "%s: IDENTIFY \"%s\"",
+              m->model, text);
+
+        for (media = CD_MEDIA_CDR; media <= CD_MEDIA_LAST; media++) {
+                int writes = m->speeds[media][0] > 0, max = real_kbps(media, m->speeds[media][0]), n = 0;
+
+                CHECK(cd_model_writes((char *)m->model, media) == writes, "%s writes %s", m->model, recorder_media_name(media));
+                CHECK(has_profile(profiles[media]) == writes, "%s: profile %x", m->model, profiles[media]);
+                CHECK(!recorder_create_blank(DVD, media, 80), "can't create a blank %d", media);
+                load(DVD);
+                CHECK((track_info(1) == 0) == writes, "%s: a blank %s", m->model, recorder_media_name(media));
+                if (writes) {
+                        while (n < 6 && m->speeds[media][n])
+                                n++;
+                        mode_sense10(0x2a, 0);
+                        p = find_page(0x2a);
+                        CHECK(p > 0 && be16(&din[p + 8]) == m->read_kbps && be16(&din[p + 12]) == m->buffer_kb &&
+                                      be16(&din[p + 18]) == max && be16(&din[p + 20]) == max,
+                              "%s, %s: reads %u, buffer %u, writes %u, now %u", m->model, recorder_media_name(media),
+                              be16(&din[p + 8]), be16(&din[p + 12]), be16(&din[p + 18]), be16(&din[p + 20]));
+                        CHECK((din[p + 2] & 0x18) == (dvd ? 0x18 : 0) && (din[p + 3] & 0x13) == (dvd ? 0x13 : 0x03),
+                              "%s: page 2A %02x %02x", m->model, din[p + 2], din[p + 3]);
+                        CHECK(cmd(perf, NULL, 0) == 0 && be32(din) == 4 + 16u * n, "%s, %s: %u bytes of speeds", m->model,
+                              recorder_media_name(media), be32(din));
+                        for (i = 0; i < n; i++)
+                                CHECK(be32(&din[8 + 16 * i + 12]) == (uint32_t)real_kbps(media, m->speeds[media][i]),
+                                      "%s, %s: speed %d is %u", m->model, recorder_media_name(media), i,
+                                      be32(&din[8 + 16 * i + 12]));
+                        /* A speed it lacks is the next one under it. */
+                        if (n > 1) {
+                                int kbps = real_kbps(media, m->speeds[media][0]) - 200;
+
+                                speed[4] = kbps >> 8;
+                                speed[5] = kbps;
+                                CHECK(cmd(speed, NULL, 0) == 0, "SET CD SPEED");
+                                mode_sense10(0x2a, 0);
+                                p = find_page(0x2a);
+                                CHECK(be16(&din[p + 20]) == real_kbps(media, m->speeds[media][1]), "%s, %s: asked %d, got %u",
+                                      m->model, recorder_media_name(media), kbps, be16(&din[p + 20]));
+                                speed[4] = speed[5] = 0xff;
+                                cmd(speed, NULL, 0);
+                        }
+                        cmd(capacity, NULL, 0);
+                        CHECK(be32(&din[4]) == m->buffer_kb * 1024u, "%s: buffer of %u", m->model, be32(&din[4]));
+                }
+                recorder_close();
+                remove_disc(DVD);
+        }
+        /* Dual layer: only what it writes. */
+        get_config(0, 0);
+        CHECK((feature_current(0x3b) >= 0) == (m->speeds[CD_MEDIA_DVDPR_DL][0] > 0) &&
+                      (feature_current(0x33) >= 0) == (m->speeds[CD_MEDIA_DVDR_DL][0] > 0) &&
+                      (feature_current(0x2f) >= 0) == dvd &&
+                      feature_current(0x2d) >= 0 && feature_current(0x2e) >= 0,
+              "%s: features", m->model);
+        /* And it burns. */
+        CHECK(!recorder_create_blank(DVD, dvd ? CD_MEDIA_DVDPR : CD_MEDIA_CDR, 80), "can't create a blank");
+        load(DVD);
+        burn_session(32, dvd ? 6 : 2);
+        CHECK(read_capacity() >= 31 && written_there(0), "%s: burning", m->model);
+        recorder_close();
+        remove_disc(DVD);
+}
+
+static void test_real_models(void) {
+        int i;
+
+        for (i = 0; i < (int)(sizeof(real_models) / sizeof(real_models[0])); i++)
+                test_real_model(&real_models[i]);
+}
+
 /* A recorder of single layer discs takes no dual layer ones, and says it has no such profiles. */
 static void test_dl_in_sl_recorder(void) {
         load_blank_dvd(CD_MEDIA_DVDPR_DL);
@@ -2286,6 +2410,7 @@ int main(void) {
         test_dvd_layer_jump();
         test_dl_in_sl_recorder();
         test_dvd_double_sided();
+        test_real_models();
         test_dvd_rw();
         test_dvd_in_cd_recorder();
         test_cd_in_dvd_recorder();

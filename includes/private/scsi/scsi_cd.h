@@ -10,7 +10,7 @@ extern int cd_speed;
 /* Recorder models: writes take the time they would at the write speed. */
 extern int cd_write_pacing;
 
-#define MAX_CD_MODEL 16
+#define MAX_CD_MODEL 20
 
 #define CD_MODEL_INTERFACE_ALL                                                                                                   \
         0 // even when controller is not IDE and not SCSI (to always have the PCemCD model as default, even when not selectable)
