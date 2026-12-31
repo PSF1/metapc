@@ -320,6 +320,9 @@ static const char *RECORDER = "PCemCDRW (CD-RW recorder)";
 #define CDR "cdrec-test-cdr.iso"
 #define CDRW "cdrec-test-cdrw.iso"
 
+/* Is a feature current, asked now? */
+static int feature_current_now(int code) { return get_config(0, 0) ? -1 : feature_current(code); }
+
 /* A blank CD-R burnt as cdrecord does it, and read back. */
 static void test_burn_cdr(void) {
         uint32_t cap = recorder_capacity_for_minutes(80);
@@ -1446,7 +1449,8 @@ static void test_dvd_minus_r(void) {
         CHECK(disc_info() == 0 && din[2] == 0 && be32(&din[20]) == 2298496, "blank DVD-R: %02x, %u", din[2], be32(&din[20]));
         CHECK(write10(0, 32) == 0 && sync_cache() == 0 && close_function(1) == 0 && close_function(2) == 0,
               "burning the DVD-R failed");
-        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e, "closed DVD-R: %02x", din[2]);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x01, "a DVD-R whose page 05 allows another session, closed: %02x",
+              din[2]);
         CHECK(file_size(DVD) == 32 * 2048 && file_matches(DVD, 32), "DVD-R image: %ld bytes", file_size(DVD));
         recorder_close();
 
@@ -1589,24 +1593,292 @@ static int written_there(uint32_t lba) {
         return read10(lba, 16) == 0 && din_len == sizeof(want) && !memcmp(din, want, sizeof(want));
 }
 
+/* The image sparse, as other systems make it by themselves: only what is written takes room on the host's disk. */
+static void make_sparse(const char *path) {
+#ifdef _WIN32
+        HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        DWORD got;
+
+        DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &got, NULL);
+        CloseHandle(h);
+#endif
+}
+
+/* The size of the image in sectors, past 2 GB too. */
+static long dvd_sectors(const char *path) {
+        FILE *f = fopen(path, "rb");
+        long sectors;
+
+        if (!f)
+                return -1;
+#ifdef _WIN32
+        _fseeki64(f, 0, SEEK_END);
+        sectors = (long)(_ftelli64(f) / 2048);
+#else
+        fseeko(f, 0, SEEK_END);
+        sectors = (long)(ftello(f) / 2048);
+#endif
+        fclose(f);
+        return sectors;
+}
+
+/* A new blank DVD in the DVD recorder. */
+static void load_blank_dvd(int media) {
+        use_model(DVD_RECORDER);
+        CHECK(!recorder_create_blank(DVD, media, 0), "can't create a blank %s", recorder_media_name(media));
+        make_sparse(DVD);
+        load(DVD);
+}
+
+/* The page 05 of a DVD-R that allows no session after this one. */
+static int set_dvd_minus_last_session(void) {
+        uint8_t buf[8 + 2 + 0x32];
+        uint8_t cdb[12] = {0x55, 0x10, 0, 0, 0, 0, 0, 0, sizeof(buf)};
+        int p;
+
+        mode_sense10(5, 0);
+        p = find_page(5);
+        memset(buf, 0, 8);
+        memcpy(&buf[8], &din[p], 2 + 0x32);
+        buf[8 + 3] &= 0x3f;
+        return cmd(cdb, buf, sizeof(buf));
+}
+
+/* Burns count sectors, in 16s, where the next track starts, as growisofs does. Returns that address. */
+static uint32_t burn_session(int count, int close) {
+        uint32_t start;
+        int i;
+
+        CHECK(track_info(0xff) == 0 && (din[7] & 1), "no next writable address");
+        start = be32(&din[12]);
+        for (i = 0; i < count; i += 16)
+                CHECK(write10(start + i, 16) == 0, "writing at %u failed: %d/%02x/%02x", start + i, sense_key, sense_asc,
+                      sense_ascq);
+        CHECK(sync_cache() == 0 && close_function(1) == 0 && close_function(close) == 0, "closing the session failed: %d/%02x/%02x",
+              sense_key, sense_asc, sense_ascq);
+        return start;
+}
+
+static uint32_t toc_at(int track) { return (uint32_t)toc_start(track, NULL); }
+
+/* The sheet next to a DVD of several sessions, as a drive that is no recorder reads it. */
+static void check_dvd_sheet(uint32_t second, uint32_t end) {
+        recorder_close();
+        CHECK(!image_open(DVD RECORDER_SHEET_SUFFIX), "can't open the sheet");
+        settle();
+        CHECK(read_toc(1, 12) == 0 && din[3] == 2 && din[6] == 2 && be32(&din[8]) == second,
+              "sheet: session %d, track %d at %u", din[3], din[6], be32(&din[8]));
+        CHECK(read_toc(0, 100) == 0 && toc_at(1) == 0 && toc_at(2) == second && toc_at(0xaa) == end,
+              "sheet: TOC %u %u %u", toc_at(1), toc_at(2), toc_at(0xaa));
+        CHECK(written_there(0) && written_there(second), "the sheet reads other data");
+        image_close();
+}
+
+/* Two sessions and then the last one on a sequential DVD: the disc stays appendable, each session starts past the gap
+   its media leaves, and the image is one flat file with all of them. */
+static void test_dvd_multisession(int media, uint32_t gap_end) {
+        int plus = media == CD_MEDIA_DVDPR, n;
+        uint32_t second, third;
+        uint8_t cdb[12] = {0x25};
+
+        load_blank_dvd(media);
+        if (!plus)
+                CHECK(set_dvd_minus_write_params(0, 0) == 0, "page 05 refused");
+        CHECK(burn_session(64, 2) == 0, "the first session does not start at 0");
+
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x01, "after a session: status %02x", din[2]);
+        CHECK(din[4] == 2 && din[5] == 2 && din[6] == 2, "after a session: %d sessions, tracks %d to %d in the last", din[4],
+              din[5], din[6]);
+        CHECK(be32(&din[20]) == recorder_capacity(media, 0), "last possible lead-out %u", be32(&din[20]));
+        CHECK(track_info(0xff) == 0 && din[2] == 2 && din[3] == 2 && be32(&din[8]) == gap_end && (din[6] & 0x40),
+              "the next track: %d, session %d, at %u", din[2], din[3], be32(&din[8]));
+        CHECK(be32(&din[16]) == recorder_capacity(media, 0) - gap_end, "free %u", be32(&din[16]));
+        CHECK(track_info(1) == 0 && din[3] == 1 && be32(&din[8]) == 0 && be32(&din[24]) == 64, "track 1: %u sectors",
+              be32(&din[24]));
+        CHECK(read_toc(0, 100) == 0 && din_len == 20 && be32(&din[16]) == 64, "TOC with a session: %d bytes, lead-out %u",
+              din_len, be32(&din[16]));
+        CHECK(dvd_sectors(DVD) == 64 && file_size(DVD RECORDER_SHEET_SUFFIX) == -1, "one session is not a plain ISO");
+        CHECK(feature_current_now(plus ? 0x002b : 0x002f) == 1 && feature_current_now(0x0010) == 1, "features between sessions");
+        CHECK(write10(64, 16) == 2 && sense_asc == 0x21, "a write went to the gap between the sessions");
+
+        /* The disc is taken out, and the second session is burnt later. */
+        recorder_close();
+        load(DVD);
+        second = burn_session(32, 2);
+        CHECK(second == gap_end, "the second session starts at %u", second);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x01 && din[4] == 3 && din[5] == 3, "after two sessions: %02x, %d, %d",
+              din[2], din[4], din[5]);
+        CHECK(cmd(cdb, NULL, 0) == 0 && be32(din) == second + 31, "READ CAPACITY %u", be32(din));
+        CHECK(track_info(2) == 0 && din[3] == 2 && be32(&din[8]) == second && be32(&din[24]) == 32, "track 2: %u sectors at %u",
+              be32(&din[24]), be32(&din[8]));
+        CHECK(read_toc(0, 100) == 0 && din_len == 4 + 3 * 8 && din[2] == 1 && din[3] == 2 && toc_at(1) == 0 &&
+                      toc_at(2) == second && toc_at(0xaa) == second + 32,
+              "TOC: tracks %d to %d at %u %u, lead-out %u", din[2], din[3], toc_at(1), toc_at(2), toc_at(0xaa));
+        CHECK(read_toc(1, 12) == 0 && din[2] == 1 && din[3] == 2 && din[6] == 2 && be32(&din[8]) == second,
+              "last session %d, its first track %d at %u", din[3], din[6], be32(&din[8]));
+        CHECK(read_toc(2, 200) == 0 && din[2] == 1 && din[3] == 2, "raw TOC: sessions %d to %d", din[2], din[3]);
+        for (n = 4; n + 11 <= din_len; n += 11) {
+                uint32_t at = din[n + 8] * 4500 + din[n + 9] * 75 + din[n + 10] - 150;
+
+                if (din[n + 3] == 0xa2)
+                        CHECK(at == (din[n] == 1 ? 64 : second + 32), "raw TOC: lead-out of session %d at %u", din[n], at);
+                if (din[n + 3] < 0xa0)
+                        CHECK(din[n] == din[n + 3] && at == (din[n] == 1 ? 0 : second), "raw TOC: track %d of session %d at %u",
+                              din[n + 3], din[n], at);
+        }
+        CHECK(din_len == 4 + 8 * 11, "raw TOC: %d bytes", din_len);
+        CHECK(written_there(0) && written_there(48) && written_there(second) && written_there(second + 16),
+              "the sessions read back wrong");
+        CHECK(read10(1000, 1) == 0 && din_len == 2048 && !din[0] && !din[2047], "the gap between the sessions is not readable");
+        CHECK(dvd_sectors(DVD) == (long)second + 32, "the image has %ld sectors", dvd_sectors(DVD));
+
+        check_dvd_sheet(second, second + 32);
+
+        /* The last session finalizes the disc. */
+        load(DVD);
+        if (!plus)
+                CHECK(set_dvd_minus_last_session() == 0, "page 05 refused");
+        third = burn_session(16, plus ? 6 : 2);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e && din[4] == 3 && din[5] == 3 && din[6] == 3,
+              "finalized: %02x, session %d, tracks %d to %d", din[2], din[4], din[5], din[6]);
+        CHECK(third > second && read_toc(1, 12) == 0 && be32(&din[8]) == third, "the last session is at %u", be32(&din[8]));
+        /* A DVD+R lists every session as a track; a DVD-R, two: the last session, and all that is before it. */
+        CHECK(read_toc(0, 100) == 0 && din[3] == (plus ? 3 : 2) && toc_at(din[3]) == third && toc_at(0xaa) == third + 16,
+              "TOC of three sessions: %d tracks, the last at %u", din[3], toc_at(din[3]));
+        CHECK(write10(third + 16, 16) == 2 && sense_asc == 0x21, "a finalized disc took a write");
+        CHECK(written_there(0) && written_there(second) && written_there(third), "a session reads back wrong at the end");
+        recorder_close();
+        load(DVD);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e && written_there(third), "finalized and loaded again: %02x", din[2]);
+        recorder_close();
+        remove_disc(DVD);
+}
+
+/* Several tracks (fragments) in a session of a DVD+R: once closed, the session is one track. A DVD-R keeps them. */
+static void test_dvd_tracks_in_session(int media) {
+        int plus = media == CD_MEDIA_DVDPR;
+
+        load_blank_dvd(media);
+        if (!plus)
+                CHECK(set_dvd_minus_write_params(0, 0) == 0, "page 05 refused");
+        CHECK(write10(0, 20) == 0 && close_function(1) == 0, "the first track failed");
+        CHECK(track_info(0xff) == 0 && din[2] == 2 && din[3] == 1 && be32(&din[12]) == 32, "the second track: %d at %u", din[2],
+              be32(&din[12]));
+        CHECK(write10(32, 16) == 0, "the second track failed: %02x/%02x", sense_asc, sense_ascq);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x05 && din[4] == 1 && din[5] == 1 && din[6] == 2, "open: %02x, tracks %d to %d",
+              din[2], din[5], din[6]);
+        CHECK(close_function(1) == 0 && close_function(2) == 0, "closing failed");
+        CHECK(track_info(1) == 0 && be32(&din[24]) == (plus ? 48 : 20), "track 1 has %u sectors", be32(&din[24]));
+        CHECK(disc_info() == 0 && din[5] == (plus ? 2 : 3), "the next session starts with track %d", din[5]);
+        CHECK(written_there(0) && written_there(32), "the tracks read back wrong");
+        CHECK(read_toc(0, 100) == 0 && din_len == 20 && be32(&din[16]) == 48, "TOC: %d bytes, lead-out at %u", din_len,
+              be32(&din[16]));
+        recorder_close();
+        remove_disc(DVD);
+}
+
+/* A session begun and left open: the disc comes back as it was, and it can be burnt on. */
+static void test_dvd_open_second_session(void) {
+        uint8_t reserve[12] = {0x53, 0, 0, 0, 0, 0, 0, 0, 32};
+
+        load_blank_dvd(CD_MEDIA_DVDPR);
+        burn_session(16, 2);
+        CHECK(cmd(reserve, NULL, 0) == 0, "RESERVE TRACK failed");
+        recorder_close();
+        load(DVD); /* the image ends before the track starts */
+        CHECK(track_info(2) == 0 && (din[6] & 0x80) && be32(&din[8]) == 16 + 2048 && be32(&din[12]) == 16 + 2048 &&
+                      be32(&din[16]) == 32,
+              "reserved track: at %u, nwa %u, free %u", be32(&din[8]), be32(&din[12]), be32(&din[16]));
+        CHECK(write10(2064, 16) == 0, "writing the reserved track failed");
+        recorder_close();
+        load(DVD);
+        CHECK(track_info(2) == 0 && be32(&din[12]) == 2080, "half burnt track: nwa %u", be32(&din[12]));
+        CHECK(read_capacity() == 15, "READ CAPACITY counts an open session: %u", read_capacity());
+        CHECK(write10(2080, 16) == 0 && close_function(1) == 0 && close_function(6) == 0, "the end of the track failed");
+        CHECK(written_there(2064) && written_there(2080) && read_capacity() == 2095, "the second session reads back wrong");
+        recorder_close();
+        remove_disc(DVD);
+}
+
+/* A DVD-RW of two sessions: the last one erased, and the whole disc. */
+static void test_dvd_rw_multisession(void) {
+        uint8_t last[12] = {0xa1, 6}, all[12] = {0xa1, 1};
+        uint32_t second;
+
+        load_blank_dvd(CD_MEDIA_DVDRW);
+        CHECK(set_dvd_minus_write_params(0, 0) == 0, "page 05 refused");
+        burn_session(16, 2);
+        second = burn_session(16, 2);
+        CHECK(cmd(last, NULL, 0) == 0, "erasing the last session failed");
+        CHECK(dvd_sectors(DVD) == 16 && file_size(DVD RECORDER_SHEET_SUFFIX) == -1, "the last session is still in the image");
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x01 && din[4] == 2, "one session left: %02x, %d", din[2], din[4]);
+        CHECK(burn_session(16, 2) == second && written_there(0) && written_there(second), "burning the session again");
+        CHECK(cmd(all, NULL, 0) == 0 && dvd_sectors(DVD) == 0 && file_size(DVD RECORDER_SHEET_SUFFIX) == -1,
+              "blanking a disc of two sessions");
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0, "blanked: %02x", din[2]);
+        recorder_close();
+        remove_disc(DVD);
+}
+
+/* A session that leaves no room for another finalizes the disc; and sessions past 2 GB, where minutes, seconds and
+   frames end. */
+static void test_dvd_multisession_far(int media) {
+        uint8_t reserve[12] = {0x53, 0, 0, 0, 0, 0x00, 0x11, 0x00, 0x00}; /* 1114112 sectors */
+        int plus = media == CD_MEDIA_DVDPR, n;
+        uint32_t second;
+        FILE *f;
+
+        /* A state file as the recorder leaves it: no need to write 2 GB. */
+        load_blank_dvd(media);
+        recorder_close();
+        f = fopen(DVD RECORDER_STATE_SUFFIX, "w");
+        fprintf(f, "metapc-recordable-disc 1\nmedia %s\ncapacity %u\ndisc appendable\ntrack closed\nwritten 1200000\nreserved 0\n"
+                   "sessions 1\nentry 1 1 mode1 4 0 0 1200000 image 0\n",
+                recorder_media_name(media), recorder_capacity(media, 0));
+        fclose(f);
+        load(DVD);
+        if (!plus)
+                CHECK(set_dvd_minus_write_params(0, 0) == 0, "page 05 refused");
+        /* PSN 154F80h is in the second band of a DVD-R: 2368 ECC blocks */
+        second = 1200000 + (plus ? 2048 : 2368 * 16);
+        CHECK(burn_session(16, 2) == second, "after 1200000 sectors the second session is not at %u", second);
+        CHECK(written_there(second), "a session past 2 GB reads back wrong");
+        CHECK(read_toc(1, 12) == 0 && be32(&din[8]) == second, "the last session at %u", be32(&din[8]));
+        CHECK(read_toc(2, 200) == 0, "no raw TOC");
+        for (n = 4; n + 11 <= din_len; n += 11)
+                if (din[n] == 2 && din[n + 3] == 2)
+                        CHECK(din[n + 8] == 255 && din[n + 9] == 59 && din[n + 10] == 74, "raw TOC past 255 minutes: %d:%d:%d",
+                              din[n + 8], din[n + 9], din[n + 10]);
+        recorder_close();
+        CHECK(!image_open(DVD RECORDER_SHEET_SUFFIX), "can't open the sheet");
+        settle();
+        CHECK(read_toc(0, 100) == 0 && toc_at(2) == second && toc_at(0xaa) == second + 16, "sheet: second track at %u",
+              toc_at(2));
+        CHECK(written_there(second), "the sheet reads a session past 2 GB wrong");
+        image_close();
+        load(DVD);
+        CHECK(cmd(reserve, NULL, 0) == 2, "a track larger than the rest of the disc was reserved");
+        recorder_close();
+
+        /* 1000 sectors left */
+        f = fopen(DVD RECORDER_STATE_SUFFIX, "w");
+        fprintf(f, "metapc-recordable-disc 1\nmedia %s\ncapacity %u\ndisc appendable\ntrack closed\nwritten %u\nreserved 0\n"
+                   "sessions 0\nentry 1 1 mode1 4 0 0 %u image 0\n",
+                recorder_media_name(media), recorder_capacity(media, 0), recorder_capacity(media, 0) - 1000,
+                recorder_capacity(media, 0) - 1000);
+        fclose(f);
+        load(DVD);
+        CHECK(close_function(2) == 0 && disc_info() == 0 && (din[2] & 0x0f) == 0x0e, "no room for a session, status %02x", din[2]);
+        recorder_close();
+        remove_disc(DVD);
+}
+
 /* A disc past 2 GB: where its sectors are in the image doesn't fit in 31 bits. */
 static void test_dvd_past_2gb(void) {
         uint32_t lba = 1100000;
         FILE *f;
 
-        use_model(DVD_RECORDER);
-        CHECK(!recorder_create_blank(DVD, CD_MEDIA_DVDPRW, 0), "can't create a blank DVD+RW");
-#ifdef _WIN32
-        {
-                /* Sparse, as other systems make it by themselves: only what is written takes room on the host's disk. */
-                HANDLE h = CreateFileA(DVD, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-                DWORD got;
-
-                DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &got, NULL);
-                CloseHandle(h);
-        }
-#endif
-        load(DVD);
+        load_blank_dvd(CD_MEDIA_DVDPRW);
         CHECK(format_unit(0x26, 2295104, 0) == 0, "FORMAT UNIT failed: %d/%02x/%02x", sense_key, sense_asc, sense_ascq);
         CHECK(write10(0, 16) == 0 && write10(lba, 16) == 0, "writing past 2 GB failed: %d/%02x/%02x", sense_key, sense_asc,
               sense_ascq);
@@ -1654,6 +1926,16 @@ int main(void) {
         test_dvd_past_2gb();
         test_dvd_minus_r();
         test_dvd_minus_r_dao();
+        /* A DVD+R leaves 2048 sectors after a session; a DVD-R, 1792 ECC blocks after sector 3FF00h at the least. */
+        test_dvd_multisession(CD_MEDIA_DVDPR, 64 + 2048);
+        test_dvd_multisession(CD_MEDIA_DVDR, 0xff00 + 1792 * 16);
+        test_dvd_multisession(CD_MEDIA_DVDRW, 0xff00 + 1792 * 16);
+        test_dvd_tracks_in_session(CD_MEDIA_DVDPR);
+        test_dvd_tracks_in_session(CD_MEDIA_DVDR);
+        test_dvd_open_second_session();
+        test_dvd_rw_multisession();
+        test_dvd_multisession_far(CD_MEDIA_DVDPR);
+        test_dvd_multisession_far(CD_MEDIA_DVDR);
         test_dvd_rw();
         test_dvd_in_cd_recorder();
         test_cd_in_dvd_recorder();

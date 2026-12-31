@@ -45,6 +45,19 @@ extern ATAPI image_atapi;
    link block, four run-in blocks and the pregap. */
 #define TAO_TRACK_GAP (2 + 1 + 4 + PREGAP)
 
+/* DVDs are written in ECC blocks of 16 sectors. Sector 0 of the user's is physical sector 30000h. */
+#define DVD_ECC 16
+#define DVD_FIRST_PSN 0x30000
+
+/* What a DVD+R has between two sessions (ECMA-349, MMC-5 4.3.6.2): the closure of the first, 768 sectors of buffer zone
+   and 256 of session identification, and the intro of the second, 64 + 256 + 640 + 64. */
+#define DVD_PLUS_SESSION_GAP (768 + 256 + 64 + 256 + 640 + 64)
+/* A DVD+R session needs room for 65 ECC blocks, its intro included, or the disc is finalized. */
+#define DVD_PLUS_MIN_SESSION (65 * DVD_ECC)
+
+/* The border-out of a DVD-R starts here at the earliest (ECMA-359, annex M). */
+#define DVD_MINUS_BORDER_PSN 0x3ff00
+
 typedef struct {
         int session;
         int kind;       /* CD_TRACK_* */
@@ -184,6 +197,14 @@ static int64_t file_tell(FILE *f) {
         return _ftelli64(f);
 #else
         return ftello(f);
+#endif
+}
+
+static int file_truncate(FILE *f, int64_t size) {
+#ifdef _WIN32
+        return ftruncate64(fileno(f), size);
+#else
+        return ftruncate(fileno(f), (off_t)size);
 #endif
 }
 
@@ -480,6 +501,24 @@ static int write_sheet(const char *path, disc_t *d) {
                 uint32_t gap = prev ? t->first - prev->end : 0;
                 uint32_t pos = t->in_image ? t->first : t->offset;
 
+                if (CD_MEDIA_IS_DVD(d->media)) {
+                        /* The image has the whole disc, what is between the sessions too: a session is a track, and the
+                           remarks say where in the file the one before ended. */
+                        if (prev && prev->session == t->session) {
+                                prev = t;
+                                continue;
+                        }
+                        if (prev) {
+                                put_time(f, "REM LEAD-OUT", prev->end);
+                                fprintf(f, "REM SESSION %02d\n", t->session);
+                        } else
+                                fprintf(f, "FILE \"%s\" BINARY\n", base_name(path));
+                        fprintf(f, "  TRACK %02d MODE1/2048\n", t->session);
+                        put_time(f, "    INDEX 01", t->start);
+                        fprintf(f, "    REM LBA: %u\n", t->start);
+                        prev = t;
+                        continue;
+                }
                 if (prev && prev->session != t->session) {
                         int cd = gap > LEADIN + PREGAP;
 
@@ -511,7 +550,8 @@ static int write_sheet(const char *path, disc_t *d) {
         return fclose(f) ? -1 : 0;
 }
 
-/* The CUE sheet and the reader as the closed sessions are now. A disc that is a plain ISO has none. */
+/* The CUE sheet and the reader as the closed sessions are now. A disc that is a plain ISO has none. A DVD of several
+   sessions has a sheet, for other drives and programs, but no reader: its image has every sector where the disc does. */
 static int update_reader(int write) {
         disc_t *d = &rec.d;
         char name[PATH_SIZE];
@@ -522,7 +562,7 @@ static int update_reader(int write) {
         rec.reader = 0;
         for (n = 0; n < d->tracks && d->track[n].session <= d->sessions; n++) {
                 last = &d->track[n];
-                sheet |= !last->in_image;
+                sheet |= !last->in_image || (CD_MEDIA_IS_DVD(d->media) && last->session > 1);
         }
         sheet_path(name, sizeof(name), rec.path);
         if (!sheet) {
@@ -542,6 +582,8 @@ static int update_reader(int write) {
                 if (write_sheet(rec.path, d))
                         return -1;
         rec.has_sheet = 1;
+        if (CD_MEDIA_IS_DVD(d->media))
+                return 0;
         if (image_reader_open(name, last->end))
                 return -1;
         rec.reader = 1;
@@ -611,8 +653,12 @@ int recorder_open(const char *path) {
         } else if (rec.d.open) {
                 track_t *t = last_track(&rec.d);
 
-                if (t->in_image)
-                        t->end = file_sectors(f, 2048);
+                if (t->in_image) {
+                        uint32_t sectors = file_sectors(f, 2048);
+
+                        /* A later session of a DVD may have no sector yet */
+                        t->end = sectors > t->first ? sectors : t->first;
+                }
                 else if (t->end > t->first) {
                         uint32_t sectors;
 
@@ -657,11 +703,25 @@ static int rec_medium_changed(void) {
 
 static int is_random(void) { return disc_is_random(&rec.d); }
 
-/* Without the reader, sectors that can be read back: what track 1 holds in the image; all of a disc that is written
-   anywhere. */
+/* The last track of the closed sessions of the disc, from 0, or -1. */
+static int last_closed_track(const disc_t *d) {
+        int n = d->tracks - 1;
+
+        while (n >= 0 && d->track[n].session > d->sessions)
+                n--;
+        return n;
+}
+
+/* Without the reader, sectors that can be read back: what track 1 holds in the image; the closed sessions of a DVD or,
+   while the first is open, its tracks; all of a disc that is written anywhere. */
 static uint32_t track_end(void) {
         if (is_random())
                 return rec.d.capacity;
+        if (CD_MEDIA_IS_DVD(rec.d.media) && rec.d.tracks) {
+                int n = last_closed_track(&rec.d);
+
+                return rec.d.track[n < 0 ? rec.d.tracks - 1 : n].end;
+        }
         return rec.d.tracks && rec.d.track[0].in_image ? rec.d.track[0].end : 0;
 }
 
@@ -674,9 +734,16 @@ static int track_in_toc(void) {
                               (d->tracks && d->track[0].in_image && !(d->tracks == 1 && d->open)));
 }
 
+/* Minutes, seconds and frames end before a DVD does: past 255:59:74 they stay there (MMC-5). */
+static uint32_t msf_frames(uint32_t lba) {
+        uint32_t f = lba + 150;
+
+        return f < 256 * 60 * 75 ? f : 256 * 60 * 75 - 1;
+}
+
 static void put_addr(uint8_t *b, uint32_t lba, int msf) {
         if (msf) {
-                uint32_t f = lba + 150;
+                uint32_t f = msf_frames(lba);
                 b[0] = 0;
                 b[1] = f / (60 * 75);
                 b[2] = (f / 75) % 60;
@@ -689,22 +756,64 @@ static void put_addr(uint8_t *b, uint32_t lba, int msf) {
         }
 }
 
+/* A track of the TOC of a disc without the reader. */
+typedef struct {
+        int session;
+        uint32_t start;
+        uint32_t end;
+} toc_track_t;
+
+/* The TOC of such a disc: one track, or on a DVD of several sessions what MMC-5 has a drive tell, the closed ones only. A
+   DVD+R has a track for each session. A DVD-R/-RW has two: the last session, and all there is before it. */
+static int get_toc(toc_track_t *toc) {
+        disc_t *d = &rec.d;
+        int last = is_random() ? -1 : last_closed_track(d), n, count = 0;
+
+        toc[0].session = 1;
+        toc[0].start = 0;
+        toc[0].end = track_end();
+        if (last < 0 || d->track[last].session < 2 || !CD_MEDIA_IS_DVD(d->media))
+                return 1;
+        for (n = 0; n <= last; n++) {
+                const track_t *t = &d->track[n];
+
+                if (n && t->session == t[-1].session)
+                        toc[count - 1].end = t->end;
+                else if (count < 2 || d->media == CD_MEDIA_DVDPR) {
+                        toc[count].session = t->session;
+                        toc[count].start = t->start;
+                        toc[count++].end = t->end;
+                } else {
+                        toc[0].session = toc[1].session;
+                        toc[0].end = toc[1].end;
+                        toc[1].session = t->session;
+                        toc[1].start = t->start;
+                        toc[1].end = t->end;
+                }
+        }
+        return count;
+}
+
 static int rec_readtoc(uint8_t *b, uint8_t starttrack, int msf, int maxlen, int single) {
-        int len = 4;
+        toc_track_t toc[MAX_TRACKS];
+        int len = 4, count, n;
 
         if (rec.reader)
                 return image_atapi.readtoc(b, starttrack, msf, maxlen, single);
         if (!track_in_toc())
                 return 0;
+        count = get_toc(toc);
         b[2] = 1;
-        b[3] = 1;
-        if (starttrack <= 1) {
+        b[3] = count;
+        for (n = starttrack ? starttrack : 1; n <= count; n++) {
                 b[len++] = 0;
                 b[len++] = 0x14; /* ADR 1, data track recorded uninterrupted */
-                b[len++] = 1;
+                b[len++] = n;
                 b[len++] = 0;
-                put_addr(&b[len], 0, msf);
+                put_addr(&b[len], toc[n - 1].start, msf);
                 len += 4;
+                if (single)
+                        break;
         }
         if (!single || starttrack == 0xaa) {
                 b[len++] = 0;
@@ -720,27 +829,29 @@ static int rec_readtoc(uint8_t *b, uint8_t starttrack, int msf, int maxlen, int 
 }
 
 static int rec_readtoc_session(uint8_t *b, int msf, int maxlen) {
-        int len = 4;
+        toc_track_t toc[MAX_TRACKS];
+        int len = 4, count;
 
         if (rec.reader)
                 return image_atapi.readtoc_session(b, msf, maxlen);
         if (!track_in_toc())
                 return 0;
+        count = get_toc(toc);
         b[2] = 1;
-        b[3] = 1;
+        b[3] = toc[count - 1].session;
         b[len++] = 0;
         b[len++] = 0x14;
-        b[len++] = 1;
+        b[len++] = count;
         b[len++] = 0;
-        put_addr(&b[len], 0, msf);
+        put_addr(&b[len], toc[count - 1].start, msf);
         len += 4;
         return len;
 }
 
 static uint8_t bcd(int v) { return ((v / 10) << 4) | (v % 10); }
 
-static int raw_entry(uint8_t *b, int point, int pm, int ps, int pf) {
-        b[0] = 1;    /* session */
+static int raw_entry(uint8_t *b, int session, int point, int pm, int ps, int pf) {
+        b[0] = session;
         b[1] = 0x14; /* ADR 1, data */
         b[2] = 0;    /* TNO */
         b[3] = point;
@@ -752,20 +863,27 @@ static int raw_entry(uint8_t *b, int point, int pm, int ps, int pf) {
 }
 
 static int rec_readtoc_raw(uint8_t *b, int maxlen) {
+        toc_track_t toc[MAX_TRACKS];
         uint32_t f;
-        int len = 4;
+        int len = 4, count, n;
 
         if (rec.reader)
                 return image_atapi.readtoc_raw(b, maxlen);
         if (!track_in_toc())
                 return 0;
+        count = get_toc(toc);
         b[2] = 1;
-        b[3] = 1;
-        f = track_end() + 150;
-        len += raw_entry(&b[len], 0xa0, 1, 0, 0); /* first track 1, CD-ROM disc */
-        len += raw_entry(&b[len], 0xa1, 1, 0, 0); /* last track 1 */
-        len += raw_entry(&b[len], 0xa2, f / 4500, (f / 75) % 60, f % 75);
-        len += raw_entry(&b[len], 1, 0, 2, 0);
+        b[3] = toc[count - 1].session;
+        for (n = 0; n < count; n++) { /* a session of one track each */
+                int session = toc[n].session;
+
+                len += raw_entry(&b[len], session, 0xa0, n + 1, 0, 0); /* first track, CD-ROM disc */
+                len += raw_entry(&b[len], session, 0xa1, n + 1, 0, 0); /* last track */
+                f = msf_frames(toc[n].end);
+                len += raw_entry(&b[len], session, 0xa2, f / 4500, (f / 75) % 60, f % 75);
+                f = msf_frames(toc[n].start);
+                len += raw_entry(&b[len], session, n + 1, f / 4500, (f / 75) % 60, f % 75);
+        }
         b[0] = (len - 2) >> 8;
         b[1] = (len - 2) & 0xff;
         return len;
@@ -783,7 +901,8 @@ static int rec_readsector(uint8_t *b, int sector, int count) {
 
         if (rec.reader)
                 return image_atapi.readsector(b, sector, count);
-        if (!rec.loaded || sector < 0 || count < 0 || (uint32_t)sector + (uint32_t)count > track_end())
+        if (!rec.loaded || sector < 0 || count < 0 ||
+            (uint32_t)sector + (uint32_t)count > (CD_MEDIA_IS_DVD(rec.d.media) && rec.d.tracks ? last_track(&rec.d)->end : track_end()))
                 return -1;
         if (file_seek(rec.f, (int64_t)sector * 2048, SEEK_SET))
                 return -1;
@@ -852,6 +971,17 @@ static int rec_disc_type(void) {
 
 /* ---- Writing ---- */
 
+/* Sectors of the border zone of a DVD-R whose border-out starts at lba (ECMA-359, table M.1). */
+static uint32_t border_zone(uint32_t lba, int first) {
+        uint32_t psn = lba + DVD_FIRST_PSN;
+
+        if (psn < 0xb2600)
+                return (first ? 1792 : 384) * DVD_ECC;
+        if (psn < 0x165700)
+                return (first ? 2368 : 480) * DVD_ECC;
+        return (first ? 2944 : 608) * DVD_ECC;
+}
+
 /* The invisible track: where the next one would start. */
 static uint32_t next_track_start(void) {
         disc_t *d = &rec.d;
@@ -860,18 +990,26 @@ static uint32_t next_track_start(void) {
         if (!d->tracks)
                 return 0;
         end = last_track(d)->end;
-        if (CD_MEDIA_IS_DVD(d->media))
-                return (end + 15) & ~15u; /* the next ECC block */
+        if (CD_MEDIA_IS_DVD(d->media)) {
+                end = (end + DVD_ECC - 1) & ~(DVD_ECC - 1); /* the next ECC block */
+                if (session_begun(d))
+                        return end;
+                if (d->media == CD_MEDIA_DVDPR)
+                        return end + DVD_PLUS_SESSION_GAP;
+                if (end + DVD_FIRST_PSN < DVD_MINUS_BORDER_PSN)
+                        end = DVD_MINUS_BORDER_PSN - DVD_FIRST_PSN;
+                return end + border_zone(end, d->sessions == 1);
+        }
         if (session_begun(d))
                 return end + TAO_TRACK_GAP;
         return end + (d->sessions == 1 ? FIRST_LEADOUT : NEXT_LEADOUT) + LEADIN + PREGAP;
 }
 
-/* Can a WRITE start a track? A DVD only takes one so far. */
+/* Can a WRITE start a track? */
 static int may_start_track(void) {
         disc_t *d = &rec.d;
 
-        return d->disc != CD_WDISC_COMPLETE && !d->open && d->tracks < MAX_TRACKS && !(d->tracks && CD_MEDIA_IS_DVD(d->media));
+        return d->disc != CD_WDISC_COMPLETE && !d->open && d->tracks < MAX_TRACKS;
 }
 
 /* Can a session at once start? */
@@ -1059,8 +1197,9 @@ static int write_track(const uint8_t *b, uint32_t lba, int count, const cd_write
                 return 0;
 
         if (!t || empty) {
-                /* An ISO holds the first track of the disc, when it is data and the host gives its 2048 bytes. */
-                in_image = (d->tracks - (t != NULL)) == 0 && !is_sheet(rec.path) && block_type != CD_BLOCK_RAW;
+                /* An ISO holds the first track of the disc, when it is data and the host gives its 2048 bytes; and all of a
+                   DVD. */
+                in_image = CD_MEDIA_IS_DVD(d->media) || (d->tracks - (t != NULL)) == 0 && !is_sheet(rec.path) && block_type != CD_BLOCK_RAW;
                 kind = audio                          ? CD_TRACK_AUDIO
                        : block_type == CD_BLOCK_MODE1 ? CD_TRACK_MODE1
                        : block_type == CD_BLOCK_RAW   ? (b[15] == 2 ? CD_TRACK_MODE2 : CD_TRACK_MODE1)
@@ -1446,7 +1585,8 @@ static int rec_reserve_track(uint32_t size) {
         if (!size || start >= rec.d.capacity || size > rec.d.capacity - start)
                 return ERR_INVALID_FIELD;
         /* What it holds, and where it goes, is known at the first write. */
-        if (!start_track(CD_TRACK_MODE1, CD_TRACK_DATA, start, !rec.d.tracks && !is_sheet(rec.path)))
+        if (!start_track(CD_TRACK_MODE1, CD_TRACK_DATA, start,
+                         CD_MEDIA_IS_DVD(rec.d.media) || (!rec.d.tracks && !is_sheet(rec.path))))
                 return ERR_WRITE_FAULT;
         rec.d.reserved = size;
         save_state(rec.path, &rec.d);
@@ -1483,6 +1623,27 @@ static int rec_close_track(void) {
         return 0;
 }
 
+/* Once a session of a DVD+R is closed, it is one track, with the number of the session. */
+static void merge_session(disc_t *d) {
+        int n = d->tracks - 1;
+
+        while (n > 0 && d->track[n - 1].session == d->track[n].session)
+                n--;
+        d->track[n].end = last_track(d)->end;
+        d->tracks = n + 1;
+}
+
+/* Is there room for a session after the closed ones of a DVD? */
+static int dvd_takes_session(disc_t *d) {
+        uint32_t start = next_track_start(), least = DVD_ECC;
+
+        if (d->media == CD_MEDIA_DVDPR) { /* its intro is before start */
+                start -= DVD_PLUS_SESSION_GAP;
+                least = DVD_PLUS_SESSION_GAP + DVD_PLUS_MIN_SESSION;
+        }
+        return d->tracks < MAX_TRACKS && start < d->capacity && d->capacity - start >= least;
+}
+
 static int rec_close_session(int next_session) {
         disc_t *d = &rec.d;
         int err;
@@ -1502,7 +1663,11 @@ static int rec_close_session(int next_session) {
         if (!session_begun(d))
                 return 0; /* the last one is closed already */
         d->sessions++;
-        d->disc = (next_session && !CD_MEDIA_IS_DVD(d->media)) ? CD_WDISC_APPENDABLE : CD_WDISC_COMPLETE;
+        d->disc = CD_WDISC_COMPLETE;
+        if (d->media == CD_MEDIA_DVDPR)
+                merge_session(d);
+        if (next_session && (!CD_MEDIA_IS_DVD(d->media) || dvd_takes_session(d)))
+                d->disc = CD_WDISC_APPENDABLE;
         save_state(rec.path, d);
         return update_reader(1) ? ERR_WRITE_FAULT : 0;
 }
@@ -1526,8 +1691,9 @@ static int erase_image(void) {
                 if (data)
                         remove(name);
                 sheet_path(name, sizeof(name), rec.path);
-                if (data && !is_sheet(rec.path))
+                if ((data || rec.has_sheet) && !is_sheet(rec.path))
                         remove(name);
+                rec.has_sheet = 0;
         }
         f = freopen(rec.path, "w+b", rec.f);
         if (!f) {
@@ -1569,13 +1735,16 @@ static int erase_last_session(void) {
                         used = d->track[n].offset + d->track[n].end - d->track[n].first;
         image_reader_close();
         rec.reader = 0;
-        if (!used) {
+        if (CD_MEDIA_IS_DVD(d->media)) {
+                if (fflush(rec.f) || file_truncate(rec.f, (int64_t)last_track(d)->end * 2048))
+                        return ERR_WRITE_FAULT;
+        } else if (!used) {
                 if (rec.b)
                         fclose(rec.b);
                 rec.b = NULL;
                 data_path(name, sizeof(name), rec.path);
                 remove(name);
-        } else if (open_data() || fflush(rec.b) || ftruncate(fileno(rec.b), (off_t)used * CD_SECTOR_RAW))
+        } else if (open_data() || fflush(rec.b) || file_truncate(rec.b, (int64_t)used * CD_SECTOR_RAW))
                 return ERR_WRITE_FAULT;
         save_state(rec.path, d);
         return update_reader(1) ? ERR_WRITE_FAULT : 0;

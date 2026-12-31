@@ -290,11 +290,11 @@ static int image_readtoc(unsigned char *b, unsigned char starttrack, int msf, in
                         b[len++] = tmsf.sec;
                         b[len++] = tmsf.fr;
                 } else {
-                        /* The leadout of a DVD image doesn't fit in MSF: take it in sectors. */
+                        /* What a DVD image has past 255 minutes doesn't fit in MSF: take it in sectors. */
                         if (c == last_track)
                                 temp = cdrom->GetLeadoutSector();
                         else
-                                temp = MSFtoLBA(tmsf.min, tmsf.sec, tmsf.fr) - 150;
+                                temp = cdrom->GetTrackStart(c + 1);
                         b[len++] = temp >> 24;
                         b[len++] = temp >> 16;
                         b[len++] = temp >> 8;

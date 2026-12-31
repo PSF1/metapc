@@ -979,6 +979,20 @@ static int write_type(scsi_cd_data_t *data) { return data->write_params[2] & 0x0
 /* Will the disc take another session after this one? */
 static int next_session_allowed(scsi_cd_data_t *data) { return (data->write_params[3] >> 6) == 3; }
 
+/* The same when CLOSE SESSION asks for it (MMC-5): a DVD+R always does, unless it is finalized; a DVD-R/-RW as the page
+   says, but never after disc at once. */
+static int close_allows_session(scsi_cd_data_t *data) {
+        cd_recordable_t info;
+
+        if (dvd_recordable(data, &info)) {
+                if (info.media == CD_MEDIA_DVDPR)
+                        return 1;
+                if (write_type(data) == CD_WRITE_SAO)
+                        return 0;
+        }
+        return next_session_allowed(data);
+}
+
 /* How a CD is written, for the disc. */
 static cd_write_mode_t write_mode(scsi_cd_data_t *data) {
         cd_write_mode_t mode = {write_type(data), data->write_params[4] & 0x0f, data->write_params[3] & 0x0f,
@@ -1687,13 +1701,15 @@ static int recorder_command(scsi_cd_data_t *data, uint8_t *cdb) {
 
         case GPCMD_SYNCHRONIZE_CACHE: { /* Writes reach the image as they come; the state file is brought up to date */
                 cd_recordable_t info;
+                cd_track_t track;
 
                 if (atapi->sync)
                         atapi->sync();
 
                 /* DVD-R/-RW disc at once: once the reserved track is full, the drive closes the disc itself. */
                 if (write_type(data) == 2 && !test_write(data) && dvd_recordable(data, &info) &&
-                    info.track == CD_WTRACK_OPEN && info.reserved && info.written >= info.reserved)
+                    info.track == CD_WTRACK_OPEN && info.reserved && atapi->track(info.last_track, &track) &&
+                    info.written - track.start >= info.reserved)
                         err = atapi->close_session(0);
                 break;
         }
@@ -1754,7 +1770,7 @@ static int recorder_command(scsi_cd_data_t *data, uint8_t *cdb) {
                         err = test_write(data) ? 0 : atapi->close_track();
                 else if ((cdb[2] & 7) == 2 || (cdb[2] & 7) == 3 || (cdb[2] & 7) == 5 || (cdb[2] & 7) == 6)
                         /* Close session; finalize (CD); DVD+R finalize with minimal radius, finalize the disc */
-                        err = test_write(data) ? 0 : atapi->close_session((cdb[2] & 7) == 2 && next_session_allowed(data));
+                        err = test_write(data) ? 0 : atapi->close_session((cdb[2] & 7) == 2 && close_allows_session(data));
                 else
                         err = CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
                 break;

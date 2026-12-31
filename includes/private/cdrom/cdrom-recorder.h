@@ -18,8 +18,11 @@
    whose image is itself called .cue is a CUE sheet from the start, with all
    its tracks in the .bin file of the same name.
 
-   A CD is written track at once, session at once from a cue sheet, or raw. DVDs
-   have one track in one session. A formatted DVD+RW (or a DVD-RW in restricted
+   A CD is written track at once, session at once from a cue sheet, or raw. A
+   DVD-R, DVD-RW or DVD+R takes tracks and sessions until it is finalized: its
+   image is always one flat file with every sector at its address, those between
+   the sessions as zeroes, and once it has several sessions the image name plus
+   ".cue" is a sheet with a track for each. A formatted DVD+RW (or a DVD-RW in restricted
    overwrite) is written anywhere: its image holds the sectors up to the last
    one written, and reads zeroes past it. */
 
