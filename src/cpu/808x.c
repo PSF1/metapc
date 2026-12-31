@@ -927,9 +927,12 @@ static void clockhardware() {
 
 
 
-/*Interrupt 0: a division by zero, or a quotient that does not fit. The 8088
-  returns after the instruction, not to it as later CPUs do.*/
-static void divide_error() {
+/*Go to an interrupt's handler. The chip reads the vector before it pushes the
+  flags and the return address, which shows if the stack is over the vectors.*/
+static void interrupt(int vector) {
+        uint16_t new_pc = readmemw(0, vector << 2);
+        uint16_t new_cs = readmemw(0, (vector << 2) + 2);
+
         if (cpu_state.ssegs) /*the push is not the operand: a segment prefix is not for it*/
                 ss = oldss;
         writememw(ss, (SP - 2) & 0xFFFF, cpu_state.flags | 0xF000);
@@ -938,9 +941,15 @@ static void divide_error() {
         SP -= 6;
         cpu_state.flags &= ~I_FLAG;
         cpu_state.flags &= ~T_FLAG;
-        cpu_state.pc = readmemw(0, 0);
-        loadcs(readmemw(0, 2));
+        cpu_state.pc = new_pc;
+        loadcs(new_cs);
         FETCHCLEAR();
+}
+
+/*Interrupt 0: a division by zero, or a quotient that does not fit. The 8088
+  returns after the instruction, not to it as later CPUs do.*/
+static void divide_error() {
+        interrupt(0);
 }
 
 /*A segment prefix makes DS and SS that segment until the instruction ends. The
@@ -2700,39 +2709,20 @@ void execx86(int cycs) {
                         FETCHCLEAR();
                         break;
                 case 0xCC: /*INT 3*/
-                        if (cpu_state.ssegs)
-                                ss = oldss;
-                        writememw(ss, ((SP - 2) & 0xFFFF), cpu_state.flags | 0xF000);
-                        writememw(ss, ((SP - 4) & 0xFFFF), CS);
-                        writememw(ss, ((SP - 6) & 0xFFFF), cpu_state.pc);
-                        SP -= 6;
-                        addr = 3 << 2;
-                        cpu_state.flags &= ~I_FLAG;
-                        cpu_state.flags &= ~T_FLAG;
-                        //                        printf("CC %04X:%04X  ",CS,pc);
-                        cpu_state.pc = readmemw(0, addr);
-                        loadcs(readmemw(0, addr + 2));
-                        FETCHCLEAR();
-                        //                        printf("%04X:%04X\n",CS,pc);
+                        interrupt(3);
                         cycles -= 72;
                         break;
                 case 0xCD: /*INT*/
                         temp = FETCH();
-
-                        if (cpu_state.ssegs)
-                                ss = oldss;
-                        writememw(ss, ((SP - 2) & 0xFFFF), cpu_state.flags | 0xF000);
-                        writememw(ss, ((SP - 4) & 0xFFFF), CS);
-                        writememw(ss, ((SP - 6) & 0xFFFF), cpu_state.pc);
-                        cpu_state.flags &= ~T_FLAG;
-                        SP -= 6;
-                        addr = temp << 2;
-                        cpu_state.pc = readmemw(0, addr);
-
-                        loadcs(readmemw(0, addr + 2));
-                        FETCHCLEAR();
-
+                        interrupt(temp);
                         cycles -= 71;
+                        break;
+                case 0xCE: /*INTO*/
+                        if (cpu_state.flags & V_FLAG) {
+                                interrupt(4);
+                                cycles -= 73;
+                        } else
+                                cycles -= 4;
                         break;
                 case 0xCF: /*IRET*/
                         if (cpu_state.ssegs)
@@ -3865,47 +3855,16 @@ void execx86(int cycs) {
                 clockhardware();
 
                 if (single_step && (cpu_state.flags & T_FLAG) && !noint) {
-                        //                        printf("TRAP!!! %04X:%04X\n",CS,pc);
-                        writememw(ss, (SP - 2) & 0xFFFF, cpu_state.flags | 0xF000);
-                        writememw(ss, (SP - 4) & 0xFFFF, CS);
-                        writememw(ss, (SP - 6) & 0xFFFF, cpu_state.pc);
-                        SP -= 6;
-                        addr = 1 << 2;
-                        cpu_state.flags &= ~I_FLAG;
-                        cpu_state.flags &= ~T_FLAG;
-                        cpu_state.pc = readmemw(0, addr);
-                        loadcs(readmemw(0, addr + 2));
-                        FETCHCLEAR();
+                        interrupt(1);
                 } else if (nmi && nmi_enable && nmi_mask) {
-                        //                        output = 3;
-                        writememw(ss, (SP - 2) & 0xFFFF, cpu_state.flags | 0xF000);
-                        writememw(ss, (SP - 4) & 0xFFFF, CS);
-                        writememw(ss, (SP - 6) & 0xFFFF, cpu_state.pc);
-                        SP -= 6;
-                        addr = 2 << 2;
-                        cpu_state.flags &= ~I_FLAG;
-                        cpu_state.flags &= ~T_FLAG;
-                        cpu_state.pc = readmemw(0, addr);
-                        loadcs(readmemw(0, addr + 2));
-                        FETCHCLEAR();
+                        interrupt(2);
                         nmi_enable = 0;
                 } else if (takeint && !cpu_state.ssegs && !noint) {
                         temp = picinterrupt();
                         if (temp != 0xFF) {
                                 if (inhlt)
                                         cpu_state.pc++;
-                                writememw(ss, (SP - 2) & 0xFFFF, cpu_state.flags | 0xF000);
-                                writememw(ss, (SP - 4) & 0xFFFF, CS);
-                                writememw(ss, (SP - 6) & 0xFFFF, cpu_state.pc);
-                                SP -= 6;
-                                addr = temp << 2;
-                                cpu_state.flags &= ~I_FLAG;
-                                cpu_state.flags &= ~T_FLAG;
-                                cpu_state.pc = readmemw(0, addr);
-                                //                        printf("INT INT INT\n");
-                                loadcs(readmemw(0, addr + 2));
-                                FETCHCLEAR();
-                                //                                printf("INTERRUPT\n");
+                                interrupt(temp);
                         }
                 }
                 takeint = (cpu_state.flags & I_FLAG) && (pic.pend & ~pic.mask);
