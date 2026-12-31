@@ -81,6 +81,8 @@
                     parallel parts on and off; half with a Cyrix CPU
           sis496    plugins/chipset/sis496 against src/devices/sis496.c: PCI
                     configuration space, the shadow RAM and the PCI interrupts
+          dells200  plugins/chipset/dells200 against src/models/dells200.c: the
+                    A20 gate, and the RAM above 256 KB turned off
           scat      plugins/chipset/scat against src/models/scat.c (the SCAT),
           scatsx    and the SCATsx; besides the ports, the programs read
                     and write through the RAM mappings the chipset has on
@@ -201,6 +203,7 @@
 #include "scamp.h"
 #include "acer386sx.h"
 #include "sis496.h"
+#include "dells200.h"
 #include "scat.h"
 #include "headland.h"
 #include "x86.h"
@@ -833,6 +836,10 @@ static void sis496_c_start(void) {
         c_chipset_enabled = 0;
         sis496_device.init();
 }
+static void dells200_c_start(void) {
+        c_chipset_enabled = 0;
+        dells200_chipset_init();
+}
 static void scat_c_start(void) {
         c_chipset_enabled = 0;
         scat_init();
@@ -1038,6 +1045,10 @@ static const uint8_t acer386sx_values[] = {0x14, 0x09, 0x14, 0x09, 0x14, 0x09, 0
 static const uint8_t sis496_indexes[] = {0x00, 0x03, 0x04, 0x05, 0x07, 0x08, 0x3f, 0x40, 0x44, 0x44, 0x44, 0x44, 0x45, 0x45,
                                          0x45, 0x45, 0x46, 0xbf, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xff};
 static const int sis496_cards[] = {5};
+/*The Dell System 200 has no index port: A4h, with the A20 gate in bit 6, is
+  taken as one, and the others are its data ports.*/
+static const uint8_t dells200_indexes[] = {0x00, 0x40, 0xbf, 0xff};
+static const uint16_t dells200_data[] = {0xa5, 0xab, 0xaa, 0xac};
 static const uint8_t scat_indexes[] = {0x01, 0x40, 0x41, 0x44, 0x45, 0x46, 0x48, 0x48, 0x49, 0x49, 0x4a, 0x4b, 0x4c, 0x4d,
                                        0x4d, 0x4d, 0x4e, 0x4e, 0x4e, 0x4f, 0x4f, 0x4f, 0x60, 0x61, 0x62, 0x63, 0x64, 0xff};
 static const uint16_t scat_data[] = {0x23, 0x92, 0x209, 0x208, 0x20a, 0x219, 0x218, 0x21a};
@@ -1179,6 +1190,7 @@ static const chipset_t chipsets[] = {
          .cyrix = 1, .values = acer386sx_values, .value_count = LEN(acer386sx_values)},
         {"sis496", "sis496", {"sis496"}, sis496_c_start, 0, LIST(sis496_indexes), NULL, 0, 0, NULL, 0, 0, NULL, 0,
          LIST(sis496_cards)},
+        {"dells200", "dells200", {"dells200"}, dells200_c_start, 0xa4, LIST(dells200_indexes), LIST(dells200_data), 1},
         {"scat", "scat", {"scat"}, scat_c_start, 0x22, LIST(scat_indexes), LIST(scat_data), 1, NULL, 0, 1,
          .romsets = scat_romsets, .romset_count = 2, .ram_mappings = 1},
         {"scatsx", "scat", {"scatsx"}, scatsx_c_start, 0x22, LIST(scat_indexes), LIST(scat_data), 1, NULL, 0, 1,
@@ -2505,7 +2517,7 @@ int main(int argc, char **argv) {
                 fprintf(stdout, "unknown expectation '%s'\n", expectation);
                 return 1;
         }
-        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp|acer386sx|sis496 COUNT [--plugin DIR] [-v]\n"
+        fprintf(stdout, "usage: test-chipset diff opti495|opti802g|acc2036|acc2168|acc3221|pb410a|ali1429|cs8230|neat|sl82c460|vl82c480|wd76c10|um8669f|fdc37c669|fdc37c669_370|fdc37c665|fdc37c932fr|pc87306|pc87307|w83877f|w83877tf|w83977tf|i82091aa|f82c710|um8881f|compaq|i430fx|i430lx|i430hx|i430vx|i440fx|i440bx|mvp3|scamp|acer386sx|sis496|dells200 COUNT [--plugin DIR] [-v]\n"
                         "       test-chipset port92 [--plugin DIR] [-v]\n"
                         "       test-chipset pc87307-devices\n"
                         "       test-chipset w83977tf-devices\n"

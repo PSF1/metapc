@@ -3,6 +3,9 @@
 #include "mem.h"
 
 #include "dells200.h"
+#ifdef PCEM_TINYCC
+#include "c-plugins.h"
+#endif
 
 static struct { uint8_t regs[3]; } dells200;
 
@@ -53,6 +56,11 @@ static void dells200_out(uint16_t addr, uint8_t val, void *p) {
 }
 
 void dells200_chipset_init() {
+#ifdef PCEM_TINYCC
+        /*plugins/chipset/dells200*/
+        if (c_chipset_start("dells200"))
+                return;
+#endif
         memset(&dells200, 0, sizeof(dells200));
 
         io_sethandler(0x00a4, 0x0002, dells200_in, NULL, NULL, dells200_out, NULL, NULL, NULL);

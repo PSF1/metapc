@@ -414,6 +414,16 @@ def sis496_check(m, problems):
     regs(*old)()
 
 
+def dells200_check(m, problems):
+    # A5h bit 0: only the first 256 KB of the RAM (the A20 gate of A4h does not show here: read_memory goes
+    # past it; test-chipset compares it)
+    for v, ram in [(0x01, False), (0x00, True)]:
+        m.out(0xA5, v)
+        for addr in (0x40010, 0x9F010, 0x100010):
+            ram_window(m, problems, f"Dell System 200 A5h={v:02X}h", addr, ram)
+        ram_window(m, problems, f"Dell System 200 A5h={v:02X}h", 0x3F010, True)
+
+
 def i430lx_check(m, problems):
     def reg(r, v):
         return lambda: m.pci2_write(0, 0, r, v)
@@ -793,6 +803,8 @@ SIS496 = lambda r: pci(5, [r])[0]
 case("sis496", "sis496", (0, 0), 8192, ["sis496"], "sis496",
      pci(5, [0x00, 0x04, 0x07, 0x40, 0x44, 0x45, 0xc0, 0xc1, 0xc2, 0xc3]) + ports(0x4d0, 0x4d1), check=sis496_check,
      steps=[[(SIS496(0x45), how), (SIS496(0x44), areas)] for how in range(4) for areas in (0x01, 0x0f, 0xf0, 0xf5, 0xff)])
+case("dells200", "dells200", (0, 0), 4096, ["dells200"], "dells200", ports(0xa4, 0xa5, 0xab), bus24=True,
+     extra_probes=[0x3f010, 0x40010], check=dells200_check)
 # Headland: its control registers (1EDh/1EFh), and on the AMI 386SX the
 # registers at 22h/23h (82h: the BIOS's shadow RAM; 87h bit 0 resets the CPU, left out)
 case("headland", "ami386", (0, 0), 4096, ["headland"], "headland",

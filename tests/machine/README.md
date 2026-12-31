@@ -445,6 +445,7 @@ read on the plugin must be what the built-in code gives (the machine's
 | `scamp`, `scamp-sl386sx25` | Samsung SPC-6033P, Commodore SL386SX-25 | SCAMP (`scamp`) | DRAM set for 4 MB before the BIOS runs; shadow RAM, EMS, the RAM repeated by a wrong DRAM setting and the fast A20 gate checked outright |
 | `acer386sx` | Acer 386SX25/N | Acer 386SX (`acer386sx`) | BIOS shadow copy, its registers closed and opened, the serial and parallel ports and the video turned off and on, checked outright |
 | `sis496` | Award SiS 496/497 | SiS 496/497 (`sis496`) | PCI; shadow RAM steps, BIOS shadow copy checked outright |
+| `dells200` | Dell System 200 | Dell System 200 (`dells200`) | the RAM above 256 KB turned off and on checked outright |
 | `headland` | AMI 386SX clone | Headland HT18 (`headland`) | its 22h/23h registers |
 | `wd76c10` | Amstrad MegaPC | WD76C10 (`wd76c10`) | serial ports, floppy controller |
 | `acc2036` | Packard Bell Legend 300SX | ACC 2036 (`acc`) | shadow RAM steps |
