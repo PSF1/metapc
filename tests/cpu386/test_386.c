@@ -937,6 +937,90 @@ static int check_mappings(void) {
         return failed;
 }
 
+/* REP MOVS and REP STOS, which do many elements at once where they can, against
+   one by one (as they go with smp_lock_ops): random sizes, counts, places (over
+   each other, across pages, at the page of the program), directions and address
+   sizes. Memory, registers and time have to come out the same. */
+static int rep(exec_fn_t exec) {
+        extern int cycles_main;
+#define REP_MEM 0x20000
+#define REP_LEN 0x6000
+        static uint8_t mem[REP_LEN], seen[REP_LEN];
+        uint32_t r = 12345, at_once = 0;
+        int seed, c;
+
+        for (seed = 0; seed < 600; seed++) {
+                uint32_t v[8], regs[2][5], src, dst, count;
+                uint64_t times[2], start;
+                uint8_t code[32];
+                int run, n = 0, size;
+
+                for (c = 0; c < 8; c++) {
+                        r ^= r << 13;
+                        r ^= r >> 17;
+                        r ^= r << 5;
+                        v[c] = r;
+                }
+                size = v[0] % 3; /* bytes, words, dwords */
+                count = (v[1] & 7) ? v[1] / 8 % 40 : v[1] / 8 % 1500;
+                src = REP_MEM + 0x1800 + v[2] % 0x1800;
+                dst = (v[3] & 3) ? REP_MEM + 0x1800 + (v[3] >> 2) % 0x1800 : src + (int)((v[3] >> 2) % 33) - 16;
+                if (v[4] & 7) { /* mostly aligned */
+                        src &= ~3;
+                        dst &= ~3;
+                }
+                if (v[4] & 0x40 && !(v[4] & 0x380))
+                        code[n++] = 0xfd; /* std */
+                code[n++] = 0xf3;
+                if (size == 1)
+                        code[n++] = 0x66;
+                code[n++] = ((v[4] & 0x400) ? 0xa4 : 0xaa) | (size > 0);
+                code[n++] = 0x43; /* 1: inc %ebx, the time left */
+                code[n++] = 0xeb; /* jmp 1b */
+                code[n++] = 0xfd;
+                for (run = 0; run < 2; run++) {
+                        test_boot(TEST_PROGRAM_ENTRY);
+                        memcpy(&ram[TEST_PROGRAM_ENTRY], code, n);
+                        for (c = 0; c < REP_LEN; c++)
+                                ram[REP_MEM + c] = (c * 7) ^ (c >> 8) ^ seed;
+                        EAX = v[5];
+                        ESI = src;
+                        EDI = dst;
+                        ECX = count;
+                        EBX = 0;
+                        cycles = cycles_main = 0; /* nothing left of the run before */
+                        timer_target = (uint32_t)tsc + 100000;
+                        smp_lock_ops = run;
+                        start = tsc;
+                        for (c = 0; c < 3; c++)
+                                exec(20000);
+                        smp_lock_ops = 0;
+                        regs[run][0] = ESI;
+                        regs[run][1] = EDI;
+                        regs[run][2] = ECX;
+                        regs[run][3] = cpu_state.pc;
+                        regs[run][4] = EBX;
+                        times[run] = tsc - start;
+                        memcpy(run ? seen : mem, &ram[REP_MEM], REP_LEN);
+                }
+                at_once += ECX == 0;
+                if (memcmp(mem, seen, REP_LEN) || memcmp(regs[0], regs[1], sizeof(regs[0])) || times[0] != times[1]) {
+                        printf("program %d (size %d, count %u, %05x to %05x): at once ESI %08x EDI %08x ECX %u EIP %08x EBX %u time %llu, "
+                               "one by one %08x %08x %u %08x %u %llu, memory %s\n",
+                               seed, 1 << size, count, src, dst, regs[0][0], regs[0][1], regs[0][2], regs[0][3],
+                               regs[0][4], (unsigned long long)times[0], regs[1][0], regs[1][1], regs[1][2], regs[1][3],
+                               regs[1][4], (unsigned long long)times[1], memcmp(mem, seen, REP_LEN) ? "differs" : "the same");
+                        return 1;
+                }
+        }
+        if (at_once < 580) {
+                printf("only %u of the programs ended\n", at_once);
+                return 1;
+        }
+        printf("ok\n");
+        return 0;
+}
+
 /* An interrupt ends HLT: its handler returns to the instruction after it. Also
    when the interrupt comes between the HLT, which found none waiting, and the
    core's own look at the end of the block (another CPU's thread or device can
@@ -1068,7 +1152,7 @@ static int hlt(exec_fn_t exec, int slice) {
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core CORE] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|hlt|flags|mappings|pmode|models|ops [--core CORE]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|hlt|flags|rep|mappings|pmode|models|ops [--core CORE]\n"
                         "       test-386 singlestep SUITE DATA [--core CORE] [--only NAME] [--known FILE] [--list-failures] [--all]\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
@@ -1159,6 +1243,8 @@ int main(int argc, char **argv) {
                 return call_stack(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "flags"))
                 return flags();
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "rep"))
+                return rep(exec);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "hlt"))
                 return hlt(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "pmode"))

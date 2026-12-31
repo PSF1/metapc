@@ -13,6 +13,54 @@
 */
 #ifndef _X86_OPS_REP_H_
 #define _X86_OPS_REP_H_
+/*(MetaPC) REP MOVS and REP STOS going up: does at once the elements before the end of the pages of
+  RAM the source and the destination are in, of the segment, of the count and of the cycles this
+  run of the instruction has. Returns how many, 0 for those that go one by one: going down,
+  unaligned, over each other, to a page with code or not RAM, or with several CPUs (whose stores
+  others see in order). src_off and dst_off are the offsets, wrap 0xffff for 16-bit addresses.*/
+static uint32_t rep_run(int stos, uint32_t src, uint32_t dst, uint32_t src_off, uint32_t dst_off, uint32_t wrap, uint32_t n,
+                        uint32_t size, int left, int each) {
+        uint32_t room;
+        uint8_t *d, *s = NULL;
+
+        if (left < each || n < 2 || (cpu_state.flags & D_FLAG) || smp_lock_ops || (dst & (size - 1)) ||
+            writelookup2[dst >> 12] == -1)
+                return 0;
+        if ((room = (0x1000 - (dst & 0xfff)) / size) < n)
+                n = room;
+        if ((room = left / each + 1) < n)
+                n = room;
+        if (dst_off < cpu_state.seg_es.limit_low || dst_off > cpu_state.seg_es.limit_high ||
+            cpu_state.seg_es.limit_high - dst_off < n * size - 1 || wrap - dst_off < n * size - 1)
+                return 0;
+        d = (uint8_t *)(writelookup2[dst >> 12] + dst);
+        if (stos) {
+                uint32_t c, v = EAX;
+
+                if (size == 1)
+                        memset(d, v, n);
+                else if (size == 2) {
+                        for (c = 0; c < n; c++)
+                                ((uint16_t *)d)[c] = v;
+                } else {
+                        for (c = 0; c < n; c++)
+                                ((uint32_t *)d)[c] = v;
+                }
+        } else {
+                if ((src & (size - 1)) || readlookup2[src >> 12] == -1)
+                        return 0;
+                if ((room = (0x1000 - (src & 0xfff)) / size) < n)
+                        n = room;
+                if (wrap - src_off < n * size - 1)
+                        return 0;
+                s = (uint8_t *)(readlookup2[src >> 12] + src);
+                if (d > s && d < s + n * size)
+                        return 0;
+                memmove(d, s, n * size);
+        }
+        return n;
+}
+
 #define REP_OPS(size, CNT_REG, SRC_REG, DEST_REG)                                                                                \
         static int opREP_INSB_##size(uint32_t fetchdat) {                                                                        \
                 int reads = 0, writes = 0, total_cycles = 0;                                                                     \
@@ -214,6 +262,23 @@
                         SEG_CHECK_WRITE(&cpu_state.seg_es);                                                                      \
                 }                                                                                                                \
                 while (CNT_REG > 0) {                                                                                            \
+                        uint32_t run = rep_run(0, cpu_state.ea_seg->base + SRC_REG, es + DEST_REG, SRC_REG, DEST_REG,            \
+                                               sizeof(DEST_REG) == 2 ? 0xffff : 0xffffffff, CNT_REG, 1,                          \
+                                               cycles - cycles_end, (is486 ? 3 : 4));                                            \
+                                                                                                                                 \
+                        if (run) {                                                                                               \
+                                DEST_REG += run * 1;                                                                             \
+                                SRC_REG += run * 1;                                                                              \
+                                CNT_REG -= run;                                                                                  \
+                                cycles -= run * (is486 ? 3 : 4);                                                                 \
+                                ins += run;                                                                                      \
+                                reads += run;                                                                                    \
+                                writes += run;                                                                                   \
+                                total_cycles += run * (is486 ? 3 : 4);                                                           \
+                                if (cycles < cycles_end)                                                                         \
+                                        break;                                                                                   \
+                                continue;                                                                                        \
+                        }                                                                                                        \
                         uint8_t temp;                                                                                            \
                                                                                                                                  \
                         CHECK_WRITE_REP(&cpu_state.seg_es, DEST_REG, DEST_REG);                                                  \
@@ -259,6 +324,23 @@
                         SEG_CHECK_WRITE(&cpu_state.seg_es);                                                                      \
                 }                                                                                                                \
                 while (CNT_REG > 0) {                                                                                            \
+                        uint32_t run = rep_run(0, cpu_state.ea_seg->base + SRC_REG, es + DEST_REG, SRC_REG, DEST_REG,            \
+                                               sizeof(DEST_REG) == 2 ? 0xffff : 0xffffffff, CNT_REG, 2,                          \
+                                               cycles - cycles_end, (is486 ? 3 : 4));                                            \
+                                                                                                                                 \
+                        if (run) {                                                                                               \
+                                DEST_REG += run * 2;                                                                             \
+                                SRC_REG += run * 2;                                                                              \
+                                CNT_REG -= run;                                                                                  \
+                                cycles -= run * (is486 ? 3 : 4);                                                                 \
+                                ins += run;                                                                                      \
+                                reads += run;                                                                                    \
+                                writes += run;                                                                                   \
+                                total_cycles += run * (is486 ? 3 : 4);                                                           \
+                                if (cycles < cycles_end)                                                                         \
+                                        break;                                                                                   \
+                                continue;                                                                                        \
+                        }                                                                                                        \
                         uint16_t temp;                                                                                           \
                                                                                                                                  \
                         CHECK_WRITE_REP(&cpu_state.seg_es, DEST_REG, DEST_REG);                                                  \
@@ -304,6 +386,23 @@
                         SEG_CHECK_WRITE(&cpu_state.seg_es);                                                                      \
                 }                                                                                                                \
                 while (CNT_REG > 0) {                                                                                            \
+                        uint32_t run = rep_run(0, cpu_state.ea_seg->base + SRC_REG, es + DEST_REG, SRC_REG, DEST_REG,            \
+                                               sizeof(DEST_REG) == 2 ? 0xffff : 0xffffffff, CNT_REG, 4,                          \
+                                               cycles - cycles_end, (is486 ? 3 : 4));                                            \
+                                                                                                                                 \
+                        if (run) {                                                                                               \
+                                DEST_REG += run * 4;                                                                             \
+                                SRC_REG += run * 4;                                                                              \
+                                CNT_REG -= run;                                                                                  \
+                                cycles -= run * (is486 ? 3 : 4);                                                                 \
+                                ins += run;                                                                                      \
+                                reads += run;                                                                                    \
+                                writes += run;                                                                                   \
+                                total_cycles += run * (is486 ? 3 : 4);                                                           \
+                                if (cycles < cycles_end)                                                                         \
+                                        break;                                                                                   \
+                                continue;                                                                                        \
+                        }                                                                                                        \
                         uint32_t temp;                                                                                           \
                                                                                                                                  \
                         CHECK_WRITE_REP(&cpu_state.seg_es, DEST_REG, DEST_REG);                                                  \
@@ -348,6 +447,21 @@
                 if (CNT_REG > 0)                                                                                                 \
                         SEG_CHECK_WRITE(&cpu_state.seg_es);                                                                      \
                 while (CNT_REG > 0) {                                                                                            \
+                        uint32_t run = rep_run(1, 0, es + DEST_REG, 0, DEST_REG,                                                 \
+                                               sizeof(DEST_REG) == 2 ? 0xffff : 0xffffffff, CNT_REG, 1,                          \
+                                               cycles - cycles_end, (is486 ? 4 : 5));                                            \
+                                                                                                                                 \
+                        if (run) {                                                                                               \
+                                DEST_REG += run * 1;                                                                             \
+                                CNT_REG -= run;                                                                                  \
+                                cycles -= run * (is486 ? 4 : 5);                                                                 \
+                                ins += run;                                                                                      \
+                                writes += run;                                                                                   \
+                                total_cycles += run * (is486 ? 4 : 5);                                                           \
+                                if (cycles < cycles_end)                                                                         \
+                                        break;                                                                                   \
+                                continue;                                                                                        \
+                        }                                                                                                        \
                         CHECK_WRITE_REP(&cpu_state.seg_es, DEST_REG, DEST_REG);                                                  \
                         writememb(es, DEST_REG, AL);                                                                             \
                         if (cpu_state.abrt)                                                                                      \
@@ -380,6 +494,21 @@
                 if (CNT_REG > 0)                                                                                                 \
                         SEG_CHECK_WRITE(&cpu_state.seg_es);                                                                      \
                 while (CNT_REG > 0) {                                                                                            \
+                        uint32_t run = rep_run(1, 0, es + DEST_REG, 0, DEST_REG,                                                 \
+                                               sizeof(DEST_REG) == 2 ? 0xffff : 0xffffffff, CNT_REG, 2,                          \
+                                               cycles - cycles_end, (is486 ? 4 : 5));                                            \
+                                                                                                                                 \
+                        if (run) {                                                                                               \
+                                DEST_REG += run * 2;                                                                             \
+                                CNT_REG -= run;                                                                                  \
+                                cycles -= run * (is486 ? 4 : 5);                                                                 \
+                                ins += run;                                                                                      \
+                                writes += run;                                                                                   \
+                                total_cycles += run * (is486 ? 4 : 5);                                                           \
+                                if (cycles < cycles_end)                                                                         \
+                                        break;                                                                                   \
+                                continue;                                                                                        \
+                        }                                                                                                        \
                         CHECK_WRITE_REP(&cpu_state.seg_es, DEST_REG, DEST_REG + 1);                                              \
                         writememw(es, DEST_REG, AX);                                                                             \
                         if (cpu_state.abrt)                                                                                      \
@@ -412,6 +541,21 @@
                 if (CNT_REG > 0)                                                                                                 \
                         SEG_CHECK_WRITE(&cpu_state.seg_es);                                                                      \
                 while (CNT_REG > 0) {                                                                                            \
+                        uint32_t run = rep_run(1, 0, es + DEST_REG, 0, DEST_REG,                                                 \
+                                               sizeof(DEST_REG) == 2 ? 0xffff : 0xffffffff, CNT_REG, 4,                          \
+                                               cycles - cycles_end, (is486 ? 4 : 5));                                            \
+                                                                                                                                 \
+                        if (run) {                                                                                               \
+                                DEST_REG += run * 4;                                                                             \
+                                CNT_REG -= run;                                                                                  \
+                                cycles -= run * (is486 ? 4 : 5);                                                                 \
+                                ins += run;                                                                                      \
+                                writes += run;                                                                                   \
+                                total_cycles += run * (is486 ? 4 : 5);                                                           \
+                                if (cycles < cycles_end)                                                                         \
+                                        break;                                                                                   \
+                                continue;                                                                                        \
+                        }                                                                                                        \
                         CHECK_WRITE_REP(&cpu_state.seg_es, DEST_REG, DEST_REG + 3);                                              \
                         writememl(es, DEST_REG, EAX);                                                                            \
                         if (cpu_state.abrt)                                                                                      \

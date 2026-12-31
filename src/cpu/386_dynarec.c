@@ -303,15 +303,25 @@ static inline void exec_interpreter(void) {
 
 static void __attribute__((noinline)) exec_recompiler(void) {
         uint32_t lin_addr = cs + cpu_state.pc;
-        /*get_phys(), but for a call when the page is that of the last block*/
-        uint32_t phys_addr =
-                ((lin_addr ^ get_phys_virt) & ~0xfff) ? get_phys(lin_addr) : (get_phys_phys | (lin_addr & 0xfff));
-        int hash = HASH(phys_addr);
-        codeblock_t *block = &codeblock[codeblock_hash[hash]];
+        uint32_t phys_addr;
+        int hash;
+        codeblock_t *block;
         int valid_block = 0;
 
+        /*get_phys(), with no call for the page of the last block or one lately read*/
+        if (!((lin_addr ^ get_phys_virt) & ~0xfff))
+                phys_addr = get_phys_phys | (lin_addr & 0xfff);
+        else if ((cr0 >> 31) && readlookup2[lin_addr >> 12] != -1) {
+                phys_addr = (uint32_t)((uintptr_t)readlookup2[lin_addr >> 12] + lin_addr - (uintptr_t)ram);
+                get_phys_virt = lin_addr;
+                get_phys_phys = phys_addr & ~0xfff;
+        } else
+                phys_addr = get_phys(lin_addr);
+        hash = HASH(phys_addr);
+        block = &codeblock[codeblock_hash[hash]];
+
         /*(MetaPC) Most of the times: a recompiled block, within one page, that nothing wrote to and
-          that is the one wanted. The checks are those below, which tell the other cases apart.*/
+          that is the one wanted (there are none past the end of RAM). The checks are those below, which tell the other cases apart.*/
         if (block->pc == lin_addr && block->phys == phys_addr && !cpu_state.abrt && block->_cs == cs) {
                 uint32_t flags = block->flags;
                 uint32_t status = cpu_cur_status;
@@ -320,7 +330,7 @@ static void __attribute__((noinline)) exec_recompiler(void) {
                     !block->page_mask2 && !(block->page_mask & *block->dirty_mask) &&
                     !((block->status ^ status) & CPU_STATUS_FLAGS) &&
                     (block->status & status & CPU_STATUS_MASK) == (status & CPU_STATUS_MASK) &&
-                    (!(flags & CODEBLOCK_STATIC_TOP) || block->TOP == (cpu_state.TOP & 7)) && phys_in_ram(phys_addr)) {
+                    (!(flags & CODEBLOCK_STATIC_TOP) || block->TOP == (cpu_state.TOP & 7))) {
                         void (*code)() = (void *)&block->data[BLOCK_START];
 
                         inrecomp = 1;
