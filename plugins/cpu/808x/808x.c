@@ -642,6 +642,19 @@ static void clockhardware() {
 
 
 
+/*A segment prefix makes DS and SS that segment until the instruction ends. The
+  last one of several counts: the segments kept are those before the first.*/
+static void segment_prefix() {
+        if (cpu_state.ssegs) {
+                ds = oldds;
+                ss = oldss;
+        } else {
+                oldds = ds;
+                oldss = ss;
+        }
+        cpu_state.ssegs = 2;
+}
+
 static void rep(int fv) {
         uint8_t temp;
         int c = CX;
@@ -1200,6 +1213,8 @@ void execx86(int cycs) {
                                 ss = oldss;
                         tempw = readmemw(ss, SP);
                         loadseg(tempw, &cpu_state.seg_ss);
+                        if (cpu_state.ssegs)
+                                oldss = ss;
                         SP += 2;
                         noint = 1;
                         cycles -= 12;
@@ -1323,10 +1338,8 @@ void execx86(int cycs) {
                         break;
 
                 case 0x26: /*ES:*/
-                        oldss = ss;
-                        oldds = ds;
+                        segment_prefix();
                         ds = ss = es;
-                        cpu_state.ssegs = 2;
                         cycles -= 4;
                         goto opcodestart;
                         //                        break;
@@ -1398,10 +1411,8 @@ void execx86(int cycs) {
                         cycles -= 4;
                         break;
                 case 0x2E: /*CS:*/
-                        oldss = ss;
-                        oldds = ds;
+                        segment_prefix();
                         ds = ss = cs;
-                        cpu_state.ssegs = 2;
                         cycles -= 4;
                         goto opcodestart;
                 case 0x2F: /*DAS*/
@@ -1473,10 +1484,8 @@ void execx86(int cycs) {
                         break;
 
                 case 0x36: /*SS:*/
-                        oldss = ss;
-                        oldds = ds;
-                        ds = ss = ss;
-                        cpu_state.ssegs = 2;
+                        segment_prefix();
+                        ds = ss;
                         cycles -= 4;
                         goto opcodestart;
                         //                        break;
@@ -1532,10 +1541,8 @@ void execx86(int cycs) {
                         break;
 
                 case 0x3E: /*DS:*/
-                        oldss = ss;
-                        oldds = ds;
-                        ds = ss = ds;
-                        cpu_state.ssegs = 2;
+                        segment_prefix();
+                        ss = ds;
                         cycles -= 4;
                         goto opcodestart;
                         //                        break;
