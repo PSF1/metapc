@@ -61,7 +61,6 @@ uint32_t ropFSTPs(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
         target_seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, &op_pc, op_32, 0);
         codegen_check_seg_write(block, ir, target_seg);
         uop_MEM_STORE_SINGLE(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_ST(0));
-        uop_MOV_IMM(ir, IREG_tag(0), TAG_EMPTY);
         fpu_POP(block, ir);
 
         return op_pc + 1;
@@ -89,7 +88,6 @@ uint32_t ropFSTPd(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
         codegen_check_seg_write(block, ir, target_seg);
         CHECK_SEG_LIMITS(block, ir, target_seg, IREG_eaaddr, 7);
         uop_MEM_STORE_DOUBLE(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_ST(0));
-        uop_MOV_IMM(ir, IREG_tag(0), TAG_EMPTY);
         fpu_POP(block, ir);
 
         return op_pc + 1;
@@ -151,7 +149,6 @@ uint32_t ropFISTw(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
         codegen_check_seg_write(block, ir, target_seg);
         uop_MOV_INT_DOUBLE(ir, IREG_temp0_W, IREG_ST(0));
         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_W);
-        uop_MOV_IMM(ir, IREG_tag(0), TAG_EMPTY);
 
         return op_pc + 1;
 }
@@ -165,7 +162,6 @@ uint32_t ropFISTPw(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t f
         codegen_check_seg_write(block, ir, target_seg);
         uop_MOV_INT_DOUBLE(ir, IREG_temp0_W, IREG_ST(0));
         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_W);
-        uop_MOV_IMM(ir, IREG_tag(0), TAG_EMPTY);
         fpu_POP(block, ir);
 
         return op_pc + 1;
@@ -180,7 +176,6 @@ uint32_t ropFISTl(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
         codegen_check_seg_write(block, ir, target_seg);
         uop_MOV_INT_DOUBLE(ir, IREG_temp0, IREG_ST(0));
         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0);
-        uop_MOV_IMM(ir, IREG_tag(0), TAG_EMPTY);
 
         return op_pc + 1;
 }
@@ -194,7 +189,6 @@ uint32_t ropFISTPl(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t f
         codegen_check_seg_write(block, ir, target_seg);
         uop_MOV_INT_DOUBLE(ir, IREG_temp0, IREG_ST(0));
         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0);
-        uop_MOV_IMM(ir, IREG_tag(0), TAG_EMPTY);
         fpu_POP(block, ir);
 
         return op_pc + 1;
@@ -209,7 +203,6 @@ uint32_t ropFISTPq(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t f
         codegen_check_seg_write(block, ir, target_seg);
         uop_MOV_INT_DOUBLE_64(ir, IREG_temp0_Q, IREG_ST(0), IREG_ST_i64(0), IREG_tag(0));
         uop_MEM_STORE_REG(ir, ireg_seg_base(target_seg), IREG_eaaddr, IREG_temp0_Q);
-        uop_MOV_IMM(ir, IREG_tag(0), TAG_EMPTY);
         fpu_POP(block, ir);
 
         return op_pc + 1;

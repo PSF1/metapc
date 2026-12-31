@@ -3,6 +3,7 @@
 
 #include "386_common.h"
 #include "codegen_backend.h"
+#include "x87.h"
 
 static inline int LOAD_SP_WITH_OFFSET(ir_data_t *ir, int offset) {
         if (stack32) {
@@ -39,12 +40,15 @@ static inline void SUB_SP(ir_data_t *ir, int offset) {
 }
 
 static inline void fpu_POP(codeblock_t *block, ir_data_t *ir) {
+        uop_MOV_IMM(ir, IREG_tag(0), TAG_EMPTY);
         if (block->flags & CODEBLOCK_STATIC_TOP)
                 uop_MOV_IMM(ir, IREG_FPU_TOP, cpu_state.TOP + 1);
         else
                 uop_ADD_IMM(ir, IREG_FPU_TOP, IREG_FPU_TOP, 1);
 }
 static inline void fpu_POP2(codeblock_t *block, ir_data_t *ir) {
+        uop_MOV_IMM(ir, IREG_tag(0), TAG_EMPTY);
+        uop_MOV_IMM(ir, IREG_tag(1), TAG_EMPTY);
         if (block->flags & CODEBLOCK_STATIC_TOP)
                 uop_MOV_IMM(ir, IREG_FPU_TOP, cpu_state.TOP + 2);
         else

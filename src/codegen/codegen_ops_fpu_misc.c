@@ -15,7 +15,7 @@ uint32_t ropFFREE(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fe
         int dest_reg = fetchdat & 7;
 
         uop_FP_ENTER(ir);
-        uop_MOV(ir, IREG_tag(dest_reg), TAG_EMPTY);
+        uop_MOV_IMM(ir, IREG_tag(dest_reg), TAG_EMPTY);
 
         return op_pc;
 }
