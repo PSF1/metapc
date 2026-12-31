@@ -119,6 +119,23 @@ int main(int argc, char **argv) {
         c = check("Some board", "Suntac ST62C201/ST62C203", {});
         CHECK(c.verdict == TRW_UNSUPPORTED);
 
+        /* An XT: its CPU is in a DIP40 socket. So is the 287 of an AT, which has 16-bit slots. */
+        static const struct {
+                std::vector<wxString> sockets, slots;
+                bool xt;
+        } buses[] = {{{"1x DIP40"}, {"8x 8-bit ISA"}, true},
+                     {{"2x DIP40"}, {}, true},
+                     {{"1x PLCC68"}, {"3x 8-bit ISA"}, true},
+                     {{"1x DIP40", "1x PLCC68"}, {"6x 16-bit ISA", "2x 8-bit ISA"}, false},
+                     {{"1x PLCC68"}, {"6x 16-bit ISA", "2x 8-bit ISA"}, false},
+                     {{"1x Socket 7"}, {}, false}};
+        for (const auto &b : buses) {
+                TrwBoard board;
+                board.sockets = b.sockets;
+                board.slots = b.slots;
+                CHECK(trw_board_is_xt(board) == b.xt);
+        }
+
         if (failures) {
                 fprintf(stdout, "%d check(s) failed\n", failures);
                 return 1;

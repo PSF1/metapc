@@ -449,8 +449,12 @@ wxString trw_board_part(const TrwBoard &board, int model_index, int kind) {
         return wxString();
 }
 
-/* An XT-class board: an 8088/8086 in a DIP40 socket, or only 8-bit slots. */
+/* An XT-class board: an 8088/8086 in a DIP40 socket, or only 8-bit slots. With 16-bit ISA slots, what
+   goes in the DIP40 socket is the 287 of an AT. */
 bool trw_board_is_xt(const TrwBoard &board) {
+        for (const wxString &s : board.slots)
+                if (s.Lower().Contains("16-bit isa"))
+                        return false;
         for (const wxString &s : board.sockets)
                 if (s.Lower().Contains("dip40"))
                         return true;
