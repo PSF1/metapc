@@ -420,22 +420,67 @@ static inline int CF_SET() {
 //#define CF_SET() (flags & C_FLAG)
 //#define AF_SET() (flags & A_FLAG)
 
+/*(MetaPC) All the flags at once, as each xF_SET() above gives them (test-386 check flags compares
+  them). Written out, as the C plugins' compiler (TinyCC) does not put a function within another
+  and makes a slow comparison of each case of a switch.*/
 static inline void flags_rebuild() {
-        if (cpu_state.flags_op != FLAGS_UNKNOWN) {
-                uint16_t tempf = 0;
-                if (CF_SET())
-                        tempf |= C_FLAG;
-                if (PF_SET())
-                        tempf |= P_FLAG;
-                if (AF_SET())
-                        tempf |= A_FLAG;
-                if (ZF_SET())
-                        tempf |= Z_FLAG;
-                if (NF_SET())
-                        tempf |= N_FLAG;
-                if (VF_SET())
-                        tempf |= V_FLAG;
-                cpu_state.flags = (cpu_state.flags & ~0x8d5) | tempf;
+        int op = cpu_state.flags_op;
+
+        if (op != FLAGS_UNKNOWN) {
+                uint32_t res = cpu_state.flags_res;
+                uint32_t f = cpu_state.flags;
+
+                if (op >= FLAGS_ROL8 && op <= FLAGS_ROR32) { /*the others stay*/
+                        f &= ~(C_FLAG | V_FLAG);
+                        if (op <= FLAGS_ROL32) {
+                                if (res & 1)
+                                        f |= C_FLAG;
+                                if ((res ^ (res >> ((8 << (op - FLAGS_ROL8)) - 1))) & 1)
+                                        f |= V_FLAG;
+                        } else {
+                                uint32_t sign = 0x80u << ((8 << (op - FLAGS_ROR8)) - 8);
+
+                                if (res & sign)
+                                        f |= C_FLAG;
+                                if ((res ^ (res >> 1)) & (sign >> 1))
+                                        f |= V_FLAG;
+                        }
+                } else {
+                        uint32_t a = cpu_state.flags_op1, b = cpu_state.flags_op2;
+                        int kind = (op - 1) / 3;
+                        uint32_t sign = 0x80u << ((8 << ((op - 1) - kind * 3)) - 8);
+
+                        if (kind == (FLAGS_INC8 - 1) / 3 || kind == (FLAGS_DEC8 - 1) / 3) /*C stays*/
+                                f = (f & ~(P_FLAG | A_FLAG | Z_FLAG | N_FLAG | V_FLAG)) | (znptable8[res & 0xff] & P_FLAG);
+                        else {
+                                f = (f & ~(C_FLAG | P_FLAG | A_FLAG | Z_FLAG | N_FLAG | V_FLAG)) |
+                                    (znptable8[res & 0xff] & P_FLAG);
+                                if (kind != (FLAGS_ZN8 - 1) / 3 && CF_SET())
+                                        f |= C_FLAG;
+                        }
+                        if (!res)
+                                f |= Z_FLAG;
+                        if (res & sign)
+                                f |= N_FLAG;
+
+                        if (kind == (FLAGS_SUB8 - 1) / 3 || kind == (FLAGS_DEC8 - 1) / 3) {
+                                if ((a & 0xf) < (b & 0xf))
+                                        f |= A_FLAG;
+                                if ((a ^ b) & (a ^ res) & sign)
+                                        f |= V_FLAG;
+                        } else if (kind == (FLAGS_ADD8 - 1) / 3 || kind == (FLAGS_INC8 - 1) / 3) {
+                                if (((a & 0xf) + (b & 0xf)) & 0x10)
+                                        f |= A_FLAG;
+                                if (~(a ^ b) & (a ^ res) & sign)
+                                        f |= V_FLAG;
+                        } else if (kind != (FLAGS_ZN8 - 1) / 3) {
+                                if (AF_SET())
+                                        f |= A_FLAG;
+                                if (VF_SET())
+                                        f |= V_FLAG;
+                        }
+                }
+                cpu_state.flags = f;
                 cpu_state.flags_op = FLAGS_UNKNOWN;
         }
 }
@@ -443,7 +488,9 @@ static inline void flags_rebuild() {
 static inline void flags_extract() { cpu_state.flags_op = FLAGS_UNKNOWN; }
 
 static inline void flags_rebuild_c() {
-        if (cpu_state.flags_op != FLAGS_UNKNOWN) {
+        int op = cpu_state.flags_op;
+
+        if (op != FLAGS_UNKNOWN && !(op >= FLAGS_INC8 && op <= FLAGS_DEC32)) { /*INC and DEC keep it*/
                 if (CF_SET())
                         cpu_state.flags |= C_FLAG;
                 else

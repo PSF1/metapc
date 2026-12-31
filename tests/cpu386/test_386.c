@@ -23,6 +23,7 @@
 #include "codegen.h"
 #include "cpu_irq.h"
 #include "nmi.h"
+#include "x86_flags.h"
 #include "cpu_plugins.h"
 
 #ifdef TEST_WITH_ZLIB
@@ -949,6 +950,57 @@ static uint8_t hlt_irq_ack(void) {
 static int hlt_nmi_pending(void) { return hlt_nmi && !hlt_acks; }
 static void hlt_nmi_ack(void) { hlt_acks++; }
 
+/* flags_rebuild() (x86_flags.h) against ZF_SET(), CF_SET() and the rest, which
+   give one flag each, for every kind of operation. */
+static int flags(void) {
+        uint32_t r = 1;
+        int op, c;
+
+        for (op = FLAGS_UNKNOWN; op <= FLAGS_SBC32; op++) {
+                for (c = 0; c < 200000; c++) {
+                        static const uint32_t masks[] = {0xffffffff, 0xff, 0xffff};
+                        static const uint32_t edges[] = {0, 1, 0xf, 0x10, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fffffff,
+                                                         0x80000000, 0xffffffff, 0x40, 0x4000, 0x40000000};
+                        uint32_t v[4], want;
+                        int d;
+
+                        for (d = 0; d < 4; d++) {
+                                r ^= r << 13;
+                                r ^= r >> 17;
+                                r ^= r << 5;
+                                v[d] = (r & 0x700) ? r : edges[(r >> 4) & 15];
+                        }
+                        for (d = 0; d < 3 && op; d++)
+                                v[d] &= masks[op % 3];
+                        if (op >= FLAGS_SHL8 && op <= FLAGS_SAR32)
+                                v[1] = 1 + v[1] % 31;
+                        cpu_state.flags_op1 = v[0];
+                        cpu_state.flags_op2 = v[1];
+                        cpu_state.flags_res = v[2];
+                        cpu_state.flags = v[3];
+                        cpu_state.flags_op = op;
+                        want = (v[3] & 0xffff & ~0x8d5) | (CF_SET() ? C_FLAG : 0) | (PF_SET() ? P_FLAG : 0) | (AF_SET() ? A_FLAG : 0) |
+                               (ZF_SET() ? Z_FLAG : 0) | (NF_SET() ? N_FLAG : 0) | (VF_SET() ? V_FLAG : 0);
+                        d = CF_SET() != 0;
+                        flags_rebuild_c();
+                        if ((cpu_state.flags & C_FLAG) != d || ((cpu_state.flags ^ v[3]) & 0xffff & ~C_FLAG)) {
+                                printf("operation %d, %08x %08x = %08x: flags_rebuild_c() %04x\n", op, v[0], v[1], v[2],
+                                       cpu_state.flags);
+                                return 1;
+                        }
+                        cpu_state.flags = v[3];
+                        flags_rebuild();
+                        if (cpu_state.flags != want || cpu_state.flags_op != FLAGS_UNKNOWN) {
+                                printf("operation %d, %08x %08x = %08x, flags %04x: %04x, should be %04x\n", op, v[0], v[1], v[2],
+                                       v[3] & 0xffff, cpu_state.flags, want);
+                                return 1;
+                        }
+                }
+        }
+        printf("ok\n");
+        return 0;
+}
+
 static int hlt(exec_fn_t exec, int slice) {
         static const uint8_t code[] = {
                 0xfb,       /* 2000:0100: sti */
@@ -1016,7 +1068,7 @@ static int hlt(exec_fn_t exec, int slice) {
 static void usage(void) {
         fprintf(stderr, "usage: test-386 bench WORKLOAD [--core CORE] [--cpu NAME] [--seconds S]\n"
                         "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
-                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|hlt|mappings|pmode|models|ops [--core CORE]\n"
+                        "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|hlt|flags|mappings|pmode|models|ops [--core CORE]\n"
                         "       test-386 singlestep SUITE DATA [--core CORE] [--only NAME] [--known FILE] [--list-failures] [--all]\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
@@ -1105,6 +1157,8 @@ int main(int argc, char **argv) {
                 return prefix_chain(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "call-stack"))
                 return call_stack(exec, slice);
+        if (!strcmp(argv[1], "check") && !strcmp(argv[2], "flags"))
+                return flags();
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "hlt"))
                 return hlt(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "pmode"))

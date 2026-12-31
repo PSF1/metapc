@@ -58,18 +58,16 @@ extern int nmi, nmi_mask, nmi_auto_clear;
 extern int pic_intpending;
 uint8_t picinterrupt();
 
-/*A maskable interrupt is waiting for this CPU (IF not checked).*/
-static inline int cpu_irq_pending(void) { return cpu_apic_active ? cpu_apic_irq_pending() : pic_intpending; }
+/*A maskable interrupt is waiting for this CPU (IF not checked). This and cpu_nmi_pending() are
+  macros, as they are asked after every block and the C plugins' compiler does not put a function
+  within another.*/
+#define cpu_irq_pending() (cpu_apic_active ? cpu_apic_irq_pending() : pic_intpending)
 
 /*Acknowledges the interrupt (the INTA cycle): its vector, or 0xFF if it went away.*/
 static inline uint8_t cpu_irq_ack(void) { return cpu_apic_active ? cpu_apic_irq_ack() : picinterrupt(); }
 
 /*An NMI is waiting for this CPU and NMIs are not blocked.*/
-static inline int cpu_nmi_pending(void) {
-        if (!nmi_enable)
-                return 0;
-        return cpu_apic_active ? cpu_apic_nmi_pending() : (nmi && nmi_mask);
-}
+#define cpu_nmi_pending() (cpu_apic_active ? (nmi_enable && cpu_apic_nmi_pending()) : (nmi && nmi_mask && nmi_enable))
 
 /*The CPU takes the NMI.*/
 static inline void cpu_nmi_ack(void) {

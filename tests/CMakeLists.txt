@@ -256,6 +256,8 @@ add_test(NAME cpu386-c-interpreter-fist COMMAND test-386 check fist --core inter
 add_test(NAME cpu386-c-dynarec-loaded-code COMMAND test-386 check loaded-code --core dynarec)
 # Loops closed by a backward JMP
 add_test(NAME cpu386-c-dynarec-jmp-loop COMMAND test-386 check jmp-loop --core dynarec)
+# flags_rebuild() against the functions that give one flag each
+add_test(NAME cpu386-flags COMMAND test-386 check flags)
 # An interrupt ends HLT and returns after it
 add_test(NAME cpu386-c-dynarec-hlt COMMAND test-386 check hlt --core dynarec)
 add_test(NAME cpu386-c-interpreter-hlt COMMAND test-386 check hlt --core interp)

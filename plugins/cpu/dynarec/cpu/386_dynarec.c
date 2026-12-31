@@ -316,10 +316,35 @@ static inline void exec_interpreter(void) {
  */
 
 static void __attribute__((noinline)) exec_recompiler(void) {
-        uint32_t phys_addr = get_phys(cs + cpu_state.pc);
+        uint32_t lin_addr = cs + cpu_state.pc;
+        /*get_phys(), but for a call when the page is that of the last block*/
+        uint32_t phys_addr =
+                ((lin_addr ^ get_phys_virt) & ~0xfff) ? get_phys(lin_addr) : (get_phys_phys | (lin_addr & 0xfff));
         int hash = HASH(phys_addr);
         codeblock_t *block = &codeblock[codeblock_hash[hash]];
         int valid_block = 0;
+
+        /*(MetaPC) Most of the times: a recompiled block, within one page, that nothing wrote to and
+          that is the one wanted. The checks are those below, which tell the other cases apart.*/
+        if (block->pc == lin_addr && block->phys == phys_addr && !cpu_state.abrt && block->_cs == cs) {
+                uint32_t flags = block->flags;
+                uint32_t status = cpu_cur_status;
+
+                if ((flags & (CODEBLOCK_WAS_RECOMPILED | CODEBLOCK_IN_DIRTY_LIST)) == CODEBLOCK_WAS_RECOMPILED &&
+                    !block->page_mask2 && !(block->page_mask & *block->dirty_mask) &&
+                    !((block->status ^ status) & CPU_STATUS_FLAGS) &&
+                    (block->status & status & CPU_STATUS_MASK) == (status & CPU_STATUS_MASK) &&
+                    (!(flags & CODEBLOCK_STATIC_TOP) || block->TOP == (cpu_state.TOP & 7)) && phys_in_ram(phys_addr)) {
+                        void (*code)() = (void *)&block->data[BLOCK_START];
+
+                        inrecomp = 1;
+                        code();
+                        inrecomp = 0;
+
+                        cpu_recomp_blocks++;
+                        return;
+                }
+        }
 
         if (!cpu_state.abrt && !phys_in_ram(phys_addr)) {
                 /*Code past the end of RAM has no page to track it with*/
