@@ -16,8 +16,7 @@
 static int opAAA(uint32_t fetchdat) {
         flags_rebuild();
         if ((cpu_state.flags & A_FLAG) || ((AL & 0xF) > 9)) {
-                AL += 6;
-                AH++;
+                AX += 0x106; /*with the carry from AL into AH, as from the 286 on*/
                 cpu_state.flags |= (A_FLAG | C_FLAG);
         } else
                 cpu_state.flags &= ~(A_FLAG | C_FLAG);
@@ -54,8 +53,7 @@ static int opAAM(uint32_t fetchdat) {
 static int opAAS(uint32_t fetchdat) {
         flags_rebuild();
         if ((cpu_state.flags & A_FLAG) || ((AL & 0xF) > 9)) {
-                AL -= 6;
-                AH--;
+                AX -= 0x106; /*with the borrow from AH, as from the 286 on*/
                 cpu_state.flags |= (A_FLAG | C_FLAG);
         } else
                 cpu_state.flags &= ~(A_FLAG | C_FLAG);
@@ -67,8 +65,10 @@ static int opAAS(uint32_t fetchdat) {
 
 static int opDAA(uint32_t fetchdat) {
         uint16_t tempw;
+        int high;
 
         flags_rebuild();
+        high = (cpu_state.flags & C_FLAG) || (AL > 0x99); /*the high digit is judged on AL as it was*/
         if ((cpu_state.flags & A_FLAG) || ((AL & 0xf) > 9)) {
                 int tempi = ((uint16_t)AL) + 6;
                 AL += 6;
@@ -76,7 +76,7 @@ static int opDAA(uint32_t fetchdat) {
                 if (tempi & 0x100)
                         cpu_state.flags |= C_FLAG;
         }
-        if ((cpu_state.flags & C_FLAG) || (AL > 0x9f)) {
+        if (high) {
                 AL += 0x60;
                 cpu_state.flags |= C_FLAG;
         }
@@ -93,8 +93,10 @@ static int opDAA(uint32_t fetchdat) {
 
 static int opDAS(uint32_t fetchdat) {
         uint16_t tempw;
+        int high;
 
         flags_rebuild();
+        high = (cpu_state.flags & C_FLAG) || (AL > 0x99); /*the high digit is judged on AL as it was*/
         if ((cpu_state.flags & A_FLAG) || ((AL & 0xf) > 9)) {
                 int tempi = ((uint16_t)AL) - 6;
                 AL -= 6;
@@ -102,7 +104,7 @@ static int opDAS(uint32_t fetchdat) {
                 if (tempi & 0x100)
                         cpu_state.flags |= C_FLAG;
         }
-        if ((cpu_state.flags & C_FLAG) || (AL > 0x9f)) {
+        if (high) {
                 AL -= 0x60;
                 cpu_state.flags |= C_FLAG;
         }
