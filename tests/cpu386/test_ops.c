@@ -746,8 +746,12 @@ static void end_case(void) {
 
                 cur_pass = p;
                 make_start(p);
-                if (p == 8 || p == 11) /* as if the program wrote over its code */
-                        mem_writeb_phys(at, ram[at]);
+                if (p == 8 || p == 11) { /* as if the program wrote over its code */
+                        uint8_t was = ram[at];
+
+                        mem_writeb_phys(at, ~was); /* the same byte would not count as a change */
+                        mem_writeb_phys(at, was);
+                }
                 if (p == 13 && (t.flags & F_IMM))
                         mem_writeb_phys(at + t.len - 1, ram[at + t.len - 1] ^ 0x21);
                 steps_ref = run(0, p, at, end);
