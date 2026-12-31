@@ -1984,11 +1984,13 @@ void ConfigDialog::ShowDrive(wxSizer *s, int drive) {
                         AddText(s,
                                 cd_get_model_dvd_write_speed(cd_model)
                                         ? "A DVD recorder burns blank CD-R, CD-RW, DVD-R, DVD-RW, DVD+R and DVD+RW images "
-                                          "(CD-ROM menu, Insert blank CD-R/CD-RW/DVD): data discs, one session. A closed "
-                                          "disc is a plain ISO image; a DVD+RW is formatted by the machine and written "
-                                          "anywhere."
+                                          "(CD-ROM menu, Insert blank CD-R/CD-RW/DVD). CDs can hold data and audio; a closed disc "
+                                          "of one data track is a plain ISO image, any other has a CUE sheet and a BIN file. "
+                                          "DVDs are data discs of one session; a DVD+RW is formatted by the machine and "
+                                          "written anywhere."
                                         : "A recorder burns blank CD-R and CD-RW images (CD-ROM menu, Insert blank "
-                                          "CD-R/CD-RW): data discs, track at once. A closed disc is a plain ISO image.",
+                                          "CD-R/CD-RW), with data and audio. A closed disc of one data track is a plain ISO "
+                                          "image, any other has a CUE sheet and a BIN file.",
                                 true);
                 }
                 AddText(s, "The disc goes in from the machine's window, while it runs.", true);

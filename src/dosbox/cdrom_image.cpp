@@ -122,6 +122,10 @@ int CDROM_Interface_Image::GetTrackStart(int track) {
 	return (track < 1 || track > (int)tracks.size()) ? 0 : tracks[track - 1].start;
 }
 
+int CDROM_Interface_Image::GetTrackEnd(int track) {
+	return (track < 1 || track > (int)tracks.size()) ? 0 : tracks[track - 1].start + tracks[track - 1].length;
+}
+
 int CDROM_Interface_Image::GetSessionLeadout(int session) {
 	int leadout = 0;
 	for (size_t i = 0; i + 1 < tracks.size(); i++)

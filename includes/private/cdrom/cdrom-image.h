@@ -13,6 +13,11 @@ int image_open(char *fn);
 void image_reset();
 void image_close();
 
+/* For a recordable disc that is not a plain ISO: has image_atapi read the CUE sheet at path, up to sector leadout
+   (its file may already hold what is being written after it). Returns 0 on success. */
+int image_reader_open(const char *path, uint32_t leadout);
+void image_reader_close(void);
+
 void image_audio_callback(int16_t *output, int len);
 void image_audio_stop();
 

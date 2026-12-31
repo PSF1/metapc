@@ -59,6 +59,7 @@ enum { CMD_POS_IDLE = 0, CMD_POS_WAIT, CMD_POS_START_SECTOR, CMD_POS_TRANSFER, C
 #define GPCMD_SEND_OPC_INFORMATION 0x54
 #define GPCMD_CLOSE_TRACK_SESSION 0x5b
 #define GPCMD_READ_BUFFER_CAPACITY 0x5c
+#define GPCMD_SEND_CUE_SHEET 0x5d
 #define GPCMD_BLANK 0xa1
 #define GPCMD_WRITE_12 0xaa
 /* DVD recorders */
@@ -153,6 +154,7 @@ static uint8_t atapi_cmd_table[0x100] = {
         [GPCMD_SEND_OPC_INFORMATION] = CHECK_READY,   /* Recorder models only */
         [GPCMD_CLOSE_TRACK_SESSION] = CHECK_READY,    /* Recorder models only */
         [GPCMD_READ_BUFFER_CAPACITY] = 0,             /* Recorder models only */
+        [GPCMD_SEND_CUE_SHEET] = CHECK_READY,         /* Recorder models only */
         [GPCMD_BLANK] = CHECK_READY,                  /* Recorder models only */
         [GPCMD_FORMAT_UNIT] = CHECK_READY,            /* Recorder models only */
         [GPCMD_READ_FORMAT_CAPACITIES] = 0,           /* Recorder models only; says when there is no disc */
@@ -236,6 +238,8 @@ typedef struct scsi_cd_data_t {
         int cur_dvd_write_speed; /* DVDs, in x of 1385 kB/s */
         uint32_t wr_lba, wr_left, wr_chunk; /* WRITE in progress */
         int wr_block_size;                  /* bytes of a block of that WRITE */
+        int test_writing;                   /* a test write goes on, past its first WRITE */
+        uint32_t test_lba;                  /* where the last one ended */
 
         int media_event; /* a disc went in: GET EVENT STATUS NOTIFICATION says so once */
 } scsi_cd_data_t;
@@ -528,7 +532,8 @@ static struct {
                 1,
         },
         {
-                // Generic PCem CD-RW recorder: burns blank CD-R/CD-RW images (track at once, mode 1 or CD-ROM XA mode 2 form 1 data).
+                // Generic PCem CD-RW recorder: burns blank CD-R/CD-RW images (data and audio; track at once, session at once
+                // or raw).
                 "PCem",
                 "PCemCDRW v1.0",
                 "53R143",
@@ -901,6 +906,7 @@ static int is_recorder_command(uint8_t cmd) {
         return cmd == GPCMD_WRITE_10 || cmd == GPCMD_WRITE_12 || cmd == GPCMD_SYNCHRONIZE_CACHE ||
                cmd == GPCMD_READ_TRACK_INFORMATION || cmd == GPCMD_RESERVE_TRACK || cmd == GPCMD_SEND_OPC_INFORMATION ||
                cmd == GPCMD_CLOSE_TRACK_SESSION || cmd == GPCMD_READ_BUFFER_CAPACITY || cmd == GPCMD_BLANK ||
+               cmd == GPCMD_SEND_CUE_SHEET ||
                cmd == GPCMD_FORMAT_UNIT || cmd == GPCMD_READ_FORMAT_CAPACITIES || cmd == GPCMD_GET_PERFORMANCE ||
                cmd == GPCMD_SET_STREAMING;
 }
@@ -970,22 +976,25 @@ static int test_write(scsi_cd_data_t *data) {
 
 static int write_type(scsi_cd_data_t *data) { return data->write_params[2] & 0x0f; }
 
-/* Data block types the recorder takes: their 2048 bytes of user data go to the image.
-   8: mode 1 (cdrecord's default); 10: CD-ROM XA mode 2 form 1, 2048 bytes (Windows XP's IMAPI, cdrecord -xa);
-   11: the same with its 8-byte subheader first, 2056 bytes (cdrecord -xa1), which the image leaves out.
-   Raw, mode 2 formless, form 2 and mixed form blocks hold more than an ISO keeps. */
-static int write_block_size(int block_type) {
-        switch (block_type) {
-        case 8:
-        case 10:
-                return 2048;
-        case 11:
-                return 2056;
-        }
-        return 0;
+/* How a CD is written, for the disc. */
+static cd_write_mode_t write_mode(scsi_cd_data_t *data) {
+        cd_write_mode_t mode = {write_type(data), data->write_params[4] & 0x0f, data->write_params[3] & 0x0f, 0};
+        return mode;
 }
 
-static int write_block_type(scsi_cd_data_t *data) { return data->write_params[4] & 0x0f; }
+/* What the write parameters page may ask for. Data block types, for tracks written at once: 0: raw, 2352 bytes (audio);
+   8: mode 1 (cdrecord's default); 10: CD-ROM XA mode 2 form 1, 2048 bytes (Windows XP's IMAPI, cdrecord -xa); 11: the
+   same with its 8-byte subheader first, 2056 bytes (cdrecord -xa1). Mode 2 formless, form 2 and mixed form blocks are
+   not taken. In a session at once the cue sheet says what the blocks are, and in a raw one they carry sub-channels
+   (types 1 to 3). */
+static int write_params_ok(int type, int block_type) {
+        int track_block = block_type == CD_BLOCK_RAW || block_type == CD_BLOCK_MODE1 || block_type == CD_BLOCK_XA_FORM1 ||
+                          block_type == CD_BLOCK_XA_FORM1_SUB;
+
+        if (type == CD_WRITE_RAW)
+                return block_type >= CD_BLOCK_RAW_PQ && block_type <= CD_BLOCK_RAW_PW;
+        return type <= CD_WRITE_SAO && (track_block || (type == CD_WRITE_SAO && block_type == CD_BLOCK_RAW_PW));
+}
 
 static void put32(uint8_t *b, uint32_t v) {
         b[0] = v >> 24;
@@ -1010,14 +1019,10 @@ static void put_msf(uint8_t *b, uint32_t lba) {
 #define ATIP_LEADIN_S 26
 #define ATIP_LEADIN_F 66
 
-/* Sectors between the end of a track written at once and the start of the next one: two run-out blocks, a
-   link block, four run-in blocks and the 150-sector pregap. */
-#define TAO_TRACK_GAP (2 + 1 + 4 + 150)
-
 /* READ DISC INFORMATION for a recordable disc. */
 static int recorder_disc_information(scsi_cd_data_t *data, cd_recordable_t *info, int alloc_length) {
         uint8_t *b = data->data_in;
-        int last_track = 1, status, session;
+        int status, session;
 
         memset(b, 0, 34);
         if (CD_RECORDABLE_RANDOM(info) || (info->media == CD_MEDIA_DVDPRW && info->disc == CD_WDISC_BLANK)) {
@@ -1046,9 +1051,7 @@ static int recorder_disc_information(scsi_cd_data_t *data, cd_recordable_t *info
                 break;
         case CD_WDISC_APPENDABLE:
                 status = 1;
-                session = 1; /* incomplete */
-                if (info->track == CD_WTRACK_CLOSED)
-                        last_track = 2; /* the invisible track after it */
+                session = info->track == CD_WTRACK_NONE ? 0 : 1; /* empty, incomplete */
                 break;
         default:
                 status = 2;
@@ -1058,15 +1061,22 @@ static int recorder_disc_information(scsi_cd_data_t *data, cd_recordable_t *info
         b[1] = 32;
         b[2] = (CD_MEDIA_IS_ERASABLE(info->media) ? 0x10 : 0) | (session << 2) | status;
         b[3] = 1;          /* First track on disc */
-        b[4] = 1;          /* Sessions */
-        b[5] = 1;          /* First track in last session */
-        b[6] = last_track; /* Last track in last session */
+        b[4] = info->sessions;
+        b[5] = info->first_track; /* First track in last session */
+        /* Last track in last session: the invisible one, if there is */
+        b[6] = info->next_track ? info->next_track : info->last_track;
         b[7] = 0x20;       /* Unrestricted use */
         b[8] = 0x00;       /* CD-DA or CD-ROM */
         if (info->disc == CD_WDISC_COMPLETE) {
                 memset(&b[16], 0xff, 8); /* No lead-in or lead-out left to write */
         } else if (CD_MEDIA_IS_DVD(info->media)) {
                 put32(&b[20], info->capacity); /* Last possible lead-out start, as an LBA */
+        } else if (info->sessions > 1) {
+                cd_track_t first;
+
+                /* The lead-in of the open session: 60 seconds before the pregap of its first track. */
+                put_msf(&b[16], (atapi->track(info->first_track, &first) ? first.start : info->next_start) - 150 - 4500);
+                put_msf(&b[20], info->capacity);
         } else {
                 b[17] = ATIP_LEADIN_M;
                 b[18] = ATIP_LEADIN_S;
@@ -1078,44 +1088,65 @@ static int recorder_disc_information(scsi_cd_data_t *data, cd_recordable_t *info
         return data->bytes_expected ? SCSI_PHASE_DATA_IN : SCSI_PHASE_STATUS;
 }
 
-/* READ TRACK INFORMATION: track 1, and the invisible track that follows a closed track 1 in an open session. A
-   pressed disc or an image is one complete data track. */
+/* A track of the disc loaded, whatever it is: a host drive's disc is taken for one complete data track. Returns 0 if
+   there is no such track. */
+static int disc_track(int number, cd_track_t *track) {
+        if (atapi->track)
+                return atapi->track(number, track);
+        if (number != 1)
+                return 0;
+        memset(track, 0, sizeof(*track));
+        track->session = 1;
+        track->kind = CD_TRACK_MODE1;
+        track->control = CD_TRACK_DATA;
+        track->end = atapi->size();
+        return 1;
+}
+
+static int disc_last_track(void) {
+        cd_track_t track;
+        int n = 0;
+
+        while (disc_track(n + 1, &track))
+                n++;
+        return n;
+}
+
+/* READ TRACK INFORMATION: the tracks of the disc, and the invisible track the next one would be, in a disc that can
+   still be written. */
 static int read_track_information(scsi_cd_data_t *data, uint8_t *cdb) {
         int alloc_length = (cdb[7] << 8) | cdb[8];
         uint32_t addr = get32(&cdb[2]);
         cd_recordable_t info;
+        cd_track_t t;
         int rec = drive_recordable(data, &info);
         int random = rec && CD_RECORDABLE_RANDOM(&info);
-        int invisible2 = rec && !random && info.disc == CD_WDISC_APPENDABLE && info.track == CD_WTRACK_CLOSED;
-        uint32_t written = rec ? info.written : atapi->size();
-        /* After a closed track: a CD has a gap, the next track of a DVD starts at the next ECC block. */
-        uint32_t track2_start = (rec && CD_MEDIA_IS_DVD(info.media)) ? ((written + 15) & ~15u) : written + TAO_TRACK_GAP;
+        int last = disc_last_track(), next = rec ? info.next_track : 0;
         uint8_t *b = data->data_in;
-        int track;
-
-        if (random)
-                written = info.capacity;
+        int track = 0;
 
         switch (cdb[1] & 3) {
         case 0: /* LBA */
-                track = (invisible2 && addr >= track2_start) ? 2 : 1;
-                if (!invisible2 && rec && info.track == CD_WTRACK_CLOSED && addr >= written)
+                if (next && (!last || addr >= info.next_start)) {
+                        track = next;
+                        break;
+                }
+                for (track = last; track > 1 && disc_track(track, &t) && addr < t.start; track--)
+                        ;
+                if (rec && track == last && disc_track(track, &t) && !t.open && !next && addr >= t.end)
                         track = 0;
                 break;
         case 1: /* Track number; 0xff is the invisible track */
-                if (addr == 0xff)
-                        track = invisible2 ? 2 : 1;
-                else
-                        track = addr;
+                track = addr != 0xff ? addr : next ? next : last;
                 break;
         case 2: /* Session number: its first track */
-                track = (addr == 1) ? 1 : 0;
-                break;
-        default:
-                track = 0;
+                for (track = 1; disc_track(track, &t) && t.session != (int)addr; track++)
+                        ;
+                if (track > last)
+                        track = (next && (int)addr == info.sessions) ? next : 0;
                 break;
         }
-        if (track < 1 || track > (invisible2 ? 2 : 1)) {
+        if (track < 1 || (track != next && !disc_track(track, &t))) {
                 atapi_cmd_error(data, SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
                 return SCSI_PHASE_STATUS;
         }
@@ -1123,70 +1154,81 @@ static int read_track_information(scsi_cd_data_t *data, uint8_t *cdb) {
         memset(b, 0, 36);
         b[1] = 34;
         b[2] = track;
-        b[3] = 1; /* Session */
-        b[5] = 0x04; /* Data track, recorded uninterrupted */
         if (random) {
                 /* The whole disc, written in fixed packets of an ECC block. */
+                b[3] = 1;    /* Session */
+                b[5] = 0x04; /* Data track, recorded uninterrupted */
                 b[6] = 0x20 | 0x10 | 0x01; /* Packet, fixed packet, mode 1 */
                 b[7] = info.written ? 0x02 : 0;
                 put32(&b[20], 16);
                 put32(&b[24], info.capacity);
                 put32(&b[28], info.written ? info.written - 1 : 0);
-        } else if (track == 2) {
-                uint32_t free = (info.capacity > track2_start) ? info.capacity - track2_start : 0;
+        } else if (track == next) {
+                uint32_t free = (info.capacity > info.next_start) ? info.capacity - info.next_start : 0;
 
+                b[3] = info.sessions;
+                b[5] = 0x04;
                 b[6] = 0x40 | 0x0f; /* Blank, data mode unknown yet */
                 b[7] = 0x01;        /* NWA valid */
-                put32(&b[8], track2_start);
-                put32(&b[12], track2_start);
+                put32(&b[8], info.next_start);
+                put32(&b[12], info.next_start);
                 put32(&b[16], free);
                 put32(&b[24], free);
-        } else if (!rec || info.track == CD_WTRACK_CLOSED) {
-                b[6] = 0x01; /* Mode 1 */
-                b[7] = written ? 0x02 : 0; /* LRA valid */
-                put32(&b[24], written);
-                put32(&b[28], written ? written - 1 : 0);
         } else {
-                /* Blank or open: writable from the next writable address to its end. */
-                uint32_t size = info.reserved ? info.reserved : info.capacity;
+                int written = t.end > t.start;
 
-                if (info.track == CD_WTRACK_NONE)
-                        b[6] = 0x40 | 0x0f; /* Blank */
-                else
-                        b[6] = (info.reserved ? 0x80 : 0) | (info.written ? 0 : 0x40) | 0x01; /* RT, blank, mode 1 */
-                b[7] = 0x01 | (info.written ? 0x02 : 0);
-                put32(&b[12], info.written);
-                put32(&b[16], size - info.written);
-                put32(&b[24], size);
-                put32(&b[28], info.written ? info.written - 1 : 0);
+                b[3] = t.session;
+                b[5] = t.control;
+                b[6] = t.kind; /* Data mode: 1 or 2 */
+                b[7] = written ? 0x02 : 0; /* LRA valid */
+                put32(&b[8], t.start);
+                put32(&b[24], t.end - t.start);
+                put32(&b[28], written ? t.end - 1 : 0);
+                if (t.open) { /* writable from the next writable address to its end */
+                        uint32_t end = info.reserved ? t.start + info.reserved : info.capacity;
+
+                        b[6] |= (info.reserved ? 0x80 : 0) | (written ? 0 : 0x40); /* RT, blank */
+                        b[7] |= 0x01;
+                        put32(&b[12], t.end);
+                        put32(&b[16], end - t.end);
+                        put32(&b[24], end - t.start);
+                }
         }
         data->bytes_expected = data->data_pos_write = MIN(alloc_length, 36);
         data->cmd_pos = CMD_POS_IDLE;
         return data->bytes_expected ? SCSI_PHASE_DATA_IN : SCSI_PHASE_STATUS;
 }
 
-/* READ TOC format 3 (PMA): the tracks written in the open session, as the drive keeps them before the TOC is. */
+/* A time in BCD, as the PMA keeps them. */
+static void put_bcd_msf(uint8_t *b, uint32_t lba) {
+        int i;
+
+        put_msf(b, lba);
+        for (i = 1; i < 4; i++)
+                b[i - 1] = ((b[i] / 10) << 4) | (b[i] % 10);
+}
+
+/* READ TOC format 3 (PMA): the tracks closed, as the drive keeps them before the TOC is. */
 static int read_pma(scsi_cd_data_t *data, int alloc_length) {
         uint8_t *b = data->data_in;
         cd_recordable_t info;
-        int len = 4;
+        cd_track_t t;
+        int len = 4, n;
 
-        memset(b, 0, 16);
-        if (drive_recordable(data, &info) && !CD_MEDIA_IS_DVD(info.media) && info.track == CD_WTRACK_CLOSED) {
-                uint32_t end = info.written - 1 + 150;
+        memset(b, 0, 4);
+        if (drive_recordable(data, &info) && !CD_MEDIA_IS_DVD(info.media))
+                for (n = 1; disc_track(n, &t) && !t.open; n++) {
+                        uint8_t *e = &b[len], msf[4];
 
-                b[len++] = 0;
-                b[len++] = 0x14; /* ADR 1, data */
-                b[len++] = 0;
-                b[len++] = 0x01; /* Track 1 */
-                b[len++] = ((end / 4500) / 10 << 4) | ((end / 4500) % 10);
-                b[len++] = (((end / 75) % 60) / 10 << 4) | (((end / 75) % 60) % 10);
-                b[len++] = ((end % 75) / 10 << 4) | ((end % 75) % 10);
-                b[len++] = 0;
-                b[len++] = 0x00; /* Starts at 00:02:00 */
-                b[len++] = 0x02;
-                b[len++] = 0x00;
-        }
+                        memset(e, 0, 11);
+                        e[1] = 0x10 | t.control; /* ADR 1 */
+                        e[3] = n;
+                        put_bcd_msf(msf, t.end - 1);
+                        memcpy(&e[4], msf, 3);
+                        put_bcd_msf(msf, t.start);
+                        memcpy(&e[8], msf, 3);
+                        len += 11;
+                }
         b[0] = (len - 2) >> 8;
         b[1] = (len - 2) & 0xff;
         data->bytes_expected = data->data_pos_write = MIN(alloc_length, len);
@@ -1218,12 +1260,16 @@ static int read_atip(scsi_cd_data_t *data, int alloc_length) {
         return data->bytes_expected ? SCSI_PHASE_DATA_IN : SCSI_PHASE_STATUS;
 }
 
+/* Bytes of the longest SEND CUE SHEET. */
+#define CUE_SHEET_MAX (1024 * 8)
+
 /* Most sectors one data-out phase carries: what the reads use, and below the 64 KB of the ATAPI buffer. */
 #define WRITE_CHUNK MAX_NR_SECTORS
 
-/* WRITE (10) and WRITE (12): the data goes to the open track at its next writable address. The whole command
+/* WRITE (10) and WRITE (12): the data goes to the disc, which knows where it can be written. The whole command
    waits first, at the write speed, when writes are paced; then the data comes in chunks. */
 static int cd_write(scsi_cd_data_t *data, uint8_t *cdb) {
+        cd_write_mode_t mode = write_mode(data);
         int err;
 
         if (data->cmd_pos == CMD_POS_IDLE) {
@@ -1242,18 +1288,21 @@ static int cd_write(scsi_cd_data_t *data, uint8_t *cdb) {
                         return SCSI_PHASE_STATUS;
                 }
                 dvd = CD_MEDIA_IS_DVD(info.media);
-                if (!dvd && write_type(data) == 2) { /* CD session at once wants a cue sheet first */
-                        cd_write_error(data, CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, 0x2c, 0x00));
-                        return SCSI_PHASE_STATUS;
-                }
-                /* DVDs have no data block types: their blocks are 2048 bytes. */
-                data->wr_block_size = dvd ? 2048 : write_block_size(write_block_type(data));
                 if (!len)
                         return SCSI_PHASE_STATUS;
-                if ((err = atapi->writesectors(NULL, lba, len))) {
+                /* A test write leaves the disc as it was: only its first WRITE is where the disc would take it. */
+                if (!(test_write(data) && data->test_writing && lba >= data->test_lba) &&
+                    (err = atapi->writesectors(NULL, lba, len, &mode))) {
                         cd_write_error(data, err);
                         return SCSI_PHASE_STATUS;
                 }
+                data->wr_block_size = atapi->write_block_size(lba, &mode);
+                if (!data->wr_block_size) {
+                        atapi_cmd_error(data, SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
+                        return SCSI_PHASE_STATUS;
+                }
+                data->test_writing = test_write(data);
+                data->test_lba = lba + len;
                 data->wr_lba = lba;
                 data->wr_left = len;
                 drivesnd_cd_read(lba);
@@ -1281,13 +1330,7 @@ static int cd_write(scsi_cd_data_t *data, uint8_t *cdb) {
                 if (data->bytes_received < data->bytes_required)
                         return SCSI_PHASE_DATA_OUT;
                 readflash_set(READFLASH_HDC, data->id);
-                if (data->wr_block_size != 2048) { /* Subheaders: keep the user data only */
-                        int bs = data->wr_block_size, off = bs - 2048, i;
-
-                        for (i = 0; i < data->wr_chunk; i++)
-                                memmove(&data->data_out[i * 2048], &data->data_out[i * bs + off], 2048);
-                }
-                if (!test_write(data) && (err = atapi->writesectors(data->data_out, data->wr_lba, data->wr_chunk))) {
+                if (!test_write(data) && (err = atapi->writesectors(data->data_out, data->wr_lba, data->wr_chunk, &mode))) {
                         cd_write_error(data, err);
                         data->cmd_pos = CMD_POS_IDLE;
                         return SCSI_PHASE_STATUS;
@@ -1402,9 +1445,13 @@ static int get_configuration(scsi_cd_data_t *data, uint8_t *cdb) {
                 len = add_feature(b, len, rt, start, 0x002c, 1, 0, random && media == CD_MEDIA_DVDRW, rigid, sizeof(rigid));
         }
         if (recorder) {
-                /* CD Track at Once: test write, CD-RW, data block type 8. */
-                uint8_t tao[4] = {0x04 | 0x02, 0, 0x01, 0x00};
+                /* CD Track at Once: test write, CD-RW, data block types 0, 8, 10 and 11. */
+                uint8_t tao[4] = {0x04 | 0x02, 0, 0x0d, 0x01};
                 len = add_feature(b, len, rt, start, 0x002d, 2, 0, seq_writable && !CD_MEDIA_IS_DVD(media), tao, sizeof(tao));
+                /* CD Mastering: session at once, raw, test write, CD-RW; the longest cue sheet. */
+                uint8_t mastering[4] = {0x20 | 0x08 | 0x04 | 0x02, 0, CUE_SHEET_MAX >> 8, CUE_SHEET_MAX & 0xff};
+                len = add_feature(b, len, rt, start, 0x002e, 0, 0, seq_writable && !CD_MEDIA_IS_DVD(media), mastering,
+                                  sizeof(mastering));
         }
         if (dvd_writer) {
                 /* DVD-R/-RW Write: buffer underrun free, test write, DVD-RW. */
@@ -1643,7 +1690,7 @@ static int recorder_command(scsi_cd_data_t *data, uint8_t *cdb) {
                 /* DVD-R/-RW disc at once: once the reserved track is full, the drive closes the disc itself. */
                 if (write_type(data) == 2 && !test_write(data) && dvd_recordable(data, &info) &&
                     info.track == CD_WTRACK_OPEN && info.reserved && info.written >= info.reserved)
-                        err = atapi->close_session();
+                        err = atapi->close_session(0);
                 break;
         }
 
@@ -1703,10 +1750,32 @@ static int recorder_command(scsi_cd_data_t *data, uint8_t *cdb) {
                         err = test_write(data) ? 0 : atapi->close_track();
                 else if ((cdb[2] & 7) == 2 || (cdb[2] & 7) == 3 || (cdb[2] & 7) == 5 || (cdb[2] & 7) == 6)
                         /* Close session; finalize (CD); DVD+R finalize with minimal radius, finalize the disc */
-                        err = test_write(data) ? 0 : atapi->close_session();
+                        err = test_write(data) ? 0 : atapi->close_session(0);
                 else
                         err = CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
                 break;
+
+        case GPCMD_SEND_CUE_SHEET: { /* What a session at once will write */
+                cd_recordable_t info;
+
+                if (data->cmd_pos == CMD_POS_IDLE) {
+                        data->bytes_required = (cdb[6] << 16) | (cdb[7] << 8) | cdb[8];
+                        if (!data->bytes_required || data->bytes_required > CUE_SHEET_MAX) {
+                                atapi_cmd_error(data, SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
+                                return SCSI_PHASE_STATUS;
+                        }
+                        data->cmd_pos = CMD_POS_TRANSFER;
+                        return SCSI_PHASE_DATA_OUT;
+                }
+                if (data->bytes_received < data->bytes_required)
+                        return SCSI_PHASE_DATA_OUT;
+                data->test_writing = 0;
+                if (!atapi->send_cue_sheet || !drive_recordable(data, &info))
+                        err = CD_WRITE_ERROR(SENSE_ILLEGAL_REQUEST, 0x30, 0x05);
+                else
+                        err = atapi->send_cue_sheet(data->data_out, data->bytes_required);
+                break;
+        }
 
         case GPCMD_BLANK:
                 if (!atapi->blank)
@@ -1934,13 +2003,11 @@ static void cdrom_mode_select(scsi_cd_data_t *data, int data_len) {
                                 atapi_cmd_error(data, KEY_ILLEGAL_REQ, ASC_INV_FIELD_IN_PARAMETER_LIST, 0);
                                 return;
                         }
-                        /* Only what the recorder can do: packet/incremental or track at once (and disc at once for
-                           DVD-R/-RW, on a DVD recorder), data blocks an ISO keeps. */
-                        if (((p[0] & 0x0f) > 1 && !((p[0] & 0x0f) == 2 && is_dvd_writer(data))) ||
-                            !write_block_size(p[2] & 0x0f)) {
+                        if (!write_params_ok(p[0] & 0x0f, p[2] & 0x0f)) {
                                 atapi_cmd_error(data, KEY_ILLEGAL_REQ, ASC_INV_FIELD_IN_PARAMETER_LIST, 0);
                                 return;
                         }
+                        data->test_writing = 0;
                         memcpy(&data->write_params[2], p, n);
                         pos += len;
                         break;
@@ -2192,9 +2259,8 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
                 {
                         cd_recordable_t info;
 
-                        /* A disc with no closed track has no TOC yet. */
-                        if (toc_format <= 2 && cd_recordable(&info) && info.track != CD_WTRACK_CLOSED &&
-                            !CD_RECORDABLE_RANDOM(&info)) {
+                        /* A disc with no closed session has no TOC yet (one whose only track is closed gives it already). */
+                        if (toc_format <= 2 && cd_recordable(&info) && !info.has_toc) {
                                 atapi_cmd_error(data, SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
                                 data->cmd_pos = CMD_POS_IDLE;
                                 return SCSI_PHASE_STATUS;
@@ -2534,6 +2600,7 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
                 alloc_length = cdb[8] | (cdb[7] << 8);
                 {
                         cd_recordable_t info;
+                        cd_track_t t;
 
                         if ((cdb[1] & 7) != 0) { /* Only the standard disc information */
                                 atapi_cmd_error(data, SENSE_ILLEGAL_REQUEST, ASC_INV_FIELD_IN_CMD_PACKET, 0);
@@ -2541,15 +2608,18 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
                         }
                         if (drive_recordable(data, &info))
                                 return recorder_disc_information(data, &info, alloc_length);
+                        memset(data->data_in, 0, 34);
+                        c = disc_last_track();
+                        data->data_in[6] = c;                                  /* last track of last session */
+                        data->data_in[4] = disc_track(c, &t) ? t.session : 1; /* # of sessions */
+                        while (c > 1 && disc_track(c - 1, &t) && t.session == data->data_in[4])
+                                c--;
+                        data->data_in[5] = c; /* first track of last session */
                 }
-                memset(data->data_in, 0, 34);
 
                 data->data_in[1] = 32;
                 data->data_in[2] = 0xe;  /* last session complete, disc finalized */
                 data->data_in[3] = 1;    /* first track on disc */
-                data->data_in[4] = 1;    /* # of sessions */
-                data->data_in[5] = 1;    /* first track of last session */
-                data->data_in[6] = 1;    /* last track of last session */
                 data->data_in[7] = 0x20; /* unrestricted use */
                 data->data_in[8] = 0x00; /* CD-ROM */
 
@@ -2778,6 +2848,7 @@ static int scsi_cd_command(uint8_t *cdb, void *p) {
         case GPCMD_SEND_OPC_INFORMATION:
         case GPCMD_CLOSE_TRACK_SESSION:
         case GPCMD_READ_BUFFER_CAPACITY:
+        case GPCMD_SEND_CUE_SHEET:
         case GPCMD_BLANK:
         case GPCMD_FORMAT_UNIT:
         case GPCMD_READ_FORMAT_CAPACITIES:

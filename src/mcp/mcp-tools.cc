@@ -1267,7 +1267,10 @@ const McpTool mcp_machine_tools[] = {
          "blank puts a new blank disc at path (overwriting it) for the machine to burn: cd-r or cd-rw, and with the DVD "
          "recorder dvd-r, dvd-rw, dvd+r or dvd+rw (4.7 GB; a DVD+RW comes unformatted, the machine formats it). "
          "rewritable loads the image as a CD-RW (a DVD+RW if bigger than a CD) the machine can blank or format and burn "
-         "again. A recordable disc keeps its state in path + \".burn\"; once closed, path is a plain ISO.",
+         "again. A recordable disc keeps its state in path + \".burn\"; once closed, path is a plain ISO if the disc is "
+         "one data track. Audio, more tracks and more sessions go to path + \".bin\", and path + \".cue\" is the sheet of "
+         "the whole disc; or give a blank CD a path that ends in .cue: that is the sheet, and the .bin of that name has "
+         "everything.",
          "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"blank\":{\"type\":\"string\","
          "\"enum\":[\"cd-r\",\"cd-rw\",\"dvd-r\",\"dvd-rw\",\"dvd+r\",\"dvd+rw\"]},\"minutes\":{\"type\":"
          "\"integer\",\"description\":\"Size of a blank CD: 74 (650 MB) or 80 (700 MB, the default), 1-99.\"},"

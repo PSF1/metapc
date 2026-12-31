@@ -248,9 +248,19 @@ static void find_companions(MachineExportFile &f, wxString &left_out) {
                         f.size += fn.GetSize();
         };
         wxFileName state(f.path + RECORDER_STATE_SUFFIX);
-        if (state.FileExists())
+        bool sheet = image.GetExt().Lower() == "cue";
+        wxFileName burnt_data(sheet ? f.path.BeforeLast('.') + RECORDER_DATA_SUFFIX : f.path + RECORDER_DATA_SUFFIX);
+        bool has_burnt_data = false;
+        if (state.FileExists()) { /* a recordable disc: what an ISO can't hold is in a BIN file with a sheet */
                 add(state);
-        if (image.GetExt().Lower() != "cue")
+                has_burnt_data = burnt_data.FileExists();
+                if (has_burnt_data)
+                        add(burnt_data);
+                wxFileName burnt_sheet(f.path + RECORDER_SHEET_SUFFIX);
+                if (!sheet && burnt_sheet.FileExists())
+                        add(burnt_sheet);
+        }
+        if (!sheet)
                 return;
         wxFFile in(f.path, "rb");
         if (!in.IsOpened())
@@ -265,7 +275,7 @@ static void find_companions(MachineExportFile &f, wxString &left_out) {
                 wxFileName fn(image.GetPath(), plain ? name : wxString());
                 if (!plain || !fn.FileExists())
                         left_out += "\n" + image.GetFullName() + ": " + (name.empty() ? wxString(track.c_str(), wxConvISO8859_1) : name);
-                else
+                else if (!has_burnt_data || !fn.SameAs(burnt_data))
                         add(fn);
         }
 }

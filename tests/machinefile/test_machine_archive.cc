@@ -157,6 +157,12 @@ static void make_machine(const wxString &data) {
         put(work + "/library/boot.img", noise(3000, 6));
         put(work + "/library/burnt.iso", noise(4096, 7));
         put(work + "/library/burnt.iso.burn", "media = cd-r\n");
+        put(work + "/library/burnt.iso.bin", noise(4704, 12)); /* its audio tracks */
+        put(work + "/library/burnt.iso.cue", "FILE \"burnt.iso\" BINARY\n");
+        /* a disc half burnt, whose sheet names no file yet */
+        put(work + "/library/half.cue", "");
+        put(work + "/library/half.cue.burn", "media = cd-r\n");
+        put(work + "/library/half.bin", noise(2352, 13));
         put(data + "nvr/Office 386.ami386dx.nvr", noise(128, 8));
         put(data + "nvr/Office 386.flash.bin", noise(256, 9));
         /* another machine whose name begins the same: its NVR stays */
@@ -167,7 +173,7 @@ static void make_machine(const wxString &data) {
             ("model = ami386dx\ncpu = 3\n# a comment\nhdc_fn = machines/office/disk.img\ndisc_a = " + lib + "boot.img\n" +
              "disc_b = \ncdrom_path = " + lib + "game/game.cue\ncustom_bios = " + lib + "bios.bin\n" +
              "machine_roms = \n\n[Some card]\nmemory = 1024\n\n[Media]\nfloppy1 = " + lib + "boot.img\ncd1 = " + lib +
-             "music/music.cue\ncd2 = " + lib + "burnt.iso\n")
+             "music/music.cue\ncd2 = " + lib + "burnt.iso\ncd3 = " + lib + "half.cue\n")
                     .ToStdString());
 }
 
@@ -253,6 +259,11 @@ static void round_trip() {
         same_data(to + "machines/Copy/boot.img", noise(3000, 6));
         same_data(to + "machines/Copy/burnt.iso", noise(4096, 7));
         same_data(to + "machines/Copy/burnt.iso.burn", "media = cd-r\n");
+        same_data(to + "machines/Copy/burnt.iso.bin", noise(4704, 12));
+        same_data(to + "machines/Copy/burnt.iso.cue", "FILE \"burnt.iso\" BINARY\n");
+        same(path_setting(cfg, "cd3", "Media"), "machines/Copy/half.cue", "half burnt CD");
+        same_data(to + "machines/Copy/half.cue.burn", "media = cd-r\n");
+        same_data(to + "machines/Copy/half.bin", noise(2352, 13));
         same_data(to + "machines/Copy/roms/ami386/bios.bin", noise(9000, 10));
         same_data(to + "machines/Copy/roms/vga.bin", noise(8000, 11));
         same_data(to + "machines/Copy/track1.bin", noise(5000, 3));
@@ -267,8 +278,9 @@ static void round_trip() {
         same_data(to + "nvr/Copy.ami386dx.nvr", noise(128, 8));
         same_data(to + "nvr/Copy.flash.bin", noise(256, 9));
         check(files_in(to + "nvr") == 2, "another machine's NVR came along");
-        /* disk, floppy, BIOS, 2 sheets with 3 tracks, burnt + state, 2 ROMs */
-        check(files_in(to + "machines") == 12, wxString::Format("%d files imported", (int)files_in(to + "machines")));
+        /* disk, floppy, BIOS, 2 sheets with 3 tracks, burnt + state + tracks + sheet, half burnt +
+           state + tracks, 2 ROMs */
+        check(files_in(to + "machines") == 17, wxString::Format("%d files imported", (int)files_in(to + "machines")));
 
         /* the same name's folder is taken: another one */
         same(import_machine(to, file, "Copy", folder), "", "second import, error");

@@ -8,7 +8,10 @@
    pacing, and drives that cannot write. DVDs as growisofs burns them: DVD+R
    sequential, DVD+RW formatted and written anywhere, DVD-R incremental and
    disc at once, DVD-RW sequential, blanked and formatted to restricted
-   overwrite; write speeds (GET PERFORMANCE, SET STREAMING). */
+   overwrite; write speeds (GET PERFORMANCE, SET STREAMING). And what an ISO
+   cannot hold, burnt to a BIN file with a CUE sheet and read back through the
+   CD image reader: audio tracks written at once, sessions at once from a cue
+   sheet (audio, mixed mode) and raw. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +22,7 @@
 #include "ide_atapi.h"
 #include "scsi.h"
 #include "scsi_cd.h"
+#include "cdrom-image.h"
 #include "cdrom-recorder.h"
 
 static int failures;
@@ -182,6 +186,11 @@ static int close_track(void) {
 
 static int close_session(void) {
         uint8_t cdb[12] = {0x5b, 0, 2};
+        return cmd(cdb, NULL, 0);
+}
+
+static int sync_cache(void) {
+        uint8_t cdb[12] = {0x35, 0x02};
         return cmd(cdb, NULL, 0);
 }
 
@@ -414,8 +423,13 @@ static void test_test_write(void) {
         CHECK(close_track() == 0 && close_session() == 0, "closing after a test write failed");
         CHECK(file_size(CDR) == 0, "a test write wrote %ld bytes", file_size(CDR));
         CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0, "a test write changed the disc: %02x", din[2]);
-        CHECK(set_write_params(2, 0, 8) == 2 && sense_asc == 0x26, "session at once accepted");
-        CHECK(set_write_params(1, 0, 0) == 2 && sense_asc == 0x26, "raw audio blocks accepted");
+        CHECK(set_write_params(4, 0, 8) == 2 && sense_asc == 0x26, "write type 4 accepted");
+        CHECK(set_write_params(1, 0, 1) == 2 && sense_asc == 0x26, "track at once accepted blocks with sub-channels");
+        /* In as many writes as a real burn (each one after the first was refused, as the disc does not grow). */
+        CHECK(set_write_params(1, 1, 8) == 0, "MODE SELECT of a test write failed");
+        CHECK(write10(0, 20) == 0 && write10(20, 20) == 0 && write12(40, 20) == 0, "a test write of three commands: %d/%02x/%02x",
+              sense_key, sense_asc, sense_ascq);
+        CHECK(close_track() == 0 && close_session() == 0 && file_size(CDR) == 0, "the end of the test write");
         CHECK(set_write_params(1, 0, 8) == 0, "back to a real write failed");
         recorder_close();
 }
@@ -564,6 +578,510 @@ static void test_read_only(void) {
         recorder_close();
 }
 
+/* ---------------------------------------------------------------- audio, session at once, BIN/CUE */
+
+#define ACD "cdrec-test-audio.cue"
+#define ABIN "cdrec-test-audio.bin"
+
+static void remove_disc(const char *path) {
+        static const char *suffixes[] = {"", RECORDER_STATE_SUFFIX, ".bin", ".cue"};
+        char p[1100];
+        int i;
+        for (i = 0; i < 4; i++) {
+                snprintf(p, sizeof(p), "%s%s", path, suffixes[i]);
+                remove(p);
+        }
+}
+
+/* Blocks of size bytes with what sector lba + n would have: byte i of a block is lba * 7 + i / 256 + i, so that two of
+   them never look the same. */
+static void fill_blocks(uint8_t *b, uint32_t lba, int count, int size) {
+        int n, i;
+        for (n = 0; n < count; n++)
+                for (i = 0; i < size; i++)
+                        b[n * size + i] = (uint8_t)((lba + n) * 7 + (i >> 8) + i);
+}
+
+static int write_blocks(uint32_t lba, int count, int size, const uint8_t *data) {
+        static uint8_t buf[2448 * 64];
+        uint8_t cdb[12] = {0x2a, 0, lba >> 24, lba >> 16, lba >> 8, lba, 0, count >> 8, count};
+        if (!data) {
+                fill_blocks(buf, lba, count, size);
+                data = buf;
+        }
+        return cmd(cdb, data, count * size);
+}
+
+/* MODE SELECT of the whole start of the write parameters page. */
+static int set_write_page(int write_type, int multi, int track_mode, int block_type) {
+        uint8_t buf[8 + 2 + 0x32] = {0};
+        uint8_t cdb[12] = {0x55, 0x10, 0, 0, 0, 0, 0, 0, sizeof(buf)};
+        buf[8] = 5;
+        buf[9] = 0x32;
+        buf[10] = write_type;
+        buf[11] = (multi << 6) | track_mode;
+        buf[12] = block_type;
+        buf[23] = 150;
+        return cmd(cdb, buf, sizeof(buf));
+}
+
+static int read_cd_raw(uint32_t lba, int count) {
+        uint8_t cdb[12] = {0xbe, 0, lba >> 24, lba >> 16, lba >> 8, lba, 0, 0, count, 0xf8};
+        return cmd(cdb, NULL, 0);
+}
+
+static int read10(uint32_t lba, int count) {
+        uint8_t cdb[12] = {0x28, 0, lba >> 24, lba >> 16, lba >> 8, lba, 0, 0, count};
+        return cmd(cdb, NULL, 0);
+}
+
+/* Does the sector read back hold what fill_blocks made of lba? */
+static int raw_is(uint32_t at, uint32_t lba) {
+        uint8_t want[2352];
+        fill_blocks(want, lba, 1, 2352);
+        return read_cd_raw(at, 1) == 0 && din_len == 2352 && !memcmp(din, want, 2352);
+}
+
+static int raw_is_zero(uint32_t at) {
+        static const uint8_t zero[2352];
+        return read_cd_raw(at, 1) == 0 && din_len == 2352 && !memcmp(din, zero, 2352);
+}
+
+static int data_is(uint32_t at, uint32_t lba) {
+        uint8_t want[2048];
+        fill_blocks(want, lba, 1, 2048);
+        return read10(at, 1) == 0 && din_len == 2048 && !memcmp(din, want, 2048);
+}
+
+/* Where the normal TOC says a track (0xaa: the lead-out) starts, -1: it is not there; its control in *ctl. */
+static long toc_start(int track, int *ctl) {
+        int p;
+        if (read_toc(0, 1000))
+                return -2;
+        for (p = 4; p + 8 <= din_len; p += 8)
+                if (din[p + 2] == track) {
+                        if (ctl)
+                                *ctl = din[p + 1] & 0x0f;
+                        return (long)be32(&din[p + 4]);
+                }
+        return -1;
+}
+
+static int gf_times(int a, int b) {
+        int r = 0;
+        for (; b; b >>= 1, a = (a << 1) ^ ((a & 0x80) ? 0x11d : 0))
+                if (b & 1)
+                        r ^= a;
+        return r;
+}
+
+/* A mode 1 sector: sync, address, mode, EDC, and every P and Q codeword a Reed-Solomon one (its
+   bytes add up to 0, and so do they times the powers of 2). Checked bit by bit, not as the recorder makes them. */
+static int sector_is_sound(const uint8_t *s, uint32_t lba) {
+        static const uint8_t sync[12] = {0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0};
+        uint32_t f = lba + 150, crc = 0;
+        int m = f / 4500, sec = (f / 75) % 60, fr = f % 75, i, j, pass, ok = 1;
+
+        ok &= !memcmp(s, sync, 12) && s[12] == (m / 10) * 16 + m % 10 && s[13] == (sec / 10) * 16 + sec % 10 &&
+              s[14] == (fr / 10) * 16 + fr % 10;
+        if (s[15] == 1) {
+                for (i = 0; i < 2068; i++)
+                        for (j = 0; j < 8; j++) {
+                                int bit = (s[i] >> j) & 1;
+                                crc = (crc >> 1) ^ (((crc ^ bit) & 1) ? 0xd8018001u : 0);
+                        }
+                ok &= crc == 0;
+        }
+        for (pass = 0; pass < 2; pass++) {
+                int count = pass ? 52 : 86, len = pass ? 45 : 26, c, n;
+                for (c = 0; c < count; c++) {
+                        int s0 = 0, s1 = 0;
+                        for (n = 0; n < len; n++) {
+                                int pos, v;
+                                if (pass)
+                                        pos = n < 43 ? ((c / 2) * 86 + n * 88) % 2236 + (c & 1) : 2236 + (n - 43) * 52 + c;
+                                else
+                                        pos = n * 86 + c;
+                                v = (s[15] == 2 && pos < 4) ? 0 : s[12 + pos];
+                                s0 ^= v;
+                                s1 = gf_times(s1, 2) ^ v;
+                        }
+                        ok &= !s0 && !s1;
+                }
+        }
+        return ok;
+}
+
+/* Two audio tracks written at once on a disc whose image is an .iso: what an ISO can't hold goes to a BIN file. */
+static void test_tao_audio(void) {
+        int ctl = -1;
+
+        use_model(RECORDER);
+        remove_disc(CDR);
+        recorder_create_blank(CDR, CD_MEDIA_CDR, 80);
+        load(CDR);
+        CHECK(set_write_page(1, 0, 0, 0) == 0, "audio blocks refused: %d/%02x", sense_key, sense_asc);
+        CHECK(write_blocks(0, 40, 2352, NULL) == 0 && write_blocks(40, 60, 2352, NULL) == 0, "audio write failed: %d/%02x/%02x",
+              sense_key, sense_asc, sense_ascq);
+        CHECK(track_info(1) == 0 && !(din[5] & 4) && be32(&din[12]) == 100, "open audio track: mode %02x nwa %u", din[5],
+              be32(&din[12]));
+        /* Ejected in the middle of a track, and continued. */
+        recorder_close();
+        load(CDR);
+        CHECK(set_write_page(1, 0, 4, 8) == 0 && write10(100, 1) == 2 && sense_asc == 0x64, "data in an audio track: %02x", sense_asc);
+        CHECK(set_write_page(1, 0, 0, 0) == 0 && write_blocks(100, 20, 2352, NULL) == 0, "the track was not continued");
+        CHECK(close_track() == 0, "CLOSE TRACK failed");
+        CHECK(track_info(0xff) == 0 && din[2] == 2 && be32(&din[12]) == 120 + 157, "next track %d at %u", din[2], be32(&din[12]));
+        CHECK(set_write_page(1, 0, 2, 0) == 0 && write_blocks(277, 50, 2352, NULL) == 0 && close_track() == 0, "track 2 failed");
+        CHECK(read_toc(0, 100) == 2, "a TOC before the session is closed");
+        CHECK(read_toc(3, 100) == 0 && din_len == 4 + 11 * 2 && din[4 + 11 + 3] == 2 && (din[5] & 4) == 0, "PMA: %d bytes", din_len);
+        CHECK(close_session() == 0, "CLOSE SESSION failed");
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e && din[3] == 1 && din[4] == 1 && din[6] == 2, "closed disc %02x, tracks to %d",
+              din[2], din[6]);
+        CHECK(toc_start(1, &ctl) == 0 && ctl == 0 && toc_start(2, &ctl) == 277 && ctl == 0 && toc_start(0xaa, NULL) == 327,
+              "TOC: %ld %ld, lead-out %ld", toc_start(1, NULL), toc_start(2, NULL), toc_start(0xaa, NULL));
+        CHECK(track_info(2) == 0 && be32(&din[8]) == 277 && be32(&din[24]) == 50, "track 2 at %u, %u sectors", be32(&din[8]),
+              be32(&din[24]));
+        CHECK(raw_is(0, 0) && raw_is(119, 119) && raw_is(277, 277) && raw_is(326, 326), "audio read back");
+        CHECK(raw_is_zero(200), "the gap between the tracks is not silent");
+        CHECK(file_size(CDR) == 0 && file_size(CDR ".bin") == 170 * 2352, "files: %ld %ld", file_size(CDR), file_size(CDR ".bin"));
+        /* It plays. */
+        {
+                uint8_t play[12] = {0x47, 0, 0, 0, 5, 52, 0, 5, 54}; /* LBA 277 to 279 */
+                uint8_t sub[12] = {0x42, 0, 0x40, 1, 0, 0, 0, 0, 16};
+                static int16_t out[588 * 2];
+                uint8_t want[2352];
+                CHECK(cmd(play, NULL, 0) == 0, "PLAY AUDIO MSF failed: %d/%02x", sense_key, sense_asc);
+                CHECK(cmd(sub, NULL, 0) == 0 && din[1] == 0x11 && din[6] == 2, "sub-channel: status %02x track %d", din[1], din[6]);
+                image_audio_callback(out, 588 * 2);
+                fill_blocks(want, 277, 1, 2352);
+                CHECK(!memcmp(out, want, sizeof(want)), "the disc plays other audio");
+        }
+        /* The same when it is loaded again, and in a drive that only reads the sheet. */
+        recorder_close();
+        load(CDR);
+        CHECK(toc_start(2, NULL) == 277 && raw_is(326, 326), "after loading it again");
+        CHECK(image_open((char *)CDR ".cue") == 0, "the sheet can't be read");
+        settle();
+        CHECK(toc_start(2, NULL) == 277 && toc_start(0xaa, NULL) == 327 && raw_is(326, 326), "the sheet reads otherwise");
+        image_close();
+        remove_disc(CDR);
+}
+
+static int msf_entry(uint8_t *e, int ctladr, int track, int index, int form, int lba) {
+        e[0] = ctladr;
+        e[1] = track;
+        e[2] = index;
+        e[3] = form;
+        e[4] = 0;
+        e[5] = (lba + 150) / 4500;
+        e[6] = ((lba + 150) / 75) % 60;
+        e[7] = (lba + 150) % 75;
+        return 8;
+}
+
+static int send_cue_sheet(const uint8_t *cue, int len) {
+        uint8_t cdb[12] = {0x5d, 0, 0, 0, 0, 0, len >> 16, len >> 8, len};
+        return cmd(cdb, cue, len);
+}
+
+static int sheet_has(const char *path, const char *text) {
+        static char buf[65536];
+        FILE *f = fopen(path, "r");
+        size_t n = f ? fread(buf, 1, sizeof(buf) - 1, f) : 0;
+        if (f)
+                fclose(f);
+        buf[n] = 0;
+        return strstr(buf, text) != NULL;
+}
+
+/* An audio CD, disc at once: three tracks, one with a pregap of its own and a second index, a pause the drive makes,
+   catalogue number and ISRC. */
+static void test_dao_audio(void) {
+        uint8_t cue[8 * 16];
+        int n = 0, lba;
+
+        use_model(RECORDER);
+        remove_disc(ACD);
+        remove(ABIN);
+        CHECK(!recorder_create_blank(ACD, CD_MEDIA_CDR, 74), "can't create a blank .cue");
+        load(ACD);
+        CHECK(get_config(0, 0) == 0 && feature_current(0x002e) == 1, "CD Mastering not current on a blank CD-R");
+        CHECK(set_write_page(2, 0, 0, 0) == 0, "session at once refused: %d/%02x", sense_key, sense_asc);
+        CHECK(write_blocks(0u - 150, 1, 2352, NULL) == 2 && sense_asc == 0x2c, "written without a cue sheet");
+
+        memcpy(&cue[n], "\x02" "1234567", 8);
+        n += 8;
+        memcpy(&cue[n], "\x02" "890123\0", 8);
+        n += 8;
+        n += msf_entry(&cue[n], 0x01, 0, 0, 0x01, -150);
+        n += msf_entry(&cue[n], 0x01, 1, 0, 0x00, -150);
+        n += msf_entry(&cue[n], 0x01, 1, 1, 0x00, 0);
+        memcpy(&cue[n], "\x03\x02" "ESAAA2", 8);
+        n += 8;
+        memcpy(&cue[n], "\x03\x02" "600001", 8);
+        n += 8;
+        n += msf_entry(&cue[n], 0x21, 2, 0, 0x00, 100);
+        n += msf_entry(&cue[n], 0x21, 2, 1, 0x00, 130);
+        n += msf_entry(&cue[n], 0x21, 2, 2, 0x00, 180);
+        n += msf_entry(&cue[n], 0x01, 3, 0, 0x01, 200);
+        n += msf_entry(&cue[n], 0x01, 3, 1, 0x00, 250);
+        n += msf_entry(&cue[n], 0x01, 0xaa, 1, 0x01, 300);
+        CHECK(send_cue_sheet(cue, n) == 0, "cue sheet refused: %d/%02x/%02x", sense_key, sense_asc, sense_ascq);
+        CHECK(disc_info() == 0 && (din[2] & 3) == 0, "a cue sheet alone changed the disc");
+        /* As cdrecord: the first pregap too, then all but the pause of track 3. */
+        CHECK(write_blocks(0u - 140, 10, 2352, NULL) == 0, "the start of the pregap can't be left out");
+        for (lba = -130; lba < 200; lba += 30)
+                CHECK(write_blocks(lba, 30, 2352, NULL) == 0, "session at once write at %d: %02x/%02x", lba, sense_asc, sense_ascq);
+        CHECK(write_blocks(200, 1, 2352, NULL) == 2, "wrote where the drive makes the pause");
+        CHECK(write_blocks(240, 1, 2352, NULL) == 2, "wrote where the drive makes the pause");
+        CHECK(write_blocks(260, 1, 2352, NULL) == 2 && sense_asc == 0x21, "a hole in a session at once");
+        CHECK(write_blocks(250, 49, 2352, NULL) == 0, "after the pause: %02x/%02x", sense_asc, sense_ascq);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x05, "session at once under way: %02x", din[2]);
+        CHECK(write_blocks(299, 2, 2352, NULL) == 2, "wrote past the lead-out");
+        CHECK(write_blocks(299, 1, 2352, NULL) == 0, "last sector");
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e && din[6] == 3, "the drive did not close the disc: %02x", din[2]);
+        CHECK(sync_cache() == 0, "SYNCHRONIZE CACHE after it");
+
+        CHECK(toc_start(1, NULL) == 0 && toc_start(2, NULL) == 130 && toc_start(3, NULL) == 250 && toc_start(0xaa, NULL) == 300,
+              "TOC: %ld %ld %ld, lead-out %ld", toc_start(1, NULL), toc_start(2, NULL), toc_start(3, NULL), toc_start(0xaa, NULL));
+        CHECK(raw_is(0, 0) && raw_is(99, 99) && raw_is(100, 100) && raw_is(130, 130) && raw_is(199, 199) && raw_is(250, 250) &&
+                      raw_is(299, 299),
+              "audio read back");
+        CHECK(raw_is_zero(200) && raw_is_zero(249), "the pause is not silent");
+        CHECK(file_size(ABIN) == 300 * 2352, "BIN file of %ld bytes", file_size(ABIN));
+        CHECK(sheet_has(ACD, "FILE \"" ABIN "\" BINARY\n") && sheet_has(ACD, "CATALOG 1234567890123\n") &&
+                      sheet_has(ACD, "  TRACK 02 AUDIO\n    FLAGS DCP\n    ISRC ESAAA2600001\n    INDEX 00 00:01:25\n"
+                                     "    INDEX 01 00:01:55\n    INDEX 02 00:02:30\n"),
+              "the sheet is missing something");
+        recorder_close();
+        load(ACD);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e && toc_start(3, NULL) == 250 && raw_is(299, 299), "after loading it again");
+        recorder_close();
+        remove(ACD RECORDER_STATE_SUFFIX);
+        CHECK(image_open((char *)ACD) == 0, "the sheet can't be read");
+        settle();
+        CHECK(toc_start(2, NULL) == 130 && toc_start(0xaa, NULL) == 300 && raw_is(130, 130), "the sheet reads otherwise");
+        image_close();
+}
+
+/* Mixed mode: a data track and two of audio, disc at once. */
+static void test_dao_mixed(void) {
+        uint8_t cue[8 * 9], s[2352];
+        int n = 0, ctl = 0;
+        FILE *f;
+
+        use_model(RECORDER);
+        remove_disc(ACD);
+        remove(ABIN);
+        recorder_create_blank(ACD, CD_MEDIA_CDRW, 80);
+        load(ACD);
+        CHECK(set_write_page(2, 0, 4, 8) == 0, "session at once refused");
+        n += msf_entry(&cue[n], 0x41, 0, 0, 0x14, -150);
+        n += msf_entry(&cue[n], 0x41, 1, 0, 0x10, -150);
+        n += msf_entry(&cue[n], 0x41, 1, 1, 0x10, 0);
+        n += msf_entry(&cue[n], 0x01, 2, 0, 0x00, 60);
+        n += msf_entry(&cue[n], 0x01, 2, 1, 0x00, 210);
+        n += msf_entry(&cue[n], 0x01, 3, 0, 0x00, 260);
+        n += msf_entry(&cue[n], 0x01, 3, 1, 0x00, 261);
+        n += msf_entry(&cue[n], 0x01, 0xaa, 1, 0x01, 300);
+        CHECK(send_cue_sheet(cue, n) == 0, "cue sheet refused: %d/%02x/%02x", sense_key, sense_asc, sense_ascq);
+        CHECK(write_blocks(0u - 150, 60, 2048, NULL) == 0 && write_blocks(0u - 90, 60, 2048, NULL) == 0 &&
+                      write_blocks(0u - 30, 60, 2048, NULL) == 0 && write_blocks(30, 30, 2048, NULL) == 0,
+              "data blocks: %02x/%02x", sense_asc, sense_ascq);
+        CHECK(write_blocks(60, 60, 2352, NULL) == 0 && write_blocks(120, 60, 2352, NULL) == 0 && write_blocks(180, 60, 2352, NULL) == 0 &&
+                      write_blocks(240, 60, 2352, NULL) == 0,
+              "audio blocks: %02x/%02x", sense_asc, sense_ascq);
+        CHECK(toc_start(1, &ctl) == 0 && ctl == 4 && toc_start(2, &ctl) == 210 && ctl == 0 && toc_start(3, NULL) == 261 &&
+                      toc_start(0xaa, NULL) == 300,
+              "TOC: %ld %ld %ld", toc_start(1, NULL), toc_start(2, NULL), toc_start(3, NULL));
+        CHECK(data_is(0, 0) && data_is(59, 59) && raw_is(60, 60) && raw_is(210, 210) && raw_is(299, 299), "read back");
+        CHECK(track_info(1) == 0 && (din[5] & 4) && (din[6] & 0x0f) == 1 && track_info(2) == 0 && !(din[5] & 4), "modes of the tracks");
+        f = fopen(ABIN, "rb");
+        fseek(f, 59 * 2352, SEEK_SET);
+        CHECK(f && fread(s, 2352, 1, f) == 1 && s[15] == 1 && sector_is_sound(s, 59), "the raw data sector is wrong");
+        if (f)
+                fclose(f);
+        s[1000] ^= 1;
+        CHECK(!sector_is_sound(s, 59), "the check of the sector finds nothing wrong");
+        CHECK(sheet_has(ACD, "TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    INDEX 00 00:00:60\n    INDEX 01 00:02:60\n"),
+              "sheet of a mixed mode disc");
+        /* Blanked, nothing of it is left. */
+        {
+                uint8_t blank[12] = {0xa1, 1};
+                CHECK(cmd(blank, NULL, 0) == 0 && disc_info() == 0 && (din[2] & 0x0f) == 0, "BLANK: %02x", din[2]);
+                CHECK(file_size(ABIN) <= 0 && file_size(ACD) == 0, "blanked disc: %ld and %ld bytes", file_size(ABIN), file_size(ACD));
+                CHECK(read10(0, 1) == 2, "a blanked disc reads");
+        }
+        recorder_close();
+}
+
+/* One data track at once is still an ISO; and cue sheets a drive refuses. */
+static void test_dao_data(void) {
+        uint8_t cue[8 * 5], bad[8 * 5];
+        int n = 0, lba;
+
+        use_model(RECORDER);
+        remove_disc(CDR);
+        recorder_create_blank(CDR, CD_MEDIA_CDR, 80);
+        load(CDR);
+        CHECK(set_write_page(2, 0, 4, 8) == 0, "session at once refused");
+        n += msf_entry(&cue[n], 0x41, 0, 0, 0x14, -150);
+        n += msf_entry(&cue[n], 0x41, 1, 0, 0x10, -150);
+        n += msf_entry(&cue[n], 0x41, 1, 1, 0x10, 0);
+        n += msf_entry(&cue[n], 0x41, 0xaa, 1, 0x14, 90);
+
+        CHECK(send_cue_sheet(cue, n - 8) == 2 && sense_asc == 0x26, "a cue sheet without lead-out");
+        memcpy(bad, cue, n);
+        bad[8 * 2 + 1] = 3;
+        CHECK(send_cue_sheet(bad, n) == 2 && sense_asc == 0x26, "a cue sheet with tracks missing");
+        memcpy(bad, cue, n);
+        bad[8 * 1 + 3] = bad[8 * 2 + 3] = 0x40;
+        CHECK(send_cue_sheet(bad, n) == 2 && sense_asc == 0x26, "a cue sheet with sub-channels");
+        memcpy(bad, cue, n);
+        bad[8 * 3 + 5] = 81;
+        CHECK(send_cue_sheet(bad, n) == 2 && sense_asc == 0x21, "a cue sheet longer than the disc: %02x", sense_asc);
+
+        CHECK(send_cue_sheet(cue, n) == 0, "cue sheet refused");
+        for (lba = -150; lba < 90; lba += 30)
+                CHECK(write10(lba, 30) == 0, "write at %d: %02x/%02x", lba, sense_asc, sense_ascq);
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e, "disc not closed: %02x", din[2]);
+        CHECK(file_size(CDR) == 90 * 2048 && file_matches(CDR, 90) && file_size(CDR ".bin") < 0 && file_size(CDR ".cue") < 0,
+              "not an ISO: %ld bytes", file_size(CDR));
+        CHECK(send_cue_sheet(cue, n) == 2 && sense_asc == 0x2c, "a cue sheet for a closed disc");
+        recorder_close();
+
+        /* The same as a test write. */
+        recorder_create_blank(CDR, CD_MEDIA_CDR, 80);
+        load(CDR);
+        CHECK(set_write_page(0x12, 0, 4, 8) == 0 && send_cue_sheet(cue, n) == 0, "a test write of a session at once");
+        for (lba = -150; lba < 90; lba += 30)
+                CHECK(write10(lba, 30) == 0, "test write at %d: %02x/%02x", lba, sense_asc, sense_ascq);
+        CHECK(sync_cache() == 0 && disc_info() == 0 && (din[2] & 3) == 0 && file_size(CDR) == 0, "it wrote the disc");
+        recorder_close();
+        CHECK(set_write_page(1, 0, 4, 8) == 0, "back to track at once");
+}
+
+/* Bits of a data sector as the disc has them, made here a bit at a time. */
+static void scramble(uint8_t *s) {
+        int reg = 1, i, j;
+        for (i = 12; i < 2352; i++)
+                for (j = 0; j < 8; j++) {
+                        int out = reg & 1, in = (reg ^ (reg >> 1)) & 1;
+                        s[i] ^= out << j;
+                        reg = (reg >> 1) | (in << 14);
+                }
+}
+
+/* A raw session as cdrecord -raw96r writes it: lead-in, a data track, one of audio, lead-out, each block with its
+   sub-channels. Also with 16 bytes of P and Q. */
+static void test_raw(int block_type) {
+        int size = block_type == 1 ? 2368 : 2448, lba, ctl = 0;
+        uint8_t b[2448];
+
+        use_model(RECORDER);
+        remove_disc(CDR);
+        recorder_create_blank(CDR, CD_MEDIA_CDR, 80);
+        load(CDR);
+        CHECK(set_write_page(3, 0, 0, 0) == 2 && sense_asc == 0x26, "raw without sub-channels accepted");
+        CHECK(set_write_page(3, 0, 0, block_type) == 0, "raw write refused: %d/%02x", sense_key, sense_asc);
+        for (lba = -300; lba < 280; lba++) {
+                uint8_t q[12] = {0};
+                int track = lba < -150 ? 0 : lba < 60 ? 1 : lba < 250 ? 2 : 0xaa, i;
+
+                memset(b, 0, sizeof(b));
+                if (track == 1 && lba >= 0) {
+                        memset(&b[1], 0xff, 10);
+                        b[15] = 1;
+                        fill_blocks(&b[16], lba, 1, 2048);
+                } else if (track == 1) {
+                        memset(&b[1], 0xff, 10);
+                        b[15] = 1;
+                } else if (track == 2)
+                        fill_blocks(b, lba, 1, 2352);
+                if (track == 1)
+                        scramble(b);
+                q[0] = track == 1 ? 0x41 : 0x01;
+                q[1] = track;
+                q[2] = lba < 0 || (lba >= 60 && lba < 210) ? 0 : 1;
+                if (lba == 100) /* the catalogue number comes in some sectors in place of the position */
+                        q[0] = 0x02, q[1] = 0x12, q[2] = 0x34;
+                if (block_type == 1)
+                        memcpy(&b[2352], q, 12);
+                else
+                        for (i = 0; i < 96; i++)
+                                b[2352 + i] = ((q[i / 8] >> (7 - i % 8)) & 1) ? 0x40 : 0;
+                if (write_blocks(lba, 1, size, b)) {
+                        CHECK(0, "raw write at %d: %d/%02x/%02x", lba, sense_key, sense_asc, sense_ascq);
+                        break;
+                }
+        }
+        CHECK(write_blocks(290, 1, size, b) == 2 && sense_asc == 0x21, "a hole in a raw session");
+        CHECK(sync_cache() == 0, "SYNCHRONIZE CACHE failed");
+        CHECK(disc_info() == 0 && (din[2] & 0x0f) == 0x0e && din[6] == 2, "raw disc not closed: %02x", din[2]);
+        CHECK(toc_start(1, &ctl) == 0 && ctl == 4 && toc_start(2, &ctl) == 210 && ctl == 0 && toc_start(0xaa, NULL) == 250,
+              "TOC: %ld %ld, lead-out %ld", toc_start(1, NULL), toc_start(2, NULL), toc_start(0xaa, NULL));
+        CHECK(data_is(0, 0) && data_is(59, 59) && raw_is(60, 60) && raw_is(210, 210) && raw_is(249, 249), "read back");
+        recorder_close();
+        remove_disc(CDR);
+}
+
+/* State files as they were before a disc could hold more than one data track, and files that are not of the disc. */
+static void test_old_discs(void) {
+        FILE *f;
+        static uint8_t buf[2048 * 30];
+
+        use_model(RECORDER);
+        remove_disc(CDR);
+        fill(buf, 0, 30);
+        f = fopen(CDR, "wb");
+        fwrite(buf, sizeof(buf), 1, f);
+        fclose(f);
+        f = fopen(CDR RECORDER_STATE_SUFFIX, "w");
+        fprintf(f, "metapc-recordable-disc 1\nmedia cd-rw\ncapacity 359850\ndisc complete\ntrack closed\nwritten 30\nreserved 0\n");
+        fclose(f);
+        load(CDR);
+        CHECK(disc_info() == 0 && din[2] == 0x1e && toc_start(0xaa, NULL) == 30 && read10(29, 1) == 0, "an old complete disc: %02x",
+              din[2]);
+        recorder_close();
+        f = fopen(CDR RECORDER_STATE_SUFFIX, "w");
+        fprintf(f, "metapc-recordable-disc 1\nmedia cd-r\ncapacity 359850\ndisc appendable\ntrack open\nwritten 10\nreserved 0\n");
+        fclose(f);
+        load(CDR);
+        CHECK(track_info(0xff) == 0 && din[2] == 1 && be32(&din[12]) == 30, "an old open track: track %d nwa %u", din[2],
+              be32(&din[12]));
+        CHECK(set_write_page(1, 0, 4, 8) == 0 && write10(30, 5) == 0 && close_track() == 0 && close_session() == 0,
+              "an old disc can't be finished");
+        recorder_close();
+        /* And what is written of a disc like those is as it was. */
+        {
+                char got[512];
+                size_t n;
+                f = fopen(CDR RECORDER_STATE_SUFFIX, "r");
+                n = f ? fread(got, 1, sizeof(got) - 1, f) : 0;
+                got[n] = 0;
+                if (f)
+                        fclose(f);
+                CHECK(!strcmp(got, "metapc-recordable-disc 1\nmedia cd-r\ncapacity 359850\ndisc complete\ntrack closed\n"
+                                   "written 35\nreserved 0\n"),
+                      "state of a plain disc:\n%s", got);
+        }
+        remove_disc(CDR);
+
+        f = fopen(ABIN, "wb");
+        fwrite(buf, 100, 1, f);
+        fclose(f);
+        remove_disc(ACD);
+        CHECK(recorder_create_blank(ACD, CD_MEDIA_CDR, 80) != 0 && file_size(ABIN) == 100, "a blank took a BIN file that is not its own");
+        remove(ABIN);
+        f = fopen(ACD, "wb");
+        fwrite("REM\n", 4, 1, f);
+        fclose(f);
+        CHECK(recorder_make_rewritable(ACD) != 0 && file_size(ACD) == 4, "a CUE sheet made a CD-RW");
+        remove_disc(ACD);
+        CHECK(recorder_create_blank(ACD, CD_MEDIA_DVDR, 0) != 0, "a DVD in a CUE sheet");
+}
+
 /* ---------------------------------------------------------------- DVD recorder */
 
 static const char *DVD_RECORDER = "PCemDVDRW (DVD-RW recorder)";
@@ -602,11 +1120,6 @@ static int read_dvd_structure(int format) {
 
 static int close_function(int function) {
         uint8_t cdb[12] = {0x5b, 0x01, function, 0, 0, function == 1 ? 1 : 0};
-        return cmd(cdb, NULL, 0);
-}
-
-static int sync_cache(void) {
-        uint8_t cdb[12] = {0x35, 0x02};
         return cmd(cdb, NULL, 0);
 }
 
@@ -949,6 +1462,13 @@ int main(void) {
         test_reserve();
         test_pacing();
         test_read_only();
+        test_tao_audio();
+        test_dao_audio();
+        test_dao_mixed();
+        test_dao_data();
+        test_raw(3);
+        test_raw(1);
+        test_old_discs();
         test_dvd_plus_r();
         test_dvd_plus_rw();
         test_dvd_minus_r();
@@ -959,8 +1479,9 @@ int main(void) {
         test_dvd_pacing();
         test_media_events();
 
-        remove(CDR);
-        remove(CDR RECORDER_STATE_SUFFIX);
+        remove_disc(CDR);
+        remove_disc(ACD);
+        remove(ABIN);
         remove(CDRW);
         remove(CDRW RECORDER_STATE_SUFFIX);
         remove(DVD);

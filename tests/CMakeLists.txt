@@ -557,7 +557,10 @@ add_test(NAME tape-deck COMMAND test-tape)
 # ejected half burnt, write pacing, drives that cannot write.
 add_executable(test-cd-recorder
         ${CMAKE_SOURCE_DIR}/src/scsi/scsi_cd.c
+        ${CMAKE_SOURCE_DIR}/src/cdrom/cdrom-image.cc
         ${CMAKE_SOURCE_DIR}/src/cdrom/cdrom-recorder.c
+        ${CMAKE_SOURCE_DIR}/src/cdrom/cdrom-sector.c
+        ${CMAKE_SOURCE_DIR}/src/dosbox/cdrom_image.cpp
         cdrom/test_cd_recorder.c
         )
 target_compile_options(test-cd-recorder PRIVATE -fno-common)
@@ -568,6 +571,7 @@ add_test(NAME cd-recorder COMMAND test-cd-recorder)
 add_executable(test-cd-image
         ${CMAKE_SOURCE_DIR}/src/cdrom/cdrom-image.cc
         ${CMAKE_SOURCE_DIR}/src/cdrom/cdrom-recorder.c
+        ${CMAKE_SOURCE_DIR}/src/cdrom/cdrom-sector.c
         ${CMAKE_SOURCE_DIR}/src/dosbox/cdrom_image.cpp
         cdrom/test_cd_image.cc
         )

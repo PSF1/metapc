@@ -3,17 +3,25 @@
 
 /* Recordable CD and DVD images: the disc a recorder model burns to.
 
-   A recordable disc is two files: the image, which holds the data track
-   sector for sector (2048 bytes each, LBA 0 first, so a closed disc is a
-   plain .iso any reader loads), and next to it a small text file, the image
+   A recordable disc is an image and, next to it, a small text file, the image
    name plus ".burn", with the state of the disc: media (CD-R, CD-RW, DVD-R,
-   DVD-RW, DVD+R or DVD+RW), capacity, blank / appendable / complete, the
-   state of the track and whether a DVD+RW or DVD-RW is formatted. A disc
+   DVD-RW, DVD+R or DVD+RW), capacity, blank / appendable / complete, its
+   sessions and tracks and whether a DVD+RW or DVD-RW is formatted. A disc
    ejected half burnt keeps its state there and can be continued.
 
-   Phases 1 and 2 of the recorder: one data track in one session. A formatted
-   DVD+RW (or a DVD-RW in restricted overwrite) is written anywhere: its image
-   holds the sectors up to the last one written, and reads zeroes past it. */
+   The image holds the first track of the disc, when it is data, sector for
+   sector (2048 bytes each, LBA 0 first): a disc of one data track is a plain
+   .iso any reader loads. Whatever else is burnt (audio, more tracks, more
+   sessions) goes to the image name plus ".bin", raw (2352 bytes a sector), and
+   the image name plus ".cue" is a CUE sheet of the whole disc, REM SESSION
+   lines included, brought up to date every time a session is closed. A disc
+   whose image is itself called .cue is a CUE sheet from the start, with all
+   its tracks in the .bin file of the same name.
+
+   A CD is written track at once, session at once from a cue sheet, or raw. DVDs
+   have one track in one session. A formatted DVD+RW (or a DVD-RW in restricted
+   overwrite) is written anywhere: its image holds the sectors up to the last
+   one written, and reads zeroes past it. */
 
 #include <stdint.h>
 
@@ -24,6 +32,8 @@ extern "C" {
 #include "ide_atapi.h"
 
 #define RECORDER_STATE_SUFFIX ".burn"
+#define RECORDER_SHEET_SUFFIX ".cue"
+#define RECORDER_DATA_SUFFIX ".bin"
 
 /* Disc sizes, in minutes: 74 (650 MB) and 80 (700 MB) are the usual ones. */
 #define RECORDER_MIN_MINUTES 1
@@ -41,11 +51,12 @@ uint32_t recorder_capacity(int media, int minutes);
 int recorder_media_from_name(const char *name);
 const char *recorder_media_name(int media);
 
-/* Makes a blank disc of media (CD_MEDIA_*): an empty image at path and its state file. Overwrites both.
+/* Makes a blank disc of media (CD_MEDIA_*): an empty image at path and its state file. Overwrites both, and the
+   .bin and .cue files of the disc that was there; fails if files of those names are there and no such disc.
    A blank DVD+RW is unformatted, a blank DVD-RW in sequential recording. Returns 0 on success. */
 int recorder_create_blank(const char *path, int media, int minutes);
 /* Turns an existing image into a rewritable disc that holds it: a complete CD-RW (that can be blanked and burnt
-   again), or a formatted DVD+RW when the image is bigger than any CD. Returns 0 on success. */
+   again), or a formatted DVD+RW when the image is bigger than any CD. A CUE sheet can't be. Returns 0 on success. */
 int recorder_make_rewritable(const char *path);
 /* 1 if path has a state file next to it, i.e. is a recordable disc. */
 int recorder_is_image(const char *path);

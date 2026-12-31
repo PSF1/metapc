@@ -4,6 +4,8 @@
 #include "scsi.h"
 
 struct cd_recordable_t;
+struct cd_track_t;
+struct cd_write_mode_t;
 
 /*ATAPI stuff*/
 typedef struct ATAPI {
@@ -38,13 +40,20 @@ typedef struct ATAPI {
            success or the sense data to report, packed with CD_WRITE_ERROR(). */
         /* Fills in *info and returns 1 when the disc loaded can be written (a recordable disc), else 0. */
         int (*recordable)(struct cd_recordable_t *info);
-        /* Writes count 2048-byte sectors at lba. With b == NULL it only checks that the write may go ahead. */
-        int (*writesectors)(const uint8_t *b, uint32_t lba, int count);
-        /* RESERVE TRACK: gives the open track a fixed size in sectors. */
+        /* Fills in *track for the track of that number written to the disc, open or closed. Returns 0 if there is none. */
+        int (*track)(int number, struct cd_track_t *track);
+        /* Bytes of a block of a WRITE at lba in that mode, 0 if it can't be written so. */
+        int (*write_block_size)(uint32_t lba, const struct cd_write_mode_t *mode);
+        /* Writes count blocks at lba (a session starts with its pregap: the first one, at LBA -150). With b == NULL
+           it only checks that the write may go ahead. */
+        int (*writesectors)(const uint8_t *b, uint32_t lba, int count, const struct cd_write_mode_t *mode);
+        /* SEND CUE SHEET: the layout of the session at once to be written, len bytes in entries of 8. */
+        int (*send_cue_sheet)(const uint8_t *b, int len);
+        /* RESERVE TRACK: opens the next track with a fixed size in sectors. */
         int (*reserve_track)(uint32_t size);
         int (*close_track)(void);
-        /* Closes the session and, as multisession is not supported yet, the disc. */
-        int (*close_session)(void);
+        /* Closes the session and, unless next_session (another one may follow), the disc. */
+        int (*close_session)(int next_session);
         /* BLANK (CD-RW and DVD-RW): type is the blanking type of the command. */
         int (*blank)(int type);
         /* FORMAT UNIT (DVD+RW, DVD-RW): format_type is the type of the format descriptor (0x26 DVD+RW; 0x00, 0x10,
@@ -59,10 +68,9 @@ typedef struct ATAPI {
 #define CD_DISC_CD 1
 #define CD_DISC_DVD 2
 
-/* A recordable disc, as a recorder backend describes it. Phases 1 and 2 write one data track in one session, so
-   track 1 starts at LBA 0 and the image holds that track sector for sector. Write-once and sequential discs take
-   it at the next writable address; a formatted DVD+RW, or a DVD-RW formatted to restricted overwrite, is one
-   track the size of the disc that takes writes anywhere. */
+/* A recordable disc, as a recorder backend describes it: sessions of tracks, written at the next writable address.
+   Only the last track of the last session may be open. A formatted DVD+RW, or a DVD-RW formatted to restricted
+   overwrite, is one track the size of the disc that takes writes anywhere. */
 #define CD_MEDIA_CDR 1
 #define CD_MEDIA_CDRW 2
 #define CD_MEDIA_DVDR 3   /* DVD-R */
@@ -74,22 +82,66 @@ typedef struct ATAPI {
 #define CD_MEDIA_IS_ERASABLE(m) ((m) == CD_MEDIA_CDRW || (m) == CD_MEDIA_DVDRW || (m) == CD_MEDIA_DVDPRW)
 
 #define CD_WDISC_BLANK 0
-#define CD_WDISC_APPENDABLE 1 /* track 1 open or closed, session still open */
+#define CD_WDISC_APPENDABLE 1 /* the last session still open, or closed so that another one may follow */
 #define CD_WDISC_COMPLETE 2
 
-#define CD_WTRACK_NONE 0 /* nothing written or reserved yet: track 1 is the blank invisible track */
+#define CD_WTRACK_NONE 0 /* nothing written or reserved yet in the last session: it only has the blank invisible track */
 #define CD_WTRACK_OPEN 1
 #define CD_WTRACK_CLOSED 2
 
 typedef struct cd_recordable_t {
         int media;         /* CD_MEDIA_* */
         int disc;          /* CD_WDISC_* */
-        int track;         /* CD_WTRACK_*: state of track 1 */
+        int track;         /* CD_WTRACK_*: state of the last track of the last session */
         uint32_t capacity; /* sectors the disc holds: the start of the last possible lead-out */
-        uint32_t written;  /* sectors written to track 1 */
-        uint32_t reserved; /* size given to track 1 by RESERVE TRACK, 0 if none */
+        uint32_t written;  /* end of what is written: with an open track, the next writable address */
+        uint32_t reserved; /* size given to the last track by RESERVE TRACK, 0 if none */
         int formatted;     /* DVD+RW formatted, DVD-RW in restricted overwrite: random access writes */
+        int has_toc;       /* there are closed tracks a READ TOC can list */
+        int sessions;      /* on the disc, the one still open (or still empty) included */
+        int first_track;   /* of the last session: its first track */
+        int last_track;    /* the last one written, open or closed; 0: none */
+        int next_track;    /* the invisible track: the one a write would start, 0 if none (a track is open, or the disc
+                              complete) */
+        uint32_t next_start; /* where it starts */
 } cd_recordable_t;
+
+#define CD_TRACK_AUDIO 0
+#define CD_TRACK_MODE1 1
+#define CD_TRACK_MODE2 2
+
+typedef struct cd_track_t {
+        int session;
+        int kind;       /* CD_TRACK_* */
+        int control;    /* Q sub-channel control nibble: 4 data; 1 pre-emphasis, 2 copy permitted, 8 four channels */
+        int open;       /* not closed yet */
+        uint32_t start; /* its INDEX 01 */
+        uint32_t end;   /* after its last sector */
+} cd_track_t;
+
+#define CD_TRACK_DATA 4 /* control: a data track */
+
+/* Write types of the write parameters mode page. */
+#define CD_WRITE_PACKET 0
+#define CD_WRITE_TAO 1 /* track at once */
+#define CD_WRITE_SAO 2 /* session at once: what is in each sector comes in a cue sheet */
+#define CD_WRITE_RAW 3 /* the whole session as it goes on the disc, sub-channels, lead-in and lead-out included */
+
+/* Data block types of the same page. */
+#define CD_BLOCK_RAW 0       /* 2352 bytes */
+#define CD_BLOCK_RAW_PQ 1    /* and 16 of P and Q sub-channels */
+#define CD_BLOCK_RAW_PACK 2  /* and 96 of P-W sub-channels, in packs */
+#define CD_BLOCK_RAW_PW 3    /* and 96 of P-W sub-channels, raw */
+#define CD_BLOCK_MODE1 8     /* 2048 bytes */
+#define CD_BLOCK_XA_FORM1 10 /* CD-ROM XA mode 2 form 1: 2048 bytes */
+#define CD_BLOCK_XA_FORM1_SUB 11 /* the same with its 8-byte subheader first */
+
+typedef struct cd_write_mode_t {
+        int write_type;   /* CD_WRITE_* */
+        int block_type;   /* CD_BLOCK_* */
+        int control;      /* of the track, for a track at once */
+        int next_session; /* for a session closed as soon as it is written (CD_WRITE_SAO, CD_WRITE_RAW): another may follow */
+} cd_write_mode_t;
 
 /* A disc that takes writes anywhere (formatted DVD+RW, restricted overwrite DVD-RW). */
 #define CD_RECORDABLE_RANDOM(info) ((info)->formatted && ((info)->media == CD_MEDIA_DVDPRW || (info)->media == CD_MEDIA_DVDRW))

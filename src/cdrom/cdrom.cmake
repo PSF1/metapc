@@ -4,6 +4,7 @@ set(PCEM_PRIVATE_API ${PCEM_PRIVATE_API}
         ${CMAKE_SOURCE_DIR}/includes/private/cdrom/cdrom-ioctl.h
         ${CMAKE_SOURCE_DIR}/includes/private/cdrom/cdrom-null.h
         ${CMAKE_SOURCE_DIR}/includes/private/cdrom/cdrom-recorder.h
+        ${CMAKE_SOURCE_DIR}/includes/private/cdrom/cdrom-sector.h
         )
 
 set(PCEM_SRC ${PCEM_SRC}
@@ -11,6 +12,7 @@ set(PCEM_SRC ${PCEM_SRC}
         cdrom/cdrom-host.c
         cdrom/cdrom-null.c
         cdrom/cdrom-recorder.c
+        cdrom/cdrom-sector.c
         )
 
 if(${CMAKE_SYSTEM_NAME} STREQUAL "Linux")

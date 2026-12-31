@@ -11,7 +11,7 @@ extern "C" {
 char image_path[1024];
 static int image_changed = 0;
 
-extern ATAPI image_atapi;
+extern "C" ATAPI image_atapi;
 
 CDROM_Interface_Image *cdrom = NULL;
 
@@ -407,6 +407,26 @@ static int image_readtoc_raw(unsigned char *b, int maxlen) {
         return len;
 }
 
+static int image_track(int number, cd_track_t *track) {
+        int first_track, last_track, num;
+        unsigned char attr;
+        TMSF tmsf;
+
+        if (!cdrom)
+                return 0;
+        cdrom->GetAudioTracks(first_track, last_track, tmsf);
+        if (number < first_track || number > last_track)
+                return 0;
+        cdrom->GetAudioTrackInfo(number, num, tmsf, attr);
+        track->session = cdrom->GetTrackSession(number);
+        track->kind = (attr == AUDIO_TRACK) ? CD_TRACK_AUDIO : CD_TRACK_MODE1;
+        track->control = attr & 0x0f;
+        track->open = 0;
+        track->start = cdrom->GetTrackStart(number);
+        track->end = cdrom->GetTrackEnd(number);
+        return 1;
+}
+
 static uint32_t image_size() { return cdrom_capacity; }
 
 static int image_status() {
@@ -427,13 +447,44 @@ static int image_status() {
 }
 void image_reset() {}
 
+void image_reader_close(void) {
+        CDROM_Interface_Image *old = cdrom;
+
+        image_cd_state = CD_STOPPED;
+        cdrom = NULL;
+        cdrom_capacity = 0;
+        delete old;
+}
+
+static int reader_open(char *path) {
+        CDROM_Interface_Image *image = new CDROM_Interface_Image();
+
+        image_reader_close();
+        if (!image->SetDevice(path, false)) {
+                delete image;
+                return 1;
+        }
+        image_cd_pos = 0;
+        cd_buflen = 0;
+        cdrom_capacity = image->GetLeadoutSector();
+        cdrom = image;
+        return 0;
+}
+
+int image_reader_open(const char *path, uint32_t leadout) {
+        char p[1100];
+
+        snprintf(p, sizeof(p), "%s", path);
+        if (reader_open(p))
+                return 1;
+        cdrom->SetLeadout(leadout);
+        cdrom_capacity = cdrom->GetLeadoutSector();
+        return 0;
+}
+
 void image_close(void) {
         recorder_close();
-        image_cd_state = CD_STOPPED;
-        if (cdrom) {
-                delete cdrom;
-                cdrom = NULL;
-        }
+        image_reader_close();
         //        memset(image_path, 0, 1024);
 }
 
@@ -457,15 +508,8 @@ int image_open(char *fn) {
         }
         image_close(); /* the image that was there */
 
-        cdrom = new CDROM_Interface_Image();
-        if (!cdrom->SetDevice(fn, false)) {
-                image_close();
+        if (reader_open(fn))
                 return 1;
-        }
-        image_cd_state = CD_STOPPED;
-        image_cd_pos = 0;
-        cd_buflen = 0;
-        cdrom_capacity = cdrom->GetLeadoutSector();
         atapi = &image_atapi;
         return 0;
 }
@@ -499,4 +543,6 @@ ATAPI image_atapi = {image_ready,
                      image_stop,
                      image_exit,
                      image_disc_type,
-                     NULL};
+                     NULL,
+                     NULL,
+                     image_track};

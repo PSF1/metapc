@@ -160,6 +160,7 @@ class CDROM_Interface_Image : public CDROM_Interface {
         int GetSessions();
         int GetTrackSession(int track);
         int GetTrackStart(int track);
+        int GetTrackEnd(int track);
         int GetSessionLeadout(int session);
         /* Ends the last track, and the disc, at that sector: the file may already hold what comes after it. */
         void SetLeadout(int sector);

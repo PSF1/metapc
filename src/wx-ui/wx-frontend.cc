@@ -556,14 +556,16 @@ static void insert_blank_cdrom(wxWindow *hwnd, int media) {
         if (sel < 0)
                 return;
         wxString file;
-        if (!wx_getsfile(hwnd, "CD image (*.iso)|*.iso|All files (*.*)|*.*", "", "iso", file))
+        if (!wx_getsfile(hwnd, "CD image (*.iso)|*.iso|CUE sheet and BIN file (*.cue)|*.cue|All files (*.*)|*.*", "", "iso",
+                         file))
                 return;
         char path[1024];
         wx_strlcpy(path, file, sizeof(path));
         if (cdrom_drive == CDROM_IMAGE && !strcmp(image_path, path))
                 eject_cdrom(); /* the disc in the drive is the file being replaced */
         if (recorder_create_blank(path, media, sel ? 80 : 74)) {
-                wx_messagebox(hwnd, "Could not create " + file, "MetaPC", wxOK | wxICON_ERROR);
+                wx_messagebox(hwnd, "Could not create " + file + ". A .bin or .cue file of that name may be another disc's.", "MetaPC",
+                              wxOK | wxICON_ERROR);
                 return;
         }
         load_cdrom_image(file, true);
