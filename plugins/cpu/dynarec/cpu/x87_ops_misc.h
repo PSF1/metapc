@@ -455,6 +455,8 @@ static inline double x87_sign(double d, int flip) {
         return u.d;
 }
 
+#define X87_HUGE 1.7976931348623157e308 /* above it, the infinity */
+
 static int opFCHS(uint32_t fetchdat) {
         FP_ENTER();
         cpu_state.pc++;
@@ -494,6 +496,8 @@ static int opFTST(uint32_t fetchdat) {
 }
 
 static int opFXAM(uint32_t fetchdat) {
+        x87_td td;
+
         FP_ENTER();
         cpu_state.pc++;
         if (fplog)
@@ -503,9 +507,14 @@ static int opFXAM(uint32_t fetchdat) {
                 cpu_state.npxs |= (C0 | C3);
         else if (ST(0) == 0.0)
                 cpu_state.npxs |= C3;
-        else
+        else if (ST(0) != ST(0)) /*a NaN*/
+                cpu_state.npxs |= C0;
+        else if (x87_sign(ST(0), 0) > X87_HUGE) /*an infinity*/
+                cpu_state.npxs |= (C0 | C2);
+        else /*a denormal double is a normal number in an x87's register*/
                 cpu_state.npxs |= C2;
-        if (ST(0) < 0.0)
+        td.d = ST(0);
+        if (td.i >> 63)
                 cpu_state.npxs |= C1;
         CLOCK_CYCLES(x87_timings.fxam);
         return 0;
@@ -723,8 +732,6 @@ static double x87_indefinite() {
         u.i = 0xfff8000000000000ull;
         return u.d;
 }
-
-#define X87_HUGE 1.7976931348623157e308 /* above it, the infinity */
 
 /* FPREM and FPREM1: what is left of ST(0) after taking ST(1) from it a whole
    number of times, exactly, and the three low bits of that number in C0, C3
