@@ -13,7 +13,7 @@ core:
 | `../winchip` | IDT WinChip, WinChip 2; VIA Cyrix III |
 | `../pentium` | Intel Pentium, Pentium MMX (also two on the dual-processor Tyan S1564D) |
 | `../k6` | AMD K6, K6-2, K6-III, K6-2+, K6-III+ |
-| `../p6` | Intel Pentium Pro, Pentium II, Celeron |
+| `../p6` | Intel Pentium Pro, Pentium II, Celeron (also two Pentium Pros on the dual-processor NexCom PEAK 6020) |
 
 MetaPC compiles the plugin of a CPU, these files with it, with TinyCC
 (libtcc) when a machine with that CPU starts; nothing has to be built by

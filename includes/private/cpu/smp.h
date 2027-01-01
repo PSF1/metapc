@@ -9,7 +9,7 @@
   own copy of the C plugin's core, compiled for it. The first CPU (the
   bootstrap processor, BSP) owns the machine's time; the others are
   application processors (APs), which wait for a STARTUP IPI after reset, as
-  a Dual processor Pentium does. The CPUs run in periods of emulated time,
+  a Dual processor Pentium or a Pentium Pro does. The CPUs run in periods of emulated time,
   after which the timers fire; smp_exec() runs them, in one of two ways:
 
   - Threads (the default): each AP runs on a host thread of its own, at the
@@ -26,7 +26,7 @@
     to the cycle, for the tests and for bisecting by emulated time; the
     built-in core always runs this way.
 
-  Only Pentiums with a local APIC can be paired, on the built-in dynarec core
+  Only CPUs with a local APIC can be paired (smp_cpu_has_apic()), on the built-in dynarec core
   or on a C plugin built on plugins/cpu/dynarec.*/
 
 #define SMP_MAX_CPUS 2
@@ -36,6 +36,9 @@ extern int smp_cpus;
 #ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
 extern int smp_cpu;
 #endif
+
+/*Whether the machine's CPU has a local APIC: a Pentium, Pentium Pro or Pentium II.*/
+int smp_cpu_has_apic(void);
 
 /*Starts the board's CPUs (1 or 2), their local APICs included; once at machine start. threads:
   the APs run on their own host threads (1), or every CPU takes turns on one (0).*/

@@ -18,6 +18,8 @@
 #include "x87.h"
 #include "cpu.h"
 #include "mem.h"
+#include "device.h"
+#include "model.h"
 #include "codegen.h"
 #include "timer.h"
 #include "386_common.h"
@@ -35,6 +37,9 @@ extern void makemod1table();
 /*smp_cpus: in 386_common.c, with the CPUs' contexts*/
 
 enum { SMP_RUNNING = 0, SMP_WAIT_STARTUP };
+
+/*Where each CPU has its SMBASE after a reset; an INIT leaves it as it is.*/
+#define SMBASE_RESET 0x30000
 
 /*What the scheduler knows of each CPU. Its state is its cpu_ctx_t (cpu_ctx.h), where it stays
   while other CPUs run.*/
@@ -72,6 +77,7 @@ static void ctx_clear(void) {
         ctx->index = keep.index;
         nmi_enable = 1;
         recomp_page = -1;
+        cpu_state.smbase = SMBASE_RESET;
         get_phys_virt = 0xffffffff;
         ctx->state.old_fp_control = keep.state.old_fp_control;
         ctx->state.new_fp_control = keep.state.new_fp_control;
@@ -423,17 +429,19 @@ static void smp_cpu_reset(int hard) {
                 cycles = 0;
         } else
                 apic_reset_cpu(0);
+        memset(cpu_apic_off, 0, sizeof(cpu_apic_off[0]) * SMP_MAX_CPUS);
         for (c = 1; c < smp_cpus; c++) {
                 cpus[c].run_state = SMP_WAIT_STARTUP;
                 cpus[c].fresh = 1;
                 cpus[c].init_pending = 0;
                 cpus[c].startup_pending = 0;
                 cpus[c].halted = 0;
+                if (hard)
+                        cpu_ctxs[c].state.smbase = SMBASE_RESET;
                 apic_reset_cpu(c);
         }
         if (locked)
                 smp_io_unlock();
-        (void)hard;
 }
 
 void smp_send_init(int cpu) {
@@ -464,6 +472,13 @@ int smp_cpu_if(int cpu) { return (cpu_ctxs[cpu].state.flags & I_FLAG) ? 1 : 0; }
 int smp_cpu_waiting(int cpu) { return cpu > 0 && cpu < smp_cpus && cpus[cpu].run_state == SMP_WAIT_STARTUP; }
 
 int smp_cpu_busy(int cpu) { return (cpu >= 0 && cpu < smp_cpus) ? act_percent[cpu] : -1; }
+
+/*The CPUs the boards can have two of: their type in the CPU table.*/
+static int smp_cpu_type(void) { return models[model]->cpu[cpu_manufacturer].cpus[cpu].cpu_type; }
+
+static int smp_cpu_is_p6(void) { return smp_cpu_type() == CPU_PENTIUMPRO || smp_cpu_type() == CPU_PENTIUM_2; }
+
+int smp_cpu_has_apic(void) { return smp_cpu_is_p6() || smp_cpu_type() == CPU_PENTIUM || smp_cpu_type() == CPU_PENTIUMMMX; }
 
 void smp_init(int n, int threads) {
         int c;
@@ -509,6 +524,8 @@ void smp_init(int n, int threads) {
                 cpus[c].run_state = SMP_WAIT_STARTUP;
                 cpus[c].fresh = 1;
         }
+        memset(cpu_apic_off, 0, sizeof(cpu_apic_off[0]) * SMP_MAX_CPUS);
+        cpu_apic_version = smp_cpu_is_p6() ? 0x00040011 : 0x00030011;
         apic_init(n);
         cpu_update_waitstates(); /*the APs' memory timings*/
         cpu_reset_hook = smp_cpu_reset;

@@ -1,5 +1,5 @@
 /*
-  apic.c - The local APIC of the Pentium, a C chipset plugin for MetaPC (see
+  apic.c - The local APIC of the Pentium and Pentium Pro, a C chipset plugin for MetaPC (see
   README.md).
 
   A copy of src/cpu/apic.c, MetaPC's own code: it behaves the same, register
@@ -17,7 +17,7 @@
   bits at 16-byte boundaries.
 
     020h       bits 27-24 the APIC's ID
-    030h       version (11h, four local vector table entries)
+    030h       version (11h, four local vector table entries; a Pentium Pro five)
     080h       task priority; 090h and 0A0h the processor's, which is the
                class of the interrupt in service if that is higher
     0B0h       written: end of the interrupt in service (EOI)
@@ -28,9 +28,13 @@
     280h       errors since the last write to it
     300h, 310h an interrupt for other CPUs: writing 300h sends it
     320h       the timer's interrupt: bit 16 masked, bit 17 periodic
+    340h       a Pentium Pro's: the performance counters' interrupt
     350h, 360h LINT0 (the 8259's INTR) and LINT1 (NMI); 370h the errors'
     380h       the timer's count, which starts it; 390h what is left of it
     3E0h       what the bus clock is divided by for the timer
+
+  A Pentium Pro turns its APIC off with its APIC base register (MSR 1Bh, bit 11:
+  cpu_apic_off[]): the registers are not there then, and no message reaches it.
 
   The CPU asks for its interrupts through the hooks of cpu_irq.h, after every
   block of code it runs: apic_hook_irq_pending() and apic_hook_nmi_pending()
@@ -63,8 +67,9 @@
 #define LVT_PERIODIC (1 << 17)
 #define SVR_ENABLED (1 << 8)
 
-/*Version 11h (the P54C's integrated APIC), four local vector table entries (timer, LINT0, LINT1, error).*/
-#define APIC_VERSION 0x00030011
+/*The version register (cpu_apic_version): version 11h, and the highest local vector table entry. A
+  Pentium has four (timer, LINT0, LINT1, error); a Pentium Pro also the performance counters'.*/
+#define HAS_LVT_PERF ((cpu_apic_version >> 16) >= 4)
 
 /*ESR bits*/
 #define ESR_SEND_ACCEPT (1 << 2)
@@ -76,7 +81,7 @@ typedef struct lapic_t {
         uint32_t tpr, ldr, dfr, svr, esr;
         uint32_t esr_pending; /*errors since the last write to the ESR*/
         uint32_t icr_lo, icr_hi;
-        uint32_t lvt_timer, lvt_lint0, lvt_lint1, lvt_error;
+        uint32_t lvt_timer, lvt_lint0, lvt_lint1, lvt_error, lvt_perf;
         uint32_t timer_initial, timer_divide;
         double timer_start; /*tsc when the count was last loaded with timer_initial*/
         int timer_running;
@@ -125,6 +130,9 @@ static int highest_bit(const uint32_t *bits) {
 #define BIT_CLEAR(bits, v) (bits)[(v) >> 5] &= ~(1u << ((v)&31))
 #define BIT_TEST(bits, v) ((bits)[(v) >> 5] & (1u << ((v)&31)))
 
+/*The APIC takes interrupts: on for its CPU (cpu_apic_off[]) and enabled by software.*/
+static int lapic_enabled(lapic_t *a) { return !cpu_apic_off[a->cpu] && (a->svr & SVR_ENABLED); }
+
 /*Processor priority: the task priority, or the class of the highest vector in service if higher.*/
 static uint32_t lapic_ppr(lapic_t *a) {
         int isrv = highest_bit(a->isr);
@@ -138,7 +146,7 @@ static uint32_t lapic_ppr(lapic_t *a) {
 static int lapic_deliverable(lapic_t *a) {
         int v;
 
-        if (!(a->svr & SVR_ENABLED))
+        if (!lapic_enabled(a))
                 return -1;
         v = highest_bit(a->irr);
         if (v < 0)
@@ -175,8 +183,10 @@ static void lapic_accept(lapic_t *a, uint8_t vector, int level) {
 }
 
 /*The 8259's INTR reaches this CPU: through LINT0 programmed as ExtINT, through an ExtINT entry of
-  the I/O APIC, or, while the BSP's APIC is software-disabled, as through a plain INTR pin.*/
+  the I/O APIC, or, while the BSP's APIC is off or software-disabled, as through a plain INTR pin.*/
 static int lapic_extint(lapic_t *a) {
+        if (cpu_apic_off[a->cpu])
+                return a->cpu == 0;
         if (a->svr & SVR_ENABLED) {
                 if (!(a->lvt_lint0 & LVT_MASKED) && ((a->lvt_lint0 >> 8) & 7) == APIC_DM_EXTINT)
                         return 1;
@@ -186,7 +196,7 @@ static int lapic_extint(lapic_t *a) {
 }
 
 static int lapic_lint1_nmi(lapic_t *a) {
-        if (a->svr & SVR_ENABLED)
+        if (lapic_enabled(a))
                 return !(a->lvt_lint1 & LVT_MASKED) && ((a->lvt_lint1 >> 8) & 7) == APIC_DM_NMI;
         return a->cpu == 0;
 }
@@ -271,6 +281,8 @@ static int lapic_match(uint8_t dest, int logical) {
         for (c = 0; c < lapic_count; c++) {
                 lapic_t *a = &lapic[c];
 
+                if (cpu_apic_off[c])
+                        continue;
                 if (!logical) {
                         if ((dest & 0x0f) == 0x0f || (dest & 0x0f) == a->id)
                                 mask |= 1 << c;
@@ -296,7 +308,7 @@ static void lapic_deliver(int mask, int mode, uint8_t vector, int level) {
                 int best = -1;
 
                 for (c = 0; c < lapic_count; c++)
-                        if ((mask & (1 << c)) && (lapic[c].svr & SVR_ENABLED) &&
+                        if ((mask & (1 << c)) && lapic_enabled(&lapic[c]) &&
                             (best < 0 || (lapic[c].tpr & 0xff) < (lapic[best].tpr & 0xff)))
                                 best = c;
                 if (best < 0)
@@ -305,11 +317,11 @@ static void lapic_deliver(int mask, int mode, uint8_t vector, int level) {
                 mode = APIC_DM_FIXED;
         }
         for (c = 0; c < lapic_count; c++) {
-                if (!(mask & (1 << c)))
+                if (!(mask & (1 << c)) || cpu_apic_off[c])
                         continue;
                 switch (mode) {
                 case APIC_DM_FIXED:
-                        if (lapic[c].svr & SVR_ENABLED)
+                        if (lapic_enabled(&lapic[c]))
                                 lapic_accept(&lapic[c], vector, level);
                         break;
                 case APIC_DM_SMI:
@@ -447,7 +459,7 @@ static uint32_t lapic_read(lapic_t *a, uint32_t reg) {
         case 0x020:
                 return (uint32_t)a->id << 24;
         case 0x030:
-                return APIC_VERSION;
+                return cpu_apic_version;
         case 0x080:
                 return a->tpr;
         case 0x090: /*arbitration priority*/
@@ -467,6 +479,8 @@ static uint32_t lapic_read(lapic_t *a, uint32_t reg) {
                 return a->icr_hi;
         case 0x320:
                 return a->lvt_timer;
+        case 0x340:
+                return HAS_LVT_PERF ? a->lvt_perf : 0;
         case 0x350:
                 return a->lvt_lint0;
         case 0x360:
@@ -521,6 +535,7 @@ static void lapic_write(lapic_t *a, uint32_t reg, uint32_t val) {
                         a->lvt_lint0 |= LVT_MASKED;
                         a->lvt_lint1 |= LVT_MASKED;
                         a->lvt_error |= LVT_MASKED;
+                        a->lvt_perf |= LVT_MASKED;
                 }
                 break;
         case 0x280: /*a write latches the errors since the last one*/
@@ -536,6 +551,9 @@ static void lapic_write(lapic_t *a, uint32_t reg, uint32_t val) {
                 break;
         case 0x320:
                 a->lvt_timer = lapic_lvt(a, val, 0x300ff);
+                break;
+        case 0x340: /*the performance counters, which MetaPC does not have, never send it*/
+                a->lvt_perf = lapic_lvt(a, val, 0x107ff);
                 break;
         case 0x350:
                 a->lvt_lint0 = lapic_lvt(a, val, 0x1a7ff) | (a->lvt_lint0 & (1 << 14));
@@ -571,25 +589,28 @@ static void plugin_write_reg(int cpu, uint32_t reg, uint32_t val) {
                 lapic_write(&lapic[cpu], reg, val);
 }
 
-/*The registers are 32 bits wide, at 16-byte boundaries; smaller accesses read part of one.*/
-static uint32_t apic_mem_readl(uint32_t addr, void *p) { return lapic_read(&lapic[smp_cpu], addr & 0xffc); }
+/*The registers are 32 bits wide, at 16-byte boundaries; smaller accesses read part of one. They are
+  not there for a CPU whose APIC is off.*/
+static uint32_t apic_mem_readl(uint32_t addr, void *p) {
+        return cpu_apic_off[smp_cpu] ? 0xffffffff : lapic_read(&lapic[smp_cpu], addr & 0xffc);
+}
 
 static uint16_t apic_mem_readw(uint32_t addr, void *p) { return apic_mem_readl(addr, p) >> ((addr & 2) * 8); }
 
 static uint8_t apic_mem_readb(uint32_t addr, void *p) { return apic_mem_readl(addr, p) >> ((addr & 3) * 8); }
 
 static void apic_mem_writel(uint32_t addr, uint32_t val, void *p) {
-        if (!(addr & 0xc))
+        if (!(addr & 0xc) && !cpu_apic_off[smp_cpu])
                 lapic_write(&lapic[smp_cpu], addr & 0xff0, val);
 }
 
 static void apic_mem_writew(uint32_t addr, uint16_t val, void *p) {
-        if (!(addr & 0xc))
+        if (!(addr & 0xc) && !cpu_apic_off[smp_cpu])
                 lapic_write(&lapic[smp_cpu], addr & 0xff0, (uint32_t)val << ((addr & 2) * 8));
 }
 
 static void apic_mem_writeb(uint32_t addr, uint8_t val, void *p) {
-        if (!(addr & 0xc))
+        if (!(addr & 0xc) && !cpu_apic_off[smp_cpu])
                 lapic_write(&lapic[smp_cpu], addr & 0xff0, (uint32_t)val << ((addr & 3) * 8));
 }
 
@@ -606,7 +627,7 @@ static void plugin_reset_cpu(int cpu) {
         a->dfr = 0xffffffff;
         a->svr = 0x000000ff;
         a->icr_lo = a->icr_hi = 0;
-        a->lvt_timer = a->lvt_lint0 = a->lvt_lint1 = a->lvt_error = LVT_MASKED;
+        a->lvt_timer = a->lvt_lint0 = a->lvt_lint1 = a->lvt_error = a->lvt_perf = LVT_MASKED;
         a->timer_initial = 0;
         a->timer_divide = 0;
         a->timer_running = 0;

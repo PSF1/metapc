@@ -13,6 +13,7 @@
     - watches a counter the AP increments while the BSP spins (both run);
     - sends a logical-destination IPI (flat model), a lowest-priority one
       (the BSP's TPR higher), one to all but itself, one to itself, an NMI;
+    - sends the AP an SMI, whose handler is where a reset puts SMBASE;
     - routes the PIT (IRQ0, I/O APIC input 2) to the AP;
     - runs its own APIC timer, periodic;
     - has both CPUs add 1 to shared counters at the same time, many times
@@ -98,6 +99,10 @@ r_dec_inc:      .long 0         /* +B0 step 11: the counter behind the LOCK DEC 
 r_bts_inc:      .long 0         /* +B4 the counter behind the LOCK BTS spinlock */
 r_locks2:       .fill 10, 4, 0  /* +B8 step 13: +94, +98, +9C, +B0 and +B4 again, with the TLB dropped, and
                                    +CC in a page with code */
+r_bsp_base:     .long 0         /* +E0 a Pentium Pro's APIC base register (MSR 1Bh), the BSP's */
+r_ap_base:      .long 0         /* +E4 and the AP's */
+r_ap_smi:       .long 0         /* +E8 SMIs the AP took */
+r_ap_smbase:    .long 0         /* +EC its SMBASE, as its SMM state save says */
 locks_base:     .long LOCKS     /* where locked_work's counters are */
 gdt:    .quad 0
         .quad 0x008f92000000ffff        /* data, base 0, 4 GB, 16-bit */
@@ -140,6 +145,18 @@ apic_rd:
 apic_wr:
         addr32 mov %eax, APIC(%ebx)
         ret
+
+/* EAX = the APIC base register (MSR 1Bh) of a Pentium Pro or later, 0 on a Pentium (EAX = its
+   CPUID 1 EAX); ECX and EDX are lost */
+apic_base:
+        shr $8, %eax
+        and $0xf, %al
+        cmp $6, %al
+        mov $0, %eax
+        jne 1f
+        mov $0x1b, %ecx
+        rdmsr
+1:      ret
 
 /* waits for the dword at CS:SI to reach EAX or more; on giving up sets bit CL of r_fails */
 wait_ge:
@@ -367,6 +384,12 @@ vectors:
         .byte 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x02
         .byte 0
 
+/* the AP's SMI handler, copied to 38000h */
+smi_handler:
+        addr32 lock incl %ds:0x10000 + r_ap_smi
+        rsm
+smi_handler_end:
+
 /* ---- the AP ---- */
 ap_entry:
         cli
@@ -378,6 +401,8 @@ ap_entry:
         cpuid
         mov %eax, %cs:r_ap_cpuid_a
         mov %edx, %cs:r_ap_cpuid_d
+        call apic_base
+        mov %eax, %cs:r_ap_base
         /* x87 to integer conversions, often enough that the recompiler runs them
            (into the stack segment: a write to this page would throw its code away);
            the cache on first, as an OS does: MetaPC recompiles only with it on */
@@ -482,6 +507,8 @@ bsp_main:
         cpuid
         mov %eax, %cs:r_bsp_cpuid_a
         mov %edx, %cs:r_bsp_cpuid_d
+        call apic_base
+        mov %eax, %cs:r_bsp_base
         mov $0x350, %ebx                /* LINT0: ExtINT (the 8259), virtual wire */
         mov $0x700, %eax
         call apic_wr
@@ -609,6 +636,26 @@ bsp_main:
         mov $counts + 8 * 8, %si
         mov $8, %cl
         call wait_ge
+
+        /* step 14: SMI to the AP, as a BIOS does to move each CPU's SMBASE: after a reset the handler
+           is at 30000h + 8000h (bit 18) */
+        mov $smi_handler, %si
+        mov $0x38000, %edi
+        mov $smi_handler_end - smi_handler, %cx
+1:      mov %cs:(%si), %al
+        addr32 mov %al, (%edi)
+        inc %si
+        inc %edi
+        loop 1b
+        mov $0x01000000, %edx
+        mov $0x4200, %eax
+        call send_ipi
+        mov $1, %eax
+        mov $r_ap_smi, %si
+        mov $18, %cl
+        call wait_ge
+        addr32 mov 0x3fef8, %eax
+        mov %eax, %cs:r_ap_smbase
 
         /* step 9: the I/O APIC: its ID and version, then input 2 (IRQ0) to the AP as 42h */
         mov $IOAPIC, %ebx

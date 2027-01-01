@@ -176,6 +176,11 @@
         A plugin for the local APICs whose start fails after it has put itself
         in: they run on the C code.
 
+    test-chipset apic-p6 [--plugin DIR]
+        The local APIC of the Pentium Pro, on the C code and on the plugin:
+        its version and fifth local vector, and each CPU's turned off with
+        its APIC base register (cpu_apic_off[]).
+
     test-chipset apic-reset-race [--plugin DIR]
 
   A reset of the machine clears the local APIC of a CPU while that CPU, on its
@@ -845,6 +850,8 @@ uint8_t (*cpu_apic_irq_ack)(void);
 int (*cpu_apic_nmi_pending)(void);
 void (*cpu_apic_nmi_ack)(void);
 int cpu_apic_waiting[2];
+int cpu_apic_off[2];
+uint32_t cpu_apic_version = 0x00030011;
 volatile int smp_concurrent;
 static int io_lock_depth;
 static uint32_t apic_state(void) {
@@ -2173,7 +2180,7 @@ static void run_mapping_program(const chipset_t *chip, int seed, int on_plugin) 
 static const uint16_t apic_regs[] = {0x020, 0x030, 0x080, 0x080, 0x080, 0x090, 0x0a0, 0x0b0, 0x0b0, 0x0b0, 0x0b0, 0x0b0,
                                      0x0d0, 0x0e0, 0x0f0, 0x0f0, 0x100, 0x120, 0x170, 0x180, 0x1a0, 0x1f0, 0x200, 0x220,
                                      0x270, 0x280, 0x280, 0x300, 0x300, 0x300, 0x300, 0x300, 0x300, 0x310, 0x310, 0x320,
-                                     0x320, 0x350, 0x360, 0x370, 0x380, 0x380, 0x380, 0x390, 0x390, 0x3e0, 0x3f0};
+                                     0x320, 0x340, 0x350, 0x360, 0x370, 0x380, 0x380, 0x380, 0x390, 0x390, 0x3e0, 0x3f0};
 static const uint8_t ioapic_regs[] = {0x00, 0x01, 0x02, 0x03, 0x0f, 0x40, 0xff};
 static const int apic_modes[] = {APIC_DM_FIXED, APIC_DM_FIXED, APIC_DM_FIXED, APIC_DM_FIXED, APIC_DM_LOWEST, APIC_DM_LOWEST,
                                  APIC_DM_SMI, 3, APIC_DM_NMI, APIC_DM_INIT, APIC_DM_STARTUP, APIC_DM_EXTINT};
@@ -2315,6 +2322,8 @@ static void run_apic_program(const chipset_t *chip, int seed, int on_plugin) {
         nmi_mask = 1;
         smp_concurrent = 0;
         apic_cpu_count = (seed % 8) ? 2 : 1;
+        cpu_apic_version = (seed & 16) ? 0x00040011 : 0x00030011; /*a Pentium Pro's, a Pentium's*/
+        cpu_apic_off[0] = cpu_apic_off[1] = 0;
         cpu_busspeed = bus_speeds[seed % LEN(bus_speeds)];
         start(chip, on_plugin);
         for (c = 0; (seed & 3) && c < 2; c++) {
@@ -2379,6 +2388,7 @@ static void run_apic_program(const chipset_t *chip, int seed, int on_plugin) {
                 } else if (r < 99) {
                         int cpu = (int)(v % 5) - 1;
 
+                        cpu_apic_off[(v >> 20) & 1] = !(v & 0xe0000); /*some off now and then*/
                         apic_reset_cpu(cpu);
                         event(EV_APIC, apic_read_reg(cpu, 0x0f0), 3, 0);
                         apic_write_reg(cpu, 0x0f0, 0x1ff);
@@ -3224,6 +3234,76 @@ static int apic_fallback(void) {
         return 0;
 }
 
+static int apic_p6_fails;
+static void apic_p6_check(int on_plugin, const char *what, uint32_t got, uint32_t want) {
+        if (got == want)
+                return;
+        fprintf(stdout, "%s: %s is %08X, not %08X\n", on_plugin ? "plugin" : "C code", what, got, want);
+        apic_p6_fails++;
+}
+
+/*The Pentium Pro's local APIC (Intel SDM 3A, "Local APIC"): five local vectors, the fifth the
+  performance counters' at 340h; and bit 11 of its APIC base register, cpu_apic_off[].*/
+static int apic_p6(int on_plugin) {
+        uint32_t (*readl)(uint32_t addr, void *priv);
+        int c;
+
+        recording = on_plugin;
+        event_count[recording] = 0;
+        cpu_apic_off[0] = cpu_apic_off[1] = 0;
+        cpu_apic_version = 0x00030011;
+        start(find_chipset("apic"), on_plugin);
+        apic_p6_check(on_plugin, "the Pentium's version", apic_read_reg(0, 0x030), 0x00030011);
+        apic_write_reg(0, 0x0f0, 0x1ff);
+        apic_write_reg(0, 0x340, 0x45);
+        apic_p6_check(on_plugin, "the Pentium's 340h", apic_read_reg(0, 0x340), 0);
+
+        cpu_apic_version = 0x00040011;
+        start(find_chipset("apic"), on_plugin);
+        apic_p6_check(on_plugin, "the version", apic_read_reg(0, 0x030), 0x00040011);
+        apic_p6_check(on_plugin, "340h after a reset", apic_read_reg(0, 0x340), 0x00010000);
+        for (c = 0; c < 2; c++)
+                apic_write_reg(c, 0x0f0, 0x1ff);
+        apic_write_reg(0, 0x340, 0xffffffff);
+        apic_p6_check(on_plugin, "340h", apic_read_reg(0, 0x340), 0x000107ff);
+        apic_write_reg(0, 0x340, 0x45);
+        apic_write_reg(0, 0x0f0, 0x0ff);
+        apic_p6_check(on_plugin, "340h with the APIC off by software", apic_read_reg(0, 0x340), 0x00010045);
+        apic_write_reg(0, 0x0f0, 0x1ff);
+
+        /*CPU 1's off: its registers are not there and nothing reaches it; CPU 0's goes on*/
+        readl = mapping_at(APIC_BASE)->read_l;
+        cpu_apic_off[1] = 1;
+        cpu_cur_set(&cpu_ctxs[1]);
+        apic_p6_check(on_plugin, "FEE00030h with the APIC off", readl(APIC_BASE + 0x30, mapping_at(APIC_BASE)->p), 0xffffffff);
+        cpu_cur_set(&cpu_ctxs[0]);
+        apic_p6_check(on_plugin, "FEE00030h of the other CPU", readl(APIC_BASE + 0x30, mapping_at(APIC_BASE)->p), 0x00040011);
+        apic_p6_check(on_plugin, "the CPUs a message for all reaches", apic_match(0xff, 0), 1);
+        apic_bus_message(1, 0, APIC_DM_FIXED, 0x41, 0, -1);
+        apic_p6_check(on_plugin, "an interrupt for a CPU with the APIC off", apic_read_reg(1, 0x220), 0);
+        apic_write_reg(0, 0x280, 0);
+        apic_write_reg(0, 0x310, 0x01000000);
+        apic_write_reg(0, 0x300, 0x41);
+        apic_write_reg(0, 0x280, 0);
+        apic_p6_check(on_plugin, "the send accept error", apic_read_reg(0, 0x280), 4);
+        cpu_apic_off[1] = 0;
+        apic_bus_message(1, 0, APIC_DM_FIXED, 0x41, 0, -1);
+        apic_p6_check(on_plugin, "an interrupt with the APIC on again", apic_read_reg(1, 0x220), 2);
+
+        /*CPU 0's off: the 8259 reaches it through its INTR pin*/
+        apic_write_reg(0, 0x350, 0x10000);
+        pic_intpending = 1;
+        apic_p6_check(on_plugin, "the 8259's interrupt with LINT0 masked", cpu_irq_pending() != 0, 0);
+        cpu_apic_off[0] = 1;
+        apic_p6_check(on_plugin, "the 8259's interrupt with the APIC off", cpu_irq_pending() != 0, 1);
+        pic_intpending = 0;
+        cpu_apic_off[0] = 0;
+        cpu_apic_version = 0x00030011;
+        if (!apic_p6_fails)
+                fprintf(stdout, "%s: the Pentium Pro's local APIC, as expected\n", on_plugin ? "plugin" : "C code");
+        return apic_p6_fails != 0;
+}
+
 /*What cpu_nmi_pending() and cpu_irq_pending() cost with an APIC on, in turns, the best of each.*/
 /*src/thread.c; thread.h's event_t is not this file's*/
 void *thread_create(void (*thread_rout)(void *param), void *param);
@@ -3440,6 +3520,12 @@ int main(int argc, char **argv) {
         }
         if (argc >= 2 && !strcmp(argv[1], "apic-fallback"))
                 return apic_fallback();
+        if (argc >= 2 && !strcmp(argv[1], "apic-p6")) {
+                snprintf(path, sizeof(path), "%s/apic", TEST_C_PLUGIN_DIR);
+                if (load(plugin ? plugin : path))
+                        return 1;
+                return apic_p6(0) | apic_p6(1);
+        }
         if (argc >= 2 && !strcmp(argv[1], "apic-reset-race")) {
                 snprintf(path, sizeof(path), "%s/apic", TEST_C_PLUGIN_DIR);
                 if (load(plugin ? plugin : path))
@@ -3530,6 +3616,7 @@ int main(int argc, char **argv) {
                         "       test-chipset pam-start\n"
                         "       test-chipset piix4-pm [--plugin DIR] [-v]\n"
                         "       test-chipset apic-fallback [-v]\n"
+                        "       test-chipset apic-p6 [--plugin DIR]\n"
                         "       test-chipset apic-reset-race [--plugin DIR]\n"
                         "       test-chipset apic-wake-race [--plugin DIR]\n"
                         "       test-chipset apic-cost [--plugin DIR]\n"

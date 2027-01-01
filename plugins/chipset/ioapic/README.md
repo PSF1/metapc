@@ -1,6 +1,6 @@
 # Intel 82093AA I/O APIC (C chipset plugin)
 
-This plugin sets up the I/O APIC of the Tyan S1564D in place of
+This plugin sets up the I/O APIC of the Tyan S1564D and NexCom PEAK 6020 in place of
 MetaPC's built-in code (`src/models/ioapic.c`). MetaPC compiles it with TinyCC
 (libtcc) when a machine with it starts; nothing has to be built by hand. Edit
 `ioapic.c` and restart the machine to try a change. Set `enabled = 0` in

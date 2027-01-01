@@ -1,10 +1,14 @@
 /*
-  MetaPC Tyan S1564D Tomcat IV (Copyright 2026 Pedro A. Pelaez, GPL v2): the
-  board's own logic for two Pentiums. An Intel 430HX with a PIIX3, an SMSC
-  FDC37C669 Super I/O and an 82093AA I/O APIC; two Socket 7 CPUs, each with
-  its local APIC enabled.
+  MetaPC boards with two processors (Copyright 2026, 2027 Pedro A. Pelaez, GPL
+  v2): their own logic for them, the second CPU and an 82093AA I/O APIC.
 
-  The I/O APIC's inputs: INTIN0 the 8259's INTR, INTIN1 and INTIN3-15 the ISA
+    Tyan S1564D Tomcat IV  Intel 430HX, PIIX3, SMSC FDC37C669; two Socket 7
+                           Pentiums
+    NexCom PEAK 6020       Intel 440FX, PIIX3, SMSC FDC37C665GT; two Socket 8
+                           Pentium Pros
+
+  Both wire the I/O APIC alike, as the MP tables of their BIOSes say. Its
+  inputs: INTIN0 the 8259's INTR, INTIN1 and INTIN3-15 the ISA
   IRQs, INTIN2 IRQ0 (the PIT), INTIN16-19 PIRQA#-PIRQD#.
 */
 
@@ -22,13 +26,7 @@ extern void (*pic_irq_hook)(int irq, int state);
 extern void (*pci_pirq_hook)(int pirq, int state);
 extern int pci_irq_to_pic;
 
-static int s1564d_cpu_has_apic(void) {
-        int type = models[model]->cpu[cpu_manufacturer].cpus[cpu].cpu_type;
-
-        return type == CPU_PENTIUM || type == CPU_PENTIUMMMX;
-}
-
-static void s1564d_isa_irq(int irq, int state) {
+static void dual_isa_irq(int irq, int state) {
         if (pci_irq_to_pic)
                 return; /*a PCI interrupt the PIIX3 routes to the 8259: INTIN16-19 have it*/
         if (irq == 0)
@@ -37,33 +35,36 @@ static void s1564d_isa_irq(int irq, int state) {
                 ioapic_set_pin(irq, state);
 }
 
-static void s1564d_pirq(int pirq, int state) { ioapic_set_pin(16 + pirq, state); }
+static void dual_pirq(int pirq, int state) { ioapic_set_pin(16 + pirq, state); }
 
-static void *s1564d_init() {
+static void *dual_init(device_t *board) {
         int cpus = model_get_config_int("cpus");
         int threads = model_get_config_int("threads");
 
         ioapic_init(IOAPIC_BASE, 2);
-        pic_irq_hook = s1564d_isa_irq;
-        pci_pirq_hook = s1564d_pirq;
+        pic_irq_hook = dual_isa_irq;
+        pci_pirq_hook = dual_pirq;
 
-        /*Only a Pentium has the local APIC the second processor needs; any other CPU runs alone,
+        /*Only Intel's CPUs have the local APIC the second processor needs; any other runs alone,
           without one.*/
-        if (s1564d_cpu_has_apic())
+        if (smp_cpu_has_apic())
                 smp_init(cpus == 1 ? 1 : 2, threads);
         else
-                pclog("S1564D: the CPU has no local APIC, one processor only\n");
-        return &s1564d_device;
+                pclog("%s: the CPU has no local APIC, one processor only\n", board->name);
+        return board;
 }
 
-static void s1564d_close(void *p) {
+static void *s1564d_init() { return dual_init(&s1564d_device); }
+static void *peak6020_init() { return dual_init(&peak6020_device); }
+
+static void dual_close(void *p) {
         pic_irq_hook = NULL;
         pci_pirq_hook = NULL;
         smp_close();
         ioapic_close();
 }
 
-static device_config_t s1564d_config[] = {
+static device_config_t dual_config[] = {
         {.name = "cpus",
          .description = "Processors",
          .type = CONFIG_SELECTION,
@@ -77,4 +78,5 @@ static device_config_t s1564d_config[] = {
          .default_int = 1},
         {.type = -1}};
 
-device_t s1564d_device = {"Tyan S1564D", 0, s1564d_init, s1564d_close, NULL, NULL, NULL, NULL, s1564d_config};
+device_t s1564d_device = {"Tyan S1564D", 0, s1564d_init, dual_close, NULL, NULL, NULL, NULL, dual_config};
+device_t peak6020_device = {"NexCom PEAK 6020", 0, peak6020_init, dual_close, NULL, NULL, NULL, NULL, dual_config};

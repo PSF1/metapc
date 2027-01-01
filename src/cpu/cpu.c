@@ -43,7 +43,18 @@ int cpu = 3, cpu_manufacturer = 0;
 
 /*A Pentium with its local APIC enabled (a dual-processor board) has CPUID's APIC bit; the second
   processor of the pair (the Dual processor) reports type 2 in bits 12-13 of the signature.*/
-extern int cpu_apic_active; /*cpu_is_dual_processor: cpu_ctx.h*/
+#include "cpu_irq.h" /*cpu_apic_active, cpu_apic_off[]; cpu_is_dual_processor: cpu_ctx.h*/
+/*The Pentium Pro and its successors: the CPU has a local APIC and it is on, bit 11 of the APIC base
+  register (Intel SDM 3A, "Enabling or Disabling the Local APIC"). The register's bit 8 is set on the
+  bootstrap processor. The APIC stays at FEE00000h: no BIOS or system is known to move it.*/
+#define APIC_BASE_ON (1 << 11)
+#define APIC_BASE_BSP (1 << 8)
+static uint32_t cpu_p6_cpuid_apic(void) { return (cpu_apic_active && !cpu_apic_off[smp_cpu]) ? CPUID_APIC : 0; }
+static uint32_t cpu_p6_apic_base(void) {
+        if (!cpu_apic_active)
+                return 0;
+        return 0xfee00000 | (cpu_apic_off[smp_cpu] ? 0 : APIC_BASE_ON) | (smp_cpu ? 0 : APIC_BASE_BSP);
+}
 static uint32_t cpu_apic_cpuid_type(void) { return (cpu_apic_active && cpu_is_dual_processor) ? 0x2000 : 0; }
 CPU *cpu_s;
 int cpu_multi;
@@ -1571,7 +1582,7 @@ void cpu_CPUID() {
                         EAX = CPUID;
                         EBX = ECX = 0;
                         EDX = CPUID_FPU | CPUID_VME | CPUID_PSE | CPUID_TSC | CPUID_MSR | CPUID_CMPXCHG8B | CPUID_CMOV |
-                              CPUID_SEP;
+                              CPUID_SEP | cpu_p6_cpuid_apic();
                 } else if (EAX == 2) {
                         EAX = 0x03020101;
                         EBX = 0;
@@ -1593,7 +1604,7 @@ void cpu_CPUID() {
                         EAX = CPUID;
                         EBX = ECX = 0;
                         EDX = CPUID_FPU | CPUID_VME | CPUID_PSE | CPUID_TSC | CPUID_MSR | CPUID_CMPXCHG8B | CPUID_CMOV |
-                              CPUID_MMX | CPUID_SEP;
+                              CPUID_MMX | CPUID_SEP | cpu_p6_cpuid_apic();
                 } else if (EAX == 2) {
                         EAX = 0x03020101;
                         EBX = 0;
@@ -1759,6 +1770,9 @@ void cpu_RDMSR() {
                 case 0x10:
                         read_tsc();
                         break;
+                case 0x1b:
+                        EAX = cpu_p6_apic_base();
+                        break;
 
                 case 0x174:
                         EAX = sysenter_cs;
@@ -1859,6 +1873,9 @@ void cpu_WRMSR() {
                 switch (ECX) {
                 case 0x10:
                         write_tsc();
+                        break;
+                case 0x1b:
+                        cpu_apic_off[smp_cpu] = !(EAX & APIC_BASE_ON);
                         break;
 
                 case 0x174:

@@ -91,12 +91,11 @@ def pci2(dev, regs, func=0):
 # checks of its own.
 CASES = []
 
-# The south bridge of a board (and the APICs of the S1564D), on a plugin of its
+# The south bridge of a board (and the APICs of the boards with two CPUs), on a plugin of its
 # own in both runs of the board's other cases (chipset: plugin).
-SOUTH_BRIDGES = {**dict.fromkeys(("zappa", "infowaym", "endeavor", "pb570", "430vx", "p55va", "p55tvp4", "p55t2p4", "vs440fx",
-                                  "peak6020"),
+SOUTH_BRIDGES = {**dict.fromkeys(("zappa", "infowaym", "endeavor", "pb570", "430vx", "p55va", "p55tvp4", "p55t2p4", "vs440fx"),
                                  {"piix": "piix"}),
-                 "s1564d": {"piix": "piix", "apic": "apic", "ioapic": "ioapic"},
+                 **dict.fromkeys(("s1564d", "peak6020"), {"piix": "piix", "apic": "apic", "ioapic": "ioapic"}),
                  "ga686bx": {"piix4": "piix"},
                  "fic_va503p": {"vt82c586b": "vt82c586b"},
                  "revenge": {"sio": "sio"},

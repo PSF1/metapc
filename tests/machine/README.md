@@ -307,7 +307,7 @@ GitHub Actions runs it after `machine_paths.py`, on the package.
 # Two processors
 
 `smp_machines.py` boots the test BIOS on the Tyan S1564D (i430HX, two
-Socket 7, an 82093AA I/O APIC) with two Pentium 200s, then with one, on
+Socket 7, an 82093AA I/O APIC; the NexCom PEAK 6020 below) with two Pentium 200s, then with one, on
 the Pentium's C plugin (`plugins/cpu/pentium`): the two CPUs taking turns
 on one host thread (`s1564d-2`, the board's `threads = 0`), and each on
 its own host thread (`s1564d-2-threads`, the default); then with two on
@@ -316,13 +316,18 @@ which always takes turns. The local APICs and the I/O APIC run on their
 C plugins (`plugins/chipset/apic` and `ioapic`); four more cases have two CPUs
 with both on the built-in code (`s1564d-2-c-apics`, taking turns, and
 `s1564d-2-threads-c-apics`), or one of them (`s1564d-2-threads-c-apic`,
-`s1564d-2-threads-c-ioapic`). `--plugin DIR` runs a changed copy of one of the
+`s1564d-2-threads-c-ioapic`). The `peak6020-` cases do the same with two
+Pentium Pro 200s on the NexCom PEAK 6020 (i440FX, two Socket 8) and the
+plugin `plugins/cpu/p6`: their APICs have a fifth local vector, CPUID gives
+no type 2, and the APIC base register (MSR 1Bh) says which one is the
+bootstrap processor. `--plugin DIR` runs a changed copy of one of the
 two plugins, to see that the test finds the change. Once
 the BIOS is done, `smp.bin` (`smp.S`, assembled by `make-smp.sh`) runs on
 the first CPU and does what a multiprocessor operating system does at
 start: INIT and STARTUP IPIs to wake the second CPU, then interrupts
 between the CPUs (physical and logical destinations, lowest priority, all
-but self, self, NMI), the PIT routed through the I/O APIC to the second
+but self, self, NMI, and an SMI, whose handler must be where a reset puts
+SMBASE), the PIT routed through the I/O APIC to the second
 CPU, and the first CPU's APIC timer. It checks CPUID (the APIC bit, type 2
 on the second CPU), the APIC and I/O APIC IDs and versions, that the second
 CPU runs while the first spins, and that each interrupt reached the CPU it

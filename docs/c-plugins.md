@@ -37,7 +37,7 @@ The plugins:
 | [`plugins/chipset/wd76c10`](../plugins/chipset/wd76c10/README.md) | the Western Digital WD76C10 chipset (Amstrad MegaPC): a copy of MetaPC's C code |
 | [`plugins/chipset/um866x`](../plugins/chipset/um866x/README.md) | the UMC UM8669F Super I/O (Award 430VX PCI) and UM8881F/UM8886F PCI bridges: a copy of MetaPC's C code |
 | [`plugins/chipset/fdc37c669`](../plugins/chipset/fdc37c669/README.md) | the SMSC FDC37C669 Super I/O (Tyan S1564D Tomcat IV, FIC VA-503+): a copy of MetaPC's C code |
-| [`plugins/chipset/fdc37c665`](../plugins/chipset/fdc37c665/README.md) | the SMSC FDC37C665 Super I/O (Intel Premiere/PCI): a copy of MetaPC's C code |
+| [`plugins/chipset/fdc37c665`](../plugins/chipset/fdc37c665/README.md) | the SMSC FDC37C665 Super I/O (Intel Premiere/PCI, NexCom PEAK 6020): a copy of MetaPC's C code |
 | [`plugins/chipset/fdc37c932fr`](../plugins/chipset/fdc37c932fr/README.md) | the SMSC FDC37C932FR Super I/O (Epox P55-VA): a copy of MetaPC's C code |
 | [`plugins/chipset/pc87306`](../plugins/chipset/pc87306/README.md) | the National PC87306 Super I/O (Intel Advanced/EV, Advanced/ZP, Packard Bell PB570, Itautec Infoway Multimidia): a copy of MetaPC's C code |
 | [`plugins/chipset/pc87307`](../plugins/chipset/pc87307/README.md) | the National PC87307 Super I/O (Intel VS440FX): a copy of MetaPC's C code |
@@ -62,8 +62,8 @@ The plugins:
 | [`plugins/chipset/vt82c586b`](../plugins/chipset/vt82c586b/README.md) | the VIA VT82C586B south bridge (FIC VA-503+): a copy of MetaPC's C code |
 | [`plugins/chipset/sio`](../plugins/chipset/sio/README.md) | the Intel 82378IB SIO, a PCI-to-ISA bridge (Intel Premiere/PCI, Packard Bell PB520R): a copy of MetaPC's C code |
 | [`plugins/chipset/cmd640`](../plugins/chipset/cmd640/README.md) | the CMD640B IDE controller (Packard Bell PB520R): a copy of MetaPC's C code |
-| [`plugins/chipset/apic`](../plugins/chipset/apic/README.md) | the local APICs of two Pentiums (Tyan S1564D): a copy of MetaPC's C code |
-| [`plugins/chipset/ioapic`](../plugins/chipset/ioapic/README.md) | the Intel 82093AA I/O APIC (Tyan S1564D): a copy of MetaPC's C code |
+| [`plugins/chipset/apic`](../plugins/chipset/apic/README.md) | the local APICs of two Pentiums (Tyan S1564D) or Pentium Pros (NexCom PEAK 6020): a copy of MetaPC's C code |
+| [`plugins/chipset/ioapic`](../plugins/chipset/ioapic/README.md) | the Intel 82093AA I/O APIC (Tyan S1564D, NexCom PEAK 6020): a copy of MetaPC's C code |
 | [`plugins/chipset/scat`](../plugins/chipset/scat/README.md) | the C&T SCAT and SCATsx chipsets (Award 286, GW-286CT, Hyundai Super-286TR, Samsung SPC-4200P/4216P/4620P, Goldstar GDC-212M, KMX-C-02): a copy of MetaPC's C code |
 | [`plugins/chipset/headland`](../plugins/chipset/headland/README.md) | the Headland HT18 chipset (Trigem 286M, Arche AMA-932J, AMI 386SX): a copy of MetaPC's C code |
 | [`plugins/card/cms`](../plugins/card/cms/README.md) | the Creative Music System / Game Blaster sound card: a copy of MetaPC's C code |
@@ -557,7 +557,8 @@ IBM XT with an 8088, 80188 or V20; 386, 486, Super Socket 7, Socket 8 and
 Slot 1 boards with a model of each kind the seven dynarec plugins run)
 booting the MetaPC test BIOS (`src/testbios`), and compares them with the
 built-in cores on the same machines. `tests/machine/smp_machines.py` runs
-the dual-Pentium Tyan S1564D on the Pentium plugin and on the built-in core,
+the dual-Pentium Tyan S1564D and the dual-Pentium Pro NexCom PEAK 6020 on
+their CPU plugins and on the built-in core,
 with its APICs on their plugins and on the built-in code.
 They need an installed MetaPC and no ROMs; see `tests/machine/README.md`.
 

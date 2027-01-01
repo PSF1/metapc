@@ -125,7 +125,7 @@ Release | Machine<br/>(+ addl. hardware) | CPU(s) Supported | ROM file needed<br
 Release | Machine<br/>(+ addl. hardware) | CPU(s) Supported | ROM file needed<br/>(within ./roms/ folder)
 :-: | --- | --- | ---
 1996 | <b>Intel VS440FX</b><br/>8MB - 256 MB RAM | <b>Pentium Pro</b> at 150-200 MHz<br/><b>Pentium II Overdrive</b> at 300-333 MHz | vs440fx/1018CS1_.BI1<br/>vs440fx/1018CS1_.BI2<br/>vs440fx/1018CS1_.BI3<br/>vs440fx/1018CS1_.BIO<br/>vs440fx/1018CS1_.RCV
-1997 | <b>NexCom PEAK 6020</b><br/>8MB - 512MB RAM | <b>Pentium Pro</b> at 150-200 MHz<br/><b>Pentium II Overdrive</b> at 300-333 MHz | peak6020/2111v12d.bin
+1997 | <b>NexCom PEAK 6020</b><br/>8MB - 512MB RAM<br/>Two processors | <b>Pentium Pro</b> at 150-200 MHz<br/><b>Pentium II Overdrive</b> at 300-333 MHz | peak6020/2111v12d.bin
 
 ### Slot 1 based
 Release | Machine<br/>(+ addl. hardware) | CPU(s) Supported | ROM file needed<br/>(within ./roms/ folder)

@@ -25,6 +25,14 @@ extern void (*cpu_apic_nmi_ack)(void);
   unless the APIC's code says otherwise.*/
 extern int cpu_apic_waiting[];
 
+/*The local APICs' version register (30h): 00030011h a Pentium's (four local vectors, the default),
+  00040011h a Pentium Pro's or Pentium II's, which has a fifth (340h). Set before they start.*/
+extern uint32_t cpu_apic_version;
+/*For each CPU, non-zero while its local APIC is turned off with bit 11 of the APIC base register
+  (MSR 1Bh, from the Pentium Pro on): its registers are not there, no message reaches it, and the
+  INTR and NMI pins are plain ones. A reset of the board turns it on.*/
+extern int cpu_apic_off[];
+
 extern void (*cpu_smp_period_hook)(int ran);
 void exec386_dynarec_run(void);
 

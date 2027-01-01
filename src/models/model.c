@@ -1724,7 +1724,7 @@ MODEL m_vs440fx = {"[Socket 8] Intel VS440FX",
                    8,
                    at_vs440fx_init,
                    NULL};
-MODEL m_peak6020 = {"[Socket 8] NexCom PEAK 6020",
+MODEL m_peak6020 = {"[Socket 8] NexCom PEAK 6020 (dual)",
                     ROM_PEAK6020,
                     "peak6020",
                     {{"Intel", cpus_PentiumPro}},
@@ -1733,7 +1733,7 @@ MODEL m_peak6020 = {"[Socket 8] NexCom PEAK 6020",
                     512,
                     8,
                     at_peak6020_init,
-                    NULL};
+                    &peak6020_device};
 
 /* Slot 1 PC's */
 MODEL m_ga686bx = {"[Slot 1] Gigabyte GA-686BX",

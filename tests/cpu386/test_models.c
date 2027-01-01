@@ -20,6 +20,7 @@
 #include "mem.h"
 #include "timer.h"
 #include "cpu_plugins.h"
+#include "cpu_irq.h"
 
 #include "test_386.h"
 
@@ -206,6 +207,19 @@ static void registers_test(const char *table, CPU *c) {
                         wrmsr(n, 0x1230 + n);
                 for (n = 0x174; n <= 0x176; n++)
                         check(table, c, "a SYSENTER MSR", (uint32_t)rdmsr(n), 0x1230 + n);
+
+                /* The local APIC, on a board that has it: CPUID's bit 9 and the APIC base register (1Bh), whose
+                   bit 11 turns it off and takes the bit from CPUID; bit 8, the bootstrap processor */
+                check(table, c, "CPUID's APIC bit on a board without local APICs", (cpuid_edx(1) >> 9) & 1, 0);
+                cpu_apic_active = 1;
+                check(table, c, "CPUID's APIC bit", (cpuid_edx(1) >> 9) & 1, 1);
+                check(table, c, "the APIC base register", (uint32_t)rdmsr(0x1b), 0xfee00900);
+                wrmsr(0x1b, 0xfee00100);
+                check(table, c, "CPUID's APIC bit with the APIC off", (cpuid_edx(1) >> 9) & 1, 0);
+                check(table, c, "the APIC base register with the APIC off", (uint32_t)rdmsr(0x1b), 0xfee00100);
+                wrmsr(0x1b, 0xfee00900);
+                check(table, c, "CPUID's APIC bit with the APIC on again", (cpuid_edx(1) >> 9) & 1, 1);
+                cpu_apic_active = 0;
         }
         if (type == CPU_WINCHIP || type == CPU_WINCHIP2 || type == CPU_CYRIX_III) {
                 uint32_t fcr = (uint32_t)rdmsr(0x107);
