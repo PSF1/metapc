@@ -657,7 +657,7 @@ static uint32_t readmemll_cpu(uint32_t addr) {
                         if (cr0 >> 31) {
                                 if (mmutranslate_read(addr) == 0xffffffff)
                                         return 0xffffffff;
-                                if (mmutranslate_read(addr + 3) == 0xffffffff)
+                                if (mmutranslate_read((addr + 3) & ~0xfff) == 0xffffffff) /*CR2: where the page starts*/
                                         return 0xffffffff;
                         }
                         return readmemwl_cpu(addr) | (readmemwl_cpu(addr + 2) << 16);
@@ -702,7 +702,7 @@ static void writememll_cpu(uint32_t addr, uint32_t val) {
                         if (cr0 >> 31) {
                                 if (mmutranslate_write(addr) == 0xffffffff)
                                         return;
-                                if (mmutranslate_write(addr + 3) == 0xffffffff)
+                                if (mmutranslate_write((addr + 3) & ~0xfff) == 0xffffffff) /*CR2: where the page starts*/
                                         return;
                         }
                         writememwl_cpu(addr, val);
@@ -753,7 +753,7 @@ static uint64_t readmemql_cpu(uint32_t addr) {
                         if (cr0 >> 31) {
                                 if (mmutranslate_read(addr) == 0xffffffff)
                                         return 0xffffffff;
-                                if (mmutranslate_read(addr + 7) == 0xffffffff)
+                                if (mmutranslate_read((addr + 7) & ~0xfff) == 0xffffffff) /*CR2: where the page starts*/
                                         return 0xffffffff;
                         }
                         return readmemll_cpu(addr) | ((uint64_t)readmemll_cpu(addr + 4) << 32);
@@ -787,7 +787,7 @@ static void writememql_cpu(uint32_t addr, uint64_t val) {
                         if (cr0 >> 31) {
                                 if (mmutranslate_write(addr) == 0xffffffff)
                                         return;
-                                if (mmutranslate_write(addr + 7) == 0xffffffff)
+                                if (mmutranslate_write((addr + 7) & ~0xfff) == 0xffffffff) /*CR2: where the page starts*/
                                         return;
                         }
                         writememll_cpu(addr, val);
