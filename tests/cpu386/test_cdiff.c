@@ -425,9 +425,10 @@ int test_cdiff_run(uint32_t seed, int slices, int on_plugin, int interp, const c
         test_irq_vector = test_irq_taken = -1;
         test_irq_refuse = NULL;
         pic_intpending = 0;
-        if (test_gen_real_mode(seed))
+        if (test_gen_real_mode(seed)) {
                 test_boot_real();
-        else if (test_gen_v86(seed) || test_gen_pm16(seed))
+                cr0 &= ~0x60000000; /* CD, NW: with the cache off the recompiler is not used */
+        } else if (test_gen_v86(seed) || test_gen_pm16(seed))
                 test_boot_v86();
         else
                 test_boot(TEST_PROGRAM_ENTRY);
