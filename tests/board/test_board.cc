@@ -39,6 +39,92 @@ static void test_trw_parsing() {
         CHECK(!l.known && l.slots.empty());
 }
 
+/* Boards whose slots are on a passive backplane or a riser card: The Retro Web lists their connector. */
+static void test_backplane() {
+        const int ISA_PCI = BOARD_BUS_ISA16 | BOARD_BUS_PCI;
+        static const struct {
+                std::vector<std::string> lines;
+                const char *form;
+                int backplane;
+                const char *slots;
+        } boards[] = {
+                /* NexCom PEAK 6020: the connector is not a PCI slot */
+                {{"1x PICMG 1.0 (PCI/ISA)"}, "Single Board Computer (338mm x 122mm)", ISA_PCI,
+                 "isa16,isa16,isa16,isa16,pci,pci,pci,pci"},
+                {{"1x PICMG 1.0 (PCI/ISA)"}, "", ISA_PCI, "isa16,isa16,isa16,isa16,pci,pci,pci,pci"},
+                {{"1x PICMG 1.2 (PCI/PCI-X)"}, "", BOARD_BUS_PCI, "pci,pci,pci,pci"},
+                /* Aaeon HSB-660S, HSB-813S: PC/104 and mini-PCI take no expansion cards */
+                {{"1x 16-bit PC/104", "1x PISA"}, "Single Board Computer (185mm x 122mm)", ISA_PCI,
+                 "isa16,isa16,isa16,isa16,pci,pci,pci,pci"},
+                {{"1x 32-bit mini-PCI", "1x PISA"}, "Single Board Computer", ISA_PCI,
+                 "isa16,isa16,isa16,isa16,pci,pci,pci,pci"},
+                /* Aaeon HSB-440I: an ISA card */
+                {{"1x 16-bit ISA", "1x 16-bit PC/104"}, "Single Board Computer (185mm x 122mm)", BOARD_BUS_ISA16,
+                 "isa16,isa16,isa16,isa16,isa16,isa16,isa16,isa16"},
+                {{"1x 8-bit ISA"}, "Single Board Computer", BOARD_BUS_ISA8, "isa8,isa8,isa8,isa8,isa8,isa8,isa8,isa8"},
+                {{"1x ISA96 / AT96"}, "", BOARD_BUS_ISA16, "isa16,isa16,isa16,isa16,isa16,isa16,isa16,isa16"},
+                {{"1x 16-bit ISA", "1x 32-bit PCI"}, "Single Board Computer", ISA_PCI,
+                 "isa16,isa16,isa16,isa16,pci,pci,pci,pci"},
+                {{}, "Single Board Computer", ISA_PCI, "isa16,isa16,isa16,isa16,pci,pci,pci,pci"},
+                /* Acer V56LA, Acer V66LT, ASUS P2B-N: a riser card */
+                {{"1x PISA"}, "LPX (254mm x 218mm)", ISA_PCI, "isa16,isa16,pci,pci"},
+                {{"1x 5V 32-bit PCI"}, "LPX", ISA_PCI, "isa16,isa16,pci,pci"},
+                {{"1x NLX"}, "NLX (228mm x 285mm)", ISA_PCI, "isa16,isa16,pci,pci"},
+                {{}, "Mini LPX (225mm x 220mm)", ISA_PCI, "isa16,isa16,pci,pci"},
+                /* AOpen NX6B: the slots of its riser card are listed too */
+                {{"3x 16-bit ISA", "1x 3.3V AGP", "2x 5V 32-bit PCI", "1x NLX"}, "NLX (285 mm x 230 mm)", ISA_PCI,
+                 "isa16,isa16,isa16,pci,pci,agp"},
+                /* Boards with slots of their own */
+                {{"1x 16-bit ISA", "1x 32-bit PCI"}, "microATX (max 244 x 244 mm)", 0, "isa16,pci"},
+                {{"1x 32-bit PCI"}, "", 0, "pci"},
+                {{"1x 16-bit PC/104"}, "EBX/Little Board/Biscuit SBC 5.25\" (max 203 x 146 mm)", 0, ""},
+                {{"4x 16-bit ISA"}, "LPX", 0, "isa16,isa16,isa16,isa16"},
+        };
+        for (const auto &b : boards) {
+                BoardLayout l = board_layout_from_trw(b.lines, b.form);
+                if (l.backplane != b.backplane || board_layout_to_string(l) != b.slots) {
+                        printf("FAIL %s / %s: backplane %x, slots %s\n", b.lines.empty() ? "-" : b.lines[0].c_str(), b.form,
+                               l.backplane, board_layout_to_string(l).c_str());
+                        failures++;
+                }
+        }
+
+        /* Of MetaPC's own boards, the PEAK 6020. */
+        BoardLayout peak = board_layout_for_model("peak6020", PCI);
+        CHECK(peak.known && peak.backplane == ISA_PCI);
+        CHECK(board_slot_count(peak, BOARD_BUS_ISA16) == 4 && board_slot_count(peak, BOARD_BUS_PCI) == 4);
+        CHECK(board_layout_for_model("p55t2p4", PCI).backplane == 0);
+
+        /* The number of slots is the user's, within what the emulated board takes. */
+        CHECK(board_backplane_max(peak, BOARD_BUS_PCI, "peak6020", PCI) == 4);
+        CHECK(board_backplane_max(peak, BOARD_BUS_ISA16, "peak6020", PCI) == 16);
+        CHECK(board_backplane_max(peak, BOARD_BUS_PCI, "vs440fx", PCI) == 3);
+        CHECK(board_backplane_max(peak, BOARD_BUS_PCI, "ibmat", AT) == 0);
+        CHECK(board_backplane_max(board_layout_for_model("p55t2p4", PCI), BOARD_BUS_PCI, "p55t2p4", PCI) == 0);
+        BoardLayout l = board_backplane_layout(peak, 6, 2, "peak6020", PCI);
+        CHECK(board_layout_to_string(l) == "isa16,isa16,isa16,isa16,isa16,isa16,pci,pci");
+        CHECK(l.backplane == ISA_PCI && l.known);
+        CHECK(board_layout_to_string(board_backplane_layout(peak, 0, 9, "vs440fx", PCI)) == "pci,pci,pci");
+        CHECK(board_backplane_layout(peak, 0, 0, "peak6020", PCI).slots.empty());
+        CHECK(board_layout_to_string(board_backplane_layout(peak, -1, 1, "peak6020", PCI)) == "pci");
+        /* An ISA card's connector has no PCI; an XT has 8-bit slots. */
+        BoardLayout isa = board_layout_from_trw({"1x 16-bit ISA"}, "Single Board Computer");
+        CHECK(board_layout_to_string(board_backplane_layout(isa, 2, 2, "sis496", PCI)) == "isa16,isa16");
+        CHECK(board_layout_to_string(board_backplane_layout(isa, 2, 0, "genxt", XT)) == "isa8,isa8");
+        /* The board's other slots stay. */
+        BoardLayout nlx = board_layout_from_trw({"1x AGP", "1x NLX"}, "NLX");
+        CHECK(board_layout_to_string(board_backplane_layout(nlx, 1, 1, "ga686bx", PCI)) == "isa16,pci,agp");
+        /* A board with slots of its own keeps them. */
+        CHECK(board_layout_to_string(board_backplane_layout(board_layout_from_string("isa16,pci"), 5, 2, "peak6020", PCI)) ==
+              "isa16,pci");
+
+        /* Cards stay in their slot when it gets another number. */
+        CHECK(board_slot_moved(peak, 5, l) == 7); /* the second PCI slot */
+        CHECK(board_slot_moved(peak, 3, l) == 3);
+        CHECK(board_slot_moved(peak, 7, l) == -1);
+        CHECK(board_slot_moved(peak, -1, l) == -1);
+}
+
 static void test_strings() {
         BoardLayout l = board_layout_from_string("isa8, ISA16,pci,bogus");
         CHECK(l.slots.size() == 3);
@@ -163,6 +249,7 @@ static void test_mouse() {
 
 int main() {
         test_trw_parsing();
+        test_backplane();
         test_strings();
         test_models();
         test_fits();

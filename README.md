@@ -89,6 +89,11 @@ The settings show the machine as a tree, with the settings of the item chosen be
   a disk or a CD.
 - The board sets the slots: their number and type (8 and 16-bit ISA, EISA, VLB, PCI, AGP, MCA) come
   from the real board, from The Retro Web, or for generic clones a usual layout for that kind of board.
+- Some boards have no slots of their own: a single board computer (the NexCom PEAK 6020) plugs into a
+  passive backplane, and an LPX or NLX board takes a riser card. The motherboard's settings then have
+  **ISA slots** and **PCI slots**, next to the CPU and the memory, to choose how many there are: up to 16
+  ISA ones, and as many PCI ones as the emulated board has. MetaPC knows such boards of The Retro Web by
+  their form factor and their connector (PICMG, PISA, NLX, or a single ISA or PCI one).
 - Choosing a slot lists the cards that fit it, to put one in or swap it. A card's own item has its
   settings and moves it to another free slot it fits. A 16-bit ISA card fits an 8-bit slot on an AT
   board, unless it is known not to work there.
@@ -99,7 +104,7 @@ The settings show the machine as a tree, with the settings of the item chosen be
 - MetaPC emulates one card of each kind (video, sound, storage, network, and each add-on card): putting
   in another asks to take the first one out. Drives are set up under their controller.
 - Where each card sits, and the bus of its slot (`video_bus = vlb`...), is saved in the machine's
-  `[Slots]` section; older machines get their cards placed in free slots when first opened, and until
+  `[Slots]` section, with the slots chosen for a backplane (`backplane = isa16,isa16,pci`); older machines get their cards placed in free slots when first opened, and until
   then keep the bus MetaPC gave cards before (PCI on a PCI board, else VLB with a 486, else ISA).
 
 ### Machines from Real Motherboards

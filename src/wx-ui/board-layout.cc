@@ -57,6 +57,7 @@ std::string board_slot_label(const BoardLayout &layout, int index) {
 static const struct {
         const char *internal_name;
         const char *slots;
+        int backplane; /* BoardLayout::backplane */
 } known_boards[] = {
         {"ataripc3", "isa8,isa8,isa8,isa8,isa8"},
         {"cbm_pc10", "isa8,isa8,isa8"},
@@ -128,7 +129,7 @@ static const struct {
         {"fic_va503p", "isa16,isa16,isa16,pci,pci,pci,agp"},
         {"vs440fx", "isa16,isa16,isa16,isa16,pci,pci,pci"},
         /* A PICMG card: the slots are the backplane's, up to four of them PCI */
-        {"peak6020", "isa16,isa16,isa16,isa16,pci,pci,pci,pci"},
+        {"peak6020", "isa16,isa16,isa16,isa16,pci,pci,pci,pci", BOARD_BUS_ISA16 | BOARD_BUS_PCI},
         {"ga686bx", "isa16,isa16,isa16,pci,pci,pci,pci,agp"},
 };
 
@@ -204,13 +205,89 @@ static BoardLayout default_layout(const BoardClass &cls) {
 BoardLayout board_layout_for_model(const char *internal_name, const BoardClass &cls) {
         if (internal_name)
                 for (const auto &b : known_boards)
-                        if (!strcmp(b.internal_name, internal_name))
-                                return board_layout_from_string(b.slots);
+                        if (!strcmp(b.internal_name, internal_name)) {
+                                BoardLayout l = board_layout_from_string(b.slots);
+                                l.backplane = b.backplane;
+                                return l;
+                        }
         return default_layout(cls);
 }
 
-BoardLayout board_layout_from_trw(const std::vector<std::string> &slot_lines) {
+static const int ISA_BUSES = BOARD_BUS_ISA8 | BOARD_BUS_ISA16;
+
+/* The longest passive backplanes had some twenty slots, a few of them PCI or for the CPU card. */
+static const int MAX_BACKPLANE_ISA = 16;
+
+int board_slot_count(const BoardLayout &layout, int bus) {
+        int buses = (bus & ISA_BUSES) ? ISA_BUSES : bus;
+        return (int)std::count_if(layout.slots.begin(), layout.slots.end(), [buses](int b) { return (b & buses) != 0; });
+}
+
+int board_backplane_max(const BoardLayout &layout, int bus, const char *internal_name, const BoardClass &cls) {
+        if (bus & ISA_BUSES)
+                return (layout.backplane & ISA_BUSES) ? MAX_BACKPLANE_ISA : 0;
+        if (bus == BOARD_BUS_PCI && (layout.backplane & BOARD_BUS_PCI))
+                return board_slot_count(board_layout_for_model(internal_name, cls), BOARD_BUS_PCI);
+        return 0;
+}
+
+/* Puts so many ISA and PCI slots in the place of those the layout has; the others stay. */
+static void set_backplane_slots(BoardLayout &layout, int isa_bus, int isa, int pci) {
+        std::vector<int> slots(isa, isa_bus);
+        for (int bus : layout.slots)
+                if (!(bus & (ISA_BUSES | BOARD_BUS_PCI | BOARD_BUS_AGP)))
+                        slots.push_back(bus);
+        slots.insert(slots.end(), pci, BOARD_BUS_PCI);
+        slots.insert(slots.end(), board_slot_count(layout, BOARD_BUS_AGP), BOARD_BUS_AGP);
+        layout.slots = slots;
+}
+
+BoardLayout board_backplane_layout(const BoardLayout &layout, int isa, int pci, const char *internal_name, const BoardClass &cls) {
+        BoardLayout l = layout;
+        if (!l.backplane)
+                return l;
+        isa = std::max(0, std::min(isa, board_backplane_max(l, BOARD_BUS_ISA16, internal_name, cls)));
+        pci = std::max(0, std::min(pci, board_backplane_max(l, BOARD_BUS_PCI, internal_name, cls)));
+        set_backplane_slots(l, cls.at && (l.backplane & BOARD_BUS_ISA16) ? BOARD_BUS_ISA16 : BOARD_BUS_ISA8, isa, pci);
+        return l;
+}
+
+int board_slot_moved(const BoardLayout &from, int slot, const BoardLayout &to) {
+        if (slot < 0 || slot >= (int)from.slots.size())
+                return -1;
+        int bus = from.slots[slot];
+        int nth = (int)std::count(from.slots.begin(), from.slots.begin() + slot, bus);
+        for (int i = 0; i < (int)to.slots.size(); i++)
+                if (to.slots[i] == bus && nth-- == 0)
+                        return i;
+        return -1;
+}
+
+/* The buses of a connector for a backplane or a riser card, as The Retro Web names it (in capitals);
+   0 for any other slot. */
+static int backplane_connector(const std::string &name) {
+        static const struct {
+                const char *name;
+                int buses;
+        } connectors[] = {
+                {"PICMG 1.0", BOARD_BUS_ISA16 | BOARD_BUS_PCI}, /* PCI/ISA, PCI-X/ISA */
+                {"PICMG 1.2", BOARD_BUS_PCI},                   /* ePCI-X */
+                {"PICMG 1.3", BOARD_BUS_PCI},                   /* SHB Express */
+                {"PICMG 2", BOARD_BUS_PCI},                     /* CompactPCI */
+                {"PISA", BOARD_BUS_ISA16 | BOARD_BUS_PCI},
+                {"NLX", BOARD_BUS_ISA16 | BOARD_BUS_PCI},
+                {"ISA96", BOARD_BUS_ISA16},
+                {"AT96", BOARD_BUS_ISA16},
+        };
+        for (const auto &c : connectors)
+                if (name.find(c.name) != std::string::npos)
+                        return c.buses;
+        return 0;
+}
+
+BoardLayout board_layout_from_trw(const std::vector<std::string> &slot_lines, const std::string &form_factor) {
         BoardLayout layout;
+        int connector = 0;
         for (const std::string &line : slot_lines) {
                 std::string t = upper(trim(line));
                 /* "4x 32-bit PCI": a count, then the slot type. */
@@ -225,8 +302,14 @@ BoardLayout board_layout_from_trw(const std::vector<std::string> &slot_lines) {
                                 t = trim(t.substr(x + 1));
                         }
                 }
+                connector |= backplane_connector(t);
                 int bus = 0;
-                if (t.find("PCI-E") != std::string::npos || t.find("PCIE") != std::string::npos ||
+                if (backplane_connector(t))
+                        bus = 0;
+                else if (t.find("PC/104") != std::string::npos || t.find("MINI-PCI") != std::string::npos ||
+                         t.find("MINI PCI") != std::string::npos)
+                        bus = 0; /* modules, not expansion cards */
+                else if (t.find("PCI-E") != std::string::npos || t.find("PCIE") != std::string::npos ||
                     t.find("PCI EXPRESS") != std::string::npos)
                         bus = 0;
                 else if (t.find("AGP") != std::string::npos)
@@ -250,6 +333,30 @@ BoardLayout board_layout_from_trw(const std::vector<std::string> &slot_lines) {
                 for (int i = 0; i < count; i++)
                         layout.slots.push_back(bus);
         }
+        /* A card for a backplane, or a board with a riser card, may list its connector as a slot of the
+           bus it carries: a single one of each. */
+        std::string form = upper(trim(form_factor));
+        bool card = form.find("SINGLE BOARD COMPUTER") == 0;
+        bool riser = form.find("LPX") == 0 || form.find("MINI LPX") == 0 || form.find("NLX") == 0;
+        int isa = board_slot_count(layout, BOARD_BUS_ISA16), pci = board_slot_count(layout, BOARD_BUS_PCI);
+        bool slots_listed = isa > 1 || pci > 1;
+        if (!slots_listed && !connector && (card || riser)) {
+                for (int bus : layout.slots)
+                        connector |= bus & (ISA_BUSES | BOARD_BUS_PCI);
+                /* The riser cards of both had ISA and PCI slots, whatever the connector is listed as; a card
+                   that lists none does not say. */
+                if (slot_lines.empty() || (riser && connector))
+                        connector = BOARD_BUS_ISA16 | BOARD_BUS_PCI;
+        }
+        layout.backplane = connector;
+        if (connector && !slots_listed) {
+                /* Usual ones, for the user to change. */
+                int both = riser ? 2 : 4;
+                bool has_isa = connector & ISA_BUSES, has_pci = connector & BOARD_BUS_PCI;
+                set_backplane_slots(layout, (connector & BOARD_BUS_ISA16) ? BOARD_BUS_ISA16 : BOARD_BUS_ISA8,
+                                    !has_isa ? 0 : has_pci ? both : 8, has_pci ? both : 0);
+        }
+
         layout.known = !layout.slots.empty();
         /* Boards list their slots by type: number them from the oldest bus, as the slots usually sit. */
         std::stable_sort(layout.slots.begin(), layout.slots.end(), [](int a, int b) {

@@ -55,6 +55,7 @@ struct TrwBoard {
         wxString slug;
         wxString title;
         wxString chipset;
+        wxString form_factor;
         std::vector<TrwChipGroup> chips;
         std::vector<wxString> sockets;
         std::vector<wxString> fsb;
@@ -135,6 +136,7 @@ struct TrwLimits {
         long max_ram_kb;         /* 0 if unknown */
         bool slots_known;
         std::vector<int> slots; /* BOARD_BUS_* of each expansion slot (board-layout.h) */
+        int backplane;          /* the slots are a backplane's or a riser card's (BoardLayout::backplane) */
 };
 
 /* The limits of the board recorded in the loaded configuration. */

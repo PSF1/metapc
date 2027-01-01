@@ -74,6 +74,8 @@ extern "C" {
 
 /* Where each card sits, in the machine's configuration. */
 #define SLOTS_SECTION "Slots"
+/* The slots chosen for a board on a backplane ("isa16,isa16,pci"), or "none". */
+#define BACKPLANE_KEY "backplane"
 
 int has_been_inited = 0;
 
@@ -276,10 +278,7 @@ void ConfigDialog::LoadFromConfig() {
 
         if (model < 0)
                 return;
-        if (limits.active && limits.slots_known)
-                layout = BoardLayout{limits.slots, true};
-        else
-                layout = board_layout_for_model(models[model]->internal_name, Class());
+        SetLayout(true);
         /* On a board with built-in IDE the emulator's "ide" controller is that built-in one, not a card. */
         if ((models[model]->flags & MODEL_HAS_IDE) && hdd == "ide")
                 hdd = "none";
@@ -289,6 +288,36 @@ void ConfigDialog::LoadFromConfig() {
                 gfx = NO_VIDEO;
         ClampCpu();
         LoadSlots();
+}
+
+/* The board's slots: the real board's or those of its model. A backplane's are as many as the machine was
+   saved with (saved), within what the model takes. */
+void ConfigDialog::SetLayout(bool saved) {
+        const char *name = models[model]->internal_name;
+        if (from_trw && limits.slots_known)
+                layout = BoardLayout{limits.slots, true, limits.backplane};
+        else
+                layout = board_layout_for_model(name, Class());
+        wxString text = saved ? wxString(wx_config_get_string(CFG_MACHINE, SLOTS_SECTION, BACKPLANE_KEY, "")) : wxString();
+        /* Saved for a backplane, though the board's page that told so may be gone. */
+        if (!layout.backplane && !text.empty())
+                layout.backplane = BOARD_BUS_ISA16 | BOARD_BUS_PCI;
+        if (!layout.backplane)
+                return;
+        BoardLayout chosen = layout;
+        if (!text.empty())
+                chosen = board_layout_from_string(std::string(text.utf8_str()));
+        layout = board_backplane_layout(layout, board_slot_count(chosen, BOARD_BUS_ISA16), board_slot_count(chosen, BOARD_BUS_PCI),
+                                        name, Class());
+}
+
+/* Another backplane: each card stays in its slot, counting those of its bus, while there is one. */
+void ConfigDialog::SetBackplane(int isa, int pci) {
+        BoardLayout before = layout;
+        layout = board_backplane_layout(before, isa, pci, models[model]->internal_name, Class());
+        for (int c = 0; c < CAT_COUNT; c++)
+                slot_of[c] = board_slot_moved(before, slot_of[c], layout);
+        PlaceCards();
 }
 
 /* The slots the cards were in, then every card gets one. */
@@ -436,10 +465,7 @@ void ConfigDialog::SetBoard(int new_model, bool trw, const TrwBoard *board) {
         /* A new board has its own chips, except those the real board from The Retro Web has instead. */
         for (int k = 0; k < BOARD_PART_KINDS; k++)
                 board_parts[k] = trw ? trw_board_part(*board, model, k) : wxString();
-        if (from_trw && limits.slots_known)
-                layout = BoardLayout{limits.slots, true};
-        else
-                layout = board_layout_for_model(models[model]->internal_name, Class());
+        SetLayout(false);
         ApplyModelDefaults(old_model);
 
         /* Cards the new board cannot take go. */
@@ -1314,18 +1340,20 @@ void ConfigDialog::ShowBoard(wxSizer *s) {
                 AddText(s, models[model]->name);
         s->Add(choose, 0, wxBOTTOM, FromDIP(8));
 
-        wxString slots;
-        std::map<int, int> count;
-        for (int bus : layout.slots)
-                count[bus]++;
-        for (const auto &kv : count)
-                slots += wxString::Format("%s%d x %s", slots.empty() ? "" : ", ", kv.second, board_bus_name(kv.first));
-        if (slots.empty())
-                slots = "none";
-        AddText(s, "Expansion slots: " + slots +
-                           (layout.known ? wxString()
-                                         : wxString("\nThe real board's slots are not known: these are usual for its kind of board.")),
-                true);
+        auto slots_text = [this]() {
+                wxString slots;
+                std::map<int, int> count;
+                for (int bus : layout.slots)
+                        count[bus]++;
+                for (const auto &kv : count)
+                        slots += wxString::Format("%s%d x %s", slots.empty() ? "" : ", ", kv.second, board_bus_name(kv.first));
+                return "Expansion slots: " + (slots.empty() ? wxString("none") : slots);
+        };
+        wxStaticText *slots_line = AddText(s, slots_text(), true);
+        if (layout.backplane)
+                AddText(s, "This board's slots are on a backplane or a riser card: choose below how many it has.", true);
+        else if (!layout.known)
+                AddText(s, "The real board's slots are not known: these are usual for its kind of board.", true);
         s->Add(new wxStaticLine(detail), 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(6));
 
         /* BIOS: the model's own ROM set, an image from the library, or the user's own files. */
@@ -1582,6 +1610,29 @@ void ConfigDialog::ShowBoard(wxSizer *s) {
         };
         spin->Bind(wxEVT_SPINCTRL, [mem_changed](wxSpinEvent &) { mem_changed(); });
         spin->Bind(wxEVT_TEXT, [mem_changed](wxCommandEvent &) { mem_changed(); });
+
+        /* The slots of the backplane or riser card */
+        const char *slot_labels[2] = {"ISA slots:", "PCI slots:"};
+        const int slot_buses[2] = {BOARD_BUS_ISA16, BOARD_BUS_PCI};
+        for (int k = 0; k < 2; k++) {
+                int max = board_backplane_max(layout, slot_buses[k], model_name, Class());
+                if (!max)
+                        continue;
+                label(slot_labels[k]);
+                wxChoice *number = new wxChoice(detail, wxID_ANY);
+                for (int i = 0; i <= max; i++)
+                        number->Append(wxString::Format("%d", i));
+                number->SetSelection(board_slot_count(layout, slot_buses[k]));
+                number->SetToolTip("The board plugs into a backplane, or takes a riser card, which has the slots for the "
+                                   "other cards.");
+                grid->Add(number, 0);
+                number->Bind(wxEVT_CHOICE, [this, number, k, slots_line, slots_text](wxCommandEvent &) {
+                        int isa = board_slot_count(layout, BOARD_BUS_ISA16), pci = board_slot_count(layout, BOARD_BUS_PCI);
+                        SetBackplane(k ? isa : number->GetSelection(), k ? number->GetSelection() : pci);
+                        slots_line->SetLabel(slots_text());
+                        Refresh(false);
+                });
+        }
 
         s->Add(grid, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
         AddDeviceSettings(s, model_getdevice(model), "Board settings");
@@ -3324,6 +3375,9 @@ void ConfigDialog::Save() {
         for (int c = 0; c < CAT_COUNT; c++)
                 if (CardPresent((Category)c) && slot_of[c] >= 0)
                         wx_config_set_int(CFG_MACHINE, SLOTS_SECTION, CategoryKey((Category)c), slot_of[c] + 1);
+        if (layout.backplane)
+                wx_config_set_string(CFG_MACHINE, SLOTS_SECTION, BACKPLANE_KEY,
+                                     layout.slots.empty() ? "none" : board_layout_to_string(layout).c_str());
         for (const auto &kv : buses)
                 wx_config_set_string(CFG_MACHINE, SLOTS_SECTION, kv.first.mb_str(), kv.second.mb_str());
 

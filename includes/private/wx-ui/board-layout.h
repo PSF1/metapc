@@ -30,6 +30,10 @@ struct BoardClass {
 struct BoardLayout {
         std::vector<int> slots; /* one BOARD_BUS_* per slot, in the order the board numbers them */
         bool known;             /* the real board's slots, not a guess for its kind of board */
+        /* The board itself has no slots: it plugs into a passive backplane (a single board computer) or
+           takes a riser card (LPX, NLX), and those have them, as many as the one chosen. The buses its
+           connector carries (BOARD_BUS_ISA8, _ISA16, _PCI), or 0 for a board with slots of its own. */
+        int backplane = 0;
 };
 
 /* Short name of a slot type: "ISA8", "PCI"... */
@@ -42,8 +46,20 @@ std::string board_slot_label(const BoardLayout &layout, int index);
 /* The slots of a known emulated model, by its internal name, or a guess for its kind of board. */
 BoardLayout board_layout_for_model(const char *internal_name, const BoardClass &cls);
 /* The slots of a board as The Retro Web lists them ("4x 32-bit PCI", "1x 16-bit ISA"...). Slot types
-   MetaPC has no cards for (PCI Express, CNR...) are left out. known is false if no slot was found. */
-BoardLayout board_layout_from_trw(const std::vector<std::string> &slot_lines);
+   MetaPC has no cards for (PCI Express, CNR...) are left out. known is false if no slot was found.
+   A board for a backplane or a riser card lists its connector there ("1x PICMG 1.0 (PCI/ISA)",
+   "1x PISA", or "1x 16-bit ISA" on a "Single Board Computer"): it gets usual slots for one. */
+BoardLayout board_layout_from_trw(const std::vector<std::string> &slot_lines, const std::string &form_factor = "");
+
+/* The most slots of a bus (BOARD_BUS_PCI, or ISA: BOARD_BUS_ISA8 or _ISA16) the backplane of this
+   layout can have on a model: PCI ones, those the emulated board has. 0 without a backplane. */
+int board_backplane_max(const BoardLayout &layout, int bus, const char *internal_name, const BoardClass &cls);
+/* How many slots of a bus a layout has; ISA counts the 8 and 16-bit ones together. */
+int board_slot_count(const BoardLayout &layout, int bus);
+/* The layout with so many ISA and PCI slots on its backplane, within what the model takes. */
+BoardLayout board_backplane_layout(const BoardLayout &layout, int isa, int pci, const char *internal_name, const BoardClass &cls);
+/* Where a slot of a layout is in another: the same one counting those of its bus, or -1. */
+int board_slot_moved(const BoardLayout &from, int slot, const BoardLayout &to);
 /* A layout as stored in a machine's configuration ("isa16,isa16,pci") and back. */
 std::string board_layout_to_string(const BoardLayout &layout);
 BoardLayout board_layout_from_string(const std::string &text);

@@ -292,6 +292,8 @@ bool trw_parse_board(const wxString &html, const wxString &slug, TrwBoard &board
                 if (board.chipset == "Empty" || board.chipset == "Unknown")
                         board.chipset.clear();
         }
+        if (find_first(s, R"(>Form factor\s*</div>\s*<div>([\s\S]*?)</div>)", m))
+                board.form_factor = html_text(m);
         if (find_first(s, R"(FSB speeds?\s*</div>\s*<div class="tag-container">([\s\S]*?)</div>)", m))
                 board.fsb = all_texts(m, R"(<span class="text-block">([\s\S]*?)</span>)");
         if (find_first(s, R"(RAM types?</div>\s*<ul[^>]*>([\s\S]*?)</ul>)", m))
@@ -633,7 +635,9 @@ static bool safe_slug(const wxString &slug) {
 }
 
 /* The version number changes whenever the format does, so older caches are fetched again. */
-static const char *cache_header = "# MetaPC cache (format 2) of a motherboard page on The Retro Web (" TRW_SITE_URL ").";
+static const char *cache_header = "# MetaPC cache (format 3) of a motherboard page on The Retro Web (" TRW_SITE_URL ").";
+/* The format before, without the form factor: enough for the slots of a machine made then. */
+static const char *old_cache_header = "# MetaPC cache (format 2) of a motherboard page on The Retro Web (" TRW_SITE_URL ").";
 
 /* The parsed board is cached as tab-separated lines, with the source and licence on top. */
 static void save_board_cache(const TrwBoard &b) {
@@ -656,6 +660,7 @@ static void save_board_cache(const TrwBoard &b) {
         };
         line("title", {b.title});
         line("chipset", {b.chipset});
+        line("form_factor", {b.form_factor});
         for (const TrwChipGroup &g : b.chips) {
                 std::vector<wxString> v = {g.type};
                 v.insert(v.end(), g.chips.begin(), g.chips.end());
@@ -675,14 +680,15 @@ static void save_board_cache(const TrwBoard &b) {
         f.Write(wxTextFileType_None, wxConvUTF8);
 }
 
-static bool load_board_cache(const wxString &slug, TrwBoard &b) {
+static bool load_board_cache(const wxString &slug, TrwBoard &b, bool old_format = false) {
         if (!safe_slug(slug))
                 return false;
         wxFileName fn(board_dir(slug) + "board.txt");
         if (!fn.FileExists() || (wxDateTime::Now() - fn.GetModificationTime()).GetDays() > TRW_CACHE_DAYS)
                 return false;
         wxTextFile f(fn.GetFullPath());
-        if (!f.Open(wxConvUTF8) || f.GetLineCount() == 0 || f.GetLine(0) != cache_header)
+        if (!f.Open(wxConvUTF8) || f.GetLineCount() == 0 ||
+            (f.GetLine(0) != cache_header && !(old_format && f.GetLine(0) == old_cache_header)))
                 return false;
         b = TrwBoard();
         b.slug = slug;
@@ -699,6 +705,8 @@ static bool load_board_cache(const wxString &slug, TrwBoard &b) {
                         b.title = v[0];
                 else if (key == "chipset" && v.size() > 0)
                         b.chipset = v[0];
+                else if (key == "form_factor" && v.size() > 0)
+                        b.form_factor = v[0];
                 else if (key == "chips" && v.size() > 1)
                         b.chips.push_back({v[0], std::vector<wxString>(v.begin() + 1, v.end())});
                 else if (key == "sockets")
@@ -845,6 +853,13 @@ void trw_board_io(const TrwBoard &board, board_io_t *io) {
         board_io_from_trw(list.data(), (int)list.size(), io);
 }
 
+static BoardLayout trw_layout(const TrwBoard &board) {
+        std::vector<std::string> lines;
+        for (const wxString &slot : board.slots)
+                lines.push_back(std::string(slot.utf8_str()));
+        return board_layout_from_trw(lines, std::string(board.form_factor.utf8_str()));
+}
+
 static std::vector<std::pair<const char *, wxString>> attribution_values(const TrwBoard &board,
                                                                          const char *model_internal_name) {
         std::vector<std::pair<const char *, wxString>> v;
@@ -867,11 +882,14 @@ static std::vector<std::pair<const char *, wxString>> attribution_values(const T
                 max_kb = std::max(max_kb, parse_size_kb(m));
         v.push_back({"max_ram_kb", max_kb ? wxString::Format("%ld", max_kb) : wxString()});
 
-        /* The board's slots, one by one; empty when The Retro Web lists none. */
-        std::vector<std::string> lines;
-        for (const wxString &slot : board.slots)
-                lines.push_back(std::string(slot.utf8_str()));
-        v.push_back({"slot_layout", wxString::FromUTF8(board_layout_to_string(board_layout_from_trw(lines)).c_str())});
+        /* The board's slots, one by one; empty when The Retro Web lists none. And the buses of its connector
+           when they are on a backplane or a riser card ("isa16,pci"), or "none". */
+        BoardLayout layout = trw_layout(board), buses;
+        for (int bus : {BOARD_BUS_ISA8, BOARD_BUS_ISA16, BOARD_BUS_PCI})
+                if (layout.backplane & bus)
+                        buses.slots.push_back(bus);
+        v.push_back({"slot_layout", wxString::FromUTF8(board_layout_to_string(layout).c_str())});
+        v.push_back({"backplane", layout.backplane ? wxString::FromUTF8(board_layout_to_string(buses).c_str()) : wxString("none")});
 
         /* Its ports (board_io_load reads them): the emulated board gives no more. */
         board_io_t io;
@@ -896,6 +914,7 @@ static TrwLimits limits_from(const std::function<wxString(const char *)> &get) {
         l.model = -1;
         l.max_ram_kb = 0;
         l.slots_known = false;
+        l.backplane = 0;
 
         l.board = get("board");
         l.url = get("url");
@@ -912,23 +931,31 @@ static TrwLimits limits_from(const std::function<wxString(const char *)> &get) {
         }
         if (!get("max_ram_kb").ToLong(&l.max_ram_kb))
                 l.max_ram_kb = 0;
-        /* Machines made before MetaPC kept every slot have only the slot types ("isa16,pci"): their
-           board's cached page has the slots, if it is still there. */
+        /* Machines made before MetaPC kept every slot have only the slot types ("isa16,pci"), and those made
+           before it knew of backplanes have the board's connector as a slot: their board's cached page has the
+           slots, if it is still there, or the emulated board if that one is for a backplane. */
         BoardLayout layout = board_layout_from_string(std::string(get("slot_layout").utf8_str()));
-        if (layout.slots.empty()) {
+        for (int bus : board_layout_from_string(std::string(get("backplane").utf8_str())).slots)
+                layout.backplane |= bus;
+        if (layout.slots.empty() || get("backplane").empty()) {
                 wxString slug = l.url.AfterLast('/');
                 TrwBoard cached;
-                if (safe_slug(slug) && load_board_cache(slug, cached)) {
-                        std::vector<std::string> lines;
-                        for (const wxString &slot : cached.slots)
-                                lines.push_back(std::string(slot.utf8_str()));
-                        layout = board_layout_from_trw(lines);
+                BoardLayout found;
+                if (safe_slug(slug) && load_board_cache(slug, cached, true))
+                        found = trw_layout(cached);
+                if (!found.backplane && l.active && get("backplane").empty()) {
+                        BoardLayout own = board_layout_for_model(models[l.model]->internal_name, BoardClass());
+                        if (own.backplane)
+                                found = own;
                 }
+                if (layout.slots.empty() || found.backplane)
+                        layout = found;
         }
         if (layout.slots.empty())
                 layout = board_layout_from_string(std::string(get("slots").utf8_str()));
         l.slots = layout.slots;
         l.slots_known = !layout.slots.empty();
+        l.backplane = layout.backplane;
         return l;
 }
 
@@ -1702,7 +1729,13 @@ void MotherboardSearchDialog::ShowBoard() {
         add_field(details, grid, "FSB", join(board.fsb));
         add_field(details, grid, "RAM", join(board.ram_types));
         add_field(details, grid, "Max RAM", join(board.max_ram));
-        add_field(details, grid, "Expansion slots", join(board.slots));
+        if (!board.form_factor.empty())
+                add_field(details, grid, "Form factor", board.form_factor);
+        add_field(details, grid, "Expansion slots",
+                  join(board.slots) + (trw_layout(board).backplane ? wxString(board.slots.empty() ? "" : "\n") +
+                                                                             "On a backplane or riser card: choose how many in "
+                                                                             "the motherboard's settings."
+                                                                   : wxString()));
         add_field(details, grid, "I/O ports", join(board.io_ports));
         sizer->Add(grid, 0, wxEXPAND | wxALL, pad);
 

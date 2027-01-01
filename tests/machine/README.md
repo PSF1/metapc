@@ -224,6 +224,26 @@ Where the joystick is plugged in is read from the MCP `status` ("Game ports:"
 line): with no joystick on the host every game port reads FFh, so reading
 one cannot tell.
 
+# The slots of a backplane
+
+`board_slots.py` uses the settings dialog, through the MCP server's `ui_*`
+tools, on a board that plugs into a passive backplane (NexCom PEAK 6020):
+
+```
+python tests/machine/board_slots.py build/dist/bin/pcem.exe
+```
+
+| Case | Checks |
+|---|---|
+| `backplane` | the lists of ISA and PCI slots; with 6 and 2, the tree has those, each card keeps its slot among those of its bus, and the configuration saved has them, without restarting the machine |
+| `saved` | a machine opens with the slots its configuration has |
+| `trw-old` | a machine made from The Retro Web when the card's connector was taken for a PCI slot has the backplane's |
+| `trw-old-saved` | another such machine, its slots chosen since, keeps them without the board's page |
+| `trw-sbc` | a card for an ISA backplane has no list of PCI slots |
+| `own-slots` | a board with slots of its own has no lists |
+
+GitHub Actions runs it on the Windows package.
+
 # The machine's files
 
 `machine_paths.py` checks that a machine's configuration keeps its files

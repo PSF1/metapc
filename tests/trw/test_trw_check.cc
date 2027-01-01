@@ -13,6 +13,7 @@ extern "C" {
 #include "ibm.h"
 #include "device.h"
 #include "model.h"
+#include "config.h"
 }
 
 static int failures;
@@ -143,6 +144,39 @@ int main(int argc, char **argv) {
                 board.slots = b.slots;
                 CHECK(trw_board_is_xt(board) == b.xt);
         }
+
+        /* A board for a backplane (the NexCom PEAK 6020's page): its connector is not a slot. */
+        TrwBoard sbc;
+        CHECK(trw_parse_board("<title>NexCom PEAK 6020 - The Retro Web</title><div class=\"quick-spec-table\">"
+                              "<div>Form factor</div>\n<div>Single Board Computer (338mm x 122mm)</div>"
+                              "<div>Expansion slots</div>\n<div class=\"list-table\"><div class=\"list-table-head\">1x&nbsp;</div>"
+                              "<div>PICMG 1.0 (PCI/ISA)</div></div></div>",
+                              "nexcom-peak-6020", sbc));
+        CHECK(sbc.form_factor == "Single Board Computer (338mm x 122mm)");
+        CHECK(sbc.slots.size() == 1 && sbc.slots[0] == "1x PICMG 1.0 (PCI/ISA)");
+        int peak = -1;
+        for (int i = 0; models[i]; i++)
+                if (!strcmp(models[i]->internal_name, "peak6020"))
+                        peak = i;
+        TrwLimits l = trw_board_limits(sbc, peak);
+        CHECK(l.slots_known && l.slots.size() == 8 && l.backplane == (2 | 0x10)); /* ISA16, PCI */
+        /* and from the machine's configuration */
+        trw_save_attribution(sbc, "peak6020");
+        l = trw_load_limits();
+        CHECK(l.active && l.slots.size() == 8 && l.backplane == (2 | 0x10));
+        /* A machine made before: one PCI slot. */
+        config_set_string(CFG_MACHINE, (char *)TRW_CONFIG_SECTION, (char *)"slot_layout", (char *)"pci");
+        config_set_string(CFG_MACHINE, (char *)TRW_CONFIG_SECTION, (char *)"backplane", (char *)"");
+        l = trw_load_limits();
+        CHECK(l.slots.size() == 8 && l.backplane == (2 | 0x10));
+        /* A board with slots of its own. */
+        TrwBoard plain_board;
+        plain_board.title = "Some board";
+        plain_board.slug = "some-board";
+        plain_board.slots = {"1x 16-bit ISA", "1x 32-bit PCI"};
+        trw_save_attribution(plain_board, "peak6020");
+        l = trw_load_limits();
+        CHECK(l.slots.size() == 2 && l.backplane == 0);
 
         if (failures) {
                 fprintf(stdout, "%d check(s) failed\n", failures);

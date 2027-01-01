@@ -167,6 +167,8 @@ class ConfigDialog : public wxDialog {
 
         void LoadFromConfig();
         void LoadSlots();
+        void SetLayout(bool saved);
+        void SetBackplane(int isa, int pci);
         void ChooseKnownBoard();
         void ChooseTrwBoard();
         void SetBoard(int new_model, bool trw, const TrwBoard *board);
