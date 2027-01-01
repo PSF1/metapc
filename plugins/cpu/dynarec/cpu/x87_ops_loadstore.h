@@ -143,30 +143,87 @@ static int opFILDiq_a32(uint32_t fetchdat) {
         return 0;
 }
 
-static int FBSTP_a16(uint32_t fetchdat) {
-        double tempd;
+/* Packed BCD: 18 digits in 9 bytes, and a byte with the sign */
+#define X87_BCD_MAX 999999999999999999ll
+
+static inline void x87_load_bcd() {
+        uint64_t digits = readmemq(easeg, cpu_state.eaaddr);
+        uint16_t top = readmemw(easeg, cpu_state.eaaddr + 8);
+        int64_t n = ((top >> 4) & 0xf) * 10 + (top & 0xf);
         int c;
+
+        if (cpu_state.abrt)
+                return;
+        for (c = 60; c >= 0; c -= 4)
+                n = n * 10 + ((digits >> c) & 0xf);
+        x87_push(top & 0x8000 ? -(double)n : (double)n); /* -0 is one */
+        if (n > (1ll << 53)) { /* more than a double holds: as FILD m64 */
+                cpu_state.MM[cpu_state.TOP & 7].q = top & 0x8000 ? -n : n;
+                cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID | TAG_UINT64;
+        }
+}
+
+/* Rounded as the control word says. What does not fit in 18 digits, and a
+   NaN, give the BCD indefinite. */
+static inline void x87_store_bcd() {
+        x87_td d;
+        int64_t n;
+        uint64_t digits = 0;
+        uint16_t top;
+        int c;
+
+        d.d = ST(0);
+        top = d.i >> 63 ? 0x8000 : 0;
+        if (cpu_state.tag[cpu_state.TOP & 7] & TAG_UINT64)
+                n = cpu_state.MM[cpu_state.TOP & 7].q;
+        else
+                n = x87_fist(d.d, 64);
+        if (n > X87_BCD_MAX || n < -X87_BCD_MAX) {
+                digits = 0xc000000000000000ull;
+                top = 0xffff;
+        } else {
+                if (n < 0)
+                        n = -n;
+                for (c = 0; c < 64; c += 4, n /= 10)
+                        digits |= (uint64_t)(n % 10) << c;
+                top |= (n / 10) << 4 | (n % 10);
+        }
+        writememl(easeg, cpu_state.eaaddr, digits);
+        writememl(easeg, cpu_state.eaaddr + 4, digits >> 32);
+        writememw(easeg, cpu_state.eaaddr + 8, top);
+}
+
+static int FBLD_a16(uint32_t fetchdat) {
+        FP_ENTER();
+        fetch_ea_16(fetchdat);
+        SEG_CHECK_READ(cpu_state.ea_seg);
+        if (fplog)
+                pclog("FBLD %08X:%08X\n", easeg, cpu_state.eaaddr);
+        x87_load_bcd();
+        if (cpu_state.abrt)
+                return 1;
+        CLOCK_CYCLES(x87_timings.fbld);
+        return 0;
+}
+static int FBLD_a32(uint32_t fetchdat) {
+        FP_ENTER();
+        fetch_ea_32(fetchdat);
+        SEG_CHECK_READ(cpu_state.ea_seg);
+        if (fplog)
+                pclog("FBLD %08X:%08X\n", easeg, cpu_state.eaaddr);
+        x87_load_bcd();
+        if (cpu_state.abrt)
+                return 1;
+        CLOCK_CYCLES(x87_timings.fbld);
+        return 0;
+}
+static int FBSTP_a16(uint32_t fetchdat) {
         FP_ENTER();
         fetch_ea_16(fetchdat);
         SEG_CHECK_WRITE(cpu_state.ea_seg);
         if (fplog)
                 pclog("FBSTP %08X:%08X\n", easeg, cpu_state.eaaddr);
-        tempd = ST(0);
-        if (tempd < 0.0)
-                tempd = -tempd;
-        for (c = 0; c < 9; c++) {
-                uint8_t tempc = (uint8_t)floor(fmod(tempd, 10.0));
-                tempd -= floor(fmod(tempd, 10.0));
-                tempd /= 10.0;
-                tempc |= ((uint8_t)floor(fmod(tempd, 10.0))) << 4;
-                tempd -= floor(fmod(tempd, 10.0));
-                tempd /= 10.0;
-                writememb(easeg, cpu_state.eaaddr + c, tempc);
-        }
-        tempc = (uint8_t)floor(fmod(tempd, 10.0));
-        if (ST(0) < 0.0)
-                tempc |= 0x80;
-        writememb(easeg, cpu_state.eaaddr + 9, tempc);
+        x87_store_bcd();
         if (cpu_state.abrt)
                 return 1;
         x87_pop();
@@ -174,29 +231,12 @@ static int FBSTP_a16(uint32_t fetchdat) {
         return 0;
 }
 static int FBSTP_a32(uint32_t fetchdat) {
-        double tempd;
-        int c;
         FP_ENTER();
         fetch_ea_32(fetchdat);
         SEG_CHECK_WRITE(cpu_state.ea_seg);
         if (fplog)
                 pclog("FBSTP %08X:%08X\n", easeg, cpu_state.eaaddr);
-        tempd = ST(0);
-        if (tempd < 0.0)
-                tempd = -tempd;
-        for (c = 0; c < 9; c++) {
-                uint8_t tempc = (uint8_t)floor(fmod(tempd, 10.0));
-                tempd -= floor(fmod(tempd, 10.0));
-                tempd /= 10.0;
-                tempc |= ((uint8_t)floor(fmod(tempd, 10.0))) << 4;
-                tempd -= floor(fmod(tempd, 10.0));
-                tempd /= 10.0;
-                writememb(easeg, cpu_state.eaaddr + c, tempc);
-        }
-        tempc = (uint8_t)floor(fmod(tempd, 10.0));
-        if (ST(0) < 0.0)
-                tempc |= 0x80;
-        writememb(easeg, cpu_state.eaaddr + 9, tempc);
+        x87_store_bcd();
         if (cpu_state.abrt)
                 return 1;
         x87_pop();
