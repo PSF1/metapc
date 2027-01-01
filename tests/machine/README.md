@@ -590,3 +590,12 @@ python tests/machine/card_machines.py build/dist/bin/pcem.exe
 ```
 
 GitHub Actions runs it on the package.
+
+## CPU test programs of other people (optional)
+
+`external_cpu_tests.py` runs corsac-cputest (MIT licence) and test386.asm (GPL version 3) on MetaPC's CPUs. MetaPC has no copy
+of them: the script says where to get them. No automatic test runs it.
+
+```
+python tests/machine/external_cpu_tests.py build/dist/bin/pcem.exe --cputest cputest.img --test386 test386.bin
+```
