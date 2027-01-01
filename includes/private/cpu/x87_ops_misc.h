@@ -724,12 +724,29 @@ static int opFPTAN(uint32_t fetchdat) {
         return 0;
 }
 
+/* Of two NaNs, atan2() gives the one the host's C library likes; the chip, the
+   one with the larger significand */
+static double x87_atan2(double y, double x) {
+        union {
+                double d;
+                uint64_t i;
+        } a, b;
+
+        if (y == y && x == x)
+                return atan2(y, x);
+        a.d = y;
+        b.d = x;
+        if (y != y && x != x && (b.i << 12) > (a.i << 12))
+                return x87_nans(x, y, x);
+        return x87_nans(y, x, y);
+}
+
 static int opFPATAN(uint32_t fetchdat) {
         FP_ENTER();
         cpu_state.pc++;
         if (fplog)
                 pclog("FPATAN\n");
-        ST(1) = atan2(ST(1), ST(0));
+        ST(1) = x87_atan2(ST(1), ST(0));
         cpu_state.tag[(cpu_state.TOP + 1) & 7] = TAG_VALID;
         x87_pop();
         CLOCK_CYCLES(x87_timings.fpatan);

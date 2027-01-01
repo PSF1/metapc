@@ -382,6 +382,12 @@ static int nans(exec_fn_t exec, int slice) {
                 /* ST(1) times a logarithm of ST(0), then a pop */
                 {"FYL2X", NAN_X87(0xd9, 0xf1), qa, qb, {0x00000aaa, 0x7ff80000}},
                 {"FYL2XP1", NAN_X87(0xd9, 0xf9), qa, qb, {0x00000aaa, 0x7ff80000}},
+                /* not the host's atan2(), which gives one or the other (macOS, the
+                   second): the NaN with the larger significand, as the chip */
+                {"FPATAN, the larger NaN in ST(0)", NAN_X87(0xd9, 0xf3), qa, qb, {0x00000bbb, 0xfff80000}},
+                {"FPATAN, the larger NaN in ST(1)", NAN_X87(0xd9, 0xf3), qb, qa, {0x00000bbb, 0xfff80000}},
+                {"FPATAN, a NaN in ST(0) alone", NAN_X87(0xd9, 0xf3), mz, qb, {0x00000bbb, 0xfff80000}},
+                {"FPATAN, a NaN in ST(1) alone", NAN_X87(0xd9, 0xf3), qb, mz, {0x00000bbb, 0xfff80000}},
                 /* the sign bit only, of -0.0 and of a NaN too */
                 {"FABS of -0.0", NAN_X87(0xd9, 0xe1), qa, mz, {0x00000000, 0x00000000}},
                 {"FABS of a NaN", NAN_X87(0xd9, 0xe1), qa, qb, {0x00000bbb, 0x7ff80000}},
