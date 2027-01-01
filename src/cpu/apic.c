@@ -1,5 +1,5 @@
 /*
-  MetaPC local APIC of the Pentium (Copyright 2026 Pedro A. Pelaez, GPL v2):
+  MetaPC local APIC of the Pentium (Copyright 2026, 2027 Pedro A. Pelaez, GPL v2):
   its registers at FEE00000h, interrupt acceptance and priority, EOI, the
   timer, LINT0/LINT1 and interprocessor interrupts (see apic.h).
 */

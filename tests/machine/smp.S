@@ -1,6 +1,6 @@
 /*
   Two Pentiums, their local APICs and the I/O APIC, for tests/machine
-  (Copyright 2026 Pedro A. Pelaez, GPL v2). The MetaPC test BIOS runs this
+  (Copyright 2026, 2027 Pedro A. Pelaez, GPL v2). The MetaPC test BIOS runs this
   once its checks are done (see src/testbios/testbios.S): the test loads it
   at 1000:0000 and asks the BIOS to call it, on the BSP. smp_machines.py
   reads what it found from the table at 1000:0100 (RESULTS below).

@@ -1,6 +1,6 @@
 /*
   From a recompiled block to the next (test-386 check blocks), and the flags
-  the blocks work out (check flag-use): MetaPC, Copyright 2026 Pedro A.
+  the blocks work out (check flag-use): MetaPC, Copyright 2026, 2027 Pedro A.
   Pelaez, GPL v2.
 
   The dynarec runs ready blocks one after another in code of its own, and

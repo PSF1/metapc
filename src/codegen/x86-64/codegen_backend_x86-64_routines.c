@@ -1,6 +1,6 @@
 #ifdef __amd64__
 
-/*MetaPC (Copyright 2026 Pedro A. Pelaez, GPL v2): what runs between translated blocks, and the
+/*MetaPC (Copyright 2026, 2027 Pedro A. Pelaez, GPL v2): what runs between translated blocks, and the
   guest's flags for them, emitted as host code too, for the CPU that codegen_init() sets up.
 
   A block is a few guest instructions, so a CPU goes from one to the next millions of times a second:
