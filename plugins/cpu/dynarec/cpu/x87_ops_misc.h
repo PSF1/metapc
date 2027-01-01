@@ -1054,6 +1054,7 @@ static int FSTENV() {
                 writememl(easeg, cpu_state.eaaddr + 24, x87_op_seg);
                 break;
         }
+        cpu_state.npxc |= 0x3f; /*it masks all the exceptions afterwards*/
         CLOCK_CYCLES(x87_timings.fstenv);
         return cpu_state.abrt;
 }
