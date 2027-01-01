@@ -827,7 +827,15 @@ static int opFRNDINT(uint32_t fetchdat) {
         cpu_state.pc++;
         if (fplog)
                 pclog("FRNDINT %g ", ST(0));
-        ST(0) = (double)x87_fround(ST(0));
+        /* from 2^52 a double has no fraction */
+        if (x87_sign(ST(0), 0) < 4503599627370496.0) {
+                x87_td before, after;
+
+                before.d = ST(0);
+                after.d = (double)x87_fist(ST(0), 64);
+                after.i |= before.i & 0x8000000000000000ull; /* -0.3 gives -0 */
+                ST(0) = after.d;
+        }
         cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
         if (fplog)
                 pclog("%g\n", ST(0));
@@ -836,14 +844,21 @@ static int opFRNDINT(uint32_t fetchdat) {
 }
 
 static int opFSCALE(uint32_t fetchdat) {
-        int64_t temp64;
+        double x, y;
         FP_ENTER();
         cpu_state.pc++;
         if (fplog)
                 pclog("FSCALE\n");
-        temp64 = (int64_t)ST(1);
-        if (ST(0) != 0.0)
-                ST(0) = ST(0) * pow(2.0, (double)temp64);
+        x = ST(0);
+        y = ST(1);
+        if (x != x || y != y)
+                ST(0) = x87_nans(x, y, x);
+        else if (y > X87_HUGE) /* by 2^infinity, and 2^-infinity */
+                ST(0) = x == 0.0 ? x87_indefinite() : x * y;
+        else if (y < -X87_HUGE)
+                ST(0) = x87_sign(x, 0) > X87_HUGE ? x87_indefinite() : x * 0.0;
+        else if (x != 0.0 && x87_sign(x, 0) <= X87_HUGE)
+                ST(0) = x87_scale(x, y > 5000.0 ? 5000 : y < -5000.0 ? -5000 : (int)y);
         cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
         CLOCK_CYCLES(x87_timings.fscale);
         return 0;
