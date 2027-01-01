@@ -358,6 +358,7 @@ void codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t 
         int over = 0;
         int test_modrm = 1;
         int pc_off = 0;
+        int is_x87 = 0;
         uint32_t next_pc = 0;
 #ifdef DEBUG_EXTRA
         uint8_t last_prefix = 0;
@@ -422,6 +423,7 @@ void codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t 
                         pc_off = -1;
                         test_modrm = 0;
                         block->flags |= CODEBLOCK_HAS_FPU;
+                        is_x87 = 1;
                         break;
                 case 0xd9:
 #ifdef DEBUG_EXTRA
@@ -434,6 +436,7 @@ void codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t 
                         pc_off = -1;
                         test_modrm = 0;
                         block->flags |= CODEBLOCK_HAS_FPU;
+                        is_x87 = 1;
                         break;
                 case 0xda:
 #ifdef DEBUG_EXTRA
@@ -446,6 +449,7 @@ void codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t 
                         pc_off = -1;
                         test_modrm = 0;
                         block->flags |= CODEBLOCK_HAS_FPU;
+                        is_x87 = 1;
                         break;
                 case 0xdb:
 #ifdef DEBUG_EXTRA
@@ -458,6 +462,7 @@ void codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t 
                         pc_off = -1;
                         test_modrm = 0;
                         block->flags |= CODEBLOCK_HAS_FPU;
+                        is_x87 = 1;
                         break;
                 case 0xdc:
 #ifdef DEBUG_EXTRA
@@ -471,6 +476,7 @@ void codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t 
                         pc_off = -1;
                         test_modrm = 0;
                         block->flags |= CODEBLOCK_HAS_FPU;
+                        is_x87 = 1;
                         break;
                 case 0xdd:
 #ifdef DEBUG_EXTRA
@@ -483,6 +489,7 @@ void codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t 
                         pc_off = -1;
                         test_modrm = 0;
                         block->flags |= CODEBLOCK_HAS_FPU;
+                        is_x87 = 1;
                         break;
                 case 0xde:
 #ifdef DEBUG_EXTRA
@@ -495,6 +502,7 @@ void codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t 
                         pc_off = -1;
                         test_modrm = 0;
                         block->flags |= CODEBLOCK_HAS_FPU;
+                        is_x87 = 1;
                         break;
                 case 0xdf:
 #ifdef DEBUG_EXTRA
@@ -507,6 +515,7 @@ void codegen_generate_call(uint8_t opcode, OpFn op, uint32_t fetchdat, uint32_t 
                         pc_off = -1;
                         test_modrm = 0;
                         block->flags |= CODEBLOCK_HAS_FPU;
+                        is_x87 = 1;
                         break;
 
                 case 0xf0: /*LOCK*/
@@ -643,6 +652,10 @@ generate_call:
         /*XCHG with memory is locked: the interpreter runs it, under the bus lock (cpu_irq.h). (MetaPC)*/
         if (smp_lock_ops && op_table == x86_dynarec_opcodes && (opcode & 0xfe) == 0x86 && (fetchdat & 0xc0) != 0xc0)
                 recomp_op_table = NULL;
+        /*MMX instructions have set TOP to 0, so the difference with the TOP the block was
+          compiled for, which finds the x87 registers, is another: the interpreter runs them. (MetaPC)*/
+        if (is_x87 && codegen_mmx_used && !(block->flags & CODEBLOCK_STATIC_TOP))
+                recomp_op_table = NULL;
         if (recomp_op_table && recomp_op_table[(opcode | op_32) & recomp_opcode_mask]) {
                 uint32_t new_pc =
                         recomp_op_table[(opcode | op_32) & recomp_opcode_mask](block, ir, opcode, fetchdat, op_32, op_pc);
@@ -712,6 +725,12 @@ generate_call:
                 uop_MOV_IMM(ir, IREG_ssegs, op_ssegs);
         uop_LOAD_FUNC_ARG_IMM(ir, 0, fetchdat);
         uop_CALL_INSTRUCTION_FUNC(ir, op);
+        /*It may have emptied the registers' tags (EMMS, FNINIT) or changed TOP: the next MMX
+          instruction sets them again. (MetaPC)*/
+        if (op_table != x86_dynarec_opcodes)
+                codegen_mmx_entered = 0;
+        if (op_table == x86_dynarec_opcodes_0f && opcode >= 0xd0)
+                codegen_mmx_used = 1; /*an MMX shift by a register*/
         codegen_mark_code_present(block, cs + cpu_state.pc, 8);
 
         last_op_32 = op_32;

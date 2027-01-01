@@ -377,6 +377,7 @@ extern int codegen_flags_changed;
 
 extern int codegen_fpu_entered;
 extern int codegen_mmx_entered;
+extern int codegen_mmx_used; /*an MMX instruction in the block*/
 
 extern int codegen_fpu_loaded_iq[8];
 extern int codegen_reg_loaded[8];

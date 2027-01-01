@@ -28,6 +28,7 @@ int mmx_ebx_ecx_loaded;
 int codegen_flags_changed = 0;
 int codegen_fpu_entered = 0;
 int codegen_mmx_entered = 0;
+int codegen_mmx_used = 0;
 int codegen_fpu_loaded_iq[8];
 x86seg *op_ea_seg;
 int op_ssegs;
@@ -626,6 +627,7 @@ void codegen_block_start_recompile(codeblock_t *block) {
         codegen_flags_changed = 0;
         codegen_fpu_entered = 0;
         codegen_mmx_entered = 0;
+        codegen_mmx_used = 0;
 
         codegen_fpu_loaded_iq[0] = codegen_fpu_loaded_iq[1] = codegen_fpu_loaded_iq[2] = codegen_fpu_loaded_iq[3] =
                 codegen_fpu_loaded_iq[4] = codegen_fpu_loaded_iq[5] = codegen_fpu_loaded_iq[6] = codegen_fpu_loaded_iq[7] = 0;

@@ -684,6 +684,7 @@ static inline void uop_gen_reg_src2_pointer(uint32_t uop_type, ir_data_t *ir, in
                 if (!codegen_mmx_entered)                                                                                        \
                         uop_gen_imm(UOP_MMX_ENTER, ir, cpu_state.oldpc);                                                         \
                 codegen_mmx_entered = 1;                                                                                         \
+                codegen_mmx_used = 1;                                                                                            \
                 codegen_fpu_entered = 0;                                                                                         \
         } while (0)
 

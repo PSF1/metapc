@@ -1837,6 +1837,40 @@ static void sequence_mmx(void) {
         }
 }
 
+/* MMX and x87 instructions in one block, and those that empty the registers'
+   tags (EMMS, FNINIT): the next MMX instruction marks them all valid again. */
+static void mixed_sequences(void) {
+        static const uint8_t empty[3][2] = {{0x0f, 0x77}, {0xdb, 0xe3}, {0xdd, 0xc0}}; /* EMMS, FNINIT, FFREE ST(0) */
+        static const uint8_t shifts[] = {0xd1, 0xd2, 0xd3, 0xe1, 0xe2, 0xf1, 0xf2, 0xf3}; /* the interpreter runs these */
+        int c, n, k;
+
+        if (!hasfpu || !cpu_has_feature(CPU_FEATURE_MMX))
+                return;
+        op_name = "a sequence, MMX and x87";
+        for (c = 0; c < 600; c++) {
+                rng = 0x20001u * (c + 1);
+                begin(c % MODES, F_FPU | F_MMX | F_NOAF | F_NOLIMIT);
+                t.ptrs = 0xc8;
+                for (n = 3 + rnd_below(8); n; n--) {
+                        k = rnd_below(6);
+                        if (k < 2) {
+                                k = rnd_below(3);
+                                b8(empty[k][0]);
+                                b8(empty[k][1]);
+                        } else if (k == 2)
+                                sequence_fpu();
+                        else if (k == 3 && rnd_below(2)) {
+                                b8(0x0f);
+                                b8(shifts[rnd_below(sizeof(shifts))]);
+                                b8(0xc0 | rnd_below(64));
+                        }
+                        else
+                                sequence_mmx();
+                }
+                end_case();
+        }
+}
+
 #define SEQUENCES 3000
 static void sequences(void) {
         static const char *const names[3] = {"a sequence", "a sequence, x87", "a sequence, MMX"};
@@ -1892,6 +1926,7 @@ int test_ops(void (*exec)(int cycs), int dynarec, int only) {
                 fpu_ops();
         mmx_ops();
         sequences();
+        mixed_sequences();
         missing = only ? 0 : check_tables();
         if (on_hardware)
                 printf("only the chip checks a segment in %d runs; EFLAGS.RF differs in %d frames, a page fault's W/R bit in %d, an x87 stack fault in %d\n",
