@@ -198,6 +198,10 @@ int idivl(int32_t val) {
                 return 1;
         }
         int64_t num = (((uint64_t)EDX) << 32) | EAX;
+        if (val == -1 && num == INT64_MIN) { /*too large, and the same division stops the host*/
+                divexcp();
+                return 1;
+        }
         int64_t quo = num / val;
         int32_t rem = num % val;
         int32_t quo32 = (int32_t)(quo & 0xFFFFFFFF);

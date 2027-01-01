@@ -361,7 +361,7 @@ static int opF7_w_a16(uint32_t fetchdat) {
         case 0x38: /*IDIV AX,w*/
                 tempws = (int)((DX << 16) | AX);
                 if (dst)
-                        tempws2 = tempws / (int)((int16_t)dst);
+                        tempws2 = (int64_t)tempws / (int16_t)dst; /*80000000h / -1 stops the host in 32 bits*/
                 temps16 = tempws2 & 0xffff;
                 if ((dst != 0) && ((int)temps16 == tempws2)) {
                         DX = tempws % (int)((int16_t)dst);
@@ -473,7 +473,7 @@ static int opF7_w_a32(uint32_t fetchdat) {
         case 0x38: /*IDIV AX,w*/
                 tempws = (int)((DX << 16) | AX);
                 if (dst)
-                        tempws2 = tempws / (int)((int16_t)dst);
+                        tempws2 = (int64_t)tempws / (int16_t)dst; /*80000000h / -1 stops the host in 32 bits*/
                 temps16 = tempws2 & 0xffff;
                 if ((dst != 0) && ((int)temps16 == tempws2)) {
                         DX = tempws % (int)((int16_t)dst);

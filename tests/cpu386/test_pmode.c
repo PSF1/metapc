@@ -1701,6 +1701,53 @@ static void privileges(void) {
         }
 }
 
+/* Divisions at the limits of the quotient: 80386 manual and SDM volume 2, IDIV.
+   The largest dividend by -1 must not stop the host either. */
+static void divisions(void) {
+        static const struct {
+                const char *name;
+                int length, op[3];
+                uint32_t eax, edx, ecx;
+                int fits;
+                uint32_t want_eax, want_edx;
+        } t[] = {
+                {"IDIV CL, 8000h by -1", 2, {0xf6, 0xf9}, 0x8000, 0, 0xff, 0, 0, 0},
+                {"IDIV CL, 80h by -1", 2, {0xf6, 0xf9}, 0x80, 0, 0xff, 1, 0x0080, 0},
+                {"IDIV CL, -80h by -1", 2, {0xf6, 0xf9}, 0xff80, 0, 0xff, 0, 0, 0},
+                {"IDIV CX, 80000000h by -1", 3, {0x66, 0xf7, 0xf9}, 0, 0x8000, 0xffff, 0, 0, 0},
+                {"IDIV CX, 8000h by -1", 3, {0x66, 0xf7, 0xf9}, 0x8000, 0, 0xffff, 1, 0x8000, 0},
+                {"IDIV CX, -8000h by -1", 3, {0x66, 0xf7, 0xf9}, 0x8000, 0xffff, 0xffff, 0, 0, 0},
+                {"IDIV ECX, 8000000000000000h by -1", 2, {0xf7, 0xf9}, 0, 0x80000000, 0xffffffff, 0, 0, 0},
+                {"IDIV ECX, 80000000h by -1", 2, {0xf7, 0xf9}, 0x80000000, 0, 0xffffffff, 1, 0x80000000, 0},
+                {"IDIV ECX, -80000000h by -1", 2, {0xf7, 0xf9}, 0x80000000, 0xffffffff, 0xffffffff, 0, 0, 0},
+                {"DIV ECX, FFFFFFFFFFFFFFFFh by FFFFFFFFh", 2, {0xf7, 0xf1}, 0xffffffff, 0xffffffff, 0xffffffff, 0, 0, 0},
+                {"DIV ECX, FFFFFFFEFFFFFFFFh by FFFFFFFFh", 2, {0xf7, 0xf1}, 0xffffffff, 0xfffffffe, 0xffffffff, 1, 0xffffffff,
+                 0xfffffffe},
+        };
+        size_t c;
+        uint32_t i;
+        int k;
+
+        for (c = 0; c < sizeof(t) / sizeof(t[0]); c++) {
+                begin(t[c].name, 3, 0);
+                mov_eax(t[c].eax);
+                mov_ecx(t[c].ecx);
+                put(1, 0xba); /* movl $edx, %edx */
+                put32(t[c].edx);
+                i = here();
+                for (k = 0; k < t[c].length; k++)
+                        put(1, t[c].op[k]);
+                go();
+                if (!t[c].fits)
+                        fault(0, -1, i);
+                else {
+                        at(i + t[c].length, start_cs, start_ss, start_esp);
+                        EQ("EAX", EAX, t[c].want_eax);
+                        EQ("EDX", EDX, t[c].want_edx);
+                }
+        }
+}
+
 /* Single stepping: 80386 manual 12.3.1.4, and 12.2 for DR6 */
 static void single_step(void) {
         uint32_t i;
@@ -2009,6 +2056,7 @@ int test_pmode(void (*exec)(int cycs)) {
         v86();
         paged_memory();
         privileges();
+        divisions();
         single_step();
         task_switches();
         jumps_and_calls(); /* last: a stack past the GDT ended MetaPC */
