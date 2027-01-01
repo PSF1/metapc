@@ -1,7 +1,7 @@
 /*
   Reading SingleStepTests files, and the lists of known failures: see moo.h.
 
-  Copyright (C) 2026 Pedro A. Pelaez
+  Copyright (C) 2026, 2027 Pedro A. Pelaez
   Licensed under the GNU General Public License, version 2 (see COPYING).
 */
 #ifdef _WIN32
@@ -102,6 +102,7 @@ int moo_run_dir(const char *data, const char *sub, const char *only, void (*run)
 typedef struct known_t {
         char label[64];
         uint32_t index;
+        int either; /* "N?": it passes on some hosts */
 } known_t;
 
 static known_t *known;
@@ -138,6 +139,7 @@ int known_load(const char *path, const char *on) {
                                 known = realloc(known, size * sizeof(known_t));
                         }
                         snprintf(known[known_count].label, sizeof(known[0].label), "%s", label);
+                        known[known_count].either = strchr(word, '?') != NULL;
                         known[known_count++].index = strtoul(word, NULL, 10);
                 }
         }
@@ -150,6 +152,8 @@ int known_result(const char *label, uint32_t index, int passed) {
 
         for (c = 0; c < known_count && !listed; c++)
                 listed = known[c].index == index && !strcmp(known[c].label, label);
+        if (listed && passed && known[c - 1].either)
+                return 1;
         if (!passed && known_list_failures)
                 printf("FAILED %s %u\n", label, index);
         if (!passed && listed)

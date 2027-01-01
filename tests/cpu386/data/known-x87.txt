@@ -1,7 +1,8 @@
 # Tests of x87.txt.gz MetaPC is known to fail, as "NAME index index...": an
 # instruction and the numbers of its tests, from 0. README.md says what the
 # tests are. A test listed here that passes is an error too, so a fix takes its
-# lines away. "NAME@dynarec" or "NAME@interp" is for that core only.
+# lines away. "NAME@dynarec" or "NAME@interp" is for that core only,
+# and "index?" for a test that passes or fails as the host's C library has it.
 
 # Loads with the stack full, and operands that are not there: MetaPC has no
 # stack fault (IE, SF and C1 of the status word, and the indefinite as result).
@@ -23,7 +24,7 @@ FCOS 16 21 22 23 24 25 26 27 28 31 32 33 47 52
 
 # Rounded once to a double, where the chip rounds to 53 bits in a register and
 # then to a denormal in memory.
-FPATAN 695
+FPATAN 695?
 FDIV_ST0_ST1 593 628
 FDIVR_ST1_ST0 593 628
 FDIVRP_ST1 593 628
