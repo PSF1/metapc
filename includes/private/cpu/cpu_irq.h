@@ -17,6 +17,14 @@ extern uint8_t (*cpu_apic_irq_ack)(void);
 extern int (*cpu_apic_nmi_pending)(void);
 extern void (*cpu_apic_nmi_ack)(void);
 
+/*For each CPU, zero while its local APIC has nothing of its own for it: no vector in its IRR, no NMI
+  from another CPU. Then only the board's pins (pic_intpending, nmi) can have something, and while
+  they are quiet too the CPU need not call the hooks, which it would after every block. The APIC's
+  code changes it with the I/O lock held (smp.h) or while no CPU runs, after what it tells of; the
+  CPUs read it without the lock. One that is not zero for nothing costs time, no more: it is 1
+  unless the APIC's code says otherwise.*/
+extern int cpu_apic_waiting[];
+
 extern void (*cpu_smp_period_hook)(int ran);
 void exec386_dynarec_run(void);
 
@@ -54,6 +62,9 @@ extern int cpu_halted;
 extern uint32_t cpu_halted_pc;
 #endif
 
+#ifdef METAPC_C_PLUGIN /*else per CPU: cpu_ctx.h*/
+extern int smp_cpu;
+#endif
 extern int nmi, nmi_mask, nmi_auto_clear;
 extern int pic_intpending;
 uint8_t picinterrupt();
@@ -61,13 +72,16 @@ uint8_t picinterrupt();
 /*A maskable interrupt is waiting for this CPU (IF not checked). This and cpu_nmi_pending() are
   macros, as they are asked after every block and the C plugins' compiler does not put a function
   within another.*/
-#define cpu_irq_pending() (cpu_apic_active ? cpu_apic_irq_pending() : pic_intpending)
+#define cpu_irq_pending()                                                                                                        \
+        (cpu_apic_active ? ((cpu_apic_waiting[smp_cpu] || pic_intpending) && cpu_apic_irq_pending()) : pic_intpending)
 
 /*Acknowledges the interrupt (the INTA cycle): its vector, or 0xFF if it went away.*/
 static inline uint8_t cpu_irq_ack(void) { return cpu_apic_active ? cpu_apic_irq_ack() : picinterrupt(); }
 
 /*An NMI is waiting for this CPU and NMIs are not blocked.*/
-#define cpu_nmi_pending() (cpu_apic_active ? (nmi_enable && cpu_apic_nmi_pending()) : (nmi && nmi_mask && nmi_enable))
+#define cpu_nmi_pending()                                                                                                        \
+        (cpu_apic_active ? (nmi_enable && (cpu_apic_waiting[smp_cpu] || nmi) && cpu_apic_nmi_pending())                          \
+                         : (nmi && nmi_mask && nmi_enable))
 
 /*The CPU takes the NMI.*/
 static inline void cpu_nmi_ack(void) {

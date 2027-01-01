@@ -503,6 +503,7 @@ if(PCEM_TINYCC)
         add_test(NAME chipset-piix4-power-management COMMAND test-chipset piix4-pm)
         add_test(NAME chipset-apic-fallback COMMAND test-chipset apic-fallback)
         add_test(NAME chipset-apic-reset-race COMMAND test-chipset apic-reset-race)
+        add_test(NAME chipset-apic-wake-race COMMAND test-chipset apic-wake-race)
         add_test(NAME chipset-opti802g-banks COMMAND test-chipset banks)
         # no C code to compare with: against its manual
         add_test(NAME chipset-suntac286 COMMAND test-chipset suntac286)

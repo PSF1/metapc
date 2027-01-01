@@ -182,6 +182,11 @@
   own thread, asks it for an interrupt, which takes no lock: the question has
   to end.
 
+    test-chipset apic-wake-race [--plugin DIR]
+        A CPU on its own thread takes the interrupts and NMIs another sends
+        it, one after another: none is lost, though it asks its APIC only
+        when cpu_apic_waiting[] says there may be something.
+
     test-chipset apic-cost [--plugin DIR]
         Not a test: how long the CPU's question after each block of code takes
         (is there an interrupt or an NMI?), on the C code and on the plugin,
@@ -839,6 +844,7 @@ int (*cpu_apic_irq_pending)(void);
 uint8_t (*cpu_apic_irq_ack)(void);
 int (*cpu_apic_nmi_pending)(void);
 void (*cpu_apic_nmi_ack)(void);
+int cpu_apic_waiting[2];
 volatile int smp_concurrent;
 static int io_lock_depth;
 static uint32_t apic_state(void) {
@@ -848,11 +854,22 @@ static uint32_t apic_state(void) {
                 sum = sum * 31 + apic_read_reg(smp_cpu, reg);
         return sum * 8 + (nmi ? 4 : 0) + (nmi_auto_clear ? 2 : 0) + (apic_cpu_wakeup(smp_cpu, 0) ? 1 : 0);
 }
+/*Two threads take it, for real, in the tests where the CPUs run at the same time*/
+static int io_lock_real, io_lock_held;
 void smp_io_lock(void) {
+        if (io_lock_real) {
+                while (__atomic_exchange_n(&io_lock_held, 1, __ATOMIC_ACQUIRE))
+                        ;
+                return;
+        }
         io_lock_depth++;
         event(EV_IO_LOCK, 1, io_lock_depth, apic_state());
 }
 void smp_io_unlock(void) {
+        if (io_lock_real) {
+                __atomic_store_n(&io_lock_held, 0, __ATOMIC_RELEASE);
+                return;
+        }
         event(EV_IO_LOCK, 0, io_lock_depth, apic_state());
         io_lock_depth--;
 }
@@ -2250,6 +2267,33 @@ static void apic_time(uint64_t by, uint32_t skew) {
         cpu_cur_set(cur);
 }
 
+/*cpu_apic_waiting[]: zero, a CPU does not ask its APIC while the board's pins are quiet, so it must be
+  set whenever the APIC has something of its own; and only then, or the CPU asks for nothing.*/
+static void check_apic_waiting(int on_plugin) {
+        cpu_ctx_t *cur = cpu_cur;
+        int c, reg;
+
+        for (c = 0; c < apic_cpu_count; c++) {
+                int pic_was = pic_intpending, nmi_was = nmi, something;
+
+                pic_intpending = nmi = 0;
+                cpu_cur_set(&cpu_ctxs[c]);
+                something = cpu_apic_nmi_pending();
+                if (cpu_apic_irq_pending() && !something)
+                        something = 1;
+                for (reg = 0x200; reg < 0x280; reg += 0x10)
+                        something |= apic_read_reg(c, reg) != 0;
+                pic_intpending = pic_was;
+                nmi = nmi_was;
+                if (!cpu_apic_waiting[c] != !something) {
+                        fprintf(stdout, "%s: CPU %d's APIC %s something for it, and cpu_apic_waiting[] says %d\n",
+                                on_plugin ? "plugin" : "C code", c, something ? "has" : "does not have", cpu_apic_waiting[c]);
+                        exit(1);
+                }
+        }
+        cpu_cur_set(cur);
+}
+
 /*A program of the APICs: the two CPUs in turn reach the registers of their local APIC, those of
   the I/O APIC, and take what waits for them; the I/O APIC's inputs, the 8259 and the NMI line
   change; time goes by, and the APICs' timers fire.*/
@@ -2347,6 +2391,7 @@ static void run_apic_program(const chipset_t *chip, int seed, int on_plugin) {
                 event(EV_APIC, apic_cpu_wakeup(0, 1) | apic_cpu_wakeup(1, 1) << 1 | apic_cpu_wakeup(0, 0) << 2 |
                                        apic_cpu_wakeup(1, 0) << 3 | apic_cpu_wakeup((int)(v % 7) - 3, 1) << 4,
                       apic_extint_cpus, 4);
+                check_apic_waiting(on_plugin);
                 if (io_lock_depth) {
                         fprintf(stdout, "the I/O lock is still held\n");
                         exit(1);
@@ -2364,6 +2409,10 @@ static void run_apic_program(const chipset_t *chip, int seed, int on_plugin) {
         apic_close();
         ioapic_close();
         event(EV_APIC, cpu_apic_active, apic_extint_cpus, apic_match(0xff, 0));
+        if (!cpu_apic_waiting[0] || !cpu_apic_waiting[1]) {
+                fprintf(stdout, "an APIC that does not know cpu_apic_waiting[] would not be asked\n");
+                exit(1);
+        }
         cpu_busspeed = bus_speed;
 }
 
@@ -3162,6 +3211,10 @@ static int apic_fallback(void) {
         }
         apic_write_reg(1, 0x0f0, 0x1ff);
         apic_bus_message(1, 0, APIC_DM_FIXED, 0x41, 0, -1);
+        if (cpu_apic_waiting[0] || !cpu_apic_waiting[1]) {
+                fprintf(stdout, "cpu_apic_waiting[] is not the C code's\n");
+                return 1;
+        }
         if (!cpu_apic_active || apic_read_reg(1, 0x220) != 2 || !apic_cpu_wakeup(1, 1) || apic_cpu_wakeup(0, 1)) {
                 fprintf(stdout, "the local APICs do not run on their C code\n");
                 return 1;
@@ -3194,8 +3247,6 @@ static int apic_reset_race(int on_plugin) {
         race_stop = race_ended = race_found = 0;
         recording = on_plugin;
         start(find_chipset("apic"), on_plugin);
-        cpu_cur_set(&cpu_ctxs[1]);
-        smp_cpu = 1;
         cpu_cur_set(&cpu_ctxs[0]);
         thread_create(race_cpu, NULL);
         for (c = 0; c < 5000000; c++) {
@@ -3218,6 +3269,68 @@ static int apic_reset_race(int on_plugin) {
         }
         fprintf(stdout, "%s: a CPU whose APIC is reset while it asks for an interrupt goes on, as expected\n",
                 on_plugin ? "plugin" : "C code");
+        return 0;
+}
+
+/*CPU 1 takes interrupts and NMIs, as its core does, as they come from CPU 0, which sends each when
+  the one before has been taken: none is lost on the way.*/
+#define SENDS 200000
+static volatile int sends_taken;
+static void taking_cpu(void *p) {
+        (void)p;
+        cpu_cur_set(&cpu_ctxs[1]);
+        nmi_enable = 1;
+        while (!race_stop) {
+                if (cpu_nmi_pending()) {
+                        cpu_nmi_ack();
+                        __atomic_add_fetch(&sends_taken, 1, __ATOMIC_SEQ_CST);
+                } else if (cpu_irq_pending()) {
+                        uint8_t vector = cpu_irq_ack();
+
+                        smp_io_lock();
+                        apic_write_reg(1, 0x0b0, 0);
+                        smp_io_unlock();
+                        if (vector == 0x41)
+                                __atomic_add_fetch(&sends_taken, 1, __ATOMIC_SEQ_CST);
+                }
+        }
+        race_ended = 1;
+}
+
+static int apic_wake_race(int on_plugin) {
+        const char *who = on_plugin ? "plugin" : "C code";
+        int c, failed = 0;
+
+        race_stop = race_ended = sends_taken = 0;
+        recording = on_plugin;
+        event_count[recording] = 0;
+        start(find_chipset("apic"), on_plugin);
+        cpu_cur_set(&cpu_ctxs[0]);
+        apic_write_reg(1, 0x0f0, 0x1ff);
+        io_lock_real = smp_concurrent = 1;
+        thread_create(taking_cpu, NULL);
+        for (c = 0; c < SENDS && !failed; c++) {
+                time_t t0 = time(NULL);
+                int spins = 0;
+
+                smp_io_lock();
+                apic_bus_message(1, 0, (c & 1) ? APIC_DM_NMI : APIC_DM_FIXED, 0x41, 0, -1);
+                smp_io_unlock();
+                while (__atomic_load_n(&sends_taken, __ATOMIC_SEQ_CST) == c && !failed)
+                        if (++spins >= 1000000) {
+                                spins = 0;
+                                failed = time(NULL) - t0 > 20;
+                        }
+        }
+        race_stop = 1;
+        while (!race_ended)
+                thread_sleep(1);
+        io_lock_real = smp_concurrent = 0;
+        if (failed || sends_taken != SENDS) {
+                fprintf(stdout, "%s: %d sent, %d taken\n", who, c, sends_taken);
+                return 1;
+        }
+        fprintf(stdout, "%s: %d interrupts and NMIs from another CPU, each taken once\n", who, SENDS);
         return 0;
 }
 
@@ -3289,6 +3402,7 @@ int main(int argc, char **argv) {
         char path[1024];
         int c;
 
+        cpu_ctxs[1].index = 1; /*else CPU 1's questions (smp_cpu) go to CPU 0's APIC*/
         for (c = 1; c < argc; c++) {
                 if (!strcmp(argv[c], "-v"))
                         verbose = 1;
@@ -3331,6 +3445,12 @@ int main(int argc, char **argv) {
                 if (load(plugin ? plugin : path))
                         return 1;
                 return apic_reset_race(0) | apic_reset_race(1);
+        }
+        if (argc >= 2 && !strcmp(argv[1], "apic-wake-race")) {
+                snprintf(path, sizeof(path), "%s/apic", TEST_C_PLUGIN_DIR);
+                if (load(plugin ? plugin : path))
+                        return 1;
+                return apic_wake_race(0) | apic_wake_race(1);
         }
         if (argc >= 2 && !strcmp(argv[1], "apic-cost")) {
                 snprintf(path, sizeof(path), "%s/apic", TEST_C_PLUGIN_DIR);
@@ -3411,6 +3531,7 @@ int main(int argc, char **argv) {
                         "       test-chipset piix4-pm [--plugin DIR] [-v]\n"
                         "       test-chipset apic-fallback [-v]\n"
                         "       test-chipset apic-reset-race [--plugin DIR]\n"
+                        "       test-chipset apic-wake-race [--plugin DIR]\n"
                         "       test-chipset apic-cost [--plugin DIR]\n"
                         "       test-chipset banks [--plugin DIR] [-v]\n"
                         "       test-chipset suntac286 [--plugin DIR] [-v]\n"

@@ -30,8 +30,13 @@ lock is held. `tests/machine/smp_machines.py` runs the two CPUs at the same time
 - The functions the rest of MetaPC calls are given in `apic_plugin` (`apic.h`):
   the C code's functions of the same purpose call them. The I/O APIC may be on
   its own plugin (`ioapic`) or on its C code.
-- `highest_bit()` is written without a loop. The CPU asks for an interrupt after
-  every block of code it runs, and TinyCC does not optimise. It reads the same
+- The CPU asks for an interrupt after a block of code only while
+  `cpu_apic_waiting[]` (`cpu_irq.h`) says that its APIC has something of its own
+  (a vector in its IRR, an NMI from the other CPU), or a pin of the board is up:
+  what sets an IRR bit or `nmi_pending` sets it after them, and what clears them
+  works it out again, both with the I/O lock held. An APIC plugin that never
+  touches it is always asked.
+- `highest_bit()` is written without a loop, as TinyCC does not optimise. It reads the same
   words in the same order, each once, as another CPU's thread may clear them in a
-  reset (`test-chipset apic-reset-race`). `test-chipset apic-cost` says how long the question
+  reset (`test-chipset apic-reset-race`; `apic-wake-race`: nothing sent is lost). `test-chipset apic-cost` says how long the question
   takes on the C code and on the plugin.

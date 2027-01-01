@@ -443,7 +443,10 @@ defines everything else itself.
   (`cpu_apic_irq_pending`, `cpu_apic_irq_ack`, `cpu_apic_nmi_pending` and
   `cpu_apic_nmi_ack` of [`cpu_irq.h`](../includes/private/cpu/cpu_irq.h)) is
   called with no lock: what changes something there takes `smp_io_lock()` while
-  `smp_concurrent` is set. The APICs' plugins give MetaPC their functions in
+  `smp_concurrent` is set. The CPU core calls it only while `cpu_apic_waiting[]`
+  is not zero for the CPU or a pin of the board is up; it is 1 when the plugin
+  starts, and one that clears it must set it, after the bits, whenever
+  something waits. The APICs' plugins give MetaPC their functions in
   their start, in `apic_plugin` and `ioapic_plugin`
   ([`apic.h`](../includes/private/cpu/apic.h),
   [`ioapic.h`](../includes/private/models/ioapic.h)), through which the
@@ -776,6 +779,7 @@ tests/test-chipset diff piix 500                              # also piix4, vt82
 tests/test-chipset diff sio 500                               # also cmd640: PCI and the APM ports
 tests/test-chipset diff apic 500                              # also ioapic, and apics: both plugins, two CPUs
 tests/test-chipset apic-reset-race                            # a reset clears an APIC while its CPU asks it, without the lock
+tests/test-chipset apic-wake-race                             # what one CPU sends another on its own thread: none lost
 tests/test-chipset apic-cost                                  # not a test: ns for each question for an interrupt
 tests/test-chipset piix4-pm                                   # its power management, on both
 tests/test-chipset diff scamp 500                             # ports, EMS and RAM mappings

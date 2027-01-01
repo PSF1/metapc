@@ -90,21 +90,51 @@ static void boot(exec_fn_t exec, uint32_t program) {
 
 /* ---- What makes it stop ---- */
 
-enum { IRQ, IRQ_OFF, IRQ_APIC, NMI_PIN, NMI_MASKED, NMI_BLOCKED, NMI_APIC, SMI, STEP, CACHE_OFF, FAULT, EVENTS };
-static const char *const event_names[] = {"an interrupt", "an interrupt with IF clear", "an interrupt of the APIC", "an NMI",
-                                          "an NMI the board masks", "an NMI inside another's handler", "an NMI of the APIC",
-                                          "an SMI", "single step", "the cache turned off", "a fault"};
+enum {
+        IRQ,
+        IRQ_OFF,
+        IRQ_APIC,
+        IRQ_APIC_PIN,
+        NMI_PIN,
+        NMI_MASKED,
+        NMI_BLOCKED,
+        NMI_APIC,
+        NMI_APIC_PIN,
+        SMI,
+        STEP,
+        CACHE_OFF,
+        FAULT,
+        EVENTS
+};
+static const char *const event_names[] = {"an interrupt", "an interrupt with IF clear", "an interrupt of the APIC",
+                                          "an interrupt of the 8259 through the APIC", "an NMI", "an NMI the board masks",
+                                          "an NMI inside another's handler", "an NMI of the APIC",
+                                          "an NMI of the board through the APIC", "an SMI", "single step", "the cache turned off",
+                                          "a fault"};
+#define ON_APIC(e) ((e) == IRQ_APIC || (e) == IRQ_APIC_PIN || (e) == NMI_APIC || (e) == NMI_APIC_PIN)
 #define EVENT_AT 1000 /* the write to 0xe0000000 it comes with */
 
-static int event, writes, taken, blocks_at;
+static int event, writes, taken, blocks_at, early;
 
-static int apic_irq(void) { return event == IRQ_APIC && writes >= EVENT_AT && !taken; }
+/* What the APIC answers; early counts the questions before it has said (cpu_apic_waiting[]), or a pin,
+   that there may be something. */
+static int apic_irq(void) {
+        early += writes < EVENT_AT;
+        return (event == IRQ_APIC || event == IRQ_APIC_PIN) && writes >= EVENT_AT && !taken;
+}
 static uint8_t apic_ack(void) {
         taken = 1;
+        pic_intpending = cpu_apic_waiting[0] = 0;
         return 0x40;
 }
-static int apic_nmi(void) { return event == NMI_APIC && writes >= EVENT_AT && !taken; }
-static void apic_nmi_ack(void) { taken = 1; }
+static int apic_nmi(void) {
+        early += writes < EVENT_AT;
+        return (event == NMI_APIC || event == NMI_APIC_PIN) && writes >= EVENT_AT && !taken;
+}
+static void apic_nmi_ack(void) {
+        taken = 1;
+        nmi = cpu_apic_waiting[0] = 0;
+}
 
 static void event_write(uint32_t addr, uint8_t val, void *p) {
         if (++writes != EVENT_AT)
@@ -116,6 +146,14 @@ static void event_write(uint32_t addr, uint8_t val, void *p) {
                 test_irq_vector = 0x40;
                 pic_intpending = 1;
                 break;
+        case IRQ_APIC:
+        case NMI_APIC:
+                cpu_apic_waiting[0] = 1;
+                break;
+        case IRQ_APIC_PIN:
+                pic_intpending = 1;
+                break;
+        case NMI_APIC_PIN:
         case NMI_PIN:
         case NMI_MASKED:
         case NMI_BLOCKED:
@@ -146,13 +184,13 @@ static int check_events(exec_fn_t exec, int dynarec) {
                 int at_handler;
 
                 /* the interpreters, for machines with one CPU, do not ask the APIC */
-                if ((event == IRQ_APIC || event == NMI_APIC) && !dynarec)
+                if (ON_APIC(event) && !dynarec)
                         continue;
                 boot(exec, event == IRQ_OFF ? BLOCKS_EVENT_NO_IF : BLOCKS_EVENT);
                 mem_mapping_add(&mapping, 0xe0000000, 0x10000, NULL, NULL, NULL, event_write, NULL, NULL, NULL,
                                 MEM_MAPPING_EXTERNAL, NULL);
                 put32(0x38000, 0xfeeb); /* the SMI's handler, jmp . */
-                writes = taken = 0;
+                writes = taken = early = 0;
                 nmi = nmi_auto_clear = 0;
                 nmi_mask = event != NMI_MASKED;
                 nmi_enable = event != NMI_BLOCKED;
@@ -160,7 +198,8 @@ static int check_events(exec_fn_t exec, int dynarec) {
                 cpu_apic_irq_ack = apic_ack;
                 cpu_apic_nmi_pending = apic_nmi;
                 cpu_apic_nmi_ack = apic_nmi_ack;
-                cpu_apic_active = event == IRQ_APIC || event == NMI_APIC;
+                cpu_apic_active = ON_APIC(event);
+                cpu_apic_waiting[0] = 0;
                 run_for(exec, cpu_s->rspeed / 100);
                 at_handler = event == SMI ? cs + cpu_state.pc == 0x38000 : cpu_state.pc == HANDLER;
                 /* taken before the next block; a step comes after one instruction of it */
@@ -170,11 +209,16 @@ static int check_events(exec_fn_t exec, int dynarec) {
                                cpu_state.pc, at_handler ? "" : "not");
                         failed = 1;
                 }
+                if (early) {
+                        printf("%s: the APIC, with nothing waiting, was asked %d times\n", event_names[event], early);
+                        failed = 1;
+                }
                 if (event == CACHE_OFF && dynarec && cpu_recomp_blocks - blocks_at > 1) {
                         printf("%d blocks ran with the cache off\n", cpu_recomp_blocks - blocks_at);
                         failed = 1;
                 }
                 cpu_apic_active = nmi = nmi_mask = pic_intpending = 0;
+                cpu_apic_waiting[0] = 1;
                 test_irq_vector = -1;
                 nmi_enable = 1;
                 cr0 &= ~(1 << 30);

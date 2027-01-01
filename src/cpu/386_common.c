@@ -16,6 +16,7 @@ int (*cpu_apic_irq_pending)(void);
 uint8_t (*cpu_apic_irq_ack)(void);
 int (*cpu_apic_nmi_pending)(void);
 void (*cpu_apic_nmi_ack)(void);
+int cpu_apic_waiting[CPU_CTX_MAX] = {1, 1};
 /*Runs the other CPUs of a multiprocessor board for as long as the first one ran (cpu/smp.c).*/
 void (*cpu_smp_period_hook)(int ran);
 

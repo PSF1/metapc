@@ -109,7 +109,7 @@ enum {
         F(apic_match) F(apic_bus_message) F(ioapic_eoi) D(smp_cpu) D(smp_concurrent) F(smp_io_lock) F(smp_io_unlock)             \
         F(smp_send_smi) F(smp_send_init) F(smp_send_startup) F(timer_disable) D(cpu_busspeed) F(picinterrupt)                    \
         D(pic_intpending) D(nmi) D(nmi_auto_clear) D(cpu_apic_active) D(cpu_apic_irq_pending) D(cpu_apic_irq_ack)                \
-        D(cpu_apic_nmi_pending) D(cpu_apic_nmi_ack)
+        D(cpu_apic_nmi_pending) D(cpu_apic_nmi_ack) D(cpu_apic_waiting)
 
 /*Each name is in MetaPC's list, with the same kind.*/
 #define F(n) enum { checked_func_##n = listed_func_##n };

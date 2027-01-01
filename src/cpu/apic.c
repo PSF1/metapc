@@ -104,6 +104,10 @@ static int lapic_deliverable(lapic_t *a) {
 
 static void lapic_accept(lapic_t *a, uint8_t vector, int level);
 
+/*Whether the CPU has to ask (cpu_irq.h), once something has been taken from the IRR or an NMI has.
+  The bits set in the IRR and nmi_pending set it where they are set, after them.*/
+static void lapic_update_waiting(lapic_t *a) { cpu_apic_waiting[a->cpu] = a->nmi_pending || highest_bit(a->irr) >= 0; }
+
 /*An error: logged until the next write to the ESR, and the error interrupt if its LVT entry is unmasked.*/
 static void lapic_error(lapic_t *a, uint32_t bits) {
         a->esr_pending |= bits;
@@ -121,6 +125,7 @@ static void lapic_accept(lapic_t *a, uint8_t vector, int level) {
                 BIT_SET(a->tmr, vector);
         else
                 BIT_CLEAR(a->tmr, vector);
+        cpu_apic_waiting[a->cpu] = 1;
 }
 
 /*The 8259's INTR reaches this CPU: through LINT0 programmed as ExtINT, through an ExtINT entry of
@@ -154,6 +159,7 @@ static uint8_t apic_hook_irq_ack_cpu(void) {
         if (v >= 0) {
                 BIT_CLEAR(a->irr, v);
                 BIT_SET(a->isr, v);
+                lapic_update_waiting(a);
                 return v;
         }
         if (pic_intpending && lapic_extint(a))
@@ -182,9 +188,10 @@ static void apic_hook_nmi_ack(void) {
 
         if (locked)
                 smp_io_lock();
-        if (a->nmi_pending)
+        if (a->nmi_pending) {
                 a->nmi_pending = 0;
-        else if (nmi_auto_clear) {
+                lapic_update_waiting(a);
+        } else if (nmi_auto_clear) {
                 nmi_auto_clear = 0;
                 nmi = 0;
         }
@@ -266,6 +273,7 @@ static void lapic_deliver(int mask, int mode, uint8_t vector, int level) {
                         break;
                 case APIC_DM_NMI:
                         lapic[c].nmi_pending = 1;
+                        cpu_apic_waiting[c] = 1;
                         break;
                 case APIC_DM_INIT:
                         smp_send_init(c);
@@ -579,6 +587,7 @@ void apic_reset_cpu(int cpu) {
         memset(a->isr, 0, sizeof(a->isr));
         memset(a->tmr, 0, sizeof(a->tmr));
         a->nmi_pending = 0;
+        lapic_update_waiting(a);
         a->id = id;
 }
 
@@ -586,6 +595,8 @@ void apic_init(int cpus) {
         int c;
 
         apic_plugin = NULL;
+        for (c = 0; c < SMP_MAX_CPUS; c++)
+                cpu_apic_waiting[c] = 1; /*for an APIC plugin that does not change it*/
 #ifdef PCEM_TINYCC
         chipset_apic_cpus = cpus;
         if (c_chipset_start("apic"))
@@ -620,8 +631,10 @@ void apic_close(void) {
                 return;
         }
         cpu_apic_active = 0;
-        for (c = 0; c < lapic_count; c++)
+        for (c = 0; c < lapic_count; c++) {
                 timer_disable(&lapic[c].timer);
+                cpu_apic_waiting[c] = 1;
+        }
         lapic_count = 0;
         apic_extint_cpus = 0;
 }

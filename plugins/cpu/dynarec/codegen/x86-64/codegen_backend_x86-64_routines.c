@@ -137,7 +137,7 @@ static int apic_event_pending(void) {
 
 static void build_dispatcher(codeblock_t *block) {
         uint8_t *to_c[16], *not_found[16];
-        uint8_t *enter_lookup, *nmi_raised, *apic, *no_irq, *other_page, *any_top, *not_paging, *paged;
+        uint8_t *enter_lookup, *nmi_raised, *apic, *apic_asked[2], *no_irq, *other_page, *any_top, *not_paging, *paged;
         uint8_t *nmi_checked, *lookup, *have_phys;
         int to_c_nr = 0, not_found_nr = 0;
 
@@ -316,7 +316,18 @@ static void build_dispatcher(codeblock_t *block) {
         codegen_backend_restore_regs(block);
         host_x86_RET(block);
 
+        /*It is asked only if it has something, or a pin of the board is up (cpu_irq.h)*/
         jump_here(&apic, 1);
+        op_var(block, OP_GROUP1_IMM8, 7, &cpu_apic_waiting[smp_cpu]);
+        codegen_addbyte(block, 0);
+        apic_asked[0] = jump_to(block, JCC_NZ);
+        op_var(block, OP_GROUP1_IMM8, 7, &pic_intpending);
+        codegen_addbyte(block, 0);
+        apic_asked[1] = jump_to(block, JCC_NZ);
+        op_var(block, OP_GROUP1_IMM8, 7, &nmi);
+        codegen_addbyte(block, 0);
+        host_x86_JZ(block, lookup);
+        jump_here(apic_asked, 2);
         host_x86_CALL(block, (void *)apic_event_pending);
         host_x86_TEST32_REG(block, REG_EAX, REG_EAX);
         host_x86_JZ(block, lookup);
