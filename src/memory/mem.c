@@ -336,7 +336,7 @@ uint32_t mmutranslatereal(uint32_t addr, int rw) {
                 }
 
                 mmu_perm = temp & 4;
-                ((uint32_t *)ram)[addr2 >> 2] |= 0x20;
+                mmu_writel(addr2, temp2 | (rw ? 0x60 : 0x20)); /*its entry is the page's: dirty too*/
 
                 return (temp & ~0x3fffff) + (addr & 0x3fffff);
         }

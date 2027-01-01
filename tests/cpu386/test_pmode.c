@@ -1490,6 +1490,7 @@ static void paged_memory(void) {
         go();
         at(i, CS0, DS0, start_esp);
         EQ("the memory", rd32(FRAME + 0x10), 0x11223344);
+        EQ("the directory's entry", rd32(PDE1), 0x80 | ALL | ACCESSED | DIRTY);
 }
 
 /* ---- Who may run what ---- */
