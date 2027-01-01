@@ -866,6 +866,10 @@ static int opINVD(uint32_t fetchdat) {
                 x86illegal();
                 return 1;
         }
+        if ((CPL || (cpu_state.eflags & VM_FLAG)) && (cr0 & 1)) {
+                x86gpf(NULL, 0);
+                return 1;
+        }
         CLOCK_CYCLES(1000);
         CPU_BLOCK_END();
         return 0;
@@ -873,6 +877,10 @@ static int opINVD(uint32_t fetchdat) {
 static int opWBINVD(uint32_t fetchdat) {
         if (!is486) {
                 x86illegal();
+                return 1;
+        }
+        if ((CPL || (cpu_state.eflags & VM_FLAG)) && (cr0 & 1)) {
+                x86gpf(NULL, 0);
                 return 1;
         }
         CLOCK_CYCLES(10000);
@@ -1042,6 +1050,10 @@ static int opCPUID(uint32_t fetchdat) {
 
 static int opRDMSR(uint32_t fetchdat) {
         if (cpu_has_feature(CPU_FEATURE_MSR)) {
+                if ((CPL || (cpu_state.eflags & VM_FLAG)) && (cr0 & 1)) {
+                        x86gpf(NULL, 0);
+                        return 1;
+                }
                 cpu_RDMSR();
                 CLOCK_CYCLES(9);
                 return 0;
@@ -1053,6 +1065,10 @@ static int opRDMSR(uint32_t fetchdat) {
 
 static int opWRMSR(uint32_t fetchdat) {
         if (cpu_has_feature(CPU_FEATURE_MSR)) {
+                if ((CPL || (cpu_state.eflags & VM_FLAG)) && (cr0 & 1)) {
+                        x86gpf(NULL, 0);
+                        return 1;
+                }
                 cpu_WRMSR();
                 CLOCK_CYCLES(9);
                 return 0;

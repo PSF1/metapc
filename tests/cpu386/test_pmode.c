@@ -1,7 +1,8 @@
 /*
   Protected mode as software sees it: segment loads, far jumps, calls and
-  returns, gates, interrupts, task switches and virtual 8086 mode, with the
-  exceptions they raise and their error codes. The expected results are those
+  returns, gates, interrupts, task switches, virtual 8086 mode, paging, who may
+  run what, the I/O permission map and single stepping, with the exceptions they
+  raise and their error codes. The expected results are those
   of Intel's manuals (80386 Programmer's Reference Manual, and Software
   Developer's Manual volumes 2 and 3), not what one of MetaPC's cores does.
 
@@ -1523,7 +1524,11 @@ static void privileges(void) {
                 {"MOV to CR3", 3, {0x0f, 0x22, 0xd8}, GP, GP, GP},
                 {"MOV from DR7", 3, {0x0f, 0x21, 0xf8}, GP, GP, GP},
                 {"MOV to DR7", 3, {0x0f, 0x23, 0xf8}, GP, GP, GP},
+                {"INVD", 2, {0x0f, 0x08}, GP, GP, GP},
+                {"WBINVD", 2, {0x0f, 0x09}, GP, GP, GP},
                 {"INVLPG", 3, {0x0f, 0x01, 0x3b}, GP, GP, GP},
+                {"RDMSR", 2, {0x0f, 0x32}, GP, GP, GP},
+                {"WRMSR", 2, {0x0f, 0x30}, GP, GP, GP},
                 {"CLI", 1, {0xfa}, GP, GP, 0},
                 {"STI", 1, {0xfb}, GP, GP, 0},
                 {"IN AL, 80h", 2, {0xe4, 0x80}, GP, GP, GP},
@@ -1668,7 +1673,7 @@ static void privileges(void) {
         flags_rebuild();
         EQ("FLAGS", cpu_state.flags, 2);
 
-        /* the coprocessor's traps: CR0.EM, TS and MP (80386 manual 11.2.1, SDM volume 2, WAIT) */
+        /* the coprocessor's traps: CR0.EM, TS and MP (80386 manual 11.1.3, SDM volume 2, WAIT) */
         for (c = 0; c < 8; c++) {
                 for (f = 0; f < 2; f++) {
                         int traps = f ? (c & 5) == 5 : c & 6;
