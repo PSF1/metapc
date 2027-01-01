@@ -1537,6 +1537,7 @@ static void paged_memory(void) {
 
 /* ---- Who may run what ---- */
 
+#define LOADALL 0x102 /* GP on a 386, 6 on the others */
 static void privileges(void) {
         /* at ring 3 and ring 1 with IOPL 0, and in V86 mode with IOPL 0 and 3:
            the vector, or 0 when it runs. 80386 manual 6.3.5 and 15.4; SDM
@@ -1558,6 +1559,7 @@ static void privileges(void) {
                 {"MOV to CR3", 3, {0x0f, 0x22, 0xd8}, GP, GP, GP},
                 {"MOV from DR7", 3, {0x0f, 0x21, 0xf8}, GP, GP, GP},
                 {"MOV to DR7", 3, {0x0f, 0x23, 0xf8}, GP, GP, GP},
+                {"the 386's LOADALL", 2, {0x0f, 0x07}, LOADALL, LOADALL, LOADALL}, /* in no Intel manual: see opLOADALL386() */
                 {"INVD", 2, {0x0f, 0x08}, GP, GP, GP},
                 {"WBINVD", 2, {0x0f, 0x09}, GP, GP, GP},
                 {"INVLPG", 3, {0x0f, 0x01, 0x3b}, GP, GP, GP},
@@ -1605,6 +1607,8 @@ static void privileges(void) {
                 for (f = 0; f < sizeof(from) / sizeof(from[0]); f++) {
                         int want = from[f].ring != V86 ? t[c].ring : from[f].iopl ? t[c].v86_iopl3 : t[c].v86, k;
 
+                        if (want == LOADALL)
+                                want = is486 ? 6 : GP;
                         snprintf(name, sizeof(name), "%s %s", t[c].name, from[f].name);
                         begin(name, from[f].ring, from[f].iopl << 12);
                         if (from[f].ring == V86) { /* 16-bit code: the 32-bit forms of these */

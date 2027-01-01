@@ -981,6 +981,17 @@ static void loadall_load_segment(uint32_t addr, x86seg *s) {
 static int opLOADALL386(uint32_t fetchdat) {
         uint32_t la_addr = es + EDI;
 
+        /*Only in the 386, and for CPL 0: "The LOADALL Instruction", Robert Collins (rcollins.org). (MetaPC)*/
+        if (is486) {
+                cpu_state.pc = cpu_state.oldpc;
+                x86illegal();
+                return 1;
+        }
+        if ((CPL || (cpu_state.eflags & VM_FLAG)) && (cr0 & 1)) {
+                x86gpf(NULL, 0);
+                return 1;
+        }
+
         cr0 = readmeml(0, la_addr);
         cpu_state.flags = readmemw(0, la_addr + 4);
         cpu_state.eflags = readmemw(0, la_addr + 6);
