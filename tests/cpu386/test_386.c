@@ -637,8 +637,10 @@ static int fist(exec_fn_t exec, int slice) {
                 memcpy(&ram[v], &cases[c].v, 8);
                 memcpy(&ram[cw], &control, 2);
                 memset(&ram[res], 0x55, 24);
-                for (s = 0; s < 2; s++)
+                for (s = 0; s < 2; s++) {
+                        timer_target = (uint32_t)tsc + slice; /* where the interpreter stops */
                         exec(slice);
+                }
                 memcpy(w, &ram[res], 4);
                 memcpy(l, &ram[res + 4], 8);
                 memcpy(&q, &ram[res + 16], 8);
@@ -648,6 +650,10 @@ static int fist(exec_fn_t exec, int slice) {
                                (long)cases[c].l, (long long)cases[c].q);
                         failed = 1;
                 }
+        }
+        if (cpu_use_dynarec && !cpu_recomp_blocks) {
+                printf("nothing ran recompiled\n");
+                failed = 1;
         }
         if (!failed)
                 printf("ok\n");
@@ -695,8 +701,10 @@ static int fild_save(exec_fn_t exec, int slice) {
                 memcpy(&ram[TEST_PROGRAM_ENTRY], code, sizeof(code));
                 memcpy(&ram[DATA_START], &cases[c], 8);
                 memset(&ram[DATA_START + 0x20], 0x55, 0xc0);
-                for (s = 0; s < 2; s++)
+                for (s = 0; s < 2; s++) {
+                        timer_target = (uint32_t)tsc + slice; /* where the interpreter stops */
                         exec(slice);
+                }
                 memcpy(&tag, &ram[DATA_START + 0x48], 2);
                 memcpy(&man, &ram[DATA_START + 0x40 + 28 + 10], 8);
                 memcpy(&se, &ram[DATA_START + 0x40 + 28 + 18], 2);
