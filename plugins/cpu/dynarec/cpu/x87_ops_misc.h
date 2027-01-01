@@ -119,7 +119,9 @@ static int FSTOR() {
         control = readmemw(easeg, cpu_state.eaaddr);
         status = readmemw(easeg, cpu_state.eaaddr + size);
         tag = readmemw(easeg, cpu_state.eaaddr + size * 2);
+#ifndef X8087 /*which has no page faults, and there a read takes bus cycles*/
         readmemw(easeg, cpu_state.eaaddr + size * 7 + 78); /*the last word: a fault changes nothing*/
+#endif
         if (cpu_state.abrt)
                 return 1;
         cpu_state.npxc = control;
