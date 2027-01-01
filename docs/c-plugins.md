@@ -525,6 +525,8 @@ the parts of the plugin API CPU plugins use (`types`, `model`, `base`,
   x87 captured from a real CPU. See [`tests/cpu386/data/README.md`](../tests/cpu386/data/README.md).
 - `--core hardware`, on x86-64 Windows with the Windows Hypervisor Platform turned on, is the host's own CPU, in a
   virtual machine: `check pmode` and `check ops` with it check the tests themselves against a real chip.
+- `test-386 chip IMAGE`: what a real PC did, brought back on the floppy of [`tests/chip`](../tests/chip/README.md),
+  against a core.
 - `test-386 cdiff-run SEED FILE --core dynarec|c|interp|c-interp [--cplugin DIR]` runs one
   random program on one core and writes the state after every slice of
   emulated time (the whole CPU state, the cycle count included) and the RAM

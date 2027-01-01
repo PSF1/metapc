@@ -183,6 +183,7 @@ add_executable(test-386
         cpu386/test_models.c
         cpu386/test_ops.c
         cpu386/test_blocks.c
+        cpu386/test_chip.c
         cpu386/test_386.c
         )
 if(WIN32 AND ${PCEM_CPU_TYPE} STREQUAL "x86_64")

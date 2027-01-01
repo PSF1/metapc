@@ -64,6 +64,9 @@ int test_singlestep(void (*exec)(int cycs), int dynarec, const char *data, const
 /* The tests of data/x87.txt.gz (test_x87.c), and making that file on the host's CPU */
 int test_x87(void (*exec)(int cycs), int dynarec, const char *file, int all);
 int test_x87_capture(void (*exec)(int cycs), const char *file);
+/* What the floppy of tests/chip brought from a real PC (test_chip.c), and its x87 tests as a file for test_x87() */
+int test_chip(void (*exec)(int cycs), int dynarec, const char *image, int manufacturer, int all);
+int test_chip_x87(const char *image, const char *file);
 /* Port reads give FFh (test_stubs.c) */
 extern int test_io_ff;
 

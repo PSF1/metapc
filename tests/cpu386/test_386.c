@@ -1254,6 +1254,8 @@ static void usage(void) {
                         "       test-386 singlestep SUITE DATA [--core CORE] [--only NAME] [--known FILE] [--list-failures] [--all]\n"
                         "       test-386 x87 FILE [--core CORE] [--known FILE] [--list-failures] [--all]\n"
                         "       test-386 x87-capture FILE --core hardware\n"
+                        "       test-386 chip IMAGE [--core CORE] [--manufacturer N] [--all]\n"
+                        "       test-386 chip-x87 IMAGE FILE\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "CORE is dynarec (the default), interp, c or c-interp: c runs the C plugin in\n"
@@ -1332,6 +1334,10 @@ int main(int argc, char **argv) {
                 return test_x87_capture(exec, argv[2]);
 #endif
 #endif
+        if (!strcmp(argv[1], "chip"))
+                return test_chip(exec, cpu_use_dynarec, argv[2], atoi(arg(argc, argv, "--manufacturer", "0")), has_arg(argc, argv, "--all"));
+        if (!strcmp(argv[1], "chip-x87") && argc >= 4)
+                return test_chip_x87(argv[2], argv[3]);
         /* As runpc() does: 1/100 of a second of emulated time per call. */
         slice = cpu_s->rspeed / 100;
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "outside-ram"))
