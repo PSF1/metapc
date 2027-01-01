@@ -187,7 +187,7 @@ class McpClient:
             time.sleep(0.1)
         raise RuntimeError("the machine did not start:\n" + status)
 
-    def close(self):
+    def close(self, seconds=60):
         try:
             self.tool("stop")
         except (RuntimeError, OSError):
@@ -197,7 +197,7 @@ class McpClient:
         except OSError:
             pass
         try:
-            return self.proc.wait(60)
+            return self.proc.wait(seconds)
         except subprocess.TimeoutExpired:
             sample_hung(self.proc, self.folder)
             self.proc.kill()

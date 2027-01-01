@@ -10,7 +10,9 @@ corrupted heap (exit code C0000374h). Each run stops the machine as soon as it
 answers, a little later each time.
 
 dialogs: with a dialog open (the question of closing the machine, a settings
-dialog). The interface went away under the dialog, with the same end.
+dialog). The interface went away under the dialog, with the same end. The
+message boxes and file dialogs are not MetaPC's but the system's: with one
+open over the settings dialog, the stop waited for somebody to answer it.
 
 paging: while the guest has paging on. The builds that are not Release write
 what the CPU sees of its memory to rram.dmp when the machine stops. They did it
@@ -38,8 +40,20 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cplugin_machines import DEFAULT_BIOS, McpClient  # noqa: E402
 
+HANG_SECONDS = 20  # it is not going to stop
 STOP_SECONDS = 8  # under the 10 s that the interface waits for the renderer at most
 
+
+def menu(value):
+    return {"action": "menu", "value": value}
+
+
+# What opens each dialog of the system (ui_act), step by step. The last step does not end while it is open.
+MACHINE_WINDOW = (menu("Misc > Machine"), '"Configure"')
+SYSTEM_DIALOGS = (("restart question over the settings", (MACHINE_WINDOW, (menu("Configure > Machine"), 'button "OK"'),
+                                                         ({"action": "click", "target": "OK"}, None))),
+                  ("message box", (MACHINE_WINDOW, (menu("Misc > Reset confirmation dialogs"), None))),
+                  ("file dialog", ((menu("Disc > Change drive A:..."), None),)))
 
 # What opens each dialog (ui_act), and a text to know it by.
 DIALOGS = (("close the machine", {"action": "close"}, "Stop emulation?"),
@@ -96,6 +110,29 @@ def open_dialog(client, act, text):
     raise RuntimeError("the dialog did not open: " + tree)
 
 
+def open_system_dialog(client, steps):
+    for act, text in steps:
+        for n in range(100):
+            try:
+                answer = client.tool("ui_act", **act)
+                break
+            except RuntimeError:  # the machine window may still be on its way
+                if n == 99:
+                    raise
+                time.sleep(0.1)
+        if text is None:
+            if "still running" not in answer:
+                raise RuntimeError("no dialog opened: " + answer)
+            time.sleep(0.5)
+            return
+        for _ in range(100):
+            if text in client.tool("ui_tree"):
+                break
+            time.sleep(0.05)
+        else:
+            raise RuntimeError(text + " is not there: " + client.tool("ui_tree"))
+
+
 def run(exe, work, case):
     name, delay, dialog = case
     folder = os.path.join(work, name.replace(" ", "-"))
@@ -119,7 +156,9 @@ def run(exe, work, case):
                 if time.time() > deadline:
                     raise RuntimeError("the machine did not start")
                 time.sleep(0.002)
-            if dialog:
+            if name.startswith("system"):
+                open_system_dialog(client, dialog)
+            elif dialog:
                 open_dialog(client, *dialog)
             if name == "paging":
                 client.tool("run_for", ms=1000)
@@ -129,7 +168,7 @@ def run(exe, work, case):
                     raise RuntimeError("the guest did not turn paging on: " + registers)
             time.sleep(delay)
             start = time.time()
-            code = client.close()
+            code = client.close(HANG_SECONDS)
             seconds = time.time() - start
         except (RuntimeError, OSError) as e:
             client.proc.kill()
@@ -158,6 +197,7 @@ def main():
         cases += [("start %d, after %d ms" % (n, n % 10 * 20), n % 10 * 0.02, None) for n in range(a.runs)]
     if a.only in (None, "dialogs"):
         cases += [("dialog, " + name, 0, (act, text)) for name, act, text in DIALOGS]
+        cases += [("system dialog, " + name, 0, steps) for name, steps in SYSTEM_DIALOGS]
     if a.only in (None, "paging"):
         cases.append(("paging", 0, None))
     failed = 0

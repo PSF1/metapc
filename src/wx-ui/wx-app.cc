@@ -314,7 +314,49 @@ static wxDialog *modal_dialog() {
         return top;
 }
 
+#ifdef _WIN32
+static BOOL CALLBACK find_system_dialog(HWND h, LPARAM found) {
+        char name[16] = "";
+        GetClassNameA(h, name, sizeof(name));
+        /* wxWidgets' dialogs have the same class. One under another dialog is disabled. Not
+           IsWindowVisible(): it says no in a session without a desktop. */
+        if (strcmp(name, "#32770") || !IsWindowEnabled(h) || !(GetWindowLongPtr(h, GWL_STYLE) & WS_VISIBLE))
+                return TRUE;
+        for (wxWindowList::compatibility_iterator n = wxTopLevelWindows.GetFirst(); n; n = n->GetNext())
+                if ((HWND)n->GetData()->GetHandle() == h)
+                        return TRUE;
+        *(HWND *)found = h;
+        return FALSE;
+}
+
+/* Answers the dialog of Windows' own on top (a message box, a file dialog), if there is one, as its
+   Cancel button does, or No in a question without it. */
+static bool cancel_system_dialog() {
+        HWND h = NULL;
+        EnumThreadWindows(GetCurrentThreadId(), find_system_dialog, (LPARAM)&h);
+        if (!h)
+                return false;
+        for (int id : {IDCANCEL, IDNO, IDOK})
+                if (GetDlgItem(h, id)) {
+                        PostMessage(h, WM_COMMAND, MAKEWPARAM(id, BN_CLICKED), (LPARAM)GetDlgItem(h, id));
+                        return true;
+                }
+        /* A message box with labels of its own is a task dialog: its buttons are not windows. */
+        for (int id : {IDCANCEL, IDNO})
+                PostMessage(h, WM_USER + 102 /* TDM_CLICK_BUTTON */, id, 0);
+        return true;
+}
+#else
+static bool cancel_system_dialog() { return false; }
+#endif
+
 void Frame::OnStopEmulationNowEvent(wxCommandEvent &event) {
+        /* A dialog of the system's own is not one of wxWidgets', and the code that opened it waits for
+           its answer: it goes first, then the dialog under it. */
+        if (cancel_system_dialog()) {
+                stop_timer.StartOnce(100);
+                return;
+        }
         /* This may run inside the event loop of a modal dialog. Quit() would delete the dialog, whose
            ShowModal() is still to return: cancel it, and come back once that has happened. The timer
            gives the dialog's loop the time to end, which an event queued here would not. */
