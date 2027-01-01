@@ -181,6 +181,10 @@
         its version and fifth local vector, and each CPU's turned off with
         its APIC base register (cpu_apic_off[]).
 
+    test-chipset fdc37c665-id [--plugin DIR]
+        The FDC37C665GT's ID and revision, which are read only, on the C code
+        and on the plugin.
+
     test-chipset apic-reset-race [--plugin DIR]
 
   A reset of the machine clears the local APIC of a CPU while that CPU, on its
@@ -3304,6 +3308,36 @@ static int apic_p6(int on_plugin) {
         return apic_p6_fails != 0;
 }
 
+/*The FDC37C665GT's 0Dh and 0Eh (SMSC's data sheet, "CRD" and "CRE"): its ID, 65h, and its revision,
+  02h; both read only.*/
+static int fdc37c665_id(int on_plugin) {
+        static const uint8_t want[2] = {0x65, 0x02};
+        int c, fails = 0;
+
+        recording = on_plugin;
+        event_count[recording] = 0;
+        start(find_chipset("fdc37c665"), on_plugin);
+        outb(0x3f0, 0x55);
+        outb(0x3f0, 0x55);
+        for (c = 0; c < 4; c++) { /*as they are, then after a write*/
+                uint8_t got;
+
+                outb(0x3f0, 0x0d + (c & 1));
+                if (c >= 2)
+                        outb(0x3f1, 0xa5);
+                got = inb(0x3f1);
+                if (got != want[c & 1]) {
+                        fprintf(stdout, "%s: register %02Xh is %02Xh%s, not %02Xh\n", on_plugin ? "plugin" : "C code", 0x0d + (c & 1),
+                                got, c >= 2 ? " after a write" : "", want[c & 1]);
+                        fails++;
+                }
+        }
+        outb(0x3f0, 0xaa);
+        if (!fails)
+                fprintf(stdout, "%s: the FDC37C665GT's ID and revision, as expected\n", on_plugin ? "plugin" : "C code");
+        return fails != 0;
+}
+
 /*What cpu_nmi_pending() and cpu_irq_pending() cost with an APIC on, in turns, the best of each.*/
 /*src/thread.c; thread.h's event_t is not this file's*/
 void *thread_create(void (*thread_rout)(void *param), void *param);
@@ -3526,6 +3560,12 @@ int main(int argc, char **argv) {
                         return 1;
                 return apic_p6(0) | apic_p6(1);
         }
+        if (argc >= 2 && !strcmp(argv[1], "fdc37c665-id")) {
+                snprintf(path, sizeof(path), "%s/fdc37c665", TEST_C_PLUGIN_DIR);
+                if (load(plugin ? plugin : path))
+                        return 1;
+                return fdc37c665_id(0) | fdc37c665_id(1);
+        }
         if (argc >= 2 && !strcmp(argv[1], "apic-reset-race")) {
                 snprintf(path, sizeof(path), "%s/apic", TEST_C_PLUGIN_DIR);
                 if (load(plugin ? plugin : path))
@@ -3617,6 +3657,7 @@ int main(int argc, char **argv) {
                         "       test-chipset piix4-pm [--plugin DIR] [-v]\n"
                         "       test-chipset apic-fallback [-v]\n"
                         "       test-chipset apic-p6 [--plugin DIR]\n"
+                        "       test-chipset fdc37c665-id [--plugin DIR]\n"
                         "       test-chipset apic-reset-race [--plugin DIR]\n"
                         "       test-chipset apic-wake-race [--plugin DIR]\n"
                         "       test-chipset apic-cost [--plugin DIR]\n"

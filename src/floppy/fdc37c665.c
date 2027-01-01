@@ -34,7 +34,8 @@ void fdc37c665_write(uint16_t port, uint8_t val, void *priv) {
                                 fdc37c665_curreg = val & 0xf;
                 } else {
                         uint16_t com3_addr = 0, com4_addr = 0;
-                        fdc37c665_regs[fdc37c665_curreg] = val;
+                        if (fdc37c665_curreg != 0xd && fdc37c665_curreg != 0xe) /*the ID and the revision: read only*/
+                                fdc37c665_regs[fdc37c665_curreg] = val;
                         //                        pclog("Write superIO %02x %02x %04x(%08x):%08x\n", fdc37c665_curreg, val, CS,
                         //                        cs, pc);
 
@@ -151,7 +152,7 @@ void fdc37c665_init() {
         fdc37c665_regs[0xb] = 0x00;
         fdc37c665_regs[0xc] = 0x00;
         fdc37c665_regs[0xd] = 0x65;
-        fdc37c665_regs[0xe] = 0x01;
+        fdc37c665_regs[0xe] = 0x02; /*the FDC37C665GT's*/
         fdc37c665_regs[0xf] = 0x00;
 
         fdc_update_densel_polarity(1);

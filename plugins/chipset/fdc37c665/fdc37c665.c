@@ -24,8 +24,8 @@
   to 3F0h closes them. While they are open the floppy controller does not
   answer at 3F1h.
 
-  There are 16 registers (3F0h takes bits 3-0). All keep what is written; these
-  also do something:
+  There are 16 registers (3F0h takes bits 3-0). All but 0Dh and 0Eh keep what
+  is written; these also do something:
 
     01h  bits 1-0: address of the parallel port, 0 none, 1 3BCh, 2 378h,
          3 278h; bits 6-5: addresses of COM3 and COM4, 0 338h and 238h,
@@ -36,8 +36,8 @@
     03h  bit 1: the floppy controller's enhanced mode
     05h  bits 4-3: the floppy controller's DENSEL output; bit 5: drives A:
          and B: the other way round
-    0Dh  the chip's ID, 65h
-    0Eh  its revision, 01h
+    0Dh  the chip's ID, 65h; read only
+    0Eh  its revision, 02h, the FDC37C665GT's; read only
 
   Not there: turning the floppy controller or IDE off (00h), and the serial
   ports' and the parallel port's modes.
@@ -72,7 +72,8 @@ static void fdc37c665_write(uint16_t port, uint8_t val, void *priv) {
                                 fdc37c665_curreg = val & 0xf;
                 } else {
                         uint16_t com3_addr = 0, com4_addr = 0;
-                        fdc37c665_regs[fdc37c665_curreg] = val;
+                        if (fdc37c665_curreg != 0xd && fdc37c665_curreg != 0xe) /*the ID and the revision: read only*/
+                                fdc37c665_regs[fdc37c665_curreg] = val;
 
                         switch (fdc37c665_regs[1] & 0x60) {
                         case 0x00:
@@ -183,7 +184,7 @@ static void fdc37c665_start(void) {
         fdc37c665_regs[0xb] = 0x00;
         fdc37c665_regs[0xc] = 0x00;
         fdc37c665_regs[0xd] = 0x65;
-        fdc37c665_regs[0xe] = 0x01;
+        fdc37c665_regs[0xe] = 0x02; /*the FDC37C665GT's*/
         fdc37c665_regs[0xf] = 0x00;
 
         fdc_update_densel_polarity(1);
