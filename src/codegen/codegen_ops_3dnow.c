@@ -34,7 +34,39 @@
                 return op_pc + 2;                                                                                                \
         }
 
-ropParith(PFADD) ropParith(PFCMPEQ) ropParith(PFCMPGE) ropParith(PFCMPGT) ropParith(PFMAX) ropParith(PFMIN) ropParith(PFMUL)
+/*PFMAX and PFMIN (MetaPC)*/
+#define ropParith_no_minus_zero(func)                                                                                            \
+        uint32_t rop##func(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32,                 \
+                           uint32_t op_pc) {                                                                                     \
+                int dest_reg = (fetchdat >> 3) & 7;                                                                              \
+                                                                                                                                 \
+                uop_MMX_ENTER(ir);                                                                                               \
+                codegen_mark_code_present(block, cs + op_pc, 1);                                                                 \
+                if ((fetchdat & 0xc0) == 0xc0) {                                                                                 \
+                        int src_reg = fetchdat & 7;                                                                              \
+                        uop_##func(ir, IREG_MM(dest_reg), IREG_MM(dest_reg), IREG_MM(src_reg));                                  \
+                } else {                                                                                                         \
+                        x86seg *target_seg;                                                                                      \
+                                                                                                                                 \
+                        uop_MOV_IMM(ir, IREG_oldpc, cpu_state.oldpc);                                                            \
+                        target_seg = codegen_generate_ea(ir, op_ea_seg, fetchdat, op_ssegs, &op_pc, op_32, 0);                   \
+                        codegen_check_seg_read(block, ir, target_seg);                                                           \
+                        uop_MEM_LOAD_REG(ir, IREG_temp0_Q, ireg_seg_base(target_seg), IREG_eaaddr);                              \
+                        uop_##func(ir, IREG_MM(dest_reg), IREG_MM(dest_reg), IREG_temp0_Q);                                      \
+                }                                                                                                                \
+                                                                                                                                 \
+                /*a zero in the result is +0: temp1 = (0 == result), result = ~temp1 & result*/                                  \
+                uop_MOV(ir, IREG_temp1_Q, IREG_MM(dest_reg));                                                                    \
+                uop_XOR(ir, IREG_temp1_Q, IREG_temp1_Q, IREG_temp1_Q);                                                           \
+                uop_PFCMPEQ(ir, IREG_temp1_Q, IREG_temp1_Q, IREG_MM(dest_reg));                                                  \
+                uop_ANDN(ir, IREG_temp1_Q, IREG_temp1_Q, IREG_MM(dest_reg));                                                     \
+                uop_MOV(ir, IREG_MM(dest_reg), IREG_temp1_Q);                                                                    \
+                codegen_mark_code_present(block, cs + op_pc + 1, 1);                                                             \
+                return op_pc + 2;                                                                                                \
+        }
+
+ropParith(PFADD) ropParith(PFCMPEQ) ropParith(PFCMPGE) ropParith(PFCMPGT)
+        ropParith_no_minus_zero(PFMAX) ropParith_no_minus_zero(PFMIN) ropParith(PFMUL)
         ropParith(PFSUB)
 
                 uint32_t

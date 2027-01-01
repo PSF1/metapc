@@ -138,6 +138,10 @@ static int opPFMAX(uint32_t fetchdat) {
                 cpu_state.MM[cpu_reg].f[0] = src.f[0];
         if (src.f[1] > cpu_state.MM[cpu_reg].f[1])
                 cpu_state.MM[cpu_reg].f[1] = src.f[1];
+        for (int c = 0; c < 2; c++) {
+                if (cpu_state.MM[cpu_reg].f[c] == 0.0f) /*never -0*/
+                        cpu_state.MM[cpu_reg].l[c] = 0;
+        }
 
         return 0;
 }
@@ -150,6 +154,10 @@ static int opPFMIN(uint32_t fetchdat) {
                 cpu_state.MM[cpu_reg].f[0] = src.f[0];
         if (src.f[1] < cpu_state.MM[cpu_reg].f[1])
                 cpu_state.MM[cpu_reg].f[1] = src.f[1];
+        for (int c = 0; c < 2; c++) {
+                if (cpu_state.MM[cpu_reg].f[c] == 0.0f) /*never -0*/
+                        cpu_state.MM[cpu_reg].l[c] = 0;
+        }
 
         return 0;
 }

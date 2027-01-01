@@ -459,8 +459,56 @@ static int mmx(exec_fn_t exec, int slice) {
                 printf("ismmx after MMX code: %d, should be 1\n", cpu_state.ismmx);
                 failed = 1;
         }
-        if (!failed)
-                printf("ok\n");
+        return failed;
+}
+
+/* PFMAX and PFMIN with zeros, in a loop as above. Two zeros, or a zero and a
+   number that loses against it, give +0 whatever the signs (AMD's 3DNow!
+   Technology Manual, 21928, tables 11 and 12). */
+static int zeros_3dnow(exec_fn_t exec) {
+        static const uint32_t t[][4] = {
+                /* PFMAX's operand or PFMIN's, mm0, mm1, and the result */
+                {0xa4, 0x80000000, 0x00000000, 0}, {0xa4, 0x00000000, 0x80000000, 0}, {0xa4, 0x80000000, 0x80000000, 0},
+                {0xa4, 0x80000000, 0xbf800000, 0}, {0xa4, 0xbf800000, 0x80000000, 0}, {0xa4, 0x80000000, 0x3f800000, 0x3f800000},
+                {0xa4, 0xc0000000, 0xbf800000, 0xbf800000}, {0xa4, 0x40000000, 0x3f800000, 0x40000000},
+                {0x94, 0x80000000, 0x00000000, 0}, {0x94, 0x00000000, 0x80000000, 0}, {0x94, 0x80000000, 0x80000000, 0},
+                {0x94, 0x80000000, 0x3f800000, 0}, {0x94, 0x3f800000, 0x80000000, 0}, {0x94, 0x80000000, 0xbf800000, 0xbf800000},
+                {0x94, 0xc0000000, 0xbf800000, 0xc0000000}, {0x94, 0x40000000, 0x3f800000, 0x3f800000},
+        };
+        uint8_t code[] = {
+                0xb9, 0xe8, 0x03, 0x00, 0x00,       /* movl $1000, %ecx */
+                0x0f, 0x6f, 0x05, NAN_A,            /* 1: movq a, %mm0 */
+                0x0f, 0x6f, 0x0d, NAN_B,            /* movq b, %mm1 */
+                0x0f, 0x0f, 0xc1, 0x00,             /* pfmax or pfmin %mm1, %mm0 */
+                0x0f, 0x7f, 0x05, NAN_RES,          /* movq %mm0, res */
+                0x49,                               /* decl %ecx */
+                0x75, 0xe4,                         /* jnz 1b */
+                0xeb, 0xfe,                         /* jmp . */
+        };
+        const uint32_t entry = TEST_PROGRAM_ENTRY, res = DATA_START + 16;
+        uint32_t got[2];
+        int c, s, failed = 0;
+
+        if (!cpu_has_feature(CPU_FEATURE_3DNOW))
+                return 0;
+        for (c = 0; c < (int)(sizeof(t) / sizeof(t[0])); c++) {
+                test_boot(entry);
+                code[sizeof(code) - 12 - 1] = (uint8_t)t[c][0];
+                memcpy(&ram[entry], code, sizeof(code));
+                for (s = 0; s < 2; s++) { /* both halves the same */
+                        memcpy(&ram[DATA_START + s * 4], &t[c][1], 4);
+                        memcpy(&ram[DATA_START + 8 + s * 4], &t[c][2], 4);
+                }
+                memset(&ram[res], 0xff, 8);
+                for (s = 0; s < 2; s++)
+                        exec(50000);
+                memcpy(got, &ram[res], 8);
+                if (got[0] != t[c][3] || got[1] != t[c][3]) {
+                        printf("%s of %08x and %08x: %08x %08x, should be %08x\n", t[c][0] == 0xa4 ? "PFMAX" : "PFMIN", t[c][1],
+                               t[c][2], got[1], got[0], t[c][3]);
+                        failed = 1;
+                }
+        }
         return failed;
 }
 
@@ -1272,7 +1320,14 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "nans"))
                 return nans(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "mmx"))
-                return mmx(exec, slice);
+        {
+                int failed = mmx(exec, slice);
+
+                failed |= zeros_3dnow(exec);
+                if (!failed)
+                        printf("ok\n");
+                return failed;
+        }
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "fist"))
                 return fist(exec, slice);
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "mappings"))
