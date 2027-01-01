@@ -112,27 +112,22 @@ static int opFSTP(uint32_t fetchdat) {
 }
 
 static int FSTOR() {
+        uint16_t control, status, tag;
+        int size = (cpu_state.op32 & 0x100) ? 4 : 2; /*of each word of the environment*/
+
         FP_ENTER();
-        switch ((cr0 & 1) | (cpu_state.op32 & 0x100)) {
-        case 0x000: /*16-bit real mode*/
-        case 0x001: /*16-bit protected mode*/
-                cpu_state.npxc = readmemw(easeg, cpu_state.eaaddr);
-                codegen_set_rounding_mode((cpu_state.npxc >> 10) & 3);
-                cpu_state.npxs = readmemw(easeg, cpu_state.eaaddr + 2);
-                x87_settag(readmemw(easeg, cpu_state.eaaddr + 4));
-                cpu_state.TOP = (cpu_state.npxs >> 11) & 7;
-                cpu_state.eaaddr += 14;
-                break;
-        case 0x100: /*32-bit real mode*/
-        case 0x101: /*32-bit protected mode*/
-                cpu_state.npxc = readmemw(easeg, cpu_state.eaaddr);
-                codegen_set_rounding_mode((cpu_state.npxc >> 10) & 3);
-                cpu_state.npxs = readmemw(easeg, cpu_state.eaaddr + 4);
-                x87_settag(readmemw(easeg, cpu_state.eaaddr + 8));
-                cpu_state.TOP = (cpu_state.npxs >> 11) & 7;
-                cpu_state.eaaddr += 28;
-                break;
-        }
+        control = readmemw(easeg, cpu_state.eaaddr);
+        status = readmemw(easeg, cpu_state.eaaddr + size);
+        tag = readmemw(easeg, cpu_state.eaaddr + size * 2);
+        readmemw(easeg, cpu_state.eaaddr + size * 7 + 78); /*the last word: a fault changes nothing*/
+        if (cpu_state.abrt)
+                return 1;
+        cpu_state.npxc = control;
+        codegen_set_rounding_mode((cpu_state.npxc >> 10) & 3);
+        cpu_state.npxs = status;
+        x87_settag(tag);
+        cpu_state.TOP = (cpu_state.npxs >> 11) & 7;
+        cpu_state.eaaddr += size * 7;
         x87_ld_frstor(0);
         cpu_state.eaaddr += 10;
         x87_ld_frstor(1);
@@ -944,27 +939,22 @@ static int opFCOS(uint32_t fetchdat) {
 }
 
 static int FLDENV() {
+        uint16_t control, status, tag;
+        int size = (cpu_state.op32 & 0x100) ? 4 : 2; /*of each word of the environment*/
+
         FP_ENTER();
         if (fplog)
                 pclog("FLDENV %08X:%08X\n", easeg, cpu_state.eaaddr);
-        switch ((cr0 & 1) | (cpu_state.op32 & 0x100)) {
-        case 0x000: /*16-bit real mode*/
-        case 0x001: /*16-bit protected mode*/
-                cpu_state.npxc = readmemw(easeg, cpu_state.eaaddr);
-                codegen_set_rounding_mode((cpu_state.npxc >> 10) & 3);
-                cpu_state.npxs = readmemw(easeg, cpu_state.eaaddr + 2);
-                x87_settag(readmemw(easeg, cpu_state.eaaddr + 4));
-                cpu_state.TOP = (cpu_state.npxs >> 11) & 7;
-                break;
-        case 0x100: /*32-bit real mode*/
-        case 0x101: /*32-bit protected mode*/
-                cpu_state.npxc = readmemw(easeg, cpu_state.eaaddr);
-                codegen_set_rounding_mode((cpu_state.npxc >> 10) & 3);
-                cpu_state.npxs = readmemw(easeg, cpu_state.eaaddr + 4);
-                x87_settag(readmemw(easeg, cpu_state.eaaddr + 8));
-                cpu_state.TOP = (cpu_state.npxs >> 11) & 7;
-                break;
-        }
+        control = readmemw(easeg, cpu_state.eaaddr);
+        status = readmemw(easeg, cpu_state.eaaddr + size);
+        tag = readmemw(easeg, cpu_state.eaaddr + size * 2);
+        if (cpu_state.abrt)
+                return 1;
+        cpu_state.npxc = control;
+        codegen_set_rounding_mode((cpu_state.npxc >> 10) & 3);
+        cpu_state.npxs = status;
+        x87_settag(tag);
+        cpu_state.TOP = (cpu_state.npxs >> 11) & 7;
         CLOCK_CYCLES(x87_timings.fldenv);
         CPU_BLOCK_END(); /*the recompiled x87 instructions after it know no other TOP*/
         return cpu_state.abrt;
