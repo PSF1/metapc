@@ -70,7 +70,7 @@ static uint8_t *guest;
 uint32_t hw_stop_at, hw_halts;
 uint32_t hw_copy = GUEST_BYTES;
 hw_fpu_t hw_fpu;
-int hw_fpu_set, hw_shutdown, hw_unsupported;
+int hw_fpu_set, hw_mmx, hw_shutdown, hw_unsupported;
 
 /* ---- A limit to the time a run takes: most end at a JMP to itself ---- */
 
@@ -265,6 +265,10 @@ static void load_state(void) {
                         long double x = cpu_state.ST[r];
 
                         memcpy(&v[R_FP + c], &x, 10);
+                        if (hw_mmx) {
+                                v[R_FP + c].Fp.AsUINT128.Low64 = cpu_state.MM[r].q;
+                                v[R_FP + c].Fp.AsUINT128.High64 = 0xffff;
+                        }
                         if (cpu_state.tag[r] & TAG_VALID)
                                 v[R_FPCS].FpControlStatus.FpTag |= 1 << r;
                 }
@@ -312,9 +316,13 @@ static void save_state(void) {
                 long double x;
 
                 memcpy(&x, &hw_fpu.st[c], 10);
-                cpu_state.ST[r] = x;
+                if (hw_mmx)
+                        cpu_state.MM[r].q = hw_fpu.st[c].man;
+                else
+                        cpu_state.ST[r] = x;
                 cpu_state.tag[r] = (hw_fpu.full >> r) & 1 ? TAG_VALID : TAG_EMPTY;
         }
+        cpu_state.ismmx = hw_mmx && hw_fpu.full == 0xff;
 }
 
 /* Runs until a JMP to itself, a HLT, hw_stop_at or a shutdown; cycs is not used */

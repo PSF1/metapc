@@ -30,6 +30,7 @@ extern uint32_t hw_halts;   /* 256 handlers of 16 bytes, each a JMP to itself th
 extern uint32_t hw_copy;    /* how much memory the program uses, from 0 */
 extern hw_fpu_t hw_fpu;     /* the x87 after a run, and with hw_fpu_set before it */
 extern int hw_fpu_set;
+extern int hw_mmx; /* the registers are MM0 to MM7, not ST(0) to ST(7) */
 extern int hw_shutdown;    /* the run ended in a shutdown: a triple fault */
 extern int hw_unsupported; /* a run ended in something the hypervisor does not do (a task switch) */
 

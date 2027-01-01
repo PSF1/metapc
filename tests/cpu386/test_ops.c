@@ -624,6 +624,7 @@ static int run(int on_core, int p, uint32_t start_at, uint32_t end_at) {
         hw_stop_at = end_at;
         hw_halts = HANDLERS;
         hw_copy = 0x210000;
+        hw_mmx = !!(t.flags & F_MMX);
 #endif
         for (c = 0; c < MAX_STEPS; c++) {
                 uint32_t at = cs + cpu_state.pc;
@@ -697,7 +698,7 @@ static int same_mm(uint64_t x, uint64_t y) {
    rights that the interpreter does not check, EFLAGS.RF, which it does not set
    in the image an exception pushes, and a page fault's W/R bit when an
    instruction reads what it is to write, which depends on the CPU. */
-static int known_limits, known_rf, known_rmw;
+static int known_limits, known_rf, known_rmw, known_stack;
 /* The flags an instruction leaves undefined, which the chip may set otherwise */
 static uint32_t undefined_flags(void) {
         int c = 0, op;
@@ -747,6 +748,10 @@ static void compare_hardware(const machine_t *a, const machine_t *b, const uint8
         SAME_SEL("GS", seg_gs);
         if ((a->s_cr2 ^ b->s_cr2) >> 12)
                 differ("CR2", -1, a->s_cr2, b->s_cr2);
+        if (x->npxs & 0x40) { /* MetaPC has no stack fault */
+                known_stack++;
+                return;
+        }
         if (t.flags & F_FPU) {
                 if ((x->TOP ^ y->TOP) & 7)
                         differ("TOP", -1, x->TOP & 7, y->TOP & 7);
@@ -782,6 +787,9 @@ static void compare_hardware(const machine_t *a, const machine_t *b, const uint8
                                    pushed on the stack or the segment selector is written on the stack
                                    using a 16-bit move" (Intel SDM volume 2, PUSH) */
                                 if (!strncmp(t.name, "PUSH sreg", 9) && !mem_a[at + i])
+                                        continue;
+                                /* a float stored rounding another way: test_x87.c */
+                                if ((t.flags & F_FPU) && (x->npxc & 0xc00))
                                         continue;
                                 if (frame && off == 0 && (mem_a[at + i] ^ mem_b[at + i]) == 2) {
                                         known_rmw++;
@@ -1878,8 +1886,8 @@ int test_ops(void (*exec)(int cycs), int dynarec, int only) {
         sequences();
         missing = only ? 0 : check_tables();
         if (on_hardware)
-                printf("only the chip checks a segment in %d runs; EFLAGS.RF differs in %d frames, a page fault's W/R bit in %d\n",
-                       known_limits, known_rf, known_rmw);
+                printf("only the chip checks a segment in %d runs; EFLAGS.RF differs in %d frames, a page fault's W/R bit in %d, an x87 stack fault in %d\n",
+                       known_limits, known_rf, known_rmw, known_stack);
         if (failures || missing || not_recompiled) {
                 printf("%d of %d cases differ, %d did not run recompiled, %d instructions have no case\n", failures, case_nr,
                        not_recompiled, missing);
