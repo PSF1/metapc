@@ -26,7 +26,8 @@
 
   At the end, every entry of the tables must have had a case, and nearly
   every case must have run recompiled: an instruction added to the
-  recompiler without one here fails the test.
+  recompiler without one here fails the test. Every 0F opcode and every x87
+  one with a register runs too, also those the CPU does not have.
 
   Left out, as the two do not agree on purpose or it is undefined:
   - the segment limit for the loads of MOV, and MOV m8,imm8 and the F6
@@ -1933,6 +1934,23 @@ static void whole_0f_map(void) {
         }
 }
 
+/* Every x87 opcode with a register, the undefined ones too */
+static void whole_x87_map(void) {
+        int op, modrm;
+
+        for (op = 0xd8; op <= 0xdf; op++)
+                for (modrm = 0xc0; modrm < 0x100; modrm++) {
+                        op_name = "the x87 map";
+                        rng = 0x50001u * (((op - 0xd8) << 8) + modrm);
+                        begin(modrm & 1 ? PM32 : REAL, F_NOBLOCK | F_FPU | F_NOAF | F_NOLIMIT);
+                        t.ptrs = 0xc8;
+                        b8(op);
+                        b8(modrm);
+                        b8(0x90);
+                        end_case();
+                }
+}
+
 #define SEQUENCES 3000
 static void sequences(void) {
         static const char *const names[3] = {"a sequence", "a sequence, x87", "a sequence, MMX"};
@@ -1991,6 +2009,7 @@ int test_ops(void (*exec)(int cycs), int dynarec, int only) {
         mixed_sequences();
         top_sequences();
         whole_0f_map();
+        whole_x87_map();
         missing = only ? 0 : check_tables();
         if (on_hardware)
                 printf("only the chip checks a segment in %d runs; EFLAGS.RF differs in %d frames, a page fault's W/R bit in %d, an x87 stack fault in %d\n",
