@@ -26,6 +26,10 @@ Download the newest beta for Linux, Windows or macOS from the
 marked **Pre-release**. It runs without installing and without ROM files of your own. See
 [Downloads](#downloads) for each system.
 
+## Community
+There is a [Telegram group in Spanish](https://t.me/+USSvjStpGsQwOWE0) to talk about MetaPC: questions,
+problems and the machines you run on it.
+
 ## Videos
 Click a picture to watch the video on YouTube.
 
