@@ -457,6 +457,60 @@ static inline double x87_sign(double d, int flip) {
 
 #define X87_HUGE 1.7976931348623157e308 /* above it, the infinity */
 
+/* The exponent of a number that is not 0, and a number of that exponent and
+   these digits. Written out, as the C plugins have no frexp() nor ldexp(). */
+static double x87_make(uint64_t bits, int exponent) {
+        union {
+                uint64_t i;
+                double d;
+        } u;
+
+        u.i = (bits & 0x800fffffffffffffull) | (uint64_t)(exponent + 1023) << 52;
+        return u.d;
+}
+static int x87_exponent(double *d) {
+        union {
+                uint64_t i;
+                double d;
+        } u;
+        int denormal = 0;
+
+        u.d = *d;
+        if (!(u.i & 0x7ff0000000000000ull)) {
+                u.d *= 18446744073709551616.0; /* 2^64 */
+                denormal = 64;
+        }
+        *d = x87_make(u.i, 0);
+        return (int)((u.i >> 52) & 0x7ff) - 1023 - denormal;
+}
+/* d, finite and not 0, by 2^n, rounded once */
+static double x87_scale(double d, int n) {
+        union {
+                uint64_t i;
+                double d;
+        } u;
+
+        n += x87_exponent(&d);
+        u.d = d;
+        if (n > 1023)
+                return d * x87_make(0, 1023) * 2.0; /* infinity */
+        if (n >= -1022)
+                return x87_make(u.i, n);
+        if (n < -1100)
+                n = -1100; /* 0 */
+        return d * x87_make(0, -1022) * x87_make(0, n + 1022);
+}
+/* The indefinite, what an invalid operation gives */
+static double x87_indefinite() {
+        union {
+                uint64_t i;
+                double d;
+        } u;
+
+        u.i = 0xfff8000000000000ull;
+        return u.d;
+}
+
 static int opFCHS(uint32_t fetchdat) {
         FP_ENTER();
         cpu_state.pc++;
@@ -591,12 +645,32 @@ static int opFLDZ(uint32_t fetchdat) {
         return 0;
 }
 
+/* F2XM1 and FYL2XP1 are for numbers near 0, where 2^x and x + 1 lose the
+   digits of x. Both make up for the error of that rounding with the logarithm
+   of the same rounded number (the C plugins have no expm1() nor log1p()). */
+static double x87_2xm1(double x) {
+        double u = pow(2.0, x);
+
+        if (u == 1.0) /* x itself may be a NaN or 0 */
+                return x * log(2.0);
+        if (!(x > -1.0 && x < 1.0))
+                return u - 1.0;
+        return (u - 1.0) * (x * log(2.0)) / log(u);
+}
+static double x87_log1p(double x) {
+        double u = 1.0 + x;
+
+        if (u == 1.0 || !(x > -1.0 && x < 1.0))
+                return u == 1.0 ? x : log(u);
+        return log(u) * x / (u - 1.0);
+}
+
 static int opF2XM1(uint32_t fetchdat) {
         FP_ENTER();
         cpu_state.pc++;
         if (fplog)
                 pclog("F2XM1\n");
-        ST(0) = pow(2.0, ST(0)) - 1.0;
+        ST(0) = x87_2xm1(ST(0));
         cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
         CLOCK_CYCLES(x87_timings.f2xm1);
         return 0;
@@ -624,9 +698,12 @@ static int opFYL2XP1(uint32_t fetchdat) {
         if (fplog)
                 pclog("FYL2XP1\n");
         {
-                double l = log(ST(0) + 1.0) / log(2.0);
+                /* a logarithm too small for a double may not be after the product */
+                int tiny = x87_sign(ST(0), 0) < 1e-270;
+                double l = x87_log1p(tiny ? ST(0) * x87_make(0, 200) : ST(0)) / log(2.0);
+                double r = ST(1) * l;
 
-                ST(1) = x87_nans(ST(1), l, ST(1) * l);
+                ST(1) = x87_nans(ST(1), l, tiny ? r * x87_make(0, -200) : r);
         }
         cpu_state.tag[(cpu_state.TOP + 1) & 7] = TAG_VALID;
         x87_pop();
@@ -677,60 +754,6 @@ static int opFINCSTP(uint32_t fetchdat) {
         cpu_state.TOP++;
         CLOCK_CYCLES(x87_timings.fincdecstp);
         return 0;
-}
-
-/* The exponent of a number that is not 0, and a number of that exponent and
-   these digits. Written out, as the C plugins have no frexp() nor ldexp(). */
-static double x87_make(uint64_t bits, int exponent) {
-        union {
-                uint64_t i;
-                double d;
-        } u;
-
-        u.i = (bits & 0x800fffffffffffffull) | (uint64_t)(exponent + 1023) << 52;
-        return u.d;
-}
-static int x87_exponent(double *d) {
-        union {
-                uint64_t i;
-                double d;
-        } u;
-        int denormal = 0;
-
-        u.d = *d;
-        if (!(u.i & 0x7ff0000000000000ull)) {
-                u.d *= 18446744073709551616.0; /* 2^64 */
-                denormal = 64;
-        }
-        *d = x87_make(u.i, 0);
-        return (int)((u.i >> 52) & 0x7ff) - 1023 - denormal;
-}
-/* d, finite and not 0, by 2^n, rounded once */
-static double x87_scale(double d, int n) {
-        union {
-                uint64_t i;
-                double d;
-        } u;
-
-        n += x87_exponent(&d);
-        u.d = d;
-        if (n > 1023)
-                return d * x87_make(0, 1023) * 2.0; /* infinity */
-        if (n >= -1022)
-                return x87_make(u.i, n);
-        if (n < -1100)
-                n = -1100; /* 0 */
-        return d * x87_make(0, -1022) * x87_make(0, n + 1022);
-}
-/* The indefinite, what an invalid operation gives */
-static double x87_indefinite() {
-        union {
-                uint64_t i;
-                double d;
-        } u;
-
-        u.i = 0xfff8000000000000ull;
-        return u.d;
 }
 
 /* FPREM and FPREM1: what is left of ST(0) after taking ST(1) from it a whole
