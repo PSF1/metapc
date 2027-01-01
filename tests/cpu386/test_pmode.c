@@ -1981,6 +1981,31 @@ static void task_switches(void) {
         flags_rebuild();
         EQ("NT", cpu_state.flags & EFL_NT, EFL_NT);
 
+        /* enough turns for the recompiler to have them */
+        begin_task("JMP to a task and back in a loop", 0);
+        ram[TASK_B] = 0xea; /* 1: ljmp $SEL_A, $0 */
+        wr32(TASK_B + 1, 0);
+        wr16(TASK_B + 5, SEL_A);
+        ram[TASK_B + 7] = 0xeb; /* jmp 1b */
+        ram[TASK_B + 8] = 0xf7;
+        mov_ecx(20);
+        put(2, 0x31, 0xff); /* xorl %edi, %edi */
+        i = here();
+        put(1, 0x68); /* pushl $0x8c7; popfl */
+        put32(0x8c7);
+        put(1, 0x9d);
+        jmp_far(SEL_B, 0);
+        put(2, 0x9c, 0x58); /* pushfl; popl %eax */
+        put(1, 0x35);       /* xorl $0x8c7, %eax */
+        put32(0x8c7);
+        put(3, 0x09, 0xc7, 0x49); /* orl %eax, %edi; decl %ecx */
+        put(2, 0x75, (i - here() - 2) & 0xff); /* jnz */
+        i = here();
+        go();
+        at(i, CS0, DS0, start_esp);
+        EQ("ECX", ECX, 0);
+        EQ("the flags that changed", EDI, 0);
+
         begin_task("CALL to a task and its IRETD", 0);
         ram[TASK_B] = IRETD;
         i = call_far(SEL_B, 0);
