@@ -18,6 +18,15 @@
 #include "codegen_backend.h"
 #include "x87.h"
 
+/*What a jump's recompiler function returns when the block goes on at dest: 0 would
+  say "not recompiled", and the interpreter would run the instruction again. (MetaPC)*/
+static inline uint32_t codegen_go_on_at(ir_data_t *ir, uint32_t dest) {
+        if (dest)
+                return dest;
+        uop_MOV_IMM(ir, IREG_pc, 0);
+        return -1;
+}
+
 static inline int LOAD_SP_WITH_OFFSET(ir_data_t *ir, int offset) {
         if (stack32) {
                 if (offset) {

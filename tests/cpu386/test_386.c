@@ -830,6 +830,25 @@ static int jmp_loop(exec_fn_t exec, int slice) {
                 printf("JMP loop with its exit inside: sum %u, should be 500500\n", res);
                 failed = 1;
         }
+        /* loops that start at offset 0 of their segment, in real mode */
+        for (c = 0; c < 2; c++) {
+                static const uint8_t at_0[2][7] = {{0x43, 0xe2, 0xfd, 0xeb, 0xfe},              /* 1: incw %bx; loop 1b; jmp . */
+                                                   {0x43, 0x49, 0x75, 0xfc, 0xeb, 0xfe}};       /* 1: incw %bx; decw %cx; jnz 1b; jmp . */
+
+                test_boot_real();
+                memcpy(&ram[TEST_RM_CS << 4], at_0[c], sizeof(at_0[c]));
+                cpu_state.pc = 0;
+                cr0 &= ~0x60000000; /* CD, NW: with the cache off the dynarec interprets */
+                cpu_recomp_blocks = 0;
+                BX = 0;
+                CX = 1001;
+                for (s = 0; s < 2; s++)
+                        exec(slice);
+                if (BX != 1001 || CX) {
+                        printf("a loop at offset 0, %s: %u turns and CX %u, should be 1001 and 0\n", c ? "JNZ" : "LOOP", BX, CX);
+                        failed = 1;
+                }
+        }
         if (!failed)
                 printf("ok\n");
         return failed;

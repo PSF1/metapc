@@ -786,7 +786,7 @@ static int ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr,
                 ret = ropJ##cond##_common(block, ir, dest_addr, op_pc + 1);                                                      \
                                                                                                                                  \
                 codegen_mark_code_present(block, cs + op_pc, 1);                                                                 \
-                return ret ? dest_addr : (op_pc + 1);                                                                            \
+                return ret ? codegen_go_on_at(ir, dest_addr) : (op_pc + 1);                                                      \
         }                                                                                                                        \
         uint32_t ropJ##cond##_16(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32,           \
                                  uint32_t op_pc) {                                                                               \
@@ -797,7 +797,7 @@ static int ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr,
                 ret = ropJ##cond##_common(block, ir, dest_addr, op_pc + 2);                                                      \
                                                                                                                                  \
                 codegen_mark_code_present(block, cs + op_pc, 2);                                                                 \
-                return ret ? dest_addr : (op_pc + 2);                                                                            \
+                return ret ? codegen_go_on_at(ir, dest_addr) : (op_pc + 2);                                                      \
         }                                                                                                                        \
         uint32_t ropJ##cond##_32(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32,           \
                                  uint32_t op_pc) {                                                                               \
@@ -808,7 +808,7 @@ static int ropJNLE_common(codeblock_t *block, ir_data_t *ir, uint32_t dest_addr,
                 ret = ropJ##cond##_common(block, ir, dest_addr, op_pc + 4);                                                      \
                                                                                                                                  \
                 codegen_mark_code_present(block, cs + op_pc, 4);                                                                 \
-                return ret ? dest_addr : (op_pc + 4);                                                                            \
+                return ret ? codegen_go_on_at(ir, dest_addr) : (op_pc + 4);                                                      \
         }
 
 ropJ(O) ropJ(NO) ropJ(B) ropJ(NB) ropJ(E) ropJ(NE) ropJ(BE) ropJ(NBE) ropJ(S) ropJ(NS) ropJ(P) ropJ(NP) ropJ(L) ropJ(NL) ropJ(LE)
@@ -870,7 +870,7 @@ uint32_t ropLOOP(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fet
         uop_set_jump_dest(ir, jump_uop);
 
         codegen_mark_code_present(block, cs + op_pc, 1);
-        return ret_addr;
+        return codegen_go_on_at(ir, ret_addr);
 }
 
 uint32_t ropLOOPE(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_t fetchdat, uint32_t op_32, uint32_t op_pc) {
