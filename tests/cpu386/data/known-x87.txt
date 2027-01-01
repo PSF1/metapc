@@ -39,7 +39,3 @@ FSUBR_ST0_ST1 682
 FSUB_ST1_ST0 682
 FSUBP_ST1 682
 
-# The tag word says special for an infinity or a NaN in a register; MetaPC keeps
-# the value 2 for its own use and says valid.
-FNSTENV 2
-FNSAVE 2

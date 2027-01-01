@@ -654,6 +654,64 @@ static int fist(exec_fn_t exec, int slice) {
         return failed;
 }
 
+/* A 64-bit integer in an x87 register, which MetaPC keeps whole beside the
+   double: FNSAVE writes it as the number it is, its register is valid or zero
+   in the tag word, and it comes back whole from FNSTENV and FLDENV and from
+   FNSAVE and FRSTOR, its sign too. */
+static int fild_save(exec_fn_t exec, int slice) {
+        static const uint8_t code[] = {
+                0xb9, 0xe8, 0x03, 0x00, 0x00,       /* movl $1000, %ecx */
+                0xdb, 0xe3,                         /* 1: fninit */
+                0xdf, 0x2d, 0x00, 0x00, 0x10, 0x00, /* fildll v */
+                0xd9, 0xe8,                         /* fld1 */
+                0xd9, 0x35, 0x20, 0x00, 0x10, 0x00, /* fnstenv env */
+                0xd9, 0x25, 0x20, 0x00, 0x10, 0x00, /* fldenv env */
+                0xdd, 0x35, 0x40, 0x00, 0x10, 0x00, /* fnsave image */
+                0xdd, 0x25, 0x40, 0x00, 0x10, 0x00, /* frstor image */
+                0xdd, 0xd8,                         /* fstp %st(0) */
+                0xdd, 0x15, 0xc8, 0x00, 0x10, 0x00, /* fstl res + 8 */
+                0xdf, 0x3d, 0xc0, 0x00, 0x10, 0x00, /* fistpll res */
+                0x49,                               /* decl %ecx */
+                0x75, 0xc7,                         /* jnz 1b */
+                0xeb, 0xfe,                         /* jmp . */
+        };
+        static const int64_t cases[] = {1, -1, 0, -2, 100, 0x7fffffffffffffffll, INT64_MIN, 0x0020000000000001ll,
+                                        -0x0020000000000001ll, 0x123456789abcdef1ll, -0x123456789abcdef1ll};
+        size_t c;
+        int s, failed = 0;
+
+        for (c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+                uint64_t want = cases[c] < 0 ? 0 - (uint64_t)cases[c] : (uint64_t)cases[c], man;
+                uint16_t exponent = want ? 16383 + 63 : 0, se, tag, want_tag = want ? 0x0fff : 0x4fff;
+                int64_t res;
+                double d;
+
+                while (want && !(want >> 63)) {
+                        want <<= 1;
+                        exponent--;
+                }
+                exponent |= cases[c] < 0 ? 0x8000 : 0;
+                test_boot(TEST_PROGRAM_ENTRY);
+                memcpy(&ram[TEST_PROGRAM_ENTRY], code, sizeof(code));
+                memcpy(&ram[DATA_START], &cases[c], 8);
+                memset(&ram[DATA_START + 0x20], 0x55, 0xc0);
+                for (s = 0; s < 2; s++)
+                        exec(slice);
+                memcpy(&tag, &ram[DATA_START + 0x48], 2);
+                memcpy(&man, &ram[DATA_START + 0x40 + 28 + 10], 8);
+                memcpy(&se, &ram[DATA_START + 0x40 + 28 + 18], 2);
+                memcpy(&res, &ram[DATA_START + 0xc0], 8);
+                memcpy(&d, &ram[DATA_START + 0xc8], 8);
+                if (man != want || se != exponent || tag != want_tag || res != cases[c] || d != (double)cases[c]) {
+                        printf("FILD m64 of %lld: FNSAVE writes %04x:%016llx, tags %04x; should be %04x:%016llx, %04x. Then FISTP gives %lld and FST %.17g\n",
+                               (long long)cases[c], se, (unsigned long long)man, tag, exponent, (unsigned long long)want, want_tag,
+                               (long long)res, d);
+                        failed = 1;
+                }
+        }
+        return failed;
+}
+
 /* Code a program copies into RAM (rep movsb, as a loader does) and then
    runs. Case 1: a loop; its blocks stay (none evicted) and it runs several
    turns a block. Case 2: code that patches an immediate of its own loop and
@@ -1354,7 +1412,11 @@ int main(int argc, char **argv) {
                 return failed;
         }
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "fist"))
-                return fist(exec, slice);
+        {
+                int failed = fild_save(exec, slice);
+
+                return fist(exec, slice) | failed;
+        }
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "mappings"))
                 return check_mappings();
         if (!strcmp(argv[1], "check") && !strcmp(argv[2], "io-time"))

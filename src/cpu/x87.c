@@ -11,6 +11,7 @@
 #define fplog 0
 
 #include <math.h>
+#include <string.h>
 #include "ibm.h"
 #include "pic.h"
 #include "x86.h"
@@ -23,8 +24,15 @@
 
 #define X87_TAG_VALID 0
 #define X87_TAG_ZERO 1
-#define X87_TAG_INVALID 2
+#define X87_TAG_SPECIAL 2 /*an infinity or a NaN; not a denormal double, which is a normal number in a register*/
 #define X87_TAG_EMPTY 3
+
+static int is_special(double d) {
+        uint64_t i;
+
+        memcpy(&i, &d, 8);
+        return (i >> 52 & 0x7ff) == 0x7ff;
+}
 
 uint16_t x87_gettag() {
         uint16_t ret = 0;
@@ -33,10 +41,10 @@ uint16_t x87_gettag() {
         for (c = 0; c < 8; c++) {
                 if (cpu_state.tag[c] == TAG_EMPTY)
                         ret |= X87_TAG_EMPTY << (c * 2);
-                else if (cpu_state.tag[c] & TAG_UINT64)
-                        ret |= 2 << (c * 2);
                 else if (cpu_state.ST[c] == 0.0 && !cpu_state.ismmx)
                         ret |= X87_TAG_ZERO << (c * 2);
+                else if (is_special(cpu_state.ST[c]) && !cpu_state.ismmx)
+                        ret |= X87_TAG_SPECIAL << (c * 2);
                 else
                         ret |= X87_TAG_VALID << (c * 2);
         }
@@ -44,6 +52,8 @@ uint16_t x87_gettag() {
         return ret;
 }
 
+/*The chip only takes from it which registers are empty. One with a 64-bit
+  integer (TAG_UINT64) keeps it; FRSTOR says afterwards what each one has.*/
 void x87_settag(uint16_t new_tag) {
         int c;
 
@@ -52,10 +62,8 @@ void x87_settag(uint16_t new_tag) {
 
                 if (tag == X87_TAG_EMPTY)
                         cpu_state.tag[c] = TAG_EMPTY;
-                else if (tag == 2)
-                        cpu_state.tag[c] = TAG_VALID | TAG_UINT64;
                 else
-                        cpu_state.tag[c] = TAG_VALID;
+                        cpu_state.tag[c] = TAG_VALID | (cpu_state.tag[c] & TAG_UINT64);
         }
 }
 

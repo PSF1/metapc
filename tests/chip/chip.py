@@ -86,7 +86,7 @@ def run(exe, test386, work, machine):
     commands = [["chip", image, "--core", "interp", "--manufacturer", str(table)]]
     if fpu != "none":
         commands += [["chip-x87", image, os.path.join(folder, "x87.txt")], 
-                     ["x87", os.path.join(folder, "x87.txt"), "--core", "interp", "--known", os.path.join(HERE, "known-metapc.txt")]]
+                     ["x87", os.path.join(folder, "x87.txt"), "--core", "interp"]]
     for c in commands:
         r = subprocess.run([test386] + c + ["--cpu", model, "--fpu", model_fpu], capture_output=True, text=True, errors="replace")
         text += "\n$ test-386 %s\n%s%s" % (" ".join(c), r.stdout, r.stderr)

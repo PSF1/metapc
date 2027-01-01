@@ -134,28 +134,45 @@ static inline void x87_st80(double d) {
         writememw(easeg, cpu_state.eaaddr + 8, exponent | (u.i >> 63) << 15);
 }
 
+/*A register with a 64-bit integer (TAG_UINT64) goes to memory whole: an extended
+  number has room for it, where the double in ST[] may not.*/
 static inline void x87_st_fsave(int reg) {
         reg = (cpu_state.TOP + reg) & 7;
 
         if (cpu_state.tag[reg] & TAG_UINT64) {
-                writememl(easeg, cpu_state.eaaddr, cpu_state.MM[reg].q & 0xffffffff);
-                writememl(easeg, cpu_state.eaaddr + 4, cpu_state.MM[reg].q >> 32);
-                writememw(easeg, cpu_state.eaaddr + 8, 0x5555);
+                uint64_t man = cpu_state.MM[reg].q;
+                uint16_t sign = man >> 63 ? 0x8000 : 0;
+                int exponent = man ? 16383 + 63 : 0;
+
+                if (sign)
+                        man = 0 - man;
+                for (; man && !(man >> 63); exponent--)
+                        man <<= 1;
+                writememl(easeg, cpu_state.eaaddr, man);
+                writememl(easeg, cpu_state.eaaddr + 4, man >> 32);
+                writememw(easeg, cpu_state.eaaddr + 8, exponent | sign);
         } else
                 x87_st80(cpu_state.ST[reg]);
 }
 
 static inline void x87_ld_frstor(int reg) {
+        uint64_t man;
+        int point; /*how many bits of it are after the point*/
+
         reg = (cpu_state.TOP + reg) & 7;
 
-        cpu_state.MM[reg].q = readmemq(easeg, cpu_state.eaaddr);
+        man = cpu_state.MM[reg].q = readmemq(easeg, cpu_state.eaaddr);
         cpu_state.MM_w4[reg] = readmemw(easeg, cpu_state.eaaddr + 8);
 
-        if ((cpu_state.MM_w4[reg] == 0x5555) && (cpu_state.tag[reg] & TAG_UINT64)) {
-                cpu_state.ST[reg] = (double)cpu_state.MM[reg].q;
-        } else {
-                cpu_state.tag[reg] &= ~TAG_UINT64;
-                cpu_state.ST[reg] = x87_ld80();
+        cpu_state.tag[reg] &= ~TAG_UINT64;
+        cpu_state.ST[reg] = x87_ld80();
+        /*an integer with more bits than a double has: kept whole, as FILD m64 does*/
+        point = 16383 + 63 - (cpu_state.MM_w4[reg] & 0x7fff);
+        if (cpu_state.tag[reg] != TAG_EMPTY && (man & 0x7ff) && man >> 63 && point > 0 && point < 11 &&
+            !(man & ((1ull << point) - 1))) {
+                man >>= point;
+                cpu_state.MM[reg].q = cpu_state.MM_w4[reg] & 0x8000 ? 0 - man : man;
+                cpu_state.tag[reg] |= TAG_UINT64;
         }
 }
 

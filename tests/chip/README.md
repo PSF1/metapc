@@ -60,5 +60,3 @@ The test of the floppy is to run it on MetaPC, where it has to bring back what `
 ```
 python tests/chip/chip.py metapc build/dist/bin/pcem.exe build/tests/test-386.exe
 ```
-
-The differences known there are in `known-metapc.txt`.
