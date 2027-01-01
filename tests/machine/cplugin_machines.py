@@ -175,6 +175,17 @@ class McpClient:
             raise RuntimeError(f"{name}: {text}")
         return text
 
+    def window(self, title):
+        """The id of the window with this title, once it is there. The ui_ tools take the active window when none is
+        named, and the focus may go to another one at any moment: name the window when there are several."""
+        for _ in range(100):
+            windows = self.tool("ui_windows")
+            for line in windows.splitlines():
+                if f' "{title}" ' in line:
+                    return line.split()[0]
+            time.sleep(0.1)
+        raise RuntimeError(f"no window {title}:\n{windows}")
+
     def start(self):
         self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                     "clientInfo": {"name": "cplugin_machines", "version": "1"}})

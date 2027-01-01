@@ -57,8 +57,8 @@ def settings(client):
             break
         except RuntimeError:
             time.sleep(0.1)
-    wait(client, '"Configure"')  # the status window, which has the menu
-    client.tool("ui_act", action="menu", value="Configure > Machine")
+    status = client.window("MetaPC Machine")  # the one with the menu
+    client.tool("ui_act", window=status, action="menu", value="Configure > Machine")
     wait(client, DIALOG)
     return wait(client, 'button "OK"')
 

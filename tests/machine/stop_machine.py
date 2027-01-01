@@ -48,12 +48,14 @@ def menu(value):
     return {"action": "menu", "value": value}
 
 
-# What opens each dialog of the system (ui_act), step by step. The last step does not end while it is open.
-MACHINE_WINDOW = (menu("Misc > Machine"), '"Configure"')
-SYSTEM_DIALOGS = (("restart question over the settings", (MACHINE_WINDOW, (menu("Configure > Machine"), 'button "OK"'),
-                                                         ({"action": "click", "target": "OK"}, None))),
-                  ("message box", (MACHINE_WINDOW, (menu("Misc > Reset confirmation dialogs"), None))),
-                  ("file dialog", ((menu("Disc > Change drive A:..."), None),)))
+# What opens each dialog of the system, step by step: the window (None: the one on top), the ui_act and a text to wait
+# for. The last step does not end while it is open.
+STATUS = "MetaPC Machine"
+MACHINE_WINDOW = (None, menu("Misc > Machine"), None)
+SYSTEM_DIALOGS = (("restart question over the settings", (MACHINE_WINDOW, (STATUS, menu("Configure > Machine"), 'button "OK"'),
+                                                         (None, {"action": "click", "target": "OK"}, None))),
+                  ("message box", (MACHINE_WINDOW, (STATUS, menu("Misc > Reset confirmation dialogs"), None))),
+                  ("file dialog", ((None, menu("Disc > Change drive A:..."), None),)))
 
 # What opens each dialog (ui_act), and a text to know it by.
 DIALOGS = (("close the machine", {"action": "close"}, "Stop emulation?"),
@@ -111,7 +113,9 @@ def open_dialog(client, act, text):
 
 
 def open_system_dialog(client, steps):
-    for act, text in steps:
+    for step, (title, act, text) in enumerate(steps, 1):
+        if title:
+            act = {"window": client.window(title), **act}
         for n in range(100):
             try:
                 answer = client.tool("ui_act", **act)
@@ -120,6 +124,8 @@ def open_system_dialog(client, steps):
                 if n == 99:
                     raise
                 time.sleep(0.1)
+        if text is None and step < len(steps):
+            continue
         if text is None:
             if "still running" not in answer:
                 raise RuntimeError("no dialog opened: " + answer)
