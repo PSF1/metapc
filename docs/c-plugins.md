@@ -521,6 +521,10 @@ the parts of the plugin API CPU plugins use (`types`, `model`, `base`,
   single-instruction tests captured from a real 386EX, and `singlestep 80286` 32,600 from a real 80286.
   `--known` gives the list of differences known, with their reasons. See
   [`tests/singlestep/README.md`](../tests/singlestep/README.md).
+- `test-386 x87 tests/cpu386/data/x87.txt.gz --known tests/cpu386/data/known-x87.txt --core ...`: 37,000 tests of the
+  x87 captured from a real CPU. See [`tests/cpu386/data/README.md`](../tests/cpu386/data/README.md).
+- `--core hardware`, on x86-64 Windows with the Windows Hypervisor Platform turned on, is the host's own CPU, in a
+  virtual machine: `check pmode` and `check ops` with it check the tests themselves against a real chip.
 - `test-386 cdiff-run SEED FILE --core dynarec|c|interp|c-interp [--cplugin DIR]` runs one
   random program on one core and writes the state after every slice of
   emulated time (the whole CPU state, the cycle count included) and the RAM

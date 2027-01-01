@@ -61,6 +61,9 @@ int test_flag_use(void (*exec)(int cycs));
 /* The tests of singlestep/data/SUITE under data (test_singlestep.c); only: how
    the labels to run start, or NULL; all: print every failure */
 int test_singlestep(void (*exec)(int cycs), int dynarec, const char *data, const char *suite, const char *only, int all);
+/* The tests of data/x87.txt.gz (test_x87.c), and making that file on the host's CPU */
+int test_x87(void (*exec)(int cycs), int dynarec, const char *file, int all);
+int test_x87_capture(void (*exec)(int cycs), const char *file);
 /* Port reads give FFh (test_stubs.c) */
 extern int test_io_ff;
 

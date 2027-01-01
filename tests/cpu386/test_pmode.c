@@ -26,6 +26,7 @@
 #include "timer.h"
 
 #include "test_386.h"
+#include "test_hardware.h"
 
 /* ---- Memory ---- */
 #define GDT 0x20000
@@ -121,6 +122,14 @@ static void wr32(uint32_t a, uint32_t v) {
 static void bad(const char *format, ...) {
         va_list ap;
 
+#ifdef TEST_WITH_HARDWARE
+        if (hw_unsupported) { /* the hypervisor does not do it: nothing to compare */
+                if (!case_failed)
+                        printf("%s: not run\n", case_name);
+                case_failed = 1;
+                return;
+        }
+#endif
         if (!case_failed)
                 failures++;
         case_failed = 1;
@@ -282,6 +291,9 @@ static void begin(const char *name, int ring, uint32_t eflags) {
 
         case_name = name;
         case_failed = 0;
+#ifdef TEST_WITH_HARDWARE
+        hw_unsupported = 0;
+#endif
         cases++;
         paging = 0;
         test_boot(TEST_PROGRAM_ENTRY);

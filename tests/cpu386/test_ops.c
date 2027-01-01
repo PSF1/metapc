@@ -57,6 +57,7 @@
 #include "codegen_ops.h"
 
 #include "test_386.h"
+#include "test_hardware.h"
 
 void exec386(int cycs);
 int loadseg(uint16_t seg, x86seg *s);
@@ -329,6 +330,7 @@ static int flat_data(void) { return t.mode == PM32 || t.mode == PM32_PG; }
 
 static int only_case, case_nr, failures, not_recompiled, body_ran_recompiled;
 static void (*core_exec)(int cycs);
+static int on_hardware; /* the core under test is the host's CPU (test_hardware.c) */
 static int core_dynarec; /* cpu_use_dynarec of the core under test */
 static uint32_t code_at;
 static const char *op_name = "";
@@ -618,6 +620,11 @@ static int run(int on_core, int p, uint32_t start_at, uint32_t end_at) {
                 flushmmucache();
         tlb_mode = t.mode;
         cpu_use_dynarec = on_core ? core_dynarec : 0;
+#ifdef TEST_WITH_HARDWARE
+        hw_stop_at = end_at;
+        hw_halts = HANDLERS;
+        hw_copy = 0x210000;
+#endif
         for (c = 0; c < MAX_STEPS; c++) {
                 uint32_t at = cs + cpu_state.pc;
 
@@ -685,10 +692,115 @@ static int same_mm(uint64_t x, uint64_t y) {
         return x == y;
 }
 
+/* The rest of compare(), with the host's CPU as the core under test. Three
+   differences are known, and only counted: the segment limits and access
+   rights that the interpreter does not check, EFLAGS.RF, which it does not set
+   in the image an exception pushes, and a page fault's W/R bit when an
+   instruction reads what it is to write, which depends on the CPU. */
+static int known_limits, known_rf, known_rmw;
+/* The flags an instruction leaves undefined, which the chip may set otherwise */
+static uint32_t undefined_flags(void) {
+        int c = 0, op;
+
+        while (strchr("\x26\x2e\x36\x3e\x64\x65\x66\x67\x90\xf0", t.code[c]) && t.code[c])
+                c++;
+        op = t.code[c];
+        if (!strcmp(t.name, "MUL") || !strcmp(t.name, "IMUL"))
+                return N_FLAG | Z_FLAG | A_FLAG | P_FLAG;
+        if (op == 0xd0 || op == 0xd1)
+                return A_FLAG;
+        if (op == 0xc0 || op == 0xc1 || op == 0xd2 || op == 0xd3 || !strncmp(t.name, "SHLD", 4) || !strncmp(t.name, "SHRD", 4))
+                return V_FLAG | A_FLAG;
+        return 0;
+}
+static int known_difference(const machine_t *a, const machine_t *b) {
+        uint32_t hw_at = b->cpu.seg_cs.base + b->cpu.pc, at = a->cpu.seg_cs.base + a->cpu.pc;
+
+        if (hw_at != at && (hw_at == HANDLERS + 13 * 16 || hw_at == HANDLERS + 12 * 16)) {
+                if (only_case)
+                        printf("only the chip raises exception %u\n", (hw_at - HANDLERS) >> 4);
+                known_limits++;
+                return 1;
+        }
+        return 0;
+}
+static void compare_hardware(const machine_t *a, const machine_t *b, const uint8_t *mem_a, const uint8_t *mem_b) {
+        const cpu_state_t *x = &a->cpu, *y = &b->cpu;
+        int c, i, at = 0;
+
+#define SAME_SEL(what, f)                                                                                                        \
+        if (x->f.seg != y->f.seg || ((x->f.seg & ~3) && x->f.base != y->f.base))                                                 \
+        differ(what, -1, x->f.seg | ((uint64_t)x->f.base << 32), y->f.seg | ((uint64_t)y->f.base << 32))
+        uint32_t frame = 0;
+
+        if (cs + cpu_state.pc >= HANDLERS && cs + cpu_state.pc < HANDLERS + 0x1000 && t.mode != REAL)
+                frame = ss + ESP;
+        if ((x->eflags ^ y->eflags) & 2)
+                differ("EFLAGS.VM", -1, x->eflags, y->eflags);
+        if ((x->CR0.l ^ y->CR0.l) & 0x8001000f)
+                differ("CR0", -1, x->CR0.l, y->CR0.l);
+        SAME_SEL("CS", seg_cs);
+        SAME_SEL("DS", seg_ds);
+        SAME_SEL("ES", seg_es);
+        SAME_SEL("SS", seg_ss);
+        SAME_SEL("FS", seg_fs);
+        SAME_SEL("GS", seg_gs);
+        if ((a->s_cr2 ^ b->s_cr2) >> 12)
+                differ("CR2", -1, a->s_cr2, b->s_cr2);
+        if (t.flags & F_FPU) {
+                if ((x->TOP ^ y->TOP) & 7)
+                        differ("TOP", -1, x->TOP & 7, y->TOP & 7);
+                /* the status word and the rest of the rounding modes: test_x87.c */
+                for (c = 0; c < 8; c++) {
+                        uint64_t sx, sy;
+
+                        memcpy(&sx, &x->ST[c], 8);
+                        memcpy(&sy, &y->ST[c], 8);
+                        if ((x->tag[c] ? 1 : 0) != (y->tag[c] ? 1 : 0))
+                                differ("the tag of FPU register ", c, x->tag[c], y->tag[c]);
+                        if (y->tag[c] && sx != sy && !(x->ST[c] != x->ST[c] && y->ST[c] != y->ST[c]) && !(x->npxc & 0xc00))
+                                differ("FPU register ", c, sx, sy);
+                }
+        }
+        if (t.flags & F_MMX)
+                for (c = 0; c < 8; c++)
+                        if (x->MM[c].q != y->MM[c].q)
+                                differ("MM", c, x->MM[c].q, y->MM[c].q);
+        for (c = 0; c < WINDOWS; c++) {
+                if (!(windows[c].modes & (1 << t.mode)))
+                        continue;
+                for (i = 0; i < (int)windows[c].size; i++)
+                        if (mem_a[at + i] != mem_b[at + i]) {
+                                uint32_t off = windows[c].start + i - frame;
+                                char what[40];
+
+                                if (frame && (off == 14 || off == 10) && (mem_a[at + i] ^ mem_b[at + i]) == 1) {
+                                        known_rf++;
+                                        continue;
+                                }
+                                /* PUSH of a segment register, 32 bits: "either a zero-extended value is
+                                   pushed on the stack or the segment selector is written on the stack
+                                   using a 16-bit move" (Intel SDM volume 2, PUSH) */
+                                if (!strncmp(t.name, "PUSH sreg", 9) && !mem_a[at + i])
+                                        continue;
+                                if (frame && off == 0 && (mem_a[at + i] ^ mem_b[at + i]) == 2) {
+                                        known_rmw++;
+                                        continue;
+                                }
+                                snprintf(what, sizeof(what), "the byte at %06x", (unsigned)windows[c].start + i);
+                                differ(what, -1, mem_a[at + i], mem_b[at + i]);
+                        }
+                at += windows[c].size;
+        }
+}
+
 static void compare(const machine_t *a, const machine_t *b, const uint8_t *mem_a, const uint8_t *mem_b) {
         static const char *const reg_names[8] = {"EAX", "ECX", "EDX", "EBX", "ESP", "EBP", "ESI", "EDI"};
         const cpu_state_t *x = &a->cpu, *y = &b->cpu;
         int c, i, at = 0, af = t.flags & F_NOAF ? A_FLAG : 0;
+
+        if (on_hardware)
+                af |= undefined_flags();
 
 #define SAME(what, f)                                                                                                            \
         if (x->f != y->f)                                                                                                        \
@@ -697,12 +809,18 @@ static void compare(const machine_t *a, const machine_t *b, const uint8_t *mem_a
         if (x->f.seg != y->f.seg || x->f.base != y->f.base || x->f.limit_low != y->f.limit_low ||                                \
             x->f.limit_high != y->f.limit_high || x->f.access != y->f.access)                                                    \
         differ(what, -1, x->f.seg | ((uint64_t)x->f.base << 32), y->f.seg | ((uint64_t)y->f.base << 32))
+        if (on_hardware && known_difference(a, b))
+                return;
         SAME("EIP", pc);
         for (c = 0; c < 8; c++)
                 if (x->regs[c].l != y->regs[c].l)
                         differ(reg_names[c], -1, x->regs[c].l, y->regs[c].l);
         if ((x->flags ^ y->flags) & ~af)
                 differ("FLAGS", -1, x->flags, y->flags);
+        if (on_hardware) {
+                compare_hardware(a, b, mem_a, mem_b);
+                return;
+        }
         SAME("EFLAGS' upper half", eflags);
         SAME("CR0", CR0.l);
         SAME_SEG("CS", seg_cs);
@@ -1731,6 +1849,9 @@ int test_ops(void (*exec)(int cycs), int dynarec, int only) {
 
         core_exec = exec;
         core_dynarec = dynarec;
+#ifdef TEST_WITH_HARDWARE
+        on_hardware = exec == hw_exec;
+#endif
         only_case = only;
         code_at = CODE;
         rng = 1;
@@ -1756,6 +1877,9 @@ int test_ops(void (*exec)(int cycs), int dynarec, int only) {
         mmx_ops();
         sequences();
         missing = only ? 0 : check_tables();
+        if (on_hardware)
+                printf("only the chip checks a segment in %d runs; EFLAGS.RF differs in %d frames, a page fault's W/R bit in %d\n",
+                       known_limits, known_rf, known_rmw);
         if (failures || missing || not_recompiled) {
                 printf("%d of %d cases differ, %d did not run recompiled, %d instructions have no case\n", failures, case_nr,
                        not_recompiled, missing);

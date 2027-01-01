@@ -30,6 +30,7 @@
 #include "moo.h"
 #endif
 #include "test_386.h"
+#include "test_hardware.h"
 #include "programs.h"
 #ifdef TEST_WITH_TINYCC
 #include "c-plugins.h"
@@ -259,6 +260,15 @@ static exec_fn_t core_by_name(const char *name) {
                 cpu_use_dynarec = 0;
                 return exec386;
         }
+#ifdef TEST_WITH_HARDWARE
+        /* the host's CPU, in a virtual machine */
+        if (!strcmp(name, "hardware")) {
+                if (hw_init())
+                        exit(77);
+                cpu_use_dynarec = 0;
+                return hw_exec;
+        }
+#endif
         fprintf(stderr, "unknown core '%s'\n", name);
         exit(2);
 }
@@ -1175,12 +1185,15 @@ static void usage(void) {
                         "       test-386 hash WORKLOAD [--core CORE] [--cpu NAME] [--slices N]\n"
                         "       test-386 check outside-ram|nans|mmx|io-time|fist|loaded-code|jmp-loop|prefix-chain|call-stack|hlt|flags|flag-use|blocks|rep|mappings|pmode|models|ops [--core CORE]\n"
                         "       test-386 singlestep SUITE DATA [--core CORE] [--only NAME] [--known FILE] [--list-failures] [--all]\n"
+                        "       test-386 x87 FILE [--core CORE] [--known FILE] [--list-failures] [--all]\n"
+                        "       test-386 x87-capture FILE --core hardware\n"
                         "       test-386 cdiff-run SEED FILE [--core CORE] [--slices N]\n"
                         "       test-386 cdiff-compare FILE1 FILE2\n"
                         "CORE is dynarec (the default), interp, c or c-interp: c runs the C plugin in\n"
                         "--cplugin DIR (or TEST_386_CPLUGIN), DIR,DIR... for a plugin and the plugins\n"
                         "it is built on (plugins/cpu/dynarec,plugins/cpu/k6), with the dynamic recompiler\n"
                         "on; c-interp the same plugin with it off (the plugin interprets).\n"
+                        "hardware is the host's CPU, in a virtual machine (x86-64 Windows, test_hardware.c).\n"
                         "--cpu NAME is a K6-2 model (K6-2+/550, the default) or TABLE:NAME, a model of\n"
                         "another CPU table (i386DX:i386DX/25, Pentium:Pentium 75); --fpu NAME its FPU\n"
                         "(none, 387, builtin, ...). cdiff-run runs one random program and writes the\n"
@@ -1239,6 +1252,18 @@ int main(int argc, char **argv) {
                 return test_singlestep(exec, cpu_use_dynarec, argv[3], argv[2], arg(argc, argv, "--only", NULL),
                                        has_arg(argc, argv, "--all"));
         }
+        if (!strcmp(argv[1], "x87")) {
+                const char *known = arg(argc, argv, "--known", NULL);
+
+                if (known && known_load(known, cpu_use_dynarec ? "dynarec" : "interp"))
+                        return 2;
+                known_list_failures = has_arg(argc, argv, "--list-failures");
+                return test_x87(exec, cpu_use_dynarec, argv[2], has_arg(argc, argv, "--all"));
+        }
+#ifdef TEST_WITH_HARDWARE
+        if (!strcmp(argv[1], "x87-capture") && exec == hw_exec)
+                return test_x87_capture(exec, argv[2]);
+#endif
 #endif
         /* As runpc() does: 1/100 of a second of emulated time per call. */
         slice = cpu_s->rspeed / 100;

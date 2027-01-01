@@ -185,6 +185,9 @@ add_executable(test-386
         cpu386/test_blocks.c
         cpu386/test_386.c
         )
+if(WIN32 AND ${PCEM_CPU_TYPE} STREQUAL "x86_64")
+        target_sources(test-386 PRIVATE cpu386/test_hardware.c)
+endif()
 target_include_directories(test-386 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cpu386)
 if(NOT APPLE)
         target_link_libraries(test-386 PRIVATE m)
@@ -213,7 +216,7 @@ endif()
 # Tests captured from a real 80286 and a real 80386EX (singlestep/data: see
 # singlestep/README.md), with the differences known.
 if(ZLIB_FOUND)
-        target_sources(test-386 PRIVATE cpu386/test_singlestep.c singlestep/moo.c)
+        target_sources(test-386 PRIVATE cpu386/test_singlestep.c cpu386/test_x87.c singlestep/moo.c)
         target_include_directories(test-386 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/singlestep)
         target_compile_definitions(test-386 PRIVATE TEST_WITH_ZLIB)
         target_link_libraries(test-386 PRIVATE ZLIB::ZLIB)
@@ -224,12 +227,22 @@ if(ZLIB_FOUND)
         add_test(NAME cpu286-c-interpreter-singlestep COMMAND test-386 ${SINGLESTEP_286} --core interp)
         add_test(NAME cpu386-c-interpreter-singlestep COMMAND test-386 ${SINGLESTEP_386} --core interp)
         add_test(NAME cpu386-c-dynarec-singlestep COMMAND test-386 ${SINGLESTEP_386} --core dynarec)
+        # The x87 against a real CPU's (cpu386/data: see its README.md).
+        set(X87_TESTS x87 ${CMAKE_CURRENT_SOURCE_DIR}/cpu386/data/x87.txt.gz "--cpu" "Pentium:Pentium 75"
+                --known ${CMAKE_CURRENT_SOURCE_DIR}/cpu386/data/known-x87.txt)
+        add_test(NAME cpu386-c-interpreter-x87 COMMAND test-386 ${X87_TESTS} --core interp)
+        add_test(NAME cpu386-c-dynarec-x87 COMMAND test-386 ${X87_TESTS} --core dynarec)
         if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
                 set(I386_PLUGIN ${CMAKE_SOURCE_DIR}/plugins/cpu/dynarec,${CMAKE_SOURCE_DIR}/plugins/cpu/386)
                 add_test(NAME cpu386-c-plugin-386-singlestep
                         COMMAND test-386 ${SINGLESTEP_386} --core c --cplugin ${I386_PLUGIN})
                 add_test(NAME cpu386-c-plugin-386-interp-singlestep
                         COMMAND test-386 ${SINGLESTEP_386} --core c-interp --cplugin ${I386_PLUGIN})
+                set(PENTIUM_PLUGIN ${CMAKE_SOURCE_DIR}/plugins/cpu/dynarec,${CMAKE_SOURCE_DIR}/plugins/cpu/pentium)
+                add_test(NAME cpu386-c-plugin-pentium-x87
+                        COMMAND test-386 ${X87_TESTS} --core c --cplugin ${PENTIUM_PLUGIN})
+                add_test(NAME cpu386-c-plugin-pentium-interp-x87
+                        COMMAND test-386 ${X87_TESTS} --core c-interp --cplugin ${PENTIUM_PLUGIN})
         endif()
 endif()
 
