@@ -657,45 +657,134 @@ static int opFINCSTP(uint32_t fetchdat) {
         return 0;
 }
 
+/* The exponent of a number that is not 0, and a number of that exponent and
+   these digits. Written out, as the C plugins have no frexp() nor ldexp(). */
+static double x87_make(uint64_t bits, int exponent) {
+        union {
+                uint64_t i;
+                double d;
+        } u;
+
+        u.i = (bits & 0x800fffffffffffffull) | (uint64_t)(exponent + 1023) << 52;
+        return u.d;
+}
+static int x87_exponent(double *d) {
+        union {
+                uint64_t i;
+                double d;
+        } u;
+        int denormal = 0;
+
+        u.d = *d;
+        if (!(u.i & 0x7ff0000000000000ull)) {
+                u.d *= 18446744073709551616.0; /* 2^64 */
+                denormal = 64;
+        }
+        *d = x87_make(u.i, 0);
+        return (int)((u.i >> 52) & 0x7ff) - 1023 - denormal;
+}
+/* d, finite and not 0, by 2^n, rounded once */
+static double x87_scale(double d, int n) {
+        union {
+                uint64_t i;
+                double d;
+        } u;
+
+        n += x87_exponent(&d);
+        u.d = d;
+        if (n > 1023)
+                return d * x87_make(0, 1023) * 2.0; /* infinity */
+        if (n >= -1022)
+                return x87_make(u.i, n);
+        if (n < -1100)
+                n = -1100; /* 0 */
+        return d * x87_make(0, -1022) * x87_make(0, n + 1022);
+}
+/* The indefinite, what an invalid operation gives */
+static double x87_indefinite() {
+        union {
+                uint64_t i;
+                double d;
+        } u;
+
+        u.i = 0xfff8000000000000ull;
+        return u.d;
+}
+
+#define X87_HUGE 1.7976931348623157e308 /* above it, the infinity */
+
+/* FPREM and FPREM1: what is left of ST(0) after taking ST(1) from it a whole
+   number of times, exactly, and the three low bits of that number in C0, C3
+   and C1. FPREM1 takes the nearest number of times, the even one of two.
+   When the exponents are 64 or more apart an x87 goes only part of the way
+   and sets C2, for the program to do it again: how far, 32 to 63 bits, is
+   the chip's choice, and this is what a Core i7 does. */
+static void x87_prem(int nearest) {
+        double x = ST(0), y = ST(1), a = x87_sign(x, 0), b = x87_sign(y, 0), r;
+        int q = 0;
+
+        cpu_state.npxs &= ~(C1 | C2);
+        if (x == x && y == y && a <= X87_HUGE && b != 0.0)
+                cpu_state.npxs &= ~(C0 | C3);
+        if (x != x || y != y)
+                r = x87_nans(x, y, x);
+        else if (a > X87_HUGE || b == 0.0)
+                r = x87_indefinite();
+        else if (b > X87_HUGE || a == 0.0)
+                r = x;
+        else {
+                double m = a, n = b;
+                int d = x87_exponent(&m) - x87_exponent(&n);
+
+                if (d >= 64) {
+                        a = fmod(a, x87_scale(b, d - ((d & 31) | 32)));
+                        cpu_state.npxs |= C2;
+                } else if (d >= -1) {
+                        int large = b > 1e300, bit;
+
+                        if (large) { /* so that 8 * b is a number */
+                                a /= 1024.0;
+                                b /= 1024.0;
+                        }
+                        a = fmod(a, b * 8.0);
+                        for (bit = 4; bit; bit >>= 1)
+                                if (a >= b * bit) {
+                                        a -= b * bit;
+                                        q |= bit;
+                                }
+                        if (nearest && (a > b - a || (a == b - a && (q & 1)))) {
+                                a -= b;
+                                q++;
+                        }
+                        if (large)
+                                a *= 1024.0;
+                }
+                r = x < 0.0 ? x87_sign(a, 1) : a;
+        }
+        ST(0) = r;
+        cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
+        if (q & 4)
+                cpu_state.npxs |= C0;
+        if (q & 2)
+                cpu_state.npxs |= C3;
+        if (q & 1)
+                cpu_state.npxs |= C1;
+}
 static int opFPREM(uint32_t fetchdat) {
-        int64_t temp64;
         FP_ENTER();
         cpu_state.pc++;
         if (fplog)
-                pclog("FPREM %f %f  ", ST(0), ST(1));
-        temp64 = (int64_t)(ST(0) / ST(1));
-        ST(0) = ST(0) - (ST(1) * (double)temp64);
-        cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
-        if (fplog)
-                pclog("%f\n", ST(0));
-        cpu_state.npxs &= ~(C0 | C1 | C2 | C3);
-        if (temp64 & 4)
-                cpu_state.npxs |= C0;
-        if (temp64 & 2)
-                cpu_state.npxs |= C3;
-        if (temp64 & 1)
-                cpu_state.npxs |= C1;
+                pclog("FPREM %f %f\n", ST(0), ST(1));
+        x87_prem(0);
         CLOCK_CYCLES(x87_timings.fprem);
         return 0;
 }
 static int opFPREM1(uint32_t fetchdat) {
-        int64_t temp64;
         FP_ENTER();
         cpu_state.pc++;
         if (fplog)
-                pclog("FPREM1 %f %f  ", ST(0), ST(1));
-        temp64 = (int64_t)(ST(0) / ST(1));
-        ST(0) = ST(0) - (ST(1) * (double)temp64);
-        cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
-        if (fplog)
-                pclog("%f\n", ST(0));
-        cpu_state.npxs &= ~(C0 | C1 | C2 | C3);
-        if (temp64 & 4)
-                cpu_state.npxs |= C0;
-        if (temp64 & 2)
-                cpu_state.npxs |= C3;
-        if (temp64 & 1)
-                cpu_state.npxs |= C1;
+                pclog("FPREM1 %f %f\n", ST(0), ST(1));
+        x87_prem(1);
         CLOCK_CYCLES(x87_timings.fprem1);
         return 0;
 }
