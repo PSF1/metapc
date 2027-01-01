@@ -1897,6 +1897,42 @@ static void top_sequences(void) {
         }
 }
 
+/* Every 0F opcode, those the CPU does not have too: the interpreter raises
+   #UD. NOPs after it, whatever it takes of them. Not those that change the
+   system's state, give another result each time or go elsewhere, nor those
+   that write where a register that is no pointer says. */
+static void whole_0f_map(void) {
+        int op, mem, mode, c;
+
+        for (op = 0; op < 0x100; op++) {
+                if (op <= 0x01 || (op >= 0x05 && op <= 0x09) || (op >= 0x20 && op <= 0x27) || (op >= 0x30 && op <= 0x3f) ||
+                    (op >= 0x80 && op <= 0x8f) || (op >= 0xa0 && op <= 0xa2) || (op >= 0xa8 && op <= 0xaa) || op == 0xb2 ||
+                    op == 0xb4 || op == 0xb5 || op == 0xcc)
+                        continue;
+                for (mem = 0; mem < 2; mem++)
+                        for (mode = PM32; mode <= REAL; mode += REAL - PM32) {
+                                if (op == 0x0f && cpu_has_feature(CPU_FEATURE_3DNOW)) /* mmx_ops() has them */
+                                        continue;
+                                if (!mem && op == 0xf7) /* MASKMOVQ of later CPUs */
+                                        continue;
+                                if (mem && (op == 0xa3 || op == 0xab || op == 0xb3 || op == 0xbb)) /* a bit anywhere */
+                                        continue;
+                                op_name = "the 0F map";
+                                rng = 0x40001u * (op + 1);
+                                begin(mode, F_NOBLOCK | F_NOAF | F_NOLIMIT | (hasfpu ? F_MMX : 0));
+                                t.ptrs = 0xc8;
+                                b8(0x0f);
+                                b8(op);
+                                if (mem)
+                                        b8(code32() ? 0x03 : 0x07); /* (%ebx), (%bx) */
+                                b8(0xf8); /* %eax, and CLC after one without a ModRM */
+                                for (c = 0; c < 5; c++)
+                                        b8(0x90);
+                                end_case();
+                        }
+        }
+}
+
 #define SEQUENCES 3000
 static void sequences(void) {
         static const char *const names[3] = {"a sequence", "a sequence, x87", "a sequence, MMX"};
@@ -1954,6 +1990,7 @@ int test_ops(void (*exec)(int cycs), int dynarec, int only) {
         sequences();
         mixed_sequences();
         top_sequences();
+        whole_0f_map();
         missing = only ? 0 : check_tables();
         if (on_hardware)
                 printf("only the chip checks a segment in %d runs; EFLAGS.RF differs in %d frames, a page fault's W/R bit in %d, an x87 stack fault in %d\n",

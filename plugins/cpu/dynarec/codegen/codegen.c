@@ -633,7 +633,8 @@ generate_call:
 
                 opcode_3dnow = fastreadb(cs + opcode_pc);
                 //                pclog("recomp_opcodes_3DNOW[%02x]=%p\n", opcode, recomp_opcodes_3DNOW[opcode]);
-                if (recomp_opcodes_3DNOW[opcode_3dnow]) {
+                /*0F FF is no instruction on any CPU: its function is the tables' ILLEGAL(). (MetaPC)*/
+                if (recomp_opcodes_3DNOW[opcode_3dnow] && x86_dynarec_opcodes_0f[0x0f] != x86_dynarec_opcodes_0f[0xff]) {
                         next_pc = opcode_pc + 1;
 
                         op_table = x86_dynarec_opcodes_3DNOW;
@@ -643,6 +644,10 @@ generate_call:
                         opcode_mask = 0xff;
                 }
         }
+        /*Without MMX its opcodes raise #UD or are others (0F 7E is SMINT on a 6x86): the interpreter runs them. (MetaPC)*/
+        if (op_table == x86_dynarec_opcodes_0f && !cpu_has_feature(CPU_FEATURE_MMX) &&
+            ((opcode >= 0x60 && opcode < 0x80) || opcode >= 0xd0))
+                recomp_op_table = NULL;
         codegen_mark_code_present(block, cs + old_pc, (op_pc - old_pc) - pc_off);
         if ((op_table == x86_dynarec_opcodes || op_table == x86_dynarec_opcodes_REPE ||
              op_table == x86_dynarec_opcodes_REPNE) &&
