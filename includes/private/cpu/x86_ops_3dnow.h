@@ -166,23 +166,11 @@ static int opPFMUL(uint32_t fetchdat) {
         return 0;
 }
 static int opPFRCP(uint32_t fetchdat) {
-        union {
-                uint32_t i;
-                float f;
-        } src;
+        MMX_REG src;
 
-        if (cpu_mod == 3) {
-                src.f = cpu_state.MM[cpu_rm].f[0];
-                CLOCK_CYCLES(1);
-        } else {
-                SEG_CHECK_READ(cpu_state.ea_seg);
-                src.i = readmeml(easeg, cpu_state.eaaddr);
-                if (cpu_state.abrt)
-                        return 1;
-                CLOCK_CYCLES(2);
-        }
+        MMX_GETSRC(); /*64 bits, though it uses 32*/
 
-        cpu_state.MM[cpu_reg].f[0] = 1.0 / src.f;
+        cpu_state.MM[cpu_reg].f[0] = 1.0 / src.f[0];
         cpu_state.MM[cpu_reg].f[1] = cpu_state.MM[cpu_reg].f[0];
 
         return 0;
@@ -209,25 +197,13 @@ static int opPFRCPIT2(uint32_t fetchdat) {
         return 0;
 }
 static int opPFRSQRT(uint32_t fetchdat) {
-        union {
-                uint32_t i;
-                float f;
-        } src;
+        MMX_REG src;
         float root;
 
-        if (cpu_mod == 3) {
-                src.f = cpu_state.MM[cpu_rm].f[0];
-                CLOCK_CYCLES(1);
-        } else {
-                SEG_CHECK_READ(cpu_state.ea_seg);
-                src.i = readmeml(easeg, cpu_state.eaaddr);
-                if (cpu_state.abrt)
-                        return 1;
-                CLOCK_CYCLES(2);
-        }
+        MMX_GETSRC(); /*64 bits, though it uses 32*/
 
         /*Two single precision operations, as the recompiler's*/
-        root = (float)sqrt(src.f);
+        root = (float)sqrt(src.f[0]);
         cpu_state.MM[cpu_reg].f[0] = 1.0 / root;
         cpu_state.MM[cpu_reg].f[1] = cpu_state.MM[cpu_reg].f[0];
 

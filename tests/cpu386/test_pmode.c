@@ -1462,6 +1462,19 @@ static void paged_memory(void) {
         fault(PF, 0, i);
         EQ("CR2", cr2 & ~7, LDT);
 
+        /* 64-bit operands (AMD 3DNow! Technology Manual, 21928), though the result takes half of them */
+        for (c = 0; c < 2 && cpu_has_feature(CPU_FEATURE_3DNOW); c++) {
+                begin(c ? "paging: PFRSQRT, half of it on a page not there" : "paging: PFRCP, half of it on a page not there", 3, 0);
+                map_pages(ALL, ALL, 0);
+                wr32(FRAME + 0xffc, 0x3f800000);
+                mov_ebx(LIN + 0xffc);
+                i = here();
+                put(4, 0x0f, 0x0f, 0x03, c ? 0x97 : 0x96);
+                go();
+                fault(PF, 4, i);
+                EQ("CR2", cr2, LIN + 0x1000);
+        }
+
         /* an entry changed after it was used */
         for (c = 0; c < 2; c++) {
                 begin(c ? "paging: CR3 written after changing an entry" : "paging: INVLPG after changing an entry", 0, 0);
