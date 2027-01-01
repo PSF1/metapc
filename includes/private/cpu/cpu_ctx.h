@@ -1,7 +1,7 @@
 #ifndef _CPU_CTX_H_
 #define _CPU_CTX_H_
 
-/*What belongs to one CPU of the machine (MetaPC, Copyright 2026 Pedro A. Pelaez, GPL v2).
+/*What belongs to one CPU of the machine (MetaPC, Copyright 2026, 2027 Pedro A. Pelaez, GPL v2).
 
   A board with more than one CPU (cpu/smp.c) has one cpu_ctx_t for each, at a fixed address in
   cpu_ctxs[]: its registers and the rest of its state, its TLB (the lookup tables), and its
@@ -162,7 +162,6 @@ typedef struct cpu_ctx_t {
         void *codegen_mem_load_single, *codegen_mem_load_double;
         void *codegen_mem_store_byte, *codegen_mem_store_word, *codegen_mem_store_long, *codegen_mem_store_quad;
         void *codegen_mem_store_single, *codegen_mem_store_double;
-        void *codegen_fp_round; /*arm32*/
         void *codegen_gpf_rout, *codegen_exit_rout, *codegen_enter_rout;
         void *codegen_flags_rout[8]; /*FLAGS_ROUT_* (codegen_backend.h)*/
         int codegen_ready; /*codegen_init() ran for this CPU*/
@@ -274,7 +273,6 @@ static inline struct page_t *cpu_ctx_pages(cpu_ctx_t *ctx) { return ctx->pages; 
 #define codegen_mem_store_quad (cpu_cur->codegen_mem_store_quad)
 #define codegen_mem_store_single (cpu_cur->codegen_mem_store_single)
 #define codegen_mem_store_double (cpu_cur->codegen_mem_store_double)
-#define codegen_fp_round (cpu_cur->codegen_fp_round)
 #define codegen_gpf_rout (cpu_cur->codegen_gpf_rout)
 #define codegen_exit_rout (cpu_cur->codegen_exit_rout)
 #define codegen_enter_rout (cpu_cur->codegen_enter_rout)

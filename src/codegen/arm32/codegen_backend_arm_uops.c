@@ -1134,44 +1134,29 @@ static int codegen_MOV_DOUBLE_INT(codeblock_t *block, uop_t *uop) {
 
         return 0;
 }
+/*FIST and FISTP: VCVT saturates, and gives 0 for a NaN, where an x87 stores the
+  integer indefinite; these give what the interpreter does (x87_fist_round()).
+  Called with the double in D0 (REG_D_TEMP), the result in R0 and R1; the
+  recompiler keeps its registers in R4-R11 and D8-D15, which a call preserves.
+  new_fp_control is the rounding mode << 2 (codegen_set_rounding_mode()).*/
+static int64_t codegen_fist_16(double b) { return x87_fist_round(b, cpu_state.new_fp_control >> 2, 16); }
+static int64_t codegen_fist_32(double b) { return x87_fist_round(b, cpu_state.new_fp_control >> 2, 32); }
+static int64_t codegen_fist_64(double b) { return x87_fist_round(b, cpu_state.new_fp_control >> 2, 64); }
+
 static int codegen_MOV_INT_DOUBLE(codeblock_t *block, uop_t *uop) {
         int dest_reg = HOST_REG_GET(uop->dest_reg_a_real), src_reg = HOST_REG_GET(uop->src_reg_a_real);
         int dest_size = IREG_GET_SIZE(uop->dest_reg_a_real), src_size = IREG_GET_SIZE(uop->src_reg_a_real);
 
         if (REG_IS_L(dest_size) && REG_IS_D(src_size)) {
                 host_arm_VMOV_D_D(block, REG_D_TEMP, src_reg);
-                host_arm_BL(block, (uintptr_t)codegen_fp_round);
-                host_arm_VMOV_32_S(block, dest_reg, REG_D_TEMP);
+                host_arm_call(block, codegen_fist_32);
+                host_arm_MOV_REG(block, dest_reg, REG_R0);
         } else if (REG_IS_W(dest_size) && REG_IS_D(src_size)) {
                 host_arm_VMOV_D_D(block, REG_D_TEMP, src_reg);
-                host_arm_BL(block, (uintptr_t)codegen_fp_round);
-                host_arm_VMOV_32_S(block, REG_TEMP, REG_D_TEMP);
-                host_arm_BFI(block, dest_reg, REG_TEMP, 0, 16);
+                host_arm_call(block, codegen_fist_16);
+                host_arm_BFI(block, dest_reg, REG_R0, 0, 16);
         } else
                 fatal("MOV_INT_DOUBLE %02x %02x\n", uop->dest_reg_a_real, uop->src_reg_a_real);
-
-        return 0;
-}
-static int64_t x87_fround64(double b) {
-        int64_t a, c;
-
-        switch ((cpu_state.npxc >> 10) & 3) {
-        case 0: /*Nearest*/
-                a = (int64_t)floor(b);
-                c = (int64_t)floor(b + 1.0);
-                if ((b - a) < (c - b))
-                        return a;
-                else if ((b - a) > (c - b))
-                        return c;
-                else
-                        return (a & 1) ? c : a;
-        case 1: /*Down*/
-                return (int64_t)floor(b);
-        case 2: /*Up*/
-                return (int64_t)ceil(b);
-        case 3: /*Chop*/
-                return (int64_t)b;
-        }
 
         return 0;
 }
@@ -1192,8 +1177,8 @@ static int codegen_MOV_INT_DOUBLE_64(codeblock_t *block, uop_t *uop) {
                 /*VFP/NEON has no instructions to convert a float to 64-bit integer,
                   so call out to C.*/
                 host_arm_VMOV_D_D(block, REG_D0, src_reg);
-                host_arm_call(block, x87_fround64);
-                host_arm_VMOV_D_64(block, REG_D_TEMP, REG_R0, REG_R1);
+                host_arm_call(block, codegen_fist_64);
+                host_arm_VMOV_D_64(block, dest_reg, REG_R0, REG_R1);
 
                 *branch_offset |= ((((uintptr_t)&block_write_data[block_pos] - (uintptr_t)branch_offset) - 8) & 0x3fffffc) >> 2;
         } else

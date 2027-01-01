@@ -193,54 +193,6 @@ static void build_loadstore_routines(codeblock_t *block) {
 
 /*VFP has a specific round-to-zero instruction, and the default rounding mode
   is nearest. For round up/down, temporarily change the rounding mode in FPCSR*/
-#define FPCSR_ROUNDING_MASK (3 << 22)
-#define FPCSR_ROUNDING_UP (1 << 22)
-#define FPCSR_ROUNDING_DOWN (2 << 22)
-
-static void build_fp_round_routine(codeblock_t *block) {
-        uint32_t *jump_table;
-
-        codegen_alloc(block, 80);
-
-        host_arm_MOV_REG(block, REG_TEMP2, REG_LR);
-        host_arm_MOV_REG(block, REG_LR, REG_TEMP2);
-        host_arm_LDR_IMM(block, REG_TEMP, REG_CPUSTATE, (uintptr_t)&cpu_state.new_fp_control - (uintptr_t)&cpu_state);
-        host_arm_LDR_REG(block, REG_PC, REG_PC, REG_TEMP);
-        host_arm_NOP(block);
-
-        jump_table = (uint32_t *)&block_write_data[block_pos];
-        host_arm_NOP(block);
-        host_arm_NOP(block);
-        host_arm_NOP(block);
-        host_arm_NOP(block);
-
-        jump_table[X87_ROUNDING_NEAREST] = (uint64_t)(uintptr_t)&block_write_data[block_pos]; // tie even
-        host_arm_VCVTR_IS_D(block, REG_D_TEMP, REG_D_TEMP);
-        host_arm_MOV_REG(block, REG_PC, REG_LR);
-
-        jump_table[X87_ROUNDING_UP] = (uint64_t)(uintptr_t)&block_write_data[block_pos]; // pos inf
-        host_arm_LDR_IMM(block, REG_TEMP, REG_CPUSTATE, (uintptr_t)&cpu_state.old_fp_control - (uintptr_t)&cpu_state);
-        host_arm_BIC_IMM(block, REG_TEMP2, REG_TEMP, FPCSR_ROUNDING_MASK);
-        host_arm_ORR_IMM(block, REG_TEMP2, REG_TEMP2, FPCSR_ROUNDING_UP);
-        host_arm_VMSR_FPSCR(block, REG_TEMP2);
-        host_arm_VCVTR_IS_D(block, REG_D_TEMP, REG_D_TEMP);
-        host_arm_VMSR_FPSCR(block, REG_TEMP);
-        host_arm_MOV_REG(block, REG_PC, REG_LR);
-
-        jump_table[X87_ROUNDING_DOWN] = (uint64_t)(uintptr_t)&block_write_data[block_pos]; // neg inf
-        host_arm_LDR_IMM(block, REG_TEMP, REG_CPUSTATE, (uintptr_t)&cpu_state.old_fp_control - (uintptr_t)&cpu_state);
-        host_arm_BIC_IMM(block, REG_TEMP2, REG_TEMP, FPCSR_ROUNDING_MASK);
-        host_arm_ORR_IMM(block, REG_TEMP2, REG_TEMP, FPCSR_ROUNDING_DOWN);
-        host_arm_VMSR_FPSCR(block, REG_TEMP2);
-        host_arm_VCVTR_IS_D(block, REG_D_TEMP, REG_D_TEMP);
-        host_arm_VMSR_FPSCR(block, REG_TEMP);
-        host_arm_MOV_REG(block, REG_PC, REG_LR);
-
-        jump_table[X87_ROUNDING_CHOP] = (uint64_t)(uintptr_t)&block_write_data[block_pos]; // zero
-        host_arm_VCVT_IS_D(block, REG_D_TEMP, REG_D_TEMP);
-        host_arm_MOV_REG(block, REG_PC, REG_LR);
-}
-
 void codegen_backend_init() {
         codeblock_t *block;
         int c;
@@ -263,9 +215,6 @@ void codegen_backend_init() {
         block_write_data = block->data;
         build_loadstore_routines(&codeblock[block_current]);
         printf("block_pos=%i\n", block_pos);
-
-        codegen_fp_round = &block_write_data[block_pos];
-        build_fp_round_routine(&codeblock[block_current]);
 
         codegen_alloc(block, 80);
         codegen_gpf_rout = &block_write_data[block_pos];
