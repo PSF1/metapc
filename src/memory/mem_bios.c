@@ -725,6 +725,15 @@ static int load_rom_files() {
                 biosmask = 0x1ffff;
                 return 1;
 
+        case ROM_PEAK6020:
+                f = romfopen("peak6020/2111v12d.bin", "rb");
+                if (!f)
+                        break;
+                romfread(rom, 0x20000, 1, f);
+                romfclose(f);
+                biosmask = 0x1ffff;
+                return 1;
+
         case ROM_S1564D:
                 f = romfopen("s1564d/hx669102.bin", "rb");
                 if (!f)

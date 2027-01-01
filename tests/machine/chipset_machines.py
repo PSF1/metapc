@@ -93,7 +93,8 @@ CASES = []
 
 # The south bridge of a board (and the APICs of the S1564D), on a plugin of its
 # own in both runs of the board's other cases (chipset: plugin).
-SOUTH_BRIDGES = {**dict.fromkeys(("zappa", "infowaym", "endeavor", "pb570", "430vx", "p55va", "p55tvp4", "p55t2p4", "vs440fx"),
+SOUTH_BRIDGES = {**dict.fromkeys(("zappa", "infowaym", "endeavor", "pb570", "430vx", "p55va", "p55tvp4", "p55t2p4", "vs440fx",
+                                  "peak6020"),
                                  {"piix": "piix"}),
                  "s1564d": {"piix": "piix", "apic": "apic", "ioapic": "ioapic"},
                  "ga686bx": {"piix4": "piix"},
@@ -1096,6 +1097,19 @@ I440FX_REGS = [0x04, 0x07, 0x0d, 0x4f, 0x50, 0x51, 0x53, 0x57, 0x58, 0x59, 0x5a,
                0x67, 0x71, 0x93, 0x72]
 case("i440fx", "vs440fx", (0, 0), 16384, ["i440fx"], "i440fx", pci(0, I440FX_REGS), check=triton_check("i440FX"),
      extra_probes=[0xA0010, 0xA8010], others={"pc87307": "pc87307"})
+
+
+def peak6020_check(m, problems):
+    """The 440FX's checks, and the PIIX3's 128 bytes of CMOS, which the board's BIOS uses."""
+    triton_check("i440FX")(m, problems)
+    m.idx_write(0x70, 0x71, 0x10, 0x00)
+    m.idx_write(0x70, 0x71, 0x50, 0xA5)
+    if (m.idx_read(0x70, 0x71, 0x10), m.idx_read(0x70, 0x71, 0x50)) != (0x00, 0xA5):
+        problems.append("CMOS: 50h is not a byte of its own")
+
+
+case("i440fx-peak6020", "peak6020", (0, 0), 16384, ["i440fx"], "i440fx", pci(0, I440FX_REGS), check=peak6020_check,
+     extra_probes=[0xA0010, 0xA8010], others={"fdc37c665": "fdc37c665"})
 # i440BX: the host bridge with its AGP registers, then the PCI-to-AGP bridge
 # (device 1). 7Ah, which turns the AGP side off, is left to i440bx_check.
 I440BX_REGS = [0x04, 0x07, 0x0d, 0x12, 0x13, 0x4f, 0x50, 0x51, 0x53, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60,

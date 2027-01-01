@@ -405,6 +405,10 @@ void loadnvr() {
                 f = nvrfopen("p55t2p4.nvr", "rb");
                 nvrmask = 127;
                 break;
+        case ROM_PEAK6020:
+                f = nvrfopen("peak6020.nvr", "rb");
+                nvrmask = 127;
+                break;
         case ROM_S1564D:
                 f = nvrfopen("s1564d.nvr", "rb");
                 nvrmask = 127;
@@ -701,6 +705,9 @@ void savenvr() {
                 break;
         case ROM_P55T2P4:
                 f = nvrfopen("p55t2p4.nvr", "wb");
+                break;
+        case ROM_PEAK6020:
+                f = nvrfopen("peak6020.nvr", "wb");
                 break;
         case ROM_S1564D:
                 f = nvrfopen("s1564d.nvr", "wb");

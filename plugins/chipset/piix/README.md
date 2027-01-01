@@ -11,7 +11,7 @@ change. Set `enabled = 0` in `plugin.ini` to go back to the built-in code.
 
 | Name | Chip | Boards |
 |---|---|---|
-| `piix` | PIIX, PIIX3 | Intel Advanced/ZP, Intel Advanced/EV, Packard Bell PB570, Shuttle HOT-557, Epox P55-VA, ASUS P/I-P55TVP4, ASUS P/I-P55T2P4, Tyan S1564D, Intel VS440FX |
+| `piix` | PIIX, PIIX3 | Intel Advanced/ZP, Intel Advanced/EV, Packard Bell PB570, Shuttle HOT-557, Epox P55-VA, ASUS P/I-P55TVP4, ASUS P/I-P55T2P4, Tyan S1564D, Intel VS440FX, NexCom PEAK 6020 |
 | `piix4` | PIIX4 | Gigabyte GA-686BX |
 
 What the chips do is described at the top of `piix.c` and `piix_pm.c`; how

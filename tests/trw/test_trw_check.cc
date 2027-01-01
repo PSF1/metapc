@@ -33,7 +33,8 @@ static MODEL make_model(const char *name) {
 }
 static MODEL list[] = {make_model("p55t2p4"), make_model("p55tvp4"),  make_model("p55va"),    make_model("sis496"),
                        make_model("ami486"),  make_model("ami386dx"), make_model("opti802g"), make_model("ami286"),
-                       make_model("award286"), make_model("suntac286")};
+                       make_model("award286"), make_model("suntac286"), make_model("s1564d"),
+                       make_model("vs440fx"), make_model("peak6020")};
 extern "C" {
 MODEL *models[ROM_MAX];
 int romspresent[ROM_MAX];
@@ -110,6 +111,13 @@ int main(int argc, char **argv) {
         /* The very board: it has its own. */
         c = check("ASUS P/I-P55T2P4 (REV 2.x)", "Intel 430HX", {"Winbond W83877F"});
         CHECK(c.verdict == TRW_EXACT && warnings(c, "Super I/O") == 0);
+
+        c = check("NexCom PEAK 6020", "Intel 440FX (Natoma)", {"SMSC FDC37C665GT"});
+        CHECK(c.verdict == TRW_EXACT && c.model >= 0 && !strcmp(models[c.model]->internal_name, "peak6020"));
+        CHECK(warnings(c, "Super I/O") == 0 && c.bios_size == 0x20000);
+        /* It has two Pentium Pros: other boards with the chipset do not run on it. */
+        c = check("Some board", "Intel 440FX (Natoma)", {"SMSC FDC37C665GT"});
+        CHECK(on(c, "vs440fx"));
 
         c = check("Protek Suntac 286", "Suntac ST62C00x (C006) (286)", {});
         CHECK(c.verdict == TRW_EXACT && c.model >= 0 && !strcmp(models[c.model]->internal_name, "suntac286"));

@@ -1,7 +1,7 @@
 # SMSC FDC37C665 Super I/O (C chipset plugin)
 
 This plugin sets up the FDC37C665 (floppy controller, two serial ports and a parallel port) of the
-Intel Premiere/PCI in place of MetaPC's built-in code (`src/floppy/fdc37c665.c`).
+Intel Premiere/PCI and NexCom PEAK 6020 in place of MetaPC's built-in code (`src/floppy/fdc37c665.c`).
 MetaPC compiles it with TinyCC (libtcc) when the machine starts; nothing has to
 be built by hand. Edit `fdc37c665.c` and restart the machine to try a change.
 Set `enabled = 0` in `plugin.ini` to go back to the built-in code.

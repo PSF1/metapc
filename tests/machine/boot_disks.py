@@ -52,7 +52,8 @@ BOARDS = (("ami386", 0, 2), ("ibmat", 0, 2), ("ami286", 0, 2), ("award286", 0, 2
           ("cbm_sl386sx25", 0, 2), ("acer386", 0, 2), ("dells200", 0, 2),
           ("sis496", 0, None), ("430vx", 0, None), ("zappa", 0, None), ("endeavor", 0, None), ("p55t2p4", 0, None),
           ("p55tvp4", 0, None), ("p55va", 0, None), ("pb570", 0, None), ("fic_va503p", 0, None), ("vs440fx", 0, None),
-          ("ga686bx", 0, None), ("s1564d", 0, None), ("revenge", 0, None), ("pb520r", 0, None),
+          ("peak6020", 0, None), ("ga686bx", 0, None), ("s1564d", 0, None),
+          ("revenge", 0, None), ("pb520r", 0, None),
           ("infowaym", 0, None))
 
 # KB of base and extended memory the board finds in its 2 MB, if not these

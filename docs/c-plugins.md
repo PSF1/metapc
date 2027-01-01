@@ -50,7 +50,7 @@ The plugins:
 | [`plugins/chipset/i430fx`](../plugins/chipset/i430fx/README.md) | the Intel 430FX chipset (Intel Advanced/EV, Advanced/ZP, Packard Bell PB570, Itautec Infoway Multimidia): a copy of MetaPC's C code |
 | [`plugins/chipset/i430hx`](../plugins/chipset/i430hx/README.md) | the Intel 430HX chipset (ASUS P/I-P55T2P4, Tyan S1564D): a copy of MetaPC's C code |
 | [`plugins/chipset/i430vx`](../plugins/chipset/i430vx/README.md) | the Intel 430VX chipset (Shuttle HOT-557, Epox P55-VA, ASUS P/I-P55TVP4): a copy of MetaPC's C code |
-| [`plugins/chipset/i440fx`](../plugins/chipset/i440fx/README.md) | the Intel 440FX chipset (Intel VS440FX): a copy of MetaPC's C code |
+| [`plugins/chipset/i440fx`](../plugins/chipset/i440fx/README.md) | the Intel 440FX chipset (Intel VS440FX, NexCom PEAK 6020): a copy of MetaPC's C code |
 | [`plugins/chipset/i440bx`](../plugins/chipset/i440bx/README.md) | the Intel 440BX chipset, with its AGP bridge (Gigabyte GA-686BX): a copy of MetaPC's C code |
 | [`plugins/chipset/mvp3`](../plugins/chipset/mvp3/README.md) | the VIA Apollo MVP3 chipset, with its AGP bridge (FIC VA-503+): a copy of MetaPC's C code |
 | [`plugins/chipset/scamp`](../plugins/chipset/scamp/README.md) | the VLSI SCAMP chipset (Commodore SL386SX-25, Samsung SPC-6033P): a copy of MetaPC's C code |

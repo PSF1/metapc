@@ -468,7 +468,7 @@ read on the plugin must be what the built-in code gives (the machine's
 | `i430fx` | Intel Advanced/ZP | i430FX (`i430fx`) | PCI; PAM shadow checked outright |
 | `i430hx`, `i430hx-s1564d` | ASUS P/I-P55T2P4, Tyan S1564D | i430HX (`i430hx`) | PCI; PAM shadow checked outright |
 | `i430vx`, `i430vx-p55va`, `i430vx-p55tvp4` | Shuttle HOT-557, Epox P55-VA, ASUS P/I-P55TVP4 | i430VX (`i430vx`) | PCI; PAM shadow checked outright |
-| `i440fx` | Intel VS440FX | i440FX (`i440fx`) | PCI; PAM shadow checked outright |
+| `i440fx`, `i440fx-peak6020` | Intel VS440FX, NexCom PEAK 6020 | i440FX (`i440fx`) | PCI; PAM shadow checked outright; the second, the 128 bytes of CMOS too |
 | `i440bx` | Gigabyte GA-686BX | i440BX (`i440bx`) | PCI, the AGP bridge too; PAM shadow and the AGP side turned off and on checked outright |
 | `mvp3` | FIC VA-503+ | Apollo MVP3 (`mvp3`) | PCI, the AGP bridge too; shadow RAM and SMRAM checked outright |
 | `piix`, `piix-p55t2p4`, `piix-s1564d` | Intel Advanced/ZP, ASUS P/I-P55T2P4, Tyan S1564D | PIIX and PIIX3 (`piix`) | PCI, functions 0 and 1; sectors of an IDE disk read and written through the bus master, the APM ports and a hard reset through CF9h checked outright |

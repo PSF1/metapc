@@ -151,6 +151,7 @@ void xt_xi8088_init();
 void xt_zenith_init();
 void at_mvp3_init();
 void at_vs440fx_init();
+void at_peak6020_init();
 void at_ga686bx_init();
 
 int AMSTRAD, AT, PCI, TANDY, MCA;
@@ -712,6 +713,19 @@ void at_vs440fx_init() {
         pc87307_init(0x2e);
         //        i440fx_init();
         device_add(&intel_flash_28fb200bxt_device);
+}
+
+void at_peak6020_init() {
+        at_init();
+        pci_init(PCI_CONFIG_TYPE_1);
+        pci_slot(0x14);
+        pci_slot(0x13);
+        pci_slot(0x12);
+        pci_slot(0x11);
+        i440fx_init();
+        piix_init(7, 0x14, 0x13, 0x12, 0x11, i440fx_reset); /*slot n's INTA# on PIRQ n (the BIOS's MP table)*/
+        fdc37c665_init();
+        device_add(&intel_flash_bxt_device);
 }
 
 void at_ga686bx_init() {
@@ -1710,6 +1724,16 @@ MODEL m_vs440fx = {"[Socket 8] Intel VS440FX",
                    8,
                    at_vs440fx_init,
                    NULL};
+MODEL m_peak6020 = {"[Socket 8] NexCom PEAK 6020",
+                    ROM_PEAK6020,
+                    "peak6020",
+                    {{"Intel", cpus_PentiumPro}},
+                    MODEL_GFX_NONE | MODEL_AT | MODEL_PCI | MODEL_PS2 | MODEL_HAS_IDE,
+                    8,
+                    512,
+                    8,
+                    at_peak6020_init,
+                    NULL};
 
 /* Slot 1 PC's */
 MODEL m_ga686bx = {"[Slot 1] Gigabyte GA-686BX",
@@ -1848,6 +1872,7 @@ void model_init_builtin() {
 
         /* Socket 8 PC's */
         pcem_add_model(&m_vs440fx);
+        pcem_add_model(&m_peak6020);
 
         /* Slot 1 PC's */
         pcem_add_model(&m_ga686bx);
@@ -1868,7 +1893,7 @@ static int init_in_list(void (*init)(), void (*const *list)(), int n) {
 static void (*const super_io_boards[])() = {
         at_acer386sx_init, at_pb410a_init, at_batman_init, at_pb520r_init,  at_endeavor_init, at_pb570_init,
         at_zappa_init,     at_p55va_init,  at_p55tvp4_init, at_i430vx_init, at_p55t2p4_init,  at_s1564d_init, at_mvp3_init,
-        at_vs440fx_init,   at_ga686bx_init, ps1_m2133_init};
+        at_vs440fx_init,   at_peak6020_init, at_ga686bx_init, ps1_m2133_init};
 
 /* Boards with one serial port and one parallel port, which the BIOS sets up. */
 static void (*const one_port_boards[])() = {pc5086_init,       at_cbm_init,         ps1_m2011_init,

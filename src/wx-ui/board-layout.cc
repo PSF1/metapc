@@ -127,6 +127,8 @@ static const struct {
         {"430vx", "isa16,isa16,isa16,pci,pci,pci,pci"},
         {"fic_va503p", "isa16,isa16,isa16,pci,pci,pci,agp"},
         {"vs440fx", "isa16,isa16,isa16,isa16,pci,pci,pci"},
+        /* A PICMG card: the slots are the backplane's, up to four of them PCI */
+        {"peak6020", "isa16,isa16,isa16,isa16,pci,pci,pci,pci"},
         {"ga686bx", "isa16,isa16,isa16,pci,pci,pci,pci,agp"},
 };
 

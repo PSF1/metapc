@@ -358,6 +358,8 @@ static const TrwBaseModel base_models[] = {
         {"revenge", "Intel 430LX", {"intelpremierepci"}, {"430lx"}, "fdc37c665", 0x20000, intel_note},
         {"fic_va503p", "VIA Apollo MVP3", {"ficva503"}, {"mvp3"}, "w83877tf", 0x20000, NULL},
         {"vs440fx", "Intel 440FX", {"intelvs440fx"}, {"440fx"}, "pc87307", 0x40000, intel_note},
+        /* Two Pentium Pros and an I/O APIC: for this board only. */
+        {"peak6020", "Intel 440FX, dual Pentium Pro", {"nexcompeak6020"}, {}, "fdc37c665", 0x20000, NULL},
         {"ga686bx", "Intel 440BX", {"gigabytega686bx"}, {"440bx"}, "w83977tf", 0x40000, NULL},
         {"sis496", "SiS 496/497", {}, {"sis496", "85c496"}, NULL, 0x20000, NULL},
         {"ami486", "ALi M1429", {}, {"m1429", "ali1429"}, NULL, 0x10000, NULL},
