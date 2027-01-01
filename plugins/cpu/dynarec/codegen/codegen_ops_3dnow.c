@@ -7,7 +7,7 @@
     Copyright (C) 2021-2026 Michael Manley, Sarah Walker and Contributors
 
   MetaPC changes:
-    Copyright (C) 2026 Pedro A. Pelaez
+    Copyright (C) 2026, 2027 Pedro A. Pelaez
 
   Licensed under the GNU General Public License, version 2 (see COPYING).
 */
