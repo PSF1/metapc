@@ -1552,6 +1552,7 @@ static void privileges(void) {
                 {"LOCK ADD to a register", 3, {0xf0, 0x01, 0xc0}, 6, 6, 6},
                 {"LOCK MOV to memory", 3, {0xf0, 0x89, 0x03}, 6, 6, 6},
                 {"LOCK CMP with memory", 3, {0xf0, 0x39, 0x03}, 6, 6, 6},
+                {"CMPXCHG8B with a register", 3, {0x0f, 0xc7, 0xc8}, 6, 6, 6},
                 {"DIV by 0", 2, {0xf7, 0xf1}, 0xff, 0xff, 0xff},
                 {"AAM 0", 2, {0xd4, 0x00}, 0xff, 0xff, 0xff},
                 {"BOUND, outside", 2, {0x62, 0x03}, 5, 5, 5},

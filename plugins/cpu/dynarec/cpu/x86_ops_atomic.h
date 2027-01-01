@@ -192,6 +192,11 @@ static int opCMPXCHG8B_a16(uint32_t fetchdat) {
                 return 0;
         }
         fetch_ea_16(fetchdat);
+        if (cpu_mod == 3) { /*memory only*/
+                cpu_state.pc = cpu_state.oldpc;
+                x86illegal();
+                return 0;
+        }
         SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteal();
         temp_hi = readmeml(easeg, cpu_state.eaaddr + 4);
@@ -234,6 +239,11 @@ static int opCMPXCHG8B_a32(uint32_t fetchdat) {
                 return 0;
         }
         fetch_ea_32(fetchdat);
+        if (cpu_mod == 3) { /*memory only*/
+                cpu_state.pc = cpu_state.oldpc;
+                x86illegal();
+                return 0;
+        }
         SEG_CHECK_WRITE(cpu_state.ea_seg);
         temp = geteal();
         temp_hi = readmeml(easeg, cpu_state.eaaddr + 4);
