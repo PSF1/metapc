@@ -711,16 +711,30 @@ static int opFYL2XP1(uint32_t fetchdat) {
         return 0;
 }
 
+/* FPTAN, FSIN, FCOS and FSINCOS are for numbers under 2^63: of a larger one
+   they set C2 and leave the registers as they were */
+static int x87_trig_range() {
+        double a = x87_sign(ST(0), 0);
+
+        if (a >= 9223372036854775808.0 && a <= X87_HUGE) {
+                cpu_state.npxs |= C2;
+                return 1;
+        }
+        cpu_state.npxs &= ~C2;
+        return 0;
+}
+
 static int opFPTAN(uint32_t fetchdat) {
         FP_ENTER();
         cpu_state.pc++;
         if (fplog)
                 pclog("FPTAN\n");
+        CLOCK_CYCLES(x87_timings.fptan);
+        if (x87_trig_range())
+                return 0;
         ST(0) = tan(ST(0));
         cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
-        x87_push(1.0);
-        cpu_state.npxs &= ~C2;
-        CLOCK_CYCLES(x87_timings.fptan);
+        x87_push(ST(0) != ST(0) ? ST(0) : 1.0);
         return 0;
 }
 
@@ -849,12 +863,13 @@ static int opFSINCOS(uint32_t fetchdat) {
         cpu_state.pc++;
         if (fplog)
                 pclog("FSINCOS\n");
+        CLOCK_CYCLES(x87_timings.fsincos);
+        if (x87_trig_range())
+                return 0;
         td = ST(0);
         ST(0) = sin(td);
         cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
         x87_push(cos(td));
-        cpu_state.npxs &= ~C2;
-        CLOCK_CYCLES(x87_timings.fsincos);
         return 0;
 }
 
@@ -905,10 +920,11 @@ static int opFSIN(uint32_t fetchdat) {
         cpu_state.pc++;
         if (fplog)
                 pclog("FSIN\n");
+        CLOCK_CYCLES(x87_timings.fsin_cos);
+        if (x87_trig_range())
+                return 0;
         ST(0) = sin(ST(0));
         cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
-        cpu_state.npxs &= ~C2;
-        CLOCK_CYCLES(x87_timings.fsin_cos);
         return 0;
 }
 
@@ -917,10 +933,11 @@ static int opFCOS(uint32_t fetchdat) {
         cpu_state.pc++;
         if (fplog)
                 pclog("FCOS\n");
+        CLOCK_CYCLES(x87_timings.fsin_cos);
+        if (x87_trig_range())
+                return 0;
         ST(0) = cos(ST(0));
         cpu_state.tag[cpu_state.TOP & 7] = TAG_VALID;
-        cpu_state.npxs &= ~C2;
-        CLOCK_CYCLES(x87_timings.fsin_cos);
         return 0;
 }
 
