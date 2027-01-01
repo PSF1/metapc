@@ -1717,6 +1717,11 @@ static void single_step(void) {
                 EQ("TF in the saved EFLAGS", rd32(ESP + 8) & 0x100, 0x100);
                 flags_rebuild();
                 EQ("TF", cpu_state.flags & 0x100, 0);
+#ifdef TEST_WITH_HARDWARE
+                if (run_exec == hw_exec) /* the hypervisor takes the exception first, and DR6 is lost */
+                        continue;
+#endif
+                EQ("DR6.BS", dr[6] & 0x4000, 0x4000);
         }
         begin("no single step between MOV to SS and the next instruction", 0, 0);
         mov_eax(DS0);

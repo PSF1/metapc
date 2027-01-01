@@ -238,6 +238,7 @@ void exec386(int cycs) {
                                 x86_smi_enter();
                         } else if (trap) {
                                 flags_rebuild();
+                                dr[6] |= DR6_BS;
                                 //                        oldpc=pc;
                                 if (msw & 1) {
                                         pmodeint(1, 0);

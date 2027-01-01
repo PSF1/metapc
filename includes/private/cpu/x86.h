@@ -166,6 +166,8 @@ extern int cycles_main;
 #define CR4_PVI (1 << 1)
 #define CR4_PSE (1 << 4)
 
+#define DR6_BS (1 << 14) /*the debug exception is a single step's*/
+
 #define IOPL ((cpu_state.flags >> 12) & 3)
 
 #define IOPLp ((!(msw & 1)) || (CPL <= IOPL))

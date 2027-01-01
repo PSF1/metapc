@@ -290,6 +290,7 @@ static inline void exec_interpreter(void) {
         if (trap && !cpu_state.abrt) {
                 trap = 0;
                 cpu_state.oldpc = cpu_state.pc;
+                dr[6] |= DR6_BS;
                 x86_int(1);
         }
 
