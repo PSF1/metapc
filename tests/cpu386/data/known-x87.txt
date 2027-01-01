@@ -14,6 +14,13 @@ FSQRT_underflow 0
 FADDP_underflow 0
 FSTP_ST1_underflow 0
 
+# The argument reduction: the chip has a pi of 66 bits, which shows near its
+# multiples and with large numbers; the host's library reduces exactly.
+FPTAN 15 16 22 23 24 25 26 27 28 31 32 33 47
+FSINCOS 15 16 21 22 23 24 25 26 27 28 31 32 33 47 52
+FSIN 15 22 23 24 25 26 27 28 31 32 33
+FCOS 16 21 22 23 24 25 26 27 28 31 32 33 47 52
+
 # Rounded once to a double, where the chip rounds to 53 bits in a register and
 # then to a denormal in memory.
 FPATAN 695
@@ -31,10 +38,7 @@ FSUBR_ST0_ST1 682
 FSUB_ST1_ST0 682
 FSUBP_ST1 682
 
-# To be fixed.
-FPTAN 15 16 22 23 24 25 26 27 28 31 32 33 47
-FSINCOS 15 16 21 22 23 24 25 26 27 28 31 32 33 47 52
-FSIN 15 22 23 24 25 26 27 28 31 32 33
-FCOS 16 21 22 23 24 25 26 27 28 31 32 33 47 52
+# The tag word says special for an infinity or a NaN in a register; MetaPC keeps
+# the value 2 for its own use and says valid.
 FNSTENV 2
 FNSAVE 2
