@@ -25,6 +25,8 @@
       counters in a page with code in it: a CPU reaches the memory by other
       ways then (step 13); that code, changed by locked instructions, must
       run as changed;
+    - has the AP change code the BSP runs, time after time: the BSP must run
+      it as changed (step 15);
     - has each CPU publish a counter (data, then a flag) while it reads the
       other's (flag, then data): x86 keeps stores in order and loads in order,
       so the data read is never behind the flag read. A host that reorders
@@ -54,6 +56,9 @@
         .set LOCK_ROUNDS, 100000        /* each CPU's additions to each counter */
         .set LITMUS, 0x39000            /* step 12: the BSP's area at +0, the AP's at +80h */
         .set LITMUS_ROUNDS, 1000000
+        .set XCODE, 0x3b000             /* step 15: the code the AP changes and the BSP runs */
+        .set XCODE_CTL, LITMUS + 0x200  /* +0 the change the BSP asks for, +4 the last one made */
+        .set XCODE_ROUNDS, 200
 
         .text
         .globl _start
@@ -87,7 +92,7 @@ r_esr_init:     .long 0         /* +88 ESR after the INIT to APIC ID 1 (4: no AP
 
 one_half:       .float 1.5
 mailbox:        .long 0         /* +90 BSP -> AP: 1 = send vector 41h to the BSP, 2 = spin, 3 = stop,
-                                           5 = step 11 */
+                                           5 = step 11, 6 = step 12, 7 = step 15 */
 r_lock_inc:     .long 0         /* +94 step 11: the LOCK INC counter */
 r_xchg_inc:     .long 0         /* +98 the counter behind the XCHG spinlock */
 r_cas_inc:      .long 0         /* +9C the LOCK CMPXCHG counter */
@@ -462,7 +467,15 @@ ap_loop:
         call litmus_work
         addr32 lock incl LITMUS + 0x100
         jmp ap_loop
-6:      cmpl $3, %cs:mailbox            /* stop: interrupts off, busy until mailbox = 4 (written */
+6:      cmpl $7, %cs:mailbox            /* step 15: the changes the BSP asks for, until it is over */
+        jne 8f
+        addr32 mov XCODE_CTL, %eax
+        addr32 cmp XCODE_CTL + 4, %eax
+        je 6b
+        addr32 mov %al, XCODE + 1
+        addr32 mov %eax, XCODE_CTL + 4
+        jmp 6b
+8:      cmpl $3, %cs:mailbox            /* stop: interrupts off, busy until mailbox = 4 (written */
         jne ap_loop                     /* by the test, to see the CPU busy then idle) */
 4:      cmpl $3, %cs:mailbox
         je 4b
@@ -725,6 +738,34 @@ bsp_main:
 2:      orl $1 << 17, %cs:r_fails
 3:
 
+        /* step 15: the AP changes code the BSP has run often enough to be translated: the new code
+           must run (bit 19, also when the AP does not answer) */
+        xor %eax, %eax
+        addr32 mov %eax, XCODE_CTL
+        addr32 mov %eax, XCODE_CTL + 4
+        addr32 movl $0xcb00b0, XCODE    /* mov $0, %al; lret */
+        movl $7, %cs:mailbox
+        mov $0x01000000, %edx
+        mov $0x40, %eax
+        call send_ipi
+        xor %ebx, %ebx
+1:      mov $20, %cx
+2:      lcall $XCODE >> 4, $0
+        cmp %bl, %al
+        jne 5f
+        loop 2b
+        inc %ebx
+        cmp $XCODE_ROUNDS, %ebx
+        ja 6f
+        addr32 mov %ebx, XCODE_CTL
+        mov $WAIT, %edx
+3:      addr32 cmp %ebx, XCODE_CTL + 4
+        je 1b
+        dec %edx
+        jnz 3b
+5:      orl $1 << 19, %cs:r_fails
+6:      movl $0, %cs:mailbox
+
         /* step 12: each CPU publishes a counter while it reads the other's */
         cli
         mov $LITMUS, %edi
@@ -788,7 +829,7 @@ bsp_main:
         mov $0x01000000, %edx
         mov $0x40, %eax
         call send_ipi
-        mov $8, %eax                    /* taken before its vector is put back */
+        mov $9, %eax                    /* taken before its vector is put back */
         mov $counts + 0 * 8, %si
         mov $11, %cl
         call wait_ge

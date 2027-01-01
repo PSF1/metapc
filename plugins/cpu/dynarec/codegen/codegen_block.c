@@ -541,7 +541,9 @@ void codegen_check_flush(page_t *page, uint64_t mask, uint32_t phys_addr) {
                 if (byte_dirty[c])
                         __atomic_fetch_and(&page->byte_dirty_mask[c], ~byte_dirty[c], __ATOMIC_RELAXED);
         }
-        if (remove_from_evict_list)
+        /*A page that another CPU's thread marked is not in the list: only the CPU that owns the page
+          record puts it there (mark_ramb() in mem.c). (MetaPC)*/
+        if (remove_from_evict_list && page_in_evict_list(page))
                 page_remove_from_evict_list(page);
 }
 

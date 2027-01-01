@@ -24,6 +24,7 @@ first CPU's APIC timer. The test checks what each CPU saw:
     with a plain MOV), come out exact, also when the memory is not in the
     TLB, or its page has code; no CPU reads another's data behind
     its flag (x86 memory order, which Arm hosts must keep);
+  - code one CPU changes while the other has it translated runs as changed;
   - with one processor: no second CPU answers, the first works alone.
 
 The processor runs on its C plugin (plugins/cpu/pentium, p6), which then runs both
@@ -208,7 +209,7 @@ def check(r, board, cpus, problems, threads=0):
         expect("AP x87 1.5 to integer", r["ap_fist"], 2)
         if r["spin_seen"] == 0:
             problems.append("the AP did not run while the BSP spun")
-        took(0x40, 8, 1)                   # physical destination
+        took(0x40, 9, 1)                   # physical destination
         took(0x41, 1, 0)                   # AP -> BSP
         took(0x42, 3, 1)                   # PIT through the I/O APIC
         took(0x44, 1, 1)                   # logical destination
@@ -224,7 +225,7 @@ def check(r, board, cpus, problems, threads=0):
                 problems.append(f"{vec}: taken with no second CPU")
         # the steps that wait for the AP give up; the BSP's own (7: self, 10: timer) do not
         expect("BSP-only steps that gave up", r["fails"] & (1 << 7 | 1 << 10), 0)
-        expect("steps that waited for the AP and gave up", r["fails"] & ~(1 << 7 | 1 << 10), 0x5bb7f)
+        expect("steps that waited for the AP and gave up", r["fails"] & ~(1 << 7 | 1 << 10), 0xdbb7f)
 
 
 def run_case(exe, bios, work, case, timeout_ms, plugin_dir=None):
