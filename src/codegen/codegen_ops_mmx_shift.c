@@ -69,9 +69,6 @@ uint32_t ropPSxxQ_imm(codeblock_t *block, ir_data_t *ir, uint8_t opcode, uint32_
         case 0x10: /*PSRLQ*/
                 uop_PSRLQ_IMM(ir, IREG_MM(reg), IREG_MM(reg), shift);
                 break;
-        case 0x20: /*PSRAQ*/
-                uop_PSRAQ_IMM(ir, IREG_MM(reg), IREG_MM(reg), shift);
-                break;
         case 0x30: /*PSLLQ*/
                 uop_PSLLQ_IMM(ir, IREG_MM(reg), IREG_MM(reg), shift);
                 break;

@@ -348,11 +348,6 @@ static int opPSxxQ_imm(uint32_t fetchdat) {
                 else
                         cpu_state.MM[reg].q >>= shift;
                 break;
-        case 0x20: /*PSRAW*/
-                if (shift > 63)
-                        shift = 63;
-                cpu_state.MM[reg].sq >>= shift;
-                break;
         case 0x30: /*PSLLW*/
                 if (shift > 63)
                         cpu_state.MM[reg].q = 0;

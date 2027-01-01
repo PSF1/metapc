@@ -1694,9 +1694,7 @@ static void mmx_ops(void) {
         for (op = 0x60; op < 0x100; op++)
                 if (mmx_opcode(op) && recomp_opcodes_0f[0x100 | op]) {
                         if (op >= 0x71 && op <= 0x73)
-                                for (c = 2; c <= 6; c += 2) {
-                                        if (op == 0x73 && c == 4)
-                                                continue; /* no PSRAQ */
+                                for (c = 0; c < 8; c++) { /* 2, 4 and 6; the others and 73h's 4 do not exist: #UD */
                                         small_imms = 1;
                                         rm_op("PSxx", OP0F(op), c, 1, F_MMX | NO_MEM | EITHER_SIZE);
                                         small_imms = 0;
