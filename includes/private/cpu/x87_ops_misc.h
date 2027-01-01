@@ -146,6 +146,7 @@ static int FSTOR() {
                 cpu_state.ismmx = 1;
 
         CLOCK_CYCLES(x87_timings.frstor);
+        CPU_BLOCK_END(); /*the recompiled x87 instructions after it know no other TOP*/
         if (fplog)
                 pclog("FRSTOR %08X:%08X %i %i %04X\n", easeg, cpu_state.eaaddr, cpu_state.ismmx, cpu_state.TOP, x87_gettag());
         return cpu_state.abrt;
@@ -351,6 +352,7 @@ static int FSAVE() {
         cpu_state.ismmx = 0;
 
         CLOCK_CYCLES(x87_timings.fsave);
+        CPU_BLOCK_END(); /*the recompiled x87 instructions after it know no other TOP*/
         return cpu_state.abrt;
 }
 static int opFSAVE_a16(uint32_t fetchdat) {
@@ -951,6 +953,7 @@ static int FLDENV() {
                 break;
         }
         CLOCK_CYCLES(x87_timings.fldenv);
+        CPU_BLOCK_END(); /*the recompiled x87 instructions after it know no other TOP*/
         return cpu_state.abrt;
 }
 

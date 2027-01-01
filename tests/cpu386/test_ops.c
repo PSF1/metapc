@@ -1871,6 +1871,32 @@ static void mixed_sequences(void) {
         }
 }
 
+/* The instructions that load TOP from memory or reset it, with x87 instructions
+   after them in the block: TOP is another one in each pass. */
+static void top_sequences(void) {
+        static const uint8_t load[3][2] = {{0xd9, 4}, {0xdd, 4}, {0xdd, 6}}; /* FLDENV, FRSTOR, FNSAVE */
+        static const uint8_t after[4][2] = {{0xd9, 0xc1}, {0xd9, 0xca}, {0xdd, 0xd3}, {0xd9, 0xe0}}; /* FLD ST(1), FXCH ST(2), FST ST(3), FCHS */
+        int c, k;
+
+        if (!hasfpu)
+                return;
+        for (c = 0; c < 3 * 4 * MODES; c++) {
+                op_name = "a sequence, FLDENV, FRSTOR or FNSAVE and x87";
+                rng = 0x30001u * (c + 1);
+                begin(c % MODES, F_FPU | F_NOAF | F_NOLIMIT);
+                t.ptrs = 0xc8;
+                k = c / MODES;
+                b8(0xd9); /* FLD1 */
+                b8(0xe8);
+                b8(load[k % 3][0]);
+                b8(0x40 | (load[k % 3][1] << 3) | (code32() ? 3 : 7));
+                b8(0);
+                b8(after[k / 3][0]);
+                b8(after[k / 3][1]);
+                end_case();
+        }
+}
+
 #define SEQUENCES 3000
 static void sequences(void) {
         static const char *const names[3] = {"a sequence", "a sequence, x87", "a sequence, MMX"};
@@ -1927,6 +1953,7 @@ int test_ops(void (*exec)(int cycs), int dynarec, int only) {
         mmx_ops();
         sequences();
         mixed_sequences();
+        top_sequences();
         missing = only ? 0 : check_tables();
         if (on_hardware)
                 printf("only the chip checks a segment in %d runs; EFLAGS.RF differs in %d frames, a page fault's W/R bit in %d, an x87 stack fault in %d\n",
