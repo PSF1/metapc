@@ -11,7 +11,7 @@
   targets of jumps and calls, the entries of the tasks) is a JMP to itself,
   so that the test finds the CPU there, just as the transfer left it.
 
-  Copyright (C) 2026 Pedro A. Pelaez
+  Copyright (C) 2026, 2027 Pedro A. Pelaez
   Licensed under the GNU General Public License, version 2 (see COPYING).
 */
 #include <stdarg.h>
@@ -355,7 +355,7 @@ static void with_paging(uint32_t absent) {
 
 /* The code that loads the tables and goes to the starting ring; run it all */
 static void go(void) {
-        int data = start_ring == 3 ? DS3 : DS0, c;
+        int data = start_ring == 3 ? DS3 : start_ring == 1 ? DS1 : DS0, c;
 
         put(2, 0xeb, 0xfe);
         code_pos = TEST_PROGRAM_ENTRY;
@@ -1169,6 +1169,563 @@ static void v86(void) {
         fault(GP, CONF0, i);
 }
 
+/* ---- Paging ---- */
+
+/* What the cases touch: linear LIN and the page after it, which the second
+   entry of the page directory maps to the page at FRAME and the next one. */
+#define PAGE_TABLE2 0x62000
+#define FRAME 0x64000
+#define LIN 0x400000
+#define PTE1 (PAGE_TABLE2)
+#define PTE2 (PAGE_TABLE2 + 4)
+#define PDE1 (PAGE_DIR + 4)
+#define PRESENT 1
+#define WRITE 2
+#define USER 4
+#define ACCESSED 0x20
+#define DIRTY 0x40
+#define ALL (PRESENT | WRITE | USER)
+#define RING0_ONLY (PRESENT | WRITE)
+#define READ_ONLY (PRESENT | USER)
+
+static void map_pages(int pde, int pte1, int pte2) {
+        with_paging(0xffffffff);
+        wr32(PDE1, PAGE_TABLE2 | pde);
+        wr32(PTE1, FRAME | pte1);
+        wr32(PTE2, (FRAME + 0x1000) | pte2);
+}
+static void mov_ebx(uint32_t v) {
+        put(1, 0xbb);
+        put32(v);
+}
+static void mov_ecx(uint32_t v) {
+        put(1, 0xb9);
+        put32(v);
+}
+static void set_wp(void) { /* CR0.WP, at ring 0 */
+        put(3, 0x0f, 0x20, 0xc0); /* movl %cr0, %eax */
+        put(1, 0x0d);             /* orl $0x10000, %eax */
+        put32(0x10000);
+        put(3, 0x0f, 0x22, 0xc0); /* movl %eax, %cr0 */
+}
+
+static void paged_memory(void) {
+        /* An instruction on the doubleword at EBX, LIN + offset, with EAX =
+           11223344h. Access rights: 80386 manual 6.4 and SDM volume 3, 4.6;
+           accessed and dirty bits: 80386 manual 5.2.4.3; error code and CR2:
+           9.8.14 there. Every access of ring 3 is a user's (4 in the code).
+           The W/R bit of an instruction that reads what it is to write is
+           not checked: it depends on the CPU. */
+        static const struct {
+                const char *name;
+                int op[3], length, ring, wp, pde, pte1, pte2, offset, error;
+                uint32_t address;
+                int a1, a2; /* the bits set in the entries of the first and the second page (-1: not checked) */
+        } t[] = {
+#define LOAD {0x8b, 0x03}, 2
+#define STORE {0x89, 0x03}, 2
+#define ADD_TO {0x01, 0x03}, 2
+#define PUSH_IT {0xff, 0x33}, 2
+#define XCHG_IT {0x87, 0x03}, 2
+#define CMP_IT {0x39, 0x03}, 2
+#define A ACCESSED
+#define AD (ACCESSED | DIRTY)
+                {"a read", LOAD, 0, 0, ALL, ALL, ALL, 0x10, -1, 0, A, 0},
+                {"a write", STORE, 0, 0, ALL, ALL, ALL, 0x10, -1, 0, AD, 0},
+                {"a read at ring 3", LOAD, 3, 0, ALL, ALL, ALL, 0x10, -1, 0, A, 0},
+                {"a write at ring 3", STORE, 3, 0, ALL, ALL, ALL, 0x10, -1, 0, AD, 0},
+                {"ADD to memory", ADD_TO, 3, 0, ALL, ALL, ALL, 0x10, -1, 0, AD, 0},
+                {"XCHG with memory", XCHG_IT, 3, 0, ALL, ALL, ALL, 0x10, -1, 0, AD, 0},
+                {"CMP with memory", CMP_IT, 3, 0, ALL, ALL, ALL, 0x10, -1, 0, A, 0},
+                {"PUSH from memory", PUSH_IT, 3, 0, ALL, ALL, ALL, 0x10, -1, 0, A, 0},
+                {"a read across two pages", LOAD, 3, 0, ALL, ALL, ALL, 0xffe, -1, 0, A, A},
+                {"a write across two pages", STORE, 3, 0, ALL, ALL, ALL, 0xffe, -1, 0, AD, AD},
+                {"a read, no page", LOAD, 0, 0, ALL, 0, ALL, 0x10, 0, 0x10, 0, 0},
+                {"a write, no page", STORE, 0, 0, ALL, 0, ALL, 0x10, 2, 0x10, 0, 0},
+                {"a read at ring 3, no page", LOAD, 3, 0, ALL, WRITE | USER, ALL, 0x10, 4, 0x10, 0, 0},
+                {"a write at ring 3, no page", STORE, 3, 0, ALL, WRITE | USER, ALL, 0x10, 6, 0x10, 0, 0},
+                {"a read, no page table", LOAD, 0, 0, 0, ALL, ALL, 0x10, 0, 0x10, 0, 0},
+                {"a write at ring 3, no page table", STORE, 3, 0, WRITE | USER, ALL, ALL, 0x10, 6, 0x10, 0, 0},
+                {"a write at ring 0 to a read-only page", STORE, 0, 0, ALL, READ_ONLY, ALL, 0x10, -1, 0, AD, 0},
+                {"a write at ring 0 to a read-only page table", STORE, 0, 0, READ_ONLY, ALL, ALL, 0x10, -1, 0, AD, 0},
+                {"a write to a read-only page with WP set", STORE, 0, 1, ALL, READ_ONLY, ALL, 0x10, 3, 0x10, 0, 0},
+                {"a write to a read-only page table with WP set", STORE, 0, 1, READ_ONLY, ALL, ALL, 0x10, 3, 0x10, 0, 0},
+                {"a read of a read-only page with WP set", LOAD, 0, 1, ALL, READ_ONLY, ALL, 0x10, -1, 0, A, 0},
+                {"a write to ring 0's read-only page with WP set", STORE, 0, 1, ALL, PRESENT, ALL, 0x10, 3, 0x10, 0, 0},
+                {"a write at ring 3 to a read-only page", STORE, 3, 0, ALL, READ_ONLY, ALL, 0x10, 7, 0x10, 0, 0},
+                {"a write at ring 3 to a read-only page table", STORE, 3, 0, READ_ONLY, ALL, ALL, 0x10, 7, 0x10, 0, 0},
+                {"a read at ring 3 of a read-only page", LOAD, 3, 0, ALL, READ_ONLY, ALL, 0x10, -1, 0, A, 0},
+                {"a read at ring 3 of ring 0's page", LOAD, 3, 0, ALL, RING0_ONLY, ALL, 0x10, 5, 0x10, 0, 0},
+                {"a write at ring 3 to ring 0's page", STORE, 3, 0, ALL, RING0_ONLY, ALL, 0x10, 7, 0x10, 0, 0},
+                {"a read at ring 3, ring 0's page table", LOAD, 3, 0, RING0_ONLY, ALL, ALL, 0x10, 5, 0x10, 0, 0},
+                {"a read at ring 1 of ring 0's page", LOAD, 1, 0, ALL, RING0_ONLY, ALL, 0x10, -1, 0, A, 0},
+                {"a write across pages, the first not there", STORE, 3, 0, ALL, 0, ALL, 0xffe, 6, 0xffe, 0, 0},
+                {"a read across pages, the first not there", LOAD, 3, 0, ALL, 0, ALL, 0xffe, 4, 0xffe, 0, 0},
+                {"ADD to a read-only page", ADD_TO, 3, 0, ALL, READ_ONLY, ALL, 0x10, 7, 0x10, -1, 0},
+                {"ADD to a page not there", ADD_TO, 3, 0, ALL, 0, ALL, 0x10, -2, 0x10, 0, 0},
+                {"PUSH from a page not there", PUSH_IT, 3, 0, ALL, 0, ALL, 0x10, 4, 0x10, 0, 0},
+#undef A
+#undef AD
+        };
+        char name[96];
+        uint32_t i;
+        size_t c;
+
+        for (c = 0; c < sizeof(t) / sizeof(t[0]); c++) {
+                int k;
+
+                snprintf(name, sizeof(name), "paging: %s", t[c].name);
+                begin(name, t[c].ring, 0);
+                map_pages(t[c].pde, t[c].pte1, t[c].pte2);
+                memset(&ram[FRAME], 0xa5, 0x2000);
+                if (t[c].wp)
+                        set_wp();
+                mov_eax(0x11223344);
+                mov_ebx(LIN + t[c].offset);
+                i = here();
+                for (k = 0; k < t[c].length; k++)
+                        put(1, t[c].op[k]);
+                go();
+                if (t[c].error == -1)
+                        at(i + t[c].length, start_cs, start_ss, t[c].op[0] == 0xff ? start_esp - 4 : start_esp);
+                else {
+                        if (t[c].error == -2) {
+                                fault(PF, rd32(ESP), i);
+                                EQ("the error code but for W/R", rd32(ESP) & ~2, start_ring ? 4 : 0);
+                        } else
+                                fault(PF, t[c].error, i);
+                        EQ("CR2", cr2, LIN + t[c].address);
+                        EQ("EAX", EAX, 0x11223344);
+                        EQ("the memory", rd32(FRAME + 0xffc), 0xa5a5a5a5);
+                        EQ("the memory", rd32(FRAME + 0x1000), 0xa5a5a5a5);
+                }
+                if (t[c].a1 >= 0)
+                        EQ("the first page's entry", rd32(PTE1), FRAME | t[c].pte1 | t[c].a1);
+                EQ("the second page's entry", rd32(PTE2), (FRAME + 0x1000) | t[c].pte2 | t[c].a2);
+                if (t[c].error == -1)
+                        EQ("the page table's entry", rd32(PDE1) & ~DIRTY, PAGE_TABLE2 | t[c].pde | ACCESSED);
+        }
+
+        /* an instruction that faults leaves the registers as they were */
+        begin("paging: POP to a page not there", 3, 0);
+        map_pages(ALL, 0, 0);
+        push(0x1234);
+        mov_ebx(LIN);
+        i = here();
+        put(2, 0x8f, 0x03);
+        go();
+        fault_esp(PF, 6, i, start_esp - 4);
+
+        begin("paging: CALL with its stack on a page not there", 3, 0);
+        map_pages(ALL, 0, 0);
+        put(1, 0xbc); /* movl $LIN + 0x1000, %esp */
+        put32(LIN + 0x1000);
+        i = here();
+        put(1, 0xe8);
+        put32(0x100);
+        go();
+        fault_esp(PF, 6, i, LIN + 0x1000);
+        EQ("CR2", cr2, LIN + 0xffc);
+
+        begin("paging: PUSHA into a page not there", 3, 0);
+        map_pages(ALL, 0, ALL);
+        put(1, 0xbc);
+        put32(LIN + 0x1010);
+        i = here();
+        put(1, 0x60);
+        go();
+        fault_esp(PF, 6, i, LIN + 0x1010);
+
+        begin("paging: POPA from a page not there", 3, 0);
+        map_pages(ALL, ALL, 0);
+        memset(&ram[FRAME], 0x77, 0x1000);
+        put(1, 0xbc);
+        put32(LIN + 0xff0);
+        i = here();
+        put(1, 0x61);
+        go();
+        fault_esp(PF, 4, i, LIN + 0xff0);
+        EQ("CR2", cr2, LIN + 0x1000);
+
+        begin("paging: ENTER with its stack on a page not there", 3, 0);
+        map_pages(ALL, 0, ALL);
+        put(1, 0xbc);
+        put32(LIN + 0x1000);
+        put(1, 0xbd); /* movl, %ebp */
+        put32(0x12345678);
+        i = here();
+        put(4, 0xc8, 0x10, 0, 0);
+        go();
+        fault_esp(PF, 6, i, LIN + 0x1000);
+        EQ("EBP", EBP, 0x12345678);
+
+        /* and string instructions stop where the fault is */
+        begin("paging: REP MOVSD into a page not there", 3, 0);
+        map_pages(ALL, ALL, 0);
+        mov_ecx(8);
+        put(1, 0xbe); /* movl, %esi */
+        put32(CODE);
+        put(1, 0xbf); /* movl, %edi */
+        put32(LIN + 0xff4);
+        i = here();
+        put(2, 0xf3, 0xa5);
+        go();
+        fault(PF, 6, i);
+        EQ("CR2", cr2, LIN + 0x1000);
+        EQ("ECX", ECX, 5);
+        EQ("ESI", ESI, CODE + 12);
+        EQ("EDI", EDI, LIN + 0x1000);
+        EQ("the last doubleword copied", rd32(FRAME + 0xffc), rd32(CODE + 8));
+
+        begin("paging: REP STOSB down into a page not there", 3, 0);
+        map_pages(ALL, 0, ALL);
+        mov_eax(0x5a);
+        mov_ecx(0x20);
+        put(1, 0xbf);
+        put32(LIN + 0x1007);
+        put(1, 0xfd); /* std */
+        i = here();
+        put(2, 0xf3, 0xaa);
+        go();
+        fault(PF, 6, i);
+        EQ("CR2", cr2, LIN + 0xfff);
+        EQ("ECX", ECX, 0x18);
+        EQ("EDI", EDI, LIN + 0xfff);
+        EQ("the last byte stored", rd8(FRAME + 0x1000), 0x5a);
+
+        begin("paging: REPE CMPSB runs into a page not there", 3, 0);
+        map_pages(ALL, ALL, 0);
+        mov_ecx(0x100);
+        put(1, 0xbe);
+        put32(LIN + 0xff8);
+        put(1, 0xbf);
+        put32(FRAME + 0xff8);
+        i = here();
+        put(2, 0xf3, 0xa6);
+        go();
+        fault(PF, 4, i);
+        EQ("ECX", ECX, 0xf8);
+        EQ("ESI", ESI, LIN + 0x1000);
+        EQ("EDI", EDI, FRAME + 0x1000);
+
+        /* instruction fetches */
+        begin("paging: a jump to a page not there", 3, 0);
+        map_pages(ALL, 0, 0);
+        put(1, 0xe9);
+        put32(LIN + 0x123 - (here() + 4));
+        go();
+        fault(PF, 4, LIN + 0x123);
+        EQ("CR2", cr2, LIN + 0x123);
+
+        begin("paging: a jump to ring 0's page at ring 3", 3, 0);
+        map_pages(ALL, RING0_ONLY, 0);
+        put(1, 0xe9);
+        put32(LIN + 0x123 - (here() + 4));
+        go();
+        fault(PF, 5, LIN + 0x123);
+        EQ("CR2", cr2, LIN + 0x123);
+
+        begin("paging: an instruction that goes on in a page not there", 3, 0);
+        map_pages(ALL, ALL, 0);
+        put(1, 0xe9);
+        put32(LIN + 0xffd - (here() + 4));
+        ram[FRAME + 0xffd] = 0xb8;
+        go();
+        fault(PF, 4, LIN + 0xffd);
+        EQ("CR2", cr2, LIN + 0x1000);
+
+        /* the CPU's own accesses are ring 0's, whatever the CPL */
+        begin("paging: ring 3 loads a segment, the GDT on ring 0's page", 3, 0);
+        with_paging(0xffffffff);
+        wr32(PAGE_TABLE + (GDT >> 12) * 4, (GDT & ~0xfff) | RING0_ONLY);
+        load_seg(TO_ES, DS3);
+        i = here();
+        go();
+        at(i, CS3, DS3, start_esp);
+        EQ("ES", ES, DS3);
+
+        begin("paging: an INT from ring 3, the stack on ring 0's page", 3, 0);
+        with_paging(0xffffffff);
+        wr32(PAGE_TABLE + ((ESP0 - 4) >> 12) * 4, ((ESP0 - 4) & ~0xfff) | RING0_ONLY);
+        i = int_n(VEC);
+        go();
+        fault(VEC, -1, i + 2);
+
+        /* an entry changed after it was used */
+        for (c = 0; c < 2; c++) {
+                begin(c ? "paging: CR3 written after changing an entry" : "paging: INVLPG after changing an entry", 0, 0);
+                map_pages(ALL, ALL, ALL);
+                wr32(FRAME, 0x11111111);
+                wr32(FRAME + 0x1000, 0x22222222);
+                mov_ebx(LIN);
+                put(2, 0x8b, 0x13); /* movl (%ebx), %edx */
+                put(2, 0xc7, 0x05); /* movl, PTE1 */
+                put32(PTE1);
+                put32((FRAME + 0x1000) | ALL);
+                if (c)
+                        put(6, 0x0f, 0x20, 0xd8, 0x0f, 0x22, 0xd8);
+                else
+                        put(3, 0x0f, 0x01, 0x3b); /* invlpg (%ebx) */
+                put(2, 0x8b, 0x0b); /* movl (%ebx), %ecx */
+                i = here();
+                go();
+                at(i, CS0, DS0, start_esp);
+                EQ("the first read", EDX, 0x11111111);
+                EQ("the second read", ECX, 0x22222222);
+        }
+
+        begin("paging: a page of 4 MB", 0, 0);
+        with_paging(0xffffffff);
+        wr32(PDE1, 0x80 | ALL); /* onto the first 4 MB */
+        put(3, 0x0f, 0x20, 0xe0); /* movl %cr4, %eax */
+        put(3, 0x83, 0xc8, 0x10); /* orl $0x10, %eax */
+        put(3, 0x0f, 0x22, 0xe0); /* movl %eax, %cr4 */
+        mov_ebx(LIN + FRAME + 0x10);
+        mov_eax(0x11223344);
+        put(2, 0x89, 0x03);
+        i = here();
+        go();
+        at(i, CS0, DS0, start_esp);
+        EQ("the memory", rd32(FRAME + 0x10), 0x11223344);
+}
+
+/* ---- Who may run what ---- */
+
+static void privileges(void) {
+        /* at ring 3 and ring 1 with IOPL 0, and in V86 mode with IOPL 0 and 3:
+           the vector, or 0 when it runs. 80386 manual 6.3.5 and 15.4; SDM
+           volume 2 (each instruction's exceptions). EBX is the address of
+           16 bytes the CPU can use. */
+        static const struct {
+                const char *name;
+                int length, op[5];
+                int ring, v86, v86_iopl3;
+        } t[] = {
+                {"HLT", 1, {0xf4}, GP, GP, GP},
+                {"CLTS", 2, {0x0f, 0x06}, GP, GP, GP},
+                {"LGDT", 3, {0x0f, 0x01, 0x13}, GP, GP, GP},
+                {"LIDT", 3, {0x0f, 0x01, 0x1b}, GP, GP, GP},
+                {"LMSW", 3, {0x0f, 0x01, 0xf0}, GP, GP, GP},
+                {"LLDT", 3, {0x0f, 0x00, 0xd0}, GP, 6, 6},
+                {"LTR", 3, {0x0f, 0x00, 0xd8}, GP, 6, 6},
+                {"MOV from CR0", 3, {0x0f, 0x20, 0xc0}, GP, GP, GP},
+                {"MOV to CR3", 3, {0x0f, 0x22, 0xd8}, GP, GP, GP},
+                {"MOV from DR7", 3, {0x0f, 0x21, 0xf8}, GP, GP, GP},
+                {"MOV to DR7", 3, {0x0f, 0x23, 0xf8}, GP, GP, GP},
+                {"INVLPG", 3, {0x0f, 0x01, 0x3b}, GP, GP, GP},
+                {"CLI", 1, {0xfa}, GP, GP, 0},
+                {"STI", 1, {0xfb}, GP, GP, 0},
+                {"IN AL, 80h", 2, {0xe4, 0x80}, GP, GP, GP},
+                {"OUT DX, AL", 1, {0xee}, GP, GP, GP},
+                {"INSB", 1, {0x6c}, GP, GP, GP},
+                {"OUTSB", 1, {0x6e}, GP, GP, GP},
+                {"PUSHF", 1, {0x9c}, 0, GP, 0},
+                {"POPF", 1, {0x9d}, 0, GP, 0},
+                {"SMSW", 3, {0x0f, 0x01, 0xe0}, 0, 0, 0},
+                {"SLDT", 3, {0x0f, 0x00, 0xc0}, 0, 6, 6},
+                {"STR", 3, {0x0f, 0x00, 0xc8}, 0, 6, 6},
+                {"LAR", 3, {0x0f, 0x02, 0xc0}, 0, 6, 6},
+                {"LSL", 3, {0x0f, 0x03, 0xc0}, 0, 6, 6},
+                {"VERR", 3, {0x0f, 0x00, 0xe0}, 0, 6, 6},
+                {"ARPL", 2, {0x63, 0xc0}, 0, 6, 6},
+                {"UD2", 2, {0x0f, 0x0b}, 6, 6, 6},
+                {"MOV to CS", 2, {0x8e, 0xc8}, 6, 6, 6},
+                {"LES with a register", 2, {0xc4, 0xc0}, 6, 6, 6},
+                {"LEA with a register", 2, {0x8d, 0xc0}, 6, 6, 6},
+                {"LOCK NOP", 2, {0xf0, 0x90}, 6, 6, 6},
+                {"LOCK ADD to a register", 3, {0xf0, 0x01, 0xc0}, 6, 6, 6},
+                {"LOCK MOV to memory", 3, {0xf0, 0x89, 0x03}, 6, 6, 6},
+                {"LOCK CMP with memory", 3, {0xf0, 0x39, 0x03}, 6, 6, 6},
+                {"DIV by 0", 2, {0xf7, 0xf1}, 0xff, 0xff, 0xff},
+                {"AAM 0", 2, {0xd4, 0x00}, 0xff, 0xff, 0xff},
+                {"BOUND, outside", 2, {0x62, 0x03}, 5, 5, 5},
+        };
+        static const struct {
+                const char *name;
+                int ring, iopl;
+        } from[] = {{"at ring 3", 3, 0}, {"at ring 1", 1, 0}, {"in V86 mode, IOPL 0", V86, 0}, {"in V86 mode, IOPL 3", V86, 3}};
+        char name[96];
+        uint32_t i;
+        size_t c, f;
+
+        for (c = 0; c < sizeof(t) / sizeof(t[0]); c++)
+                for (f = 0; f < sizeof(from) / sizeof(from[0]); f++) {
+                        int want = from[f].ring != V86 ? t[c].ring : from[f].iopl ? t[c].v86_iopl3 : t[c].v86, k;
+
+                        snprintf(name, sizeof(name), "%s %s", t[c].name, from[f].name);
+                        begin(name, from[f].ring, from[f].iopl << 12);
+                        if (from[f].ring == V86) { /* 16-bit code: the 32-bit forms of these */
+                                put(2, 0x66, 0xb8); /* movl $0x12345, %eax */
+                                put32(0x12345);
+                                put(4, 0xbb, 0, 1, 0xb9); /* movw $0x100, %bx; movw $0, %cx */
+                                put16(0);
+                                put(3, 0xba, 0x80, 0); /* movw $0x80, %dx */
+                        } else {
+                                mov_eax(0x12345);
+                                mov_ebx(FRAME);
+                                mov_ecx(0);
+                                put(1, 0xba);
+                                put32(0x80);
+                        }
+                        i = here();
+                        for (k = 0; k < t[c].length; k++)
+                                put(1, t[c].op[k]);
+                        go();
+                        if (!want) {
+                                if (cs + cpu_state.pc != i + t[c].length)
+                                        bad("the CPU is at %04x:%08x, should go on", CS, cpu_state.pc);
+                        } else if (want == 0x101) /* a trap: the next instruction */
+                                fault(1, -1, i + t[c].length);
+                        else
+                                fault(want == 0xff ? 0 : want, want == GP ? 0 : -1, i);
+                }
+
+        /* the I/O permission bit map: 80386 manual 8.3.2 */
+        {
+                static const struct {
+                        const char *name;
+                        int op[3], length, ring;
+                        int map, limit; /* the base of the map, and the TSS's limit */
+                        int denied;
+                } io[] = {
+                        {"a byte allowed", {0xe4, 0x80}, 2, 3, 0x68, 0x88, 0},
+                        {"a byte denied", {0xe4, 0x81}, 2, 3, 0x68, 0x88, 1},
+                        {"a word with its second byte denied", {0x66, 0xe5, 0x80}, 3, 3, 0x68, 0x88, 1},
+                        {"a word allowed", {0x66, 0xe5, 0x86}, 3, 3, 0x68, 0x88, 0},
+                        {"a doubleword across two bytes of the map, denied", {0xe5, 0x8f}, 2, 3, 0x68, 0x88, 1},
+                        {"past the TSS's limit", {0xe4, 0x80}, 2, 3, 0x68, 0x77, 1},
+                        {"with the map's base past the limit", {0xe4, 0x80}, 2, 3, 0x200, 0x88, 1},
+                        {"a byte allowed in V86 mode", {0xe4, 0x80}, 2, V86, 0x68, 0x88, 0},
+                        {"a byte denied in V86 mode", {0xe4, 0x81}, 2, V86, 0x68, 0x88, 1},
+                };
+                int iopl;
+
+                for (c = 0; c < sizeof(io) / sizeof(io[0]); c++)
+                        for (iopl = 0; iopl < 4; iopl += 3) {
+                                int k, denied = io[c].denied && !(iopl && io[c].ring != V86);
+
+                                snprintf(name, sizeof(name), "I/O map, IOPL %d: %s", iopl, io[c].name);
+                                begin(name, io[c].ring, iopl << 12);
+                                desc(SEL_A, TSS_A, io[c].limit, P | T_TSS32, 0);
+                                wr16(TSS_A + 0x66, io[c].map);
+                                wr16(TSS_A + 0x68 + 0x10, 0x0102); /* ports 81h and 88h */
+                                ram[TSS_A + 0x68 + 0x12] = 0x04;  /* and 92h */
+                                i = here();
+                                for (k = 0; k < io[c].length; k++)
+                                        put(1, io[c].op[k]);
+                                go();
+                                if (denied)
+                                        fault(GP, 0, i);
+                                else if (cs + cpu_state.pc != i + io[c].length)
+                                        bad("the CPU is at %04x:%08x, should go on", CS, cpu_state.pc);
+                        }
+        }
+
+        /* POPF: SDM volume 2, POPF, and its table of the flags each ring changes */
+        {
+                static const struct {
+                        const char *name;
+                        int ring, iopl, flags, want;
+                } p[] = {
+                        {"ring 0", 0, 0, 0x3202, 0x3202},
+                        {"ring 3, IOPL 0", 3, 0, 0x3202, 0x0002},
+                        {"ring 3, IOPL 3", 3, 3, 0x0202, 0x3202},
+                        {"ring 1, IOPL 1", 1, 1, 0x3202, 0x1202},
+                        {"ring 3, IOPL 1", 3, 1, 0x3202, 0x1002},
+                        {"ring 3, NT and the reserved bits", 3, 0, 0xffff & ~0x3300, 0x4cd7},
+                };
+
+                for (c = 0; c < sizeof(p) / sizeof(p[0]); c++) {
+                        snprintf(name, sizeof(name), "POPFD at %s", p[c].name);
+                        begin(name, p[c].ring, p[c].iopl << 12);
+                        push(p[c].flags);
+                        put(1, 0x9d);
+                        i = here();
+                        go();
+                        at(i, start_cs, start_ss, start_esp);
+                        flags_rebuild();
+                        EQ("FLAGS", cpu_state.flags, p[c].want);
+                }
+        }
+        begin("IRETD at ring 3 leaves IOPL and IF", 3, 0);
+        push(0x3202);
+        push(CS3);
+        push(TARGET);
+        put(1, IRETD);
+        go();
+        at(TARGET, CS3, DS3, start_esp);
+        flags_rebuild();
+        EQ("FLAGS", cpu_state.flags, 2);
+
+        /* the coprocessor's traps: CR0.EM, TS and MP (80386 manual 11.2.1, SDM volume 2, WAIT) */
+        for (c = 0; c < 8; c++) {
+                for (f = 0; f < 2; f++) {
+                        int traps = f ? (c & 5) == 5 : c & 6;
+
+                        snprintf(name, sizeof(name), "%s with MP %d, EM %d, TS %d", f ? "FWAIT" : "FLD1", (int)c & 1, (int)(c >> 1) & 1,
+                                 (int)c >> 2);
+                        begin(name, 0, 0);
+                        put(3, 0x0f, 0x20, 0xc0);
+                        put(3, 0x83, 0xe0, 0xf1); /* andl $~0xe, %eax */
+                        put(3, 0x83, 0xc8, (int)c << 1);
+                        put(3, 0x0f, 0x22, 0xc0);
+                        i = here();
+                        if (f)
+                                put(1, 0x9b);
+                        else
+                                put(2, 0xd9, 0xe8);
+                        go();
+                        if (traps)
+                                fault(7, -1, i);
+                        else
+                                at(i + 2 - f, CS0, DS0, start_esp);
+                }
+        }
+}
+
+/* Single stepping: 80386 manual 12.3.1.4, and 12.2 for DR6 */
+static void single_step(void) {
+        uint32_t i;
+        int c;
+
+        for (c = 0; c < 2; c++) {
+                begin(c ? "a single step at ring 3" : "a single step at ring 0", c * 3, 0);
+                push(0x102);
+                put(1, 0x9d); /* popfd: TF counts from the next one */
+                i = op1(0x90);
+                put(1, 0x90);
+                go();
+                fault(1, -1, i + 1);
+                EQ("TF in the saved EFLAGS", rd32(ESP + 8) & 0x100, 0x100);
+                flags_rebuild();
+                EQ("TF", cpu_state.flags & 0x100, 0);
+        }
+        begin("no single step between MOV to SS and the next instruction", 0, 0);
+        mov_eax(DS0);
+        push(0x102);
+        put(1, 0x9d);
+        put(2, 0x8e, 0xd0);
+        i = op1(0x90);
+        put(1, 0x90);
+        go();
+        fault(1, -1, i + 1);
+
+        begin("a single step over a jump", 0, 0);
+        push(0x102);
+        put(1, 0x9d);
+        i = here();
+        put(5, 0xeb, 0x02, 0x90, 0x90, 0x90);
+        go();
+        fault(1, -1, i + 4);
+
+        begin("INT with TF set: its handler is not stepped", 3, 0);
+        push(0x102);
+        put(1, 0x9d);
+        i = int_n(VEC);
+        go();
+        fault(VEC, -1, i + 2);
+}
+
 /* ---- Task switches ---- */
 
 #define ACCESS(sel) rd8(desc_addr(sel) + 5)
@@ -1427,6 +1984,9 @@ int test_pmode(void (*exec)(int cycs)) {
         returns();
         interrupts();
         v86();
+        paged_memory();
+        privileges();
+        single_step();
         task_switches();
         jumps_and_calls(); /* last: a stack past the GDT ended MetaPC */
         if (failures) {

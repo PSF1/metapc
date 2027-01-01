@@ -13,7 +13,7 @@
   MSRs and port accesses. And the chip is a current one: what an older one does
   otherwise, or what the manuals leave undefined, it does not tell.
 
-  Copyright (C) 2026 Pedro A. Pelaez
+  Copyright (C) 2027 Pedro A. Pelaez
   Licensed under the GNU General Public License, version 2 (see COPYING).
 */
 #include <stdio.h>
@@ -299,6 +299,7 @@ static void save_state(void) {
         cr2 = v[R_CR2].Reg32;
         cr3 = v[R_CR3].Reg32;
         cr4 = v[R_CR4].Reg32;
+        dr[6] = v[R_DR6].Reg32;
         use32 = v[R_CS].Segment.Default ? 0x300 : 0;
         stack32 = v[R_SS].Segment.Default;
         for (c = 0; c < 8; c++) {
@@ -368,8 +369,26 @@ void hw_exec(int cycs) {
                         hw_unsupported = 1;
                         ended = 1;
                         break;
-                case WHvRunVpExitReasonX64Halt:
                 case WHvRunVpExitReasonException:
+                        if (!hw_stop_at) { /* a debug exception of the program's own: it gets it */
+                                static const WHV_REGISTER_NAME next[3] = {WHvRegisterPendingInterruption, WHvX64RegisterRip,
+                                                                          WHvX64RegisterDr6};
+                                WHV_REGISTER_VALUE n[3];
+
+                                memset(n, 0, sizeof(n));
+                                n[0].PendingInterruption.InterruptionPending = 1;
+                                n[0].PendingInterruption.InterruptionType = WHvX64PendingException;
+                                n[0].PendingInterruption.InterruptionVector = x.VpException.ExceptionType;
+                                n[1].Reg64 = x.VpContext.Rip;
+                                if (x.VpException.InstructionByteCount && x.VpException.InstructionBytes[0] == 0xf1)
+                                        n[1].Reg64++; /* ICEBP: a trap */
+                                n[2].Reg64 = 0xffff0ff0 | x.VpException.ExceptionParameter;
+                                check(set_registers(partition, 0, next, 3, n), "raising an exception");
+                                continue;
+                        }
+                        ended = 1;
+                        break;
+                case WHvRunVpExitReasonX64Halt:
                 case WHvRunVpExitReasonCanceled:
                         ended = 1;
                         break;

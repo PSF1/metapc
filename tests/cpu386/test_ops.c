@@ -37,7 +37,7 @@
 
   "check ops" runs it all, "check ops:N" only case N, with what it does.
 
-  Copyright (C) 2026 Pedro A. Pelaez
+  Copyright (C) 2026, 2027 Pedro A. Pelaez
   Licensed under the GNU General Public License, version 2 (see COPYING).
 */
 #include <math.h>
@@ -717,6 +717,13 @@ static uint32_t undefined_flags(void) {
 static int known_difference(const machine_t *a, const machine_t *b) {
         uint32_t hw_at = b->cpu.seg_cs.base + b->cpu.pc, at = a->cpu.seg_cs.base + a->cpu.pc;
 
+        if (t.flags & F_MMX) { /* with an operand size prefix these are SSE2's */
+                int c;
+
+                for (c = 0; c < t.len && strchr("\x26\x2e\x36\x3e\x64\x65\x66\x67", t.code[c]); c++)
+                        if (t.code[c] == 0x66)
+                                return 1;
+        }
         if (hw_at != at && (hw_at == HANDLERS + 13 * 16 || hw_at == HANDLERS + 12 * 16)) {
                 if (only_case)
                         printf("only the chip raises exception %u\n", (hw_at - HANDLERS) >> 4);
@@ -748,7 +755,7 @@ static void compare_hardware(const machine_t *a, const machine_t *b, const uint8
         SAME_SEL("GS", seg_gs);
         if ((a->s_cr2 ^ b->s_cr2) >> 12)
                 differ("CR2", -1, a->s_cr2, b->s_cr2);
-        if (x->npxs & 0x40) { /* MetaPC has no stack fault */
+        if (y->npxs & 0x40) { /* MetaPC has no stack fault */
                 known_stack++;
                 return;
         }
@@ -790,6 +797,9 @@ static void compare_hardware(const machine_t *a, const machine_t *b, const uint8
                                         continue;
                                 /* a float stored rounding another way: test_x87.c */
                                 if ((t.flags & F_FPU) && (x->npxc & 0xc00))
+                                        continue;
+                                /* FNSTCW: the chip runs with 53 bits of precision */
+                                if (!strcmp(t.name, "FPU D9") && (mem_a[at + i] ^ mem_b[at + i]) == 1)
                                         continue;
                                 if (frame && off == 0 && (mem_a[at + i] ^ mem_b[at + i]) == 2) {
                                         known_rmw++;
