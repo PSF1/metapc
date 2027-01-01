@@ -384,6 +384,17 @@ static int opPOPL_a32(uint32_t fetchdat) {
         return cpu_state.abrt;
 }
 
+/*ENTER faults if a write to the new top of the stack would (Intel SDM volume 2).
+  The last push has been to another address: only another page can give a fault.*/
+static int enter_stack_fault(uint32_t last) {
+        uint32_t top = ss + (stack32 ? ESP : SP);
+
+        if (!(cr0 >> 31) || !((top ^ (ss + (stack32 ? last : (last & 0xffff)))) & ~0xfff))
+                return 0;
+        mmutranslatereal(top, 1);
+        return cpu_state.abrt;
+}
+
 static int opENTER_w(uint32_t fetchdat) {
         uint16_t offset = getwordf();
         int count = (fetchdat >> 16) & 31; /*the nesting level, modulo 32*/
@@ -400,8 +411,11 @@ static int opENTER_w(uint32_t fetchdat) {
                 while (--count) {
                         uint16_t tempw;
 
-                        BP -= 2;
-                        tempw = readmemw(ss, BP);
+                        if (stack32)
+                                EBP -= 2;
+                        else
+                                BP -= 2;
+                        tempw = readmemw(ss, stack32 ? EBP : BP);
                         if (cpu_state.abrt) {
                                 ESP = tempESP;
                                 EBP = tempEBP;
@@ -429,11 +443,17 @@ static int opENTER_w(uint32_t fetchdat) {
                 instr_cycles += (is486) ? 3 : 5;
         }
         BP = frame_ptr;
+        frame_ptr = ESP;
 
         if (stack32)
                 ESP -= offset;
         else
                 SP -= offset;
+        if (enter_stack_fault(frame_ptr)) {
+                ESP = tempESP;
+                EBP = tempEBP;
+                return 1;
+        }
         CLOCK_CYCLES((is486) ? 14 : 10);
         instr_cycles += (is486) ? 14 : 10;
         PREFETCH_RUN(instr_cycles, 3, -1, reads, 0, writes, 0, 0);
@@ -484,11 +504,17 @@ static int opENTER_l(uint32_t fetchdat) {
                 instr_cycles += (is486) ? 3 : 5;
         }
         EBP = frame_ptr;
+        frame_ptr = ESP;
 
         if (stack32)
                 ESP -= offset;
         else
                 SP -= offset;
+        if (enter_stack_fault(frame_ptr)) {
+                ESP = tempESP;
+                EBP = tempEBP;
+                return 1;
+        }
         CLOCK_CYCLES((is486) ? 14 : 10);
         instr_cycles += (is486) ? 14 : 10;
         PREFETCH_RUN(instr_cycles, 3, -1, reads, 0, writes, 0, 0);

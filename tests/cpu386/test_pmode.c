@@ -1351,6 +1351,27 @@ static void paged_memory(void) {
         fault_esp(PF, 4, i, LIN + 0xff0);
         EQ("CR2", cr2, LIN + 0x1000);
 
+        /* SDM volume 2, ENTER: a page fault "whenever a write using the final value of the stack pointer would do so" */
+        for (c = 0; c < 3; c++) {
+                static const char *const names[3] = {"paging: ENTER, its local variables from a page not there",
+                                                     "paging: ENTER, its local variables from a read-only page",
+                                                     "paging: ENTER with 16-bit operands, its local variables from a page not there"};
+
+                begin(names[c], 3, 0);
+                map_pages(ALL, c == 1 ? READ_ONLY : 0, ALL);
+                put(1, 0xbd); /* movl $FRAME, %ebp */
+                put32(FRAME);
+                put(1, 0xbc); /* movl $LIN + 1004h, %esp */
+                put32(LIN + 0x1004);
+                i = here();
+                if (c == 2)
+                        put(1, 0x66);
+                put(4, 0xc8, 0x10, 0, 0); /* enter $16, $0 */
+                go();
+                fault_esp(PF, c == 1 ? 7 : 6, i, LIN + 0x1004);
+                EQ("EBP", EBP, FRAME);
+        }
+
         begin("paging: ENTER with its stack on a page not there", 3, 0);
         map_pages(ALL, 0, ALL);
         put(1, 0xbc);
@@ -1762,6 +1783,24 @@ static void divisions(void) {
         }
 }
 
+/* ENTER with 16-bit operands on a 32-bit stack copies the outer frames'
+   pointers from EBP, not BP: SDM volume 2, ENTER. */
+static void enter_frames(void) {
+        uint32_t i;
+
+        begin("ENTER with 16-bit operands and a 32-bit stack", 3, 0);
+        wr32(FRAME - 4, 0x12345678);
+        wr32((FRAME & 0xffff) - 4, 0xdeadbeef);
+        put(1, 0xbd); /* movl $FRAME, %ebp */
+        put32(FRAME);
+        put(5, 0x66, 0xc8, 8, 0, 3); /* enterw $8, $3 */
+        i = here();
+        go();
+        at(i, start_cs, start_ss, start_esp - 8 - 8);
+        EQ("the frames", rd32(start_esp - 6), 0x12345678);
+        EQ("the frame temp", rd32(start_esp - 8) & 0xffff, (start_esp - 2) & 0xffff);
+}
+
 /* Single stepping: 80386 manual 12.3.1.4, and 12.2 for DR6 */
 static void single_step(void) {
         uint32_t i;
@@ -2071,6 +2110,7 @@ int test_pmode(void (*exec)(int cycs)) {
         paged_memory();
         privileges();
         divisions();
+        enter_frames();
         single_step();
         task_switches();
         jumps_and_calls(); /* last: a stack past the GDT ended MetaPC */
