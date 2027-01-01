@@ -1002,3 +1002,7 @@ add_executable(test-flash-file
         )
 target_compile_options(test-flash-file PRIVATE -fno-common)
 add_test(NAME flash-file COMMAND test-flash-file)
+
+# The same years in both of MetaPC's own copyright notices.
+add_test(NAME copyright-notices
+        COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/notices/check.cmake)

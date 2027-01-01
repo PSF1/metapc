@@ -12,7 +12,7 @@ those tests run: the higher it is, the harder it is for a bug to slip in unnotic
 
 MetaPC is a fork of [PCem](https://pcem-emulator.co.uk/), the IBM PC emulator.
 
-Copyright (C) 2026 Pedro A. Pelaez for the MetaPC changes. PCem is
+Copyright (C) 2026, 2027 Pedro A. Pelaez for the MetaPC changes. PCem is
 Copyright (C) 2007-2020 Sarah Walker and Contributors and Copyright (C) 2021-2026 Michael Manley,
 Sarah Walker and Contributors.
 
