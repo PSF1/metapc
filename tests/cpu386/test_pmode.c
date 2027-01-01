@@ -1556,6 +1556,7 @@ static void privileges(void) {
                 {"DIV by 0", 2, {0xf7, 0xf1}, 0xff, 0xff, 0xff},
                 {"AAM 0", 2, {0xd4, 0x00}, 0xff, 0xff, 0xff},
                 {"BOUND, outside", 2, {0x62, 0x03}, 5, 5, 5},
+                {"ICEBP", 1, {0xf1}, 0x101, 0x101, 0x101},
         };
         static const struct {
                 const char *name;

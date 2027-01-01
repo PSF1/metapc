@@ -25,7 +25,13 @@ static int opINT3(uint32_t fetchdat) {
 static int opINT1(uint32_t fetchdat) {
         int cycles_old = cycles;
         UNUSED(cycles_old);
-        x86_int_sw(1);
+        if (msw & 1) { /*the gate's DPL does not count, as in INT 1 it does*/
+                flags_rebuild();
+                pmodeint(1, 0);
+                trap = 0;
+                CPU_BLOCK_END();
+        } else
+                x86_int_sw(1);
         CLOCK_CYCLES((is486) ? 44 : 59);
         PREFETCH_RUN(cycles_old - cycles, 1, -1, 0, 0, 0, 0, 0);
         return 1;
