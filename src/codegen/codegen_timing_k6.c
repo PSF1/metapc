@@ -1945,7 +1945,8 @@ static __thread k6_unit_t *units;
 static __thread k6_unit_t k6_units[] = {
         {.uop_mask = (1 << UOP_ALU) | (1 << UOP_ALUX)},                           /*Integer X*/
         {.uop_mask = (1 << UOP_ALU)},                                             /*Integer Y*/
-        {.uop_mask = (1 << UOP_MEU) | (1 << UOP_MEU_SHIFT) | (1 << UOP_MEU_MUL)}, /*Multimedia*/
+        {.uop_mask = (1 << UOP_MEU) | (1 << UOP_MEU_SHIFT) | (1 << UOP_MEU_MUL) | /*Multimedia*/
+                     (1 << UOP_MEU_3DN)}, /*A K6 has no 3DNow!: they raise #UD, but are timed as any other. (MetaPC)*/
         {.uop_mask = (1 << UOP_FLOAT)},                                           /*Floating point*/
         {.uop_mask = (1 << UOP_LOAD) | (1 << UOP_FLOAD) | (1 << UOP_MLOAD)},      /*Load*/
         {.uop_mask = (1 << UOP_STORE) | (1 << UOP_FSTORE) | (1 << UOP_MSTORE)},   /*Store*/
