@@ -85,73 +85,76 @@ static inline int64_t x87_fround(double b) {
   fit (x87_fist_round()).*/
 static inline int64_t x87_fist(double b, int bits) { return x87_fist_round(b, (cpu_state.npxc >> 10) & 3, bits); }
 
-#define BIAS80 16383
-#define BIAS64 1023
+/* An extended number as a double, rounded to the nearest (the even one of
+   two), as an x87 does to store it in a double: too large gives an infinity,
+   and too small a denormal or 0. */
+static inline double x87_from80(uint64_t man, uint16_t se) {
+        union {
+                double d;
+                uint64_t i;
+        } u;
+        uint64_t sign = (uint64_t)(se >> 15) << 63, out, rest, half;
+        int exponent = (se & 0x7fff) - 16383 + 1023, shift = 11;
+
+        if ((se & 0x7fff) == 0x7fff) {
+                u.i = sign | 0x7ff0000000000000ull | ((man << 1) >> 12);
+                if ((man << 1) && !((man << 1) >> 12))
+                        u.i |= 0x0008000000000000ull; /* still a NaN */
+                return u.d;
+        }
+        u.i = sign;
+        if (!man || exponent < -52)
+                return u.d;
+        if (exponent >= 0x7ff) {
+                u.i |= 0x7ff0000000000000ull;
+                return u.d;
+        }
+        if (exponent <= 0) {
+                shift += 1 - exponent;
+                exponent = 1;
+        }
+        half = 1ull << (shift - 1);
+        out = shift == 64 ? 0 : man >> shift;
+        rest = man & (half | (half - 1));
+        if (rest > half || (rest == half && (out & 1)))
+                out++;
+        /* the digit before the point, when there is one, adds 1 to the exponent */
+        u.i |= ((uint64_t)(exponent - 1) << 52) + out;
+        return u.d;
+}
 
 static inline double x87_ld80() {
-        struct {
-                int16_t begin;
-                union {
-                        double d;
-                        uint64_t ll;
-                } eind;
-        } test;
-        test.eind.ll = readmeml(easeg, cpu_state.eaaddr);
-        test.eind.ll |= (uint64_t)readmeml(easeg, cpu_state.eaaddr + 4) << 32;
-        test.begin = readmemw(easeg, cpu_state.eaaddr + 8);
+        uint64_t man = readmeml(easeg, cpu_state.eaaddr);
 
-        int64_t exp64 = (((test.begin & 0x7fff) - BIAS80));
-        int64_t blah = ((exp64 > 0) ? exp64 : -exp64) & 0x3ff;
-        int64_t exp64final = ((exp64 > 0) ? blah : -blah) + BIAS64;
-
-        int64_t mant64 = (test.eind.ll >> 11) & (0xfffffffffffff);
-        int64_t sign = (test.begin & 0x8000) ? 1 : 0;
-
-        if ((test.begin & 0x7fff) == 0x7fff)
-                exp64final = 0x7ff;
-        if ((test.begin & 0x7fff) == 0)
-                exp64final = 0;
-        if (test.eind.ll & 0x400)
-                mant64++;
-
-        test.eind.ll = (sign << 63) | (exp64final << 52) | mant64;
-
-        return test.eind.d;
+        man |= (uint64_t)readmeml(easeg, cpu_state.eaaddr + 4) << 32;
+        return x87_from80(man, readmemw(easeg, cpu_state.eaaddr + 8));
 }
 
 static inline void x87_st80(double d) {
-        struct {
-                int16_t begin;
-                union {
-                        double d;
-                        uint64_t ll;
-                } eind;
-        } test;
+        union {
+                double d;
+                uint64_t i;
+        } u;
+        uint64_t man;
+        int exponent;
 
-        test.eind.d = d;
-
-        int64_t sign80 = (test.eind.ll & (0x8000000000000000)) ? 1 : 0;
-        int64_t exp80 = test.eind.ll & (0x7ff0000000000000);
-        int64_t exp80final = (exp80 >> 52);
-        int64_t mant80 = test.eind.ll & (0x000fffffffffffff);
-        int64_t mant80final = (mant80 << 11);
-
-        if (exp80final == 0x7ff) /*Infinity / Nan*/
-        {
-                exp80final = 0x7fff;
-                mant80final |= (0x8000000000000000);
-        } else if (d != 0) { // Zero is a special case
-                // Elvira wants the 8 and tcalc doesn't
-                mant80final |= (0x8000000000000000);
-                // Ca-cyber doesn't like this when result is zero.
-                exp80final += (BIAS80 - BIAS64);
+        u.d = d;
+        man = (u.i & 0x000fffffffffffffull) << 11;
+        exponent = (u.i >> 52) & 0x7ff;
+        if (exponent == 0x7ff) { /*an infinity or a NaN*/
+                exponent = 0x7fff;
+                man |= 0x8000000000000000ull;
+        } else if (exponent) {
+                exponent += 16383 - 1023;
+                man |= 0x8000000000000000ull;
+        } else if (man) { /*a denormal double is a normal number here*/
+                for (exponent = 1 + 16383 - 1023; !(man >> 63); exponent--)
+                        man <<= 1;
         }
-        test.begin = (((int16_t)sign80) << 15) | (int16_t)exp80final;
-        test.eind.ll = mant80final;
 
-        writememl(easeg, cpu_state.eaaddr, test.eind.ll);
-        writememl(easeg, cpu_state.eaaddr + 4, test.eind.ll >> 32);
-        writememw(easeg, cpu_state.eaaddr + 8, test.begin);
+        writememl(easeg, cpu_state.eaaddr, man);
+        writememl(easeg, cpu_state.eaaddr + 4, man >> 32);
+        writememw(easeg, cpu_state.eaaddr + 8, exponent | (u.i >> 63) << 15);
 }
 
 static inline void x87_st_fsave(int reg) {
