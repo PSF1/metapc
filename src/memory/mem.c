@@ -301,7 +301,7 @@ uint32_t mmutranslatereal(uint32_t addr, int rw) {
 
                 cr2 = addr;
                 temp &= 1;
-                if (CPL == 3)
+                if (CPL == 3 && !cpl_override) /*not the CPU\'s own accesses*/
                         temp |= 4;
                 if (rw)
                         temp |= 2;
@@ -325,7 +325,7 @@ uint32_t mmutranslatereal(uint32_t addr, int rw) {
 
                         cr2 = addr;
                         temp &= 1;
-                        if (CPL == 3)
+                        if (CPL == 3 && !cpl_override) /*not the CPU\'s own accesses*/
                                 temp |= 4;
                         if (rw)
                                 temp |= 2;
@@ -360,7 +360,7 @@ uint32_t mmutranslatereal(uint32_t addr, int rw) {
 
                 cr2 = addr;
                 temp &= 1;
-                if (CPL == 3)
+                if (CPL == 3 && !cpl_override) /*not the CPU\'s own accesses*/
                         temp |= 4;
                 if (rw)
                         temp |= 2;

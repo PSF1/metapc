@@ -1454,6 +1454,13 @@ static void paged_memory(void) {
         go();
         fault(VEC, -1, i + 2);
 
+        begin("paging: a segment load, its descriptor on a page not there", 3, 0);
+        with_paging(LDT);
+        i = load_seg(TO_ES, LDT_X | 3);
+        go();
+        fault(PF, 0, i);
+        EQ("CR2", cr2 & ~7, LDT);
+
         /* an entry changed after it was used */
         for (c = 0; c < 2; c++) {
                 begin(c ? "paging: CR3 written after changing an entry" : "paging: INVLPG after changing an entry", 0, 0);
