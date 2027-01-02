@@ -648,6 +648,9 @@ generate_call:
         if (op_table == x86_dynarec_opcodes_0f && !cpu_has_feature(CPU_FEATURE_MMX) &&
             ((opcode >= 0x60 && opcode < 0x80) || opcode >= 0xd0))
                 recomp_op_table = NULL;
+        /*Without an FPU its instructions do nothing, or raise #NM: the interpreter runs them. (MetaPC)*/
+        if (is_x87 && !hasfpu)
+                recomp_op_table = NULL;
         codegen_mark_code_present(block, cs + old_pc, (op_pc - old_pc) - pc_off);
         if ((op_table == x86_dynarec_opcodes || op_table == x86_dynarec_opcodes_REPE ||
              op_table == x86_dynarec_opcodes_REPNE) &&

@@ -299,6 +299,7 @@ add_test(NAME cpu386-c-interpreter-models COMMAND test-386 check models --core i
 # interpreter (test_ops.c, issue #33)
 add_test(NAME cpu386-c-dynarec-ops COMMAND test-386 check ops --core dynarec)
 add_test(NAME cpu386-c-dynarec-ops-486 COMMAND test-386 check ops --core dynarec --cpu i486:i486DX2/66 --fpu builtin)
+add_test(NAME cpu386-c-dynarec-ops-486sx COMMAND test-386 check ops --core dynarec --cpu i486:i486SX/33 --fpu none)
 add_test(NAME cpu386-c-dynarec-ops-pentium-mmx COMMAND test-386 check ops --core dynarec --cpu "Pentium:Pentium MMX 233")
 add_test(NAME cpu386-c-dynarec-ops-6x86 COMMAND test-386 check ops --core dynarec --cpu "6x86:6x86-PR200+")
 add_test(NAME cpu386-c-dynarec-ops-k6 COMMAND test-386 check ops --core dynarec --cpu "K6_SS7:K6/300")
@@ -343,6 +344,9 @@ if(PCEM_TINYCC AND PCEM_CPU_TYPE MATCHES "^(x86_64|arm64)$")
                 COMMAND test-386 check prefix-chain --core c-interp --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-ops
                 COMMAND test-386 check ops --core c --cplugin ${K6_PLUGIN})
+        add_test(NAME cpu386-c-plugin-486sx-ops
+                COMMAND test-386 check ops --core c --cpu i486:i486SX/33 --fpu none
+                        --cplugin ${CMAKE_SOURCE_DIR}/plugins/cpu/dynarec,${CMAKE_SOURCE_DIR}/plugins/cpu/486)
         add_test(NAME cpu386-c-plugin-k6-interp-ops
                 COMMAND test-386 check ops --core c-interp --cplugin ${K6_PLUGIN})
         add_test(NAME cpu386-c-plugin-k6-pmode
